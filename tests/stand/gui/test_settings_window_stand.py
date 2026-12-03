@@ -132,6 +132,23 @@ class SecretTest(SettingsWindowCase):
         self.assertEqual(result['status'], 'refused', result)
 
 
+class MessageEditorTest(SettingsWindowCase):
+    async def test_editing_mode_reaches_open_and_new_windows_without_inference(self):
+        field = 'feed.message_editor_rich'
+        self.assertTrue(self.hello_of(self.stream)['message_editor_rich'])
+        for value in (False, True):
+            write = await self.result_of('write_settings', target=MODULE, changes=[[field, value]])
+            self.assertEqual(write['status'], 'done', write)
+            self.assertIs(self.entry(write['value']['settings'], field)['value'], value)
+
+            def received():
+                return any(item.fields[2] == 'message_editor_rich' and item.fields[3] is value
+                           for item in records(bytes(self.stream.body), NOTICE))
+
+            self.assertTrue(await self.wait_for(received))
+            self.assertIs(self.hello_of(await self.open_stream())['message_editor_rich'], value)
+
+
 class KeysTest(SettingsWindowCase):
     async def test_split_key_and_secret_words(self):
         from modules.gui.server.settings_window import secret_flag, split_key

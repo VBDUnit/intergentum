@@ -35,14 +35,15 @@ def load_operator(ctx, settings):
     if policy.cache_entries < 0:
         raise rules.RuleError(f'{GLOBAL_SOURCE}.cache_entries = {policy.cache_entries}: нужно ≥ 0')
     own = rules.parse_rules(ctx, policy.conversion, GLOBAL_SOURCE, operator=True)
-    providers = {}
-    for name, provider in settings.providers.items():
-        source = f'[providers.{name}].multimodal'
-        unknown = set(provider.multimodal) - {rules.CONVERSION}
-        if unknown:
-            raise rules.RuleError(f'{source}: неизвестные секции {sorted(unknown)} (есть: {rules.CONVERSION})')
-        providers[name] = rules.parse_rules(ctx, provider.multimodal.get(rules.CONVERSION, ()), source, operator=True)
-    return own, providers
+    return own, {name.casefold(): provider_rules(ctx, name, provider) for name, provider in settings.providers.items()}
+
+
+def provider_rules(ctx, name, provider):
+    source = f'[providers.{name}].multimodal'
+    unknown = set(provider.multimodal) - {rules.CONVERSION}
+    if unknown:
+        raise rules.RuleError(f'{source}: неизвестные секции {sorted(unknown)} (есть: {rules.CONVERSION})')
+    return rules.parse_rules(ctx, provider.multimodal.get(rules.CONVERSION, ()), source, operator=True)
 
 
 def composition(ctx):

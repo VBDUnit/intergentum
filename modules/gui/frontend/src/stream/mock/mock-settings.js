@@ -32,6 +32,29 @@ const GOLD_GEAR = enc.encode(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0
   </g>
 </svg>`);
 
+const DEMO_PROVIDERS = `[providers.main]
+family = "OPENAI_CHAT"
+base_url = "https://demo.lyrics"
+token = "enc:v1:9f2c…"
+
+[providers.local]
+family = "OPENAI_CHAT"
+base_url = "http://127.0.0.1:8080"
+token = ""
+
+[providers.lmstudio]
+family = "OPENAI_CHAT"
+base_url = "http://localhost:1234/v1"
+token = ""
+
+[providers.openrouter]
+family = "OPENAI_CHAT"
+base_url = "https://openrouter.ai/api/v1"
+token = ""
+enabled = false
+
+`;
+
 // Файлы: id → { of, name, path, title, access, text }
 const FILES = [
   { id: 'settings:kernel/global', of: 'kernel', name: 'global_settings.toml', path: 'global_settings.toml',
@@ -93,7 +116,7 @@ levels = ["error", "critical"]
 
 #@ title = { ru = "Провайдер по умолчанию", en = "Default provider" }
 #@ type = "ref"
-#@ ref = "inference.provider"
+#@ ref = "inference.providers"
 default_provider = "main"
 
 [module]
@@ -107,31 +130,10 @@ priority = 900
 #@ template.family = { default = "OPENAI_CHAT", values = ["OPENAI_CHAT"] }
 #@ template.base_url = { default = "" }
 #@ template.token = { type = "secret", default = "" }
-#@ default = { main = { family = "OPENAI_CHAT" } }
+#@ default = {}
 [providers]
 
-[providers.main]
-family = "OPENAI_CHAT"
-base_url = "https://demo.lyrics"
-token = "enc:v1:9f2c…"
-
-[providers.local]
-family = "OPENAI_CHAT"
-base_url = "http://127.0.0.1:8080"
-token = ""
-
-[providers.lmstudio]
-family = "OPENAI_CHAT"
-base_url = "http://localhost:1234/v1"
-token = ""
-
-[providers.openrouter]
-family = "OPENAI_CHAT"
-base_url = "https://openrouter.ai/api/v1"
-token = ""
-enabled = false
-
-#@ title = { ru = "Сэмплинг по умолчанию", en = "Default sampling" }
+${DEMO_PROVIDERS}#@ title = { ru = "Сэмплинг по умолчанию", en = "Default sampling" }
 [sampling]
 
 #@ title = { ru = "Температура", en = "Temperature" }
@@ -371,7 +373,8 @@ export function createMockSettings({ nowUs, noProvider }) {
   const started = nowUs();
   const byId = new Map();
   for (const f of FILES) {
-    const text = noProvider && f.id === 'settings:inference' ? f.text.replace(/^default_provider = ".*"$/m, 'default_provider = ""') : f.text;
+    const text = noProvider && f.id === 'settings:inference'
+      ? f.text.replace(DEMO_PROVIDERS, '').replace(/^default_provider = ".*"$/m, 'default_provider = ""') : f.text;
     const n = { ...f, text, size: enc.encode(text).length, mtime: started - 3600e6, access: f.access !== false };
     byId.set(f.id, n);
   }

@@ -254,9 +254,15 @@ check_s = 2
 frames_max = 16777216
 
 #@ title = { ru = "Лента интерфейса", en = "Interface feed" }
-#@ advanced = true
 [feed]
+#@ title = { ru = "Визуальный редактор сообщений", en = "Visual message editor" }
+#@ help = { ru = "При редактировании отправленного сообщения показывать оформление Markdown. Выключите, чтобы редактировать исходную разметку.", en = "Show Markdown formatting when editing a sent message. Turn off to edit the Markdown source." }
+#@ default = true
+#@ apply = "hot"
+message_editor_rich = true
+
 #@ title = { ru = "Хвост ленты", en = "Feed tail" }
+#@ advanced = true
 #@ help = { ru = "Сколько последних пар «вызов + ответ» держит лента GUI-активности; остальное сервер убирает сам. 0 — не держать.", en = "How many last «call + answer» pairs the GUI activity feed keeps; the server removes the rest. 0 — keep none." }
 #@ default = 200
 #@ apply = "hot"

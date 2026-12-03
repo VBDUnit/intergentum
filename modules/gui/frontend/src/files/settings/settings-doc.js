@@ -47,7 +47,7 @@ export function createSettingsDoc({ id, first, els, files, panel, writable = tru
   const readOnly = !writable;
   const watchers = new Set();
   const roWatchers = new Set();
-  const checks = new Set();
+  const checks = new Set(), secretEditors = new Set();
   const buttons = [];
   hookUnload();
 
@@ -101,7 +101,7 @@ export function createSettingsDoc({ id, first, els, files, panel, writable = tru
     const d = draft.size > 0;
     if (d !== dirty) {
       dirty = d;
-      if (dirty) dirtyDocs.add(api); else dirtyDocs.delete(api);
+      if (dirty || secretEditors.size) dirtyDocs.add(api); else dirtyDocs.delete(api);
       panel.mark('file', id, 'dirty', dirty);
       if (dirty && !pinned) { pinned = true; panel.open('file', id, { pin: true }); }
     }
@@ -131,29 +131,33 @@ export function createSettingsDoc({ id, first, els, files, panel, writable = tru
     if (v === RESET) return !e.changed;
     return sameValue(v, e.value);
   }
+  function setValue(next, key, value) {
+    if (sameAsSaved(key, value)) next.delete(key);
+    else next.set(key, value);
+  }
   function set(k, v, step) {
     if (readOnly) return;
     const next = new Map(draft);
-    if (sameAsSaved(k, v)) next.delete(k); else next.set(k, v);
+    setValue(next, k, v);
     commit(next, step ? null : k);
   }
-  function setRows(setInfo, value, movedFrom, movedTo, step) {
+  function setRows(setInfo, value, movedFrom, movedTo, step, reference) {
     const k = setInfo.k;
     if (readOnly) return;
-    const saved = entryOf(k);
-    if (setInfo.aot || !saved?.bindings) {
-      set(k, value, step);
-      return;
-    }
-    const previous = draft.get(k);
-    const ids = new Map(previous?.[ENTITY_ROWS] ? previous.ids : Object.keys(saved.value || {}).map(n => [n, n]));
-    if (movedFrom != null && movedTo != null) ids.set(movedTo, ids.get(movedFrom));
-    for (const n of ids.keys()) if (!Object.hasOwn(value, n)) ids.delete(n);
-    for (const n of Object.keys(value)) if (!ids.has(n)) ids.set(n, Symbol());
     const next = new Map(draft);
-    if (!saving && sameAsSaved(k, value) && [...ids].every(([name, id]) => name === id)) next.delete(k);
-    else next.set(k, { [ENTITY_ROWS]: true, path: setInfo.path, before: previous?.before ?? saved.value ?? {},
-      bindings: previous?.bindings ?? saved.bindings, value, ids });
+    if (reference) setValue(next, reference.key, reference.value);
+    const saved = entryOf(k);
+    if (setInfo.aot || !saved?.bindings) setValue(next, k, value);
+    else {
+      const previous = draft.get(k);
+      const ids = new Map(previous?.[ENTITY_ROWS] ? previous.ids : Object.keys(saved.value || {}).map(n => [n, n]));
+      if (movedFrom != null && movedTo != null) ids.set(movedTo, ids.get(movedFrom));
+      for (const n of ids.keys()) if (!Object.hasOwn(value, n)) ids.delete(n);
+      for (const n of Object.keys(value)) if (!ids.has(n)) ids.set(n, Symbol());
+      if (!saving && sameAsSaved(k, value) && [...ids].every(([name, id]) => name === id)) next.delete(k);
+      else next.set(k, { [ENTITY_ROWS]: true, path: setInfo.path, before: previous?.before ?? saved.value ?? {},
+        bindings: previous?.bindings ?? saved.bindings, value, ids });
+    }
     commit(next, step ? null : k);
   }
   function setEntity(field, value, step) {
@@ -180,7 +184,7 @@ export function createSettingsDoc({ id, first, els, files, panel, writable = tru
   }
 
   // --- сохранение ---
-  async function save() {
+  async function saveDraft(newField) {
     if (!dirty || saving || readOnly) return false;
     for (const fn of checks) {
       const err = fn();
@@ -191,8 +195,20 @@ export function createSettingsDoc({ id, first, els, files, panel, writable = tru
       banner(T(FT.checkFields, { n: err.count || 1 }), actions);
       return false;
     }
+    let sent = new Map(draft);
+    if (newField) {
+      const set = newField.set, name = newField.entity.name;
+      const batch = draft.get(set.k);
+      if (batch?.ids?.get(name) !== newField.newOwner || Object.hasOwn(batch.before, name)) return false;
+      const value = { ...batch.before, [name]: batch.value[name] };
+      const ids = new Map(Object.keys(batch.before).map(n => [n, n]));
+      ids.set(name, newField.newOwner);
+      const onlyThis = sameValue(value, batch.value) && [...ids].every(([n, id]) => id === batch.ids.get(n));
+      sent = new Map([[set.k, onlyThis ? batch : { ...batch, value, ids }]]);
+      const ref = set.mk.default_ref;
+      if (ref && draft.get(ref) === name) sent.set(ref, name);
+    }
     saving = true; syncTools();
-    const sent = new Map(draft);
     const changes = [], entityChanges = [];
     for (const [k, v] of sent) {
       if (v?.[ENTITY_ROWS]) {
@@ -227,7 +243,7 @@ export function createSettingsDoc({ id, first, els, files, panel, writable = tru
       clearBanner();
       flash(FT.saved);
       files.refreshSettings();
-      return true;
+      return r.value.settings;
     }
     if (r.value && r.value.settings) { answer = r.value.settings; revision++; }
     if (r.reason === 'not_applied') banner(T(ST.notApplied, { text: r.text || '' }), dismiss);
@@ -236,23 +252,29 @@ export function createSettingsDoc({ id, first, els, files, panel, writable = tru
     return false;
   }
 
+  async function save() { return !!await saveDraft(); }
+
   // --- секрет: сразу, своим тулом ---
-  async function writeSecret(k, value, binding) {
+  async function writeSecret(k, value, binding, report) {
     if (readOnly) return false;
+    const started = answer;
     writingSecrets++;
     let r;
     try { r = await files.writeSecret(id, k, value, binding); } catch (err) { r = { status: 'error', reason: (err && err.reason) || 'other' }; }
     writingSecrets--;
     if (!alive) return false;
     if (r.status === 'done' && r.value && r.value.settings) {
-      answer = r.value.settings;
+      if (started === answer) answer = r.value.settings;
+      else pending = true;
       revision++;
       changed();
       flash(FT.saved);
       return true;
     }
-    banner(T(ST.secretFailed, { text: r.text || reasonText(r.reason || r.status) }), dismiss);
-    syncTools(); drain();
+    const problem = T(ST.secretFailed, { text: r.text || reasonText(r.reason || r.status) });
+    report?.(t(ST.secretFailed, { text: r.text || reasonText(r.reason || r.status) }));
+    banner(problem, dismiss);
+    pending = true; syncTools(); drain();
     return false;
   }
 
@@ -292,12 +314,25 @@ export function createSettingsDoc({ id, first, els, files, panel, writable = tru
     get draft() { return draft; },
     get dirty() { return dirty; },
     get readOnly() { return readOnly; },
-    set, setRows, setEntity, reset: (k) => set(k, RESET), revert, undo, redo, save, writeSecret, reload, banner, clearBanner,
+    set, setRows, setEntity, reset: (k) => set(k, RESET), revert, undo, redo, save, saveDraft, writeSecret, reload, banner, clearBanner,
     setShown(value) { shown = value; if (shown) reload(); },
     onChange(fn) { watchers.add(fn); return () => watchers.delete(fn); },
     onReadOnly(fn) { roWatchers.add(fn); return () => roWatchers.delete(fn); },
     addCheck(fn) { checks.add(fn); return () => checks.delete(fn); },
+    secretInvalidated() { banner(ST.secretOwnerChanged, dismiss); },
+    secretEditing(key, active) {
+      if (!alive) return;
+      if (active) secretEditors.add(key); else secretEditors.delete(key);
+      if (dirty || secretEditors.size) dirtyDocs.add(api); else dirtyDocs.delete(api);
+    },
     requestClose(done) {
+      if (secretEditors.size) {
+        banner(ST.secretDiscard, [
+          { label: FT.dontSave, variant: 'danger', onClick: () => done(true) },
+          { label: FT.cancel, onClick: () => { clearBanner(); done(false); } },
+        ]);
+        return;
+      }
       if (!dirty) { done(true); return; }
       banner(FT.unsaved, [
         { label: FT.save, variant: 'primary', onClick: async () => { if (await save()) done(true); } },
