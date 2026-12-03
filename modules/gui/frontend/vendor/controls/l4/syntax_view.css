@@ -176,3 +176,9 @@
     var(--syn-bg);
 }
 .ctrl-syn[data-lod='0'] .ctrl-scrollbar { display: none; }
+
+.syn-view { touch-action: pinch-zoom; }
+
+@media (hover: none) and (pointer: coarse) {
+  .ctrl-syn[data-folding] .syn-chev { visibility: visible; }
+}

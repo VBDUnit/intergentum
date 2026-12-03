@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* R26 · ШТРИХОВАЯ ЛИНИЯ — второй вид линии слоя оверлея.
+/* Intergentum · ШТРИХОВАЯ ЛИНИЯ — второй вид линии слоя оверлея.
 
    Не составной спрайт и не трансформируемый див: траектория — вектор (кубическая Безье между концами, выход из ноды
    перпендикулярно её кромке, ручка «изгиб»), по ней раскладываются штрихи — каждый отдельный элемент, поворот +
@@ -26,10 +26,10 @@
    сюда только сдаётся спрос и читается решение. Состояние линии на слоте — _dstA[s]; при выдаче слота заново — reset.
 */
 (function () {
-  const R26 = (window.R26 = window.R26 || {});
-  if (R26.__loaded_overlay_dash) { console.warn('[R26] модуль overlay-dash: повторное исполнение подавлено (П-1)'); return; }
-  R26.__loaded_overlay_dash = 1;
-  const O = R26.Overlay; if (!O) { console.error('[R26] overlay-dash: нужен overlay.js'); return; }
+  const Graph = window.Intergentum.graph;
+  if (Graph.__loaded_overlay_dash) { console.warn('[Intergentum] модуль overlay-dash: повторное исполнение подавлено (П-1)'); return; }
+  Graph.__loaded_overlay_dash = 1;
+  const O = Graph.Overlay; if (!O) { console.error('[Intergentum] overlay-dash: нужен overlay.js'); return; }
   const P = O.prototype;
   const num = (v, d) => (typeof v === 'number' && v === v ? v : d);
   const NS = 48;   // точек траектории
@@ -87,7 +87,7 @@
       parts: [], joints: [], points: {}, maxLod: 0
     };
     // предзагрузка и декодирование всех кадров (без мигания на смене кадра/уровня)
-    for (const L of allAtlas) L.src = R26.assetUrl(this.cfg, L.src);   // cfg.assetsBase — один раз, при определении
+    for (const L of allAtlas) L.src = Graph.assetUrl(this.cfg, L.src);   // cfg.assetsBase — один раз, при определении
     for (const L of allAtlas) for (const tone in L.src) S.need[tone]++;
     for (const L of allAtlas) for (const tone in L.src) {
       // готовность — по ПЕРВОМУ из сигналов: onload или decode(). Только decode() нельзя: в скрытом/неотрисованном
@@ -111,12 +111,12 @@
   //   умолчанию: поворачиваемый — да, прямой — нет). Объявить можно до или после линий, которые на него ссылаются.
   P.defineHead = function (name, json, opts) {
     opts = opts || {};
-    const k = this._headIdx(name); if (k <= 0) { console.warn('[R26] оверлей.defineHead: имя', name, 'занято'); return -1; }
+    const k = this._headIdx(name); if (k <= 0) { console.warn('[Intergentum] оверлей.defineHead: имя', name, 'занято'); return -1; }
     const atlas = json.atlas.map((L) => ({ lod: L.lod, W: L.cell[0], H: L.cell[1], AW: L.size[0], AH: L.size[1], cols: L.cols || 1, src: L.src, ok: {} })).sort((a, b) => a.lod - b.lod);
     const upright = !!opts.upright;
     const H = { name, F: 1, frame: json.frame, atlas, allAtlas: atlas, upright, flow: opts.flow != null ? !!opts.flow : !upright, glow: opts.glow != null ? !!opts.glow : !upright, ready: true };
     for (const L of atlas) {
-      L.src = R26.assetUrl(this.cfg, L.src);
+      L.src = Graph.assetUrl(this.cfg, L.src);
       for (const tone in L.src) {
         const im = new Image(); (L.img || (L.img = {}))[tone] = im;
         const done = () => { if (L.ok[tone]) return; L.ok[tone] = true; if (this.e.wakeUpDude) this.e.wakeUpDude(); };
@@ -131,19 +131,19 @@
   };
   P.loadHead = function (name, url, opts) {
     this._headIdx(name);
-    url = R26.assetUrl(this.cfg, url);
+    url = Graph.assetUrl(this.cfg, url);
     return fetch(url).then((r) => { if (!r.ok) throw new Error(url + ': ' + r.status); return r.json(); })
       .then((json) => this.defineHead(name, json, opts))
-      .catch((e) => { console.error('[R26] оверлей: наконечник «' + name + '» не загружен:', e); throw e; });
+      .catch((e) => { console.error('[Intergentum] оверлей: наконечник «' + name + '» не загружен:', e); throw e; });
   };
   // наконечник конца: −1 — нет; 0 — стрелка стиля (если у стиля она есть); ≥ 1 — свой (ещё не объявлен — нет)
   P._headOf = function (A, k) { if (k < 0) return null; if (k === 0) return A.arrow || null; const H = this._heads && this._heads[k]; return H || null; };
   P.loadDashStyle = function (name, url, opts) {
     this._assetIndex(name);
-    url = R26.assetUrl(this.cfg, url);
+    url = Graph.assetUrl(this.cfg, url);
     return fetch(url).then((r) => { if (!r.ok) throw new Error(url + ': ' + r.status); return r.json(); })
       .then((json) => this.defineDashStyle(name, json, opts))
-      .catch((e) => { console.error('[R26] оверлей: стиль «' + name + '» не загружен:', e); throw e; });
+      .catch((e) => { console.error('[Intergentum] оверлей: стиль «' + name + '» не загружен:', e); throw e; });
   };
   // ВОЛНА СВЕЧЕНИЯ: o.dir — 'forward' | 1 (от from к to, по умолчанию) или 'back' | −1; o.ms, o.peak, o.width — поверх стиля.
   // Волны не заменяют друг друга — добавляются в список линии и складываются.
@@ -344,7 +344,7 @@
     // расфокус), стрелка — задано в единицах СВОЕГО мира, т.е. × w(t). Раскладка — равными периодами в «своей» длине
     // Λ(t) = ∫ ds/w: у внешнего конца штрихи длинные и редкие, к вложенному учащаются, укорачиваются, тоньшают.
     // Для w = степень двойки Λ и обратная к ней — точные формулы. Связь двух нод уровня 10 — та же линия уровня 0, ×1/1024.
-    const wA = Math.max(1e-12, R26.math.getWorldScale(u, this.bA[s])), wB = Math.max(1e-12, this._wsB(u, s));
+    const wA = Math.max(1e-12, Graph.math.getWorldScale(u, this.bA[s])), wB = Math.max(1e-12, this._wsB(u, s));
     const lr = Math.log(wA / wB), flat = Math.abs(lr) < 1e-6;
     const wOf = (t) => (flat ? wA : wA * Math.exp(-lr * t));
     const wMin = Math.min(wA, wB);
@@ -439,7 +439,7 @@
     // слабое размытие почти не утолщает, самое размытое — пропорционально.
     const coreLen = Math.hypot(core.p1[0] - core.p0[0], core.p1[1] - core.p0[1]);
     const isoK = (kT, ax, ay, bx, by, bf) => { const kL = Math.hypot(bx - ax, by - ay) / coreLen, w = bf * bf; return kL > kT ? kT + (kL - kT) * w : kT; };
-    const G = R26.OverlayGeom, mat = this._dm || (this._dm = new Float32Array(6));
+    const G = Graph.OverlayGeom, mat = this._dm || (this._dm = new Float32Array(6));
     const p = this._dp || (this._dp = [0, 0]), q = this._dq || (this._dq = [0, 0]);
     // волны: отжившие выкидываются; пока есть живая — кадр анимированный
     const W = st.waves;
@@ -566,7 +566,7 @@
   // один штрих: уровень текстуры по растяжению, запись только при изменении
   P._dashPut = function (st, k, j, A, fi, m, op, tone, fw, fh, atO) {
     fi = fi < 0 ? 0 : (fi >= A.F ? A.F - 1 : fi);
-    const at = atO || A.atlas, need = R26.OverlayGeom.maxScale(m, 0) * fw;
+    const at = atO || A.atlas, need = Graph.OverlayGeom.maxScale(m, 0) * fw;
     let L = null;
     for (let i = 0; i < at.length; i++) if (at[i].ok[tone] && (at[i].lod >= need * 0.9 || i === at.length - 1)) { L = at[i]; break; }
     if (!L) return;
@@ -658,7 +658,7 @@
   // запись — тот же _dashPut, что у стрелок дуги (одна логика).
   P._lgHeadPut = function (rec, H, tx, ty, lx, ly, T, op, tone) {
     const AF = H.frame, c = AF.core, mat = this._lgM || (this._lgM = new Float32Array(6));
-    if (!R26.OverlayGeom.pinMatrix(c.p0[0], c.p0[1], c.p1[0], c.p1[1], tx, ty, lx, ly, T / c.thick, mat)) return false;
+    if (!Graph.OverlayGeom.pinMatrix(c.p0[0], c.p0[1], c.p1[0], c.p1[1], tx, ty, lx, ly, T / c.thick, mat)) return false;
     const st = this._lgSt || (this._lgSt = { ar: [null], gl: [null] }); st.ar[0] = rec;
     this._dashPut(st, 'ar', 0, H, 0, mat, op, tone, AF.size[0], AF.size[1]);
     return true;
@@ -698,7 +698,7 @@
       const minPx = num(this.cfg.lineagePulseMinPx, 22), maxPx = Math.max(minPx, num(this.cfg.lineagePulseMaxPx, 48));
       const scale = Math.min(maxPx, minPx + 8 * thick) / Math.hypot(fw, fh);
       const half = Math.hypot(core.p1[0] - core.p0[0], core.p1[1] - core.p0[1]) * scale / 2;
-      if (!R26.OverlayGeom.pinMatrix(core.p0[0], core.p0[1], core.p1[0], core.p1[1],
+      if (!Graph.OverlayGeom.pinMatrix(core.p0[0], core.p0[1], core.p1[0], core.p1[1],
         px - dx * half, py - dy * half, px + dx * half, py + dy * half, scale, mat)) continue;
       const env = Math.max(0, Math.min(P0.peak, 6 * t * P0.peak, 6 * (1 - t) * P0.peak, 1));
       st.gl[0] = P0.rec;

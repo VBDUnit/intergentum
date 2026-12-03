@@ -13,7 +13,7 @@
    - Не знает, какие цвета у темы: палитры — токены библиотеки (vendor/controls/l2/tokens.css), оболочки
      (src/styles/app.css) и движка. */
 
-const KEY = 'fmaos.theme';
+const KEY = 'intergentum.theme';
 const subs = new Set();
 let current = read() || 'dark';
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* R26 · ГЕОМЕТРИЯ СЛОЯ ОВЕРЛЕЯ. Чистые функции, без DOM и без мира нод.
+/* Intergentum · ГЕОМЕТРИЯ СЛОЯ ОВЕРЛЕЯ. Чистые функции, без DOM и без мира нод.
 
    Термины:
      текстельное пространство ассета — координаты исходной картинки в пикселях (для line-s — 2048×2048).
@@ -8,10 +8,10 @@
        плотность k (экранных px на текстель) даёт одинаковую толщину на стыках.
      матрица m[6] = [a, b, c, d, e, f] — как CSS matrix(): экран = (a·x + c·y + e, b·x + d·y + f).
 */
-(function (R26) {
+(function (Graph) {
   'use strict';
-  if (R26.__loaded_overlay_geom) { console.warn('[R26] модуль overlay-geom: повторное исполнение подавлено (П-1)'); return; }
-  R26.__loaded_overlay_geom = 1;
+  if (Graph.__loaded_overlay_geom) { console.warn('[Intergentum] модуль overlay-geom: повторное исполнение подавлено (П-1)'); return; }
+  Graph.__loaded_overlay_geom = 1;
 
   // ── БЛИЖАЙШИЕ ТОЧКИ ДВУХ ПРЯМОУГОЛЬНИКОВ (§11, решение автора) ──
   // Оси независимы: по оси с зазором точки стоят на обращённых краях; по оси с перекрытием проекций —
@@ -241,6 +241,6 @@
     return t;
   }
 
-  R26.OverlayGeom = { pointInRoundRect, rayRoundRectEnter, rayRectExit, insetRoundRect, sampleRoundRect, farEnoughPoints, roundCorner, closestRectPoints, pinMatrix, apply, maxScale, parallaxShift, distToPolyline, pointInPoly, segHitsRect, polylineHitsRect };
-  if (R26.math) R26.math.closestRectPoints = closestRectPoints;   // §11: утилита — и в общей математике
-})(window.R26 || (window.R26 = {}));
+  Graph.OverlayGeom = { pointInRoundRect, rayRoundRectEnter, rayRectExit, insetRoundRect, sampleRoundRect, farEnoughPoints, roundCorner, closestRectPoints, pinMatrix, apply, maxScale, parallaxShift, distToPolyline, pointInPoly, segHitsRect, polylineHitsRect };
+  if (Graph.math) Graph.math.closestRectPoints = closestRectPoints;   // §11: утилита — и в общей математике
+})(window.Intergentum.graph);

@@ -29,7 +29,7 @@ from modules.images.tools.common import effector, eight_bit, save, typed
 from modules.images.lib import microimg
 
 OPS = ('png', 'svg', 'frame', 'info', 'preview_info')
-STRUCT = 'application/x-fmaos-record'
+STRUCT = 'application/vbdunit-intergentum-record'
 #: Коды ожидаемых отказов — кадр знает их и пишет человеку на языке окна.
 NOT_IMAGE, NOT_RASTER, NOT_METAFILE, NO_FRAME, BROKEN = 'not_image', 'not_raster', 'not_metafile', 'no_frame', 'broken'
 #: Сырьё конвейера (`image/bgra8` …) без меты `images.raw` (или с метой, которая расходится с телом) — показать нечем.

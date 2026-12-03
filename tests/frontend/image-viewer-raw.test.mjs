@@ -29,7 +29,7 @@ for (const type of ['bgra8', 'bgra16', 'gray8', 'gray16', 'gray32f', 'bgra32f'])
 }
 console.log('ok RAW viewer sends only PNG for all six pipeline formats');
 
-setModuleViewers({ match: () => ({ inline: true }), remember() {}, libChunk: () => ({ type: 'fmaos-viewer' }) });
+setModuleViewers({ match: () => ({ inline: true }), remember() {}, libChunk: () => ({ type: 'intergentum-viewer' }) });
 const message = { slot: 1, sgen: 1 };
 for (const hint of ['image/png', 'image/jpeg', 'image/bmp']) {
   const candidate = toLibChunk({ kind: 'binary', id: 'picture', hint }, message, 0);
@@ -37,6 +37,6 @@ for (const hint of ['image/png', 'image/jpeg', 'image/bmp']) {
   assert.equal(resolveLibChunk(candidate, { type: hint }).type, IMAGE_TYPE);
 }
 assert.equal(resolveLibChunk(toLibChunk({ kind: 'binary', id: 'raw', hint: 'image/bgra8' }, message, 0),
-  { type: null }).type, 'fmaos-viewer');
+  { type: null }).type, 'intergentum-viewer');
 setModuleViewers(null);
 console.log('ok PNG/JPEG/BMP retain native feed images, RAW uses inline viewer');

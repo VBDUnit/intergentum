@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* R26 · testfeed.js — ТЕСТОВЫЙ ПОСТАВЩИК (слой над Демиургом). Единственный сценарист на время стройки.
+/* Intergentum · testfeed.js — ТЕСТОВЫЙ ПОСТАВЩИК (слой над Демиургом). Единственный сценарист на время стройки.
    Сценарий с рефа (M1) + churn-генератор (M6) + ручки. Детерминизм по seed (hash01).
    Переезда тела между комнатами НЕТ (в вокабуляре его нет вообще). */
-(function (R26) {
-  if (!(window.R26 && window.R26.debugTools)) return;   // набор отладки выключен (debug-flag.js)
+(function (Graph) {
+  if (!(window.Intergentum.graph && window.Intergentum.graph.debugTools)) return;   // набор отладки выключен (debug-flag.js)
   // 2F · П-1: dc-хост может пере-исполнить модуль (стрим-обновление). Повтор запрещён:
   // перезапись прототипов под живыми экземплярами = химера старых и новых методов.
-  var __R = (typeof R26 !== 'undefined' ? R26 : (window.R26 || (window.R26 = {})));
-  if (__R.__loaded_testfeed) { console.warn('[R26] модуль testfeed: повторное исполнение подавлено (П-1)'); return; }
-  __R.__loaded_testfeed = 1;
+  if (Graph.__loaded_testfeed) { console.warn('[Intergentum] модуль testfeed: повторное исполнение подавлено (П-1)'); return; }
+  Graph.__loaded_testfeed = 1;
 
   function TestFeed(demiurge) {
     this.d = demiurge;
-    this.seed = 'r26';
+    this.seed = 'intergentum';
     this.churn = 0;
     this.paused = false;
   }
@@ -107,7 +106,7 @@
       for (let k = L.length - 1; k >= 0; k--) { const i = L[k]; if (!(u.flags[i] & 1)) { L.splice(k, 1); continue; } if (u.get_target_morph(i) > 0.5 && u.getIntent(i) !== 1) { this.d.kill(i); L.splice(k, 1); } }
     }
     if (this.paused || this.churn <= 0) return;
-    const h = R26.math.hash01;
+    const h = Graph.math.hash01;
     this._cAcc = (this._cAcc || 0) + this.churn * dt;
     let guard = 0;
     while (this._cAcc >= 1 && guard < 120) {
@@ -132,7 +131,7 @@
   // «нет детей», каскад испарения не запускается, труп висит вечно.
   // То же правило обязано действовать для будущих кадров ядра: мёртвое не эмитит.
   TestFeed.prototype._pickLive = function (want, seq, salt) {
-    const u = this.d.u, h = R26.math.hash01, CLS = R26.Universe.CLS;
+    const u = this.d.u, h = Graph.math.hash01, CLS = Graph.Universe.CLS;
     if (u.count === 0) return -1;
     for (let tr = 0; tr < 48; tr++) {
       const i = (h(seq * 31 + tr, salt) * u.count) | 0;
@@ -146,7 +145,7 @@
   };
 
   TestFeed.prototype._birth = function (seq) {
-    const d = this.d, u = d.u, h = R26.math.hash01;
+    const d = this.d, u = d.u, h = Graph.math.hash01;
     const pi = this._pickLive('agent', seq, 'bp'); if (pi < 0) return;
     const parentRoom = u.roomIdx[pi];
     // M6 · иногда (5%) — рождается ВЛОЖЕННАЯ КОМНАТА с одним interior root'ом.
@@ -181,12 +180,12 @@
     // РК · floor населения: с реальной смертью комнат сцена под высоким churn вымирала
     // в ноль (нет живых → нет рождений → каскад до пустыни), и приёмка мерила пустоту.
     // Детерминированный подсчёт, холодный путь.
-    const u = this.d.u, CLSR2 = R26.Universe.CLS.ROOM;
+    const u = this.d.u, CLSR2 = Graph.Universe.CLS.ROOM;
     let liveNodes = 0;
     for (let i = 0; i < u.count; i++)
       if ((u.flags[i] & 1) && u.cls[i] !== CLSR2 && u.get_target_morph(i) >= 0.5) liveNodes++;
     if (liveNodes < 12) return;
-    const h = R26.math.hash01;
+    const h = Graph.math.hash01;
     const want = h(seq, 'dw') < 0.5 ? 'any' : 'leaf';
     const li = this._pickLive(want, seq, 'dp'); if (li < 0) return;
     // РК-2 · КОРНЕВЫЕ АКТИВНОСТИ КОМНАТ churn НЕ ТРОГАЕТ ВОВСЕ (требование автора для стенда).
@@ -195,14 +194,14 @@
     // (условие roomIdx < 0), и вложенные комнаты умирали целиком. Канон дропа от этого не отменён
     // — он по-прежнему работает, когда комнату убивают явно; просто тестовый генератор его не дёргает.
     const pu = this.d.u, pp = pu.parentIdx[li];
-    if (pp >= 0 && pu.cls[pp] === R26.Universe.CLS.ROOM) return;
+    if (pp >= 0 && pu.cls[pp] === Graph.Universe.CLS.ROOM) return;
     this.d.kill(li);
   };
 
   // M3 · синтетический стресс: ЛЕС глубоко-вложенных комнат (комнаты в комнатах) + узелки.
   // Детерминизм по hash01. Не хардкодит координаты — только якоря; тела расползаются физикой.
   TestFeed.prototype.spawnStress = function (target) {
-    const d = this.d, u = d.u, h = R26.math.hash01;
+    const d = this.d, u = d.u, h = Graph.math.hash01;
     const BAND = u.cfg.roomBandH;
     const self = this;
     let made = 0, roomNo = 0;
@@ -266,5 +265,5 @@
 
   TestFeed.prototype.clear = function () { this.d.clear(); };   // снос мира — дверь демиурга (патч 3)
 
-  R26.TestFeed = TestFeed;
-})(window.R26 || (window.R26 = {}));
+  Graph.TestFeed = TestFeed;
+})(window.Intergentum.graph);

@@ -17,7 +17,7 @@ export async function testGraphReplacement(check) {
   const initialLanguage = Lang.choice();
   const host = document.createElement('div');
   host.style.cssText = 'width:1000px;height:700px;position:relative'; document.body.append(host);
-  const engine = R26.createEngine({ autoRun: false, startScenario: false, hostLifecycle: true,
+  const engine = Intergentum.graph.createEngine({ autoRun: false, startScenario: false, hostLifecycle: true,
     config: { debugHud: false, accessValidator: true, enableAnimations: false,
       assetsBase: '/modules/gui/frontend/vendor/engine/assets/' } });
   engine.attach(host);
@@ -53,7 +53,7 @@ export async function testGraphReplacement(check) {
     for (let i = 0; i < u.count; i++) if (u.flags[i] & 1) {
       ids.push(d.meta[i].activityId);
       const fact = [0, 0], target = [0, 0];
-      R26.math.getWorldPos(u, i, fact); R26.math.localTargetToWorld(u, i, target);
+      Intergentum.graph.math.getWorldPos(u, i, fact); Intergentum.graph.math.localTargetToWorld(u, i, target);
       check([...fact, ...target].every(Number.isFinite), 'non-finite world coordinates');
     }
     check(ids.length === w.byId.size && new Set(ids).size === ids.length, 'projection body set');
@@ -69,8 +69,8 @@ export async function testGraphReplacement(check) {
     const separation = () => {
       const a = [0, 0], b = [0, 0];
       engine.step(1 / 60);
-      R26.math.localTargetToWorld(u, left, a);
-      R26.math.localTargetToWorld(u, right, b);
+      Intergentum.graph.math.localTargetToWorld(u, left, a);
+      Intergentum.graph.math.localTargetToWorld(u, right, b);
       return Math.hypot(a[0] - b[0], a[1] - b[1]);
     };
     const setLength = value => {

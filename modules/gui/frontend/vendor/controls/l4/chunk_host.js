@@ -330,7 +330,7 @@ function hostFactory() {
     },
 
     // LOD (Л-19): без пересборки тела. Песочница — своим onLODChanged
-    // (сообщение r26:lod внутрь, кадр живёт), прочие — setLod, если есть;
+    // (сообщение intergentum:lod внутрь, кадр живёт), прочие — setLod, если есть;
     // остальным хватает каскада CSS от data-lod ленты.
     setLod(lod) {
       if (!this.opts || this.opts.lod === lod) return;

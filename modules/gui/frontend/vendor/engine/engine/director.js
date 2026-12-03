@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* R26 · director.js — DIRECTOR: управляющий положением нод ради пользователя.
+/* Intergentum · director.js — DIRECTOR: управляющий положением нод ради пользователя.
 
    ЧТО ЭТО. Единственная сущность, которая решает, КОГДА и КОГО
    держать на месте ради человека: ведёт жесты (сейчас — ресайз; потом — перемещение), позже
@@ -25,9 +25,9 @@
    БУСИНА (узелок, морф < 0.5) — кликабельна, но не двигается и не ресайзится (Р9): down → 'click',
    без instant и без сессии физики; up на той же бусине → крючок onBeadClick(i).  */
 (function () {
-  const R26 = (window.R26 = window.R26 || {});
-  if (R26.__loaded_director) { console.warn('[R26] модуль director: повторное исполнение подавлено (П-1)'); return; }
-  R26.__loaded_director = 1;
+  const Graph = window.Intergentum.graph;
+  if (Graph.__loaded_director) { console.warn('[Intergentum] модуль director: повторное исполнение подавлено (П-1)'); return; }
+  Graph.__loaded_director = 1;
 
   // конфиг — у экземпляра (this.cfg = u.cfg), модульного нет (06.10.2026, движок-компонент)
   // Какие края едут у зоны (таблица, не indexOf: в 'center' есть буквы e и n).
@@ -59,7 +59,7 @@
   // ─────────────── справка: мировая ФАКТИЧЕСКАЯ коробка тела ───────────────
   // Место — через факт (тело нарисовано там), размер — через факт с учётом rscale.
   Director.prototype._factWorldBox = function (i, out4) {
-    const u = this.u, M = R26.math, s = this._s2;
+    const u = this.u, M = Graph.math, s = this._s2;
     M.localFactToWorld(u, i, u.get_fact_pos_x(i), u.get_fact_pos_y(i), s);
     out4[0] = s[0]; out4[1] = s[1];
     M.localToWorldSize(u, i, u.get_fact_size_w(i), u.get_fact_size_h(i), s);
@@ -69,7 +69,7 @@
 
   // мировая ЦЕЛЕВАЯ коробка (только для оторванных: их место — цель)
   Director.prototype._targetWorldBox = function (i, out4) {
-    const u = this.u, M = R26.math, s = this._s2;
+    const u = this.u, M = Graph.math, s = this._s2;
     M.localTargetToWorld(u, i, s);
     out4[0] = s[0]; out4[1] = s[1];
     M.localToWorldSize(u, i, u.get_target_size_w(i), u.get_target_size_h(i), s);
@@ -104,8 +104,8 @@
   Director.prototype.down = function (p, opts) {
     if (this.session) this._finish();                    // потерянный up или незавершённая сессия — закрыть (страховка)
     const u = this.u, cam = this.camera;
-    if (!R26.ResizeHit) return 'none';
-    const pk = R26.ResizeHit.pick(u, cam, p.sx, p.sy);
+    if (!Graph.ResizeHit) return 'none';
+    const pk = Graph.ResizeHit.pick(u, cam, p.sx, p.sy);
     if (!pk) return 'none';
     const i = pk.body;
     if (u.get_target_morph(i) < 0.5) {                   // бусина: только клик
@@ -157,7 +157,7 @@
     }
     S.lastTs = p.timeStamp;
 
-    const u = this.u, M = R26.math, cam = this.camera, ax = AX[S.zone] || AX.center;
+    const u = this.u, M = Graph.math, cam = this.camera, ax = AX[S.zone] || AX.center;
     const w = cam.screenToWorld(p.sx, p.sy, this._w);
     // ПЕРЕМЕЩЕНИЕ (зона move, решение автора 05.10.2026): тот же _place, что у ресайза — новый центр, прежний размер. Без клампа
     // и симметрии. Всё дальше (instant → слот, сессия физики, up → перекладка, приоритет) — общее с ресайзом: ресайз за край и так
@@ -213,7 +213,7 @@
   // (dom-backend), чтобы Director и картинка говорили об одном. Возвращает экранную ширину или 0.
   Director.prototype.screenSizeIfVisible = function (i) {
     const CFG = this.cfg;
-    const u = this.u, cam = this.camera, M = R26.math, s = this._s2;
+    const u = this.u, cam = this.camera, M = Graph.math, s = this._s2;
     if (!(u.flags[i] & 1)) return 0;
     M.localFactToWorld(u, i, u.get_fact_pos_x(i), u.get_fact_pos_y(i), s);
     const wx = s[0], wy = s[1];
@@ -270,7 +270,7 @@
     if (role === 0 && P.role[k] !== 2) {
       const b4 = this._b4;
       const u = this.u;
-      if (u.cls[j] === R26.Universe.CLS.ROOM) { this._factWorldBox(j, b4); u.instant_set_node_place(j, b4[0], b4[1], b4[2], b4[3]); }
+      if (u.cls[j] === Graph.Universe.CLS.ROOM) { this._factWorldBox(j, b4); u.instant_set_node_place(j, b4[0], b4[1], b4[2], b4[3]); }
       else u.instant_set_node_place(j, P.cx[k], P.cy[k], P.ex[k] * 2, P.ey[k] * 2);
       this.stats.instantЗаписей++;
     }
@@ -279,7 +279,7 @@
   // координаты тела k из мира (факт) — при добавлении; дальше сессия ведёт свои центры сама
   Director.prototype._physSync = function (S, k) {
     const P = S.P, j = P.idx[k], u = this.u, b4 = this._b4 || (this._b4 = [0, 0, 0, 0]);
-    if (u.cls[j] === R26.Universe.CLS.ROOM) {
+    if (u.cls[j] === Graph.Universe.CLS.ROOM) {
       // комната: центр — мировая позиция её тела (как в фазе 2), размер — коробка рамки (уже мировая)
       this._factWorldBox(j, b4);
       P.cx[k] = b4[0]; P.cy[k] = b4[1]; P.ex[k] = u.get_target_box_w(j) / 2; P.ey[k] = u.get_target_box_h(j) / 2;
@@ -296,7 +296,7 @@
   };
   // заливка соседей: члены комнаты R (прямые), запиненные и видимые; вложенные комнаты — если в них есть пин
   Director.prototype._physFill = function (S) {
-    const u = this.u, R = S.room, N = u.count, CLSR = R26.Universe.CLS.ROOM;
+    const u = this.u, R = S.room, N = u.count, CLSR = Graph.Universe.CLS.ROOM;
     let added = 0;
     for (let j = 0; j < N; j++) {
       if (j === S.i || !(u.flags[j] & 1) || u.roomIdx[j] !== R) continue;
@@ -324,7 +324,7 @@
   // один шаг сессии после записи новой коробки ресайзнутой
   Director.prototype._physStep = function (S, cx, cy, w, h) {
     const CFG = this.cfg;
-    const P = S.P, BP = window.R26Boxes;
+    const P = S.P, BP = window.Intergentum.graph.Boxes;
     if (!P || !BP || P.n < 2) return 0;
     const k0 = P.slot.get(S.i);
     P.cx[k0] = cx; P.cy[k0] = cy; P.ex[k0] = w / 2; P.ey[k0] = h / 2;
@@ -341,7 +341,7 @@
     // ресайзнутая — роль 3, её движок не трогает; но откат мог вернуть снимок — вернём курсорную коробку
     P.cx[k0] = cx; P.cy[k0] = cy;
     let moved = 0;
-    const u = this.u, CLSR = R26.Universe.CLS.ROOM;
+    const u = this.u, CLSR = Graph.Universe.CLS.ROOM;
     for (let k = 0; k < P.n; k++) {
       if (k === k0 || P.role[k] === 2) continue;
       const dx = P.cx[k] - snapX[k], dy = P.cy[k] - snapY[k];
@@ -393,8 +393,8 @@
     const u = this.u;
     if (S.kind === 'click') {
       this.session = null;
-      if (p && R26.ResizeHit) {
-        const pk = R26.ResizeHit.pick(u, this.camera, p.sx, p.sy);
+      if (p && Graph.ResizeHit) {
+        const pk = Graph.ResizeHit.pick(u, this.camera, p.sx, p.sy);
         if (pk && pk.body === S.i) { this.stats.кликовБусины++; if (this.onBeadClick) this.onBeadClick(S.i); }
       }
       return true;
@@ -429,7 +429,7 @@
   // где комната БУДЕТ, а не где факт-рамка сейчас (она едет пружиной). В момент up рамка ещё старая (reframe — в кадре
   // перекладки), поэтому верх берём как min(целевой верх рамки, целевой верх самой ноды).
   Director.prototype._reorderRootsIfNeeded = function (i) {
-    const u = this.u, d = this.d, M = R26.math;
+    const u = this.u, d = this.d, M = Graph.math;
     if (!u.root_order_move || !d.rootRoomsOrdered) return false;
     let r = u.roomIdx[i], g = 0; while (r >= 0 && u.roomIdx[r] >= 0 && g++ < 32) r = u.roomIdx[r];
     if (r < 0) return false;
@@ -472,7 +472,7 @@
   // Экранный размер и дистанция за вьюпорт тела по ФАКТУ (П1): out = [SIZE = max(sw, sh), dist (0 внутри)].
   // ТОЛЬКО для тел-не-комнат: у них fact_pos — центр, fact_size — габарит. У комнаты рамка — отдельные ленты (_roomDistance).
   Director.prototype._sizeAndDistance = function (i, out) {
-    const u = this.u, cam = this.camera, M = R26.math, s = this._s2;
+    const u = this.u, cam = this.camera, M = Graph.math, s = this._s2;
     M.localFactToWorld(u, i, u.get_fact_pos_x(i), u.get_fact_pos_y(i), s);
     const wx = s[0], wy = s[1];
     M.localToWorldSize(u, i, u.get_fact_size_w(i), u.get_fact_size_h(i), s);
@@ -487,8 +487,8 @@
   // П-4: насколько нарисованный узелок заходит в нарисованного родителя, экранные px (глубина пересечения, 0 — не касается).
   // Родитель — тело комнаты → узелок «снаружи».
   Director.prototype._beadOverlapPx = function (i) {
-    const u = this.u, M = R26.math, cam = this.camera, p = u.parentIdx[i];
-    if (p < 0 || u.cls[p] === R26.Universe.CLS.ROOM) return 0;
+    const u = this.u, M = Graph.math, cam = this.camera, p = u.parentIdx[i];
+    if (p < 0 || u.cls[p] === Graph.Universe.CLS.ROOM) return 0;
     const a = this._bo || (this._bo = [0, 0]), s = this._bs || (this._bs = [0, 0]);
     M.getWorldPos(u, i, a); const bx = a[0], by = a[1];
     M.drawnBodyWorldSize(u, i, cam.scale, s); const bw = s[0] / 2, bh = s[1] / 2;
@@ -503,7 +503,7 @@
   // Director −555…555, реальная рамка 1.5…1080). При приближении к дальней части комнаты ложная коробка уходила за экран →
   // комната «отсечена» → всем членам unpin, хотя они крупные и в кадре.
   Director.prototype._roomDistance = function (r) {
-    const u = this.u, cam = this.camera, M = R26.math;
+    const u = this.u, cam = this.camera, M = Graph.math;
     const mR = M.getRoomMatrix(u, r, this._mRoom || (this._mRoom = { sx: 1, tx: 0, ty: 0 }));
     const fx = u.get_fact_frame_lx(r), fy = u.get_fact_frame_ly(r);
     const wx = mR.sx * fx + mR.tx, wy = mR.sx * fy + mR.ty, ww = u.get_fact_frame_w(r) * mR.sx, wh = u.get_fact_frame_h(r) * mR.sx;
@@ -521,7 +521,7 @@
   // ОТСЕВ: корневая комната, чья рамка целиком дальше frustum+smooth → всем её телам unpin без счёта геометрии.
   Director.prototype._pinsAndRates = function (dt) {
     const CFG = this.cfg;
-    const u = this.u, cam = this.camera, st = this.stats, N = u.count, CLSR = R26.Universe.CLS.ROOM, M = R26.math;
+    const u = this.u, cam = this.camera, st = this.stats, N = u.count, CLSR = Graph.Universe.CLS.ROOM, M = Graph.math;
     const SMALL = CFG.lodPx[0] * (1 - CFG.lodHysteresis), LARGE = CFG.directorLargePx;
     const FR = CFG.directorFrustumPx, SM = CFG.directorFrustumSmoothPx, FAR = FR + SM;
     const rate = CFG.relaxSmallRate;
@@ -691,5 +691,5 @@
              box: S.kind === 'gesture' ? this._last4.slice() : null };
   };
 
-  R26.Director = Director;
+  Graph.Director = Director;
 })();

@@ -26,7 +26,7 @@ import { loadValue, saveValue } from '../../core/local-store.js';
 const VIEWS = [];
 // viewer тяжелее mime: просмотрщик модуля своего типа главнее встроенного вида по маске (картинки — у модуля картинок)
 const WEIGHT = { kind: 32, role: 16, path: 8, viewer: 6, mime: 4, ext: 4, root: 2, text: 1 };
-const MEMO_KEY = 'fmaos.files.view_as';
+const MEMO_KEY = 'intergentum.files.view_as';
 
 export function registerView(view) {
   const i = VIEWS.findIndex((v) => v.id === view.id);

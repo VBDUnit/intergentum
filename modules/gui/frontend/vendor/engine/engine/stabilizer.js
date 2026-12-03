@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* R26 · stabilizer.js — ДВИЖОК СТАБИЛИЗАЦИИ (этап 1 реформы автора).
+/* Intergentum · stabilizer.js — ДВИЖОК СТАБИЛИЗАЦИИ (этап 1 реформы автора).
 
    ЧТО ЭТО. Постобработчик перекладки: срабатывает РОВНО там, где укладчик закончил писать
    целевые координаты, и ровно столько раз, сколько случилось перекладок. В кадре без
@@ -43,9 +43,9 @@
    стабилизатор не знает: это вход автоматизации (этап 3). Камеру он не читает вообще.  */
 
 (function () {
-  const R26 = (window.R26 = window.R26 || {});
-  if (R26.__loaded_stabilizer) { console.warn('[R26] модуль stabilizer: повторное исполнение подавлено (П-1)'); return; }
-  R26.__loaded_stabilizer = 1;
+  const Graph = window.Intergentum.graph;
+  if (Graph.__loaded_stabilizer) { console.warn('[Intergentum] модуль stabilizer: повторное исполнение подавлено (П-1)'); return; }
+  Graph.__loaded_stabilizer = 1;
 
   // ─────────────────────────────────────────────────────────────────────────────
   // ВЗВЕШЕННЫЕ УСРЕДНЕНИЯ. Каждая функция: (vals, wts, n, s) → число.
@@ -149,7 +149,7 @@
   // Порядок шагов — из спеки, менять нельзя:
   //   якоря → разводка пересечений → поправка Left под шумок → остальные комнаты стопкой.
   Stabilizer.prototype.tick = function () {
-    const u = this.u, CFG = u.cfg, ST = this.ST, M = R26.math, CLSR = R26.Universe.CLS.ROOM;
+    const u = this.u, CFG = u.cfg, ST = this.ST, M = Graph.math, CLSR = Graph.Universe.CLS.ROOM;
     this._ensure();
     ST.ticks++;
     ST.avg = CFG.stabAvg;
@@ -322,7 +322,7 @@
         // стопки целиком (у стопки нет правильного абсолютного места). Иначе тяга тащит стопку обратно в 0 каждый кадр,
         // а фаза 1 при каждой перекладке возвращает — пила и разрыв стопки. Переносится ТОЛЬКО сдвиг фазы 1, не копия якоря:
         // сдвиги фазы 3 и тяги в укладочную не попадают. Скоупы укладочных открывает сама дверь (relax.js).
-        if (R26.Relax && R26.Relax.shiftLayoutAnchor) R26.Relax.shiftLayoutAnchor(u, r, ax - u.get_target_anchor_x(r), ay - u.get_target_anchor_y(r));
+        if (Graph.Relax && Graph.Relax.shiftLayoutAnchor) Graph.Relax.shiftLayoutAnchor(u, r, ax - u.get_target_anchor_x(r), ay - u.get_target_anchor_y(r));
         u.set_target_anchor(r, ax, ay);
         if (u.wake) u.wake(r);
         written++;
@@ -361,9 +361,9 @@
   // факт, и обе собираются своими функциями целиком.
   // Невязка сверх допуска = цепочка собрана неверно. Если слоты вдруг окажутся не в мировом
   // масштабе, невязка вылезет РОВНО в 2^глубина и укажет на тело-нарушитель.
-  // Вызывать вручную на спокойной сцене: window.__r26eng.demiurge.stab.diagTargets()
+  // Вызывать вручную на спокойной сцене: window.__intergentumeng.demiurge.stab.diagTargets()
   Stabilizer.prototype.diagTargets = function (tol) {
-    const u = this.u, M = R26.math;
+    const u = this.u, M = Graph.math;
     tol = tol || 0.5;
     const t2 = [0, 0], f2 = [0, 0];
     let n = 0, worst = 0, wi = -1, wx = 0, wy = 0, bad = 0;
@@ -382,11 +382,11 @@
     }
     const out = { bodies: n, overTol: bad, tol: tol, worst: +worst.toFixed(4), worstBody: wi,
                   worstDX: +wx.toFixed(4), worstDY: +wy.toFixed(4) };
-    console.log('[R26 замер цели] ' + JSON.stringify(out));
+    console.log('[Graph замер цели] ' + JSON.stringify(out));
     return out;
   };
 
   Stabilizer.avgNames = function () { return Object.keys(AVG); };
   Stabilizer.AVG = AVG;
-  R26.Stabilizer = Stabilizer;
+  Graph.Stabilizer = Stabilizer;
 })();

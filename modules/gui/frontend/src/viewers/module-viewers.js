@@ -37,9 +37,9 @@ import { contentError, createCapacity } from './capacity.js';
 const VIEWER_CALL = 0x10100;
 const VIEWER_RESULT = 0x10101;
 const VERSION = 1;
-const STRUCT_TYPE = 'application/x-fmaos-record';
+const STRUCT_TYPE = 'application/vbdunit-intergentum-record';
 // тип чанка либы для источника с просмотрщиком модуля (лента — chunk-types.js; вкладка — mount)
-export const VIEWER_CHUNK = 'fmaos-viewer';
+export const VIEWER_CHUNK = 'intergentum-viewer';
 
 // правило ядра (kernel/lib/type_hints.py): нижний регистр, всё кроме латиницы, цифр и `_` → `_`
 export const normalizeType = (hint) => String(hint || '').toLowerCase().replace(/[^a-z0-9_]/g, '_');

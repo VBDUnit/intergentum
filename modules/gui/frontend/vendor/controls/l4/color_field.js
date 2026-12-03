@@ -57,6 +57,7 @@ function factory() {
         on(t, 'pointermove', (e) => this._move(e));
         on(t, 'pointerup', (e) => this._up(e, t));
         on(t, 'pointercancel', (e) => this._up(e, t));
+        on(t, 'lostpointercapture', (e) => this._up(e, t));
         on(t, 'keydown', (e) => this._key(e, kind));
       }
       on(hex, 'input', () => this._hexInput());
@@ -131,19 +132,19 @@ function factory() {
       this._emit(false);
     },
     _down(e, t, kind) {
-      if (this.lod < 2 || this.opts.disabled || e.button !== 0) return;
+      if (this.lod < 2 || this.opts.disabled || drag || e.isPrimary === false || e.button !== 0) return;
       e.preventDefault();
       t.focus({preventScroll: true});
-      drag = {kind, r: t.getBoundingClientRect(), moved: false};
+      drag = {id: e.pointerId, kind, r: t.getBoundingClientRect(), moved: false};
       try { t.setPointerCapture(e.pointerId); } catch (_) {}
       this._at(e);
     },
-    _move(e) { if (drag) { drag.moved = true; this._at(e); } },
+    _move(e) { if (drag && drag.id === e.pointerId) { drag.moved = true; this._at(e); } },
     _up(e, t) {
-      if (!drag) return;
+      if (!drag || drag.id !== e.pointerId) return;
       drag = null;
       try { t.releasePointerCapture(e.pointerId); } catch (_) {}
-      this._emit(true);
+      if (e.type === 'pointerup') this._emit(true);
     },
 
     // Клавиатура: стрелки — шаг 1% (тон — 1°), с Shift — 10.

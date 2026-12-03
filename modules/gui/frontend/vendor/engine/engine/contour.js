@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* R26 · contour.js — КОНТУРНЫЙ УКЛАДЧИК (подэтап 1.6).
+/* Intergentum · contour.js — КОНТУРНЫЙ УКЛАДЧИК (подэтап 1.6).
 
    Заменяет уровневый tidy (engine/layout.js) как сердце выравнивателя. Конструкция задана
    отдельной спецификацией укладчика и исполнена как есть; отклонений нет.
@@ -27,9 +27,9 @@
    простота отладки дороже асимптотики; арбитр — перф-приёмка (бюджет ≤ 3× от 4.9мс@10k).  */
 
 (function () {
-  const R26 = (window.R26 = window.R26 || {});
-  if (R26.__loaded_contour) return;
-  R26.__loaded_contour = 1;
+  const Graph = window.Intergentum.graph;
+  if (Graph.__loaded_contour) return;
+  Graph.__loaded_contour = 1;
 
   // Реестр скрэтча на Вселенную: ни одной аллокации в горячем пути перекладки.
   const REG = new WeakMap();
@@ -80,7 +80,7 @@
 
   function makeEnv(u) {
     const s = ensure(u);
-    const CFG = u.cfg, CLSR = R26.Universe.CLS.ROOM;
+    const CFG = u.cfg, CLSR = Graph.Universe.CLS.ROOM;
     const fc = u.firstChild, ns = u.nextSibling, cls = u.cls, flags = u.flags;
     const rs = u.rscale, padX = u.padX, padY = u.padY;
     // КОРОБКА читается через аксессоры (прямой доступ к лентам запрещён, §2.1)
@@ -173,7 +173,7 @@
       if (!(flags[islandRoot] & 1)) return;
       s.poolN = 0;
       // Д-42 · ТАКТ 1: порядок сиблингов по связям (linkforce.order). Нет связей в комнате — ord = null, обход как был.
-      const ord = R26.LinkForce ? R26.LinkForce.order(u, islandRoot, kidFirst, kidNext) : null;
+      const ord = Graph.LinkForce ? Graph.LinkForce.order(u, islandRoot, kidFirst, kidNext) : null;
       const KF = ord ? function (v) { return ord.stamp[v] === ord.cur ? ord.head[v] : kidFirst(v); } : kidFirst;
       const KN = ord ? function (v, c) { return ord.stamp[v] === ord.cur ? ord.next[c] : kidNext(c); } : function (v, c) { return kidNext(c); };
       const stV = s.stV, stPh = s.stPh, stCur = s.stCur;
@@ -326,14 +326,14 @@
   }
 
   // Д-42 · ТАКТ 2: пружины по связям — сразу после дерева острова, тот же скоуп целей и такт; без связей — выход на входе
-  function relayoutIsland(u, r) { makeEnv(u).runIsland(r); if (R26.LinkForce) R26.LinkForce.island(u, r); }
+  function relayoutIsland(u, r) { makeEnv(u).runIsland(r); if (Graph.LinkForce) Graph.LinkForce.island(u, r); }
   function relayout(u) {
-    const CLSR = R26.Universe.CLS.ROOM;
+    const CLSR = Graph.Universe.CLS.ROOM;
     const env = makeEnv(u);
     for (let r = 0; r < u.count; r++) if ((u.flags[r] & 1) && u.cls[r] === CLSR) env.runIsland(r);
   }
 
-  R26.Contour = {
+  Graph.Contour = {
     relayout: relayout, relayoutIsland: relayoutIsland,
     stats: STAT,
     resetStats: function () { STAT.nodes = 0; STAT.mergeSteps = 0; }

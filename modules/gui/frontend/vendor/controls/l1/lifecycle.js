@@ -48,7 +48,7 @@ const isThenable = (v) => v != null && typeof v.then === 'function';
 
 export const Lifecycle = {
   // Ключ ребёнка внутри контейнера. Разделитель — '/', id внутри не экранируем:
-  // id системы R26 разделителя не содержат.
+  // id системы Graph разделителя не содержат.
   key(parentKey, childId) {
     return parentKey == null || parentKey === '' ? String(childId)
                                                  : parentKey + '/' + childId;

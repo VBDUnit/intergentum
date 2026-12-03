@@ -107,7 +107,7 @@
   --hue-warn:    45;
   --hue-success: 145;
 
-  /* Ф1(v4) hue-полюсы для комнат/семантики (из R26 Design §7). */
+  /* Ф1(v4) hue-полюсы для комнат/семантики (из Intergentum Design §7). */
   --h-terra:  hsl(24 85% 55%);
   --h-azure:  hsl(220 70% 55%);
   --h-cyan:   hsl(190 65% 50%);
@@ -115,7 +115,7 @@
   --h-violet: hsl(280 55% 55%);
   --h-gold:   hsl(45 75% 55%);
 
-  /* TreeView — пиксельная спецификация из R26 Design §10.
+  /* TreeView — пиксельная спецификация из Intergentum Design §10.
    * Все числа зафиксированы токенами; смена одного числа тянет всё дерево.
    * В l4/*.css литералов быть не должно — только var(--tree-*). */
   --tree-panel-pad:    6px 8px;
@@ -124,10 +124,10 @@
   --tree-file-fs:      10px;         /* files */
   --tree-row-gap:      3px;          /* межстрочный gap: в референсе воздушнее */
   --tree-node-gap:     6px;          /* узелок — свой gap */
-  --tree-row-pad:      4px 6px;      /* из R26 §15, плюс воздух по референсу */
+  --tree-row-pad:      4px 6px;      /* из Intergentum §15, плюс воздух по референсу */
   --tree-node-pad:     0 6px;
   --tree-file-pad:     4px 6px;
-  --tree-gap:          6px;          /* из R26 §15 (был 7) */
+  --tree-gap:          6px;          /* из Intergentum §15 (был 7) */
   --tree-chev-w:       8px;
   --tree-chev-fs:      10px;
   --tree-sprite-sz:    12px;

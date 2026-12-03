@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* R26 · node-fx.js — ЭФФЕКТЫ ТЕЛ (10.10.2026, решения автора). Привлечение внимания и прочее «поверх вида» тела.
+/* Intergentum · node-fx.js — ЭФФЕКТЫ ТЕЛ (10.10.2026, решения автора). Привлечение внимания и прочее «поверх вида» тела.
 
    Что это: на тело (нода-карточка, узелок, комната) накладывается ноль или несколько эффектов одновременно. Эффект не
    координаты: Вселенная, скоупы и укладка его не видят. Мир читается дверями, пишется только вид (фон элемента).
@@ -26,6 +26,7 @@
    Базовый фон каждого вспыхиваемого элемента пишет dom-backend через _bgSet (запоминает базу) — смена LOD, пул и
    тема не затирают вспышку. */
 (function () {
+  const Graph = window.Intergentum.graph;
   const TYPES = Object.create(null), TYPE_LIST = [];
   const CHANNELS = {
     bgGain: { neutral: 1, combine: (a, b) => (b > a ? b : a) },     // усиление светлоты фона — max
@@ -46,7 +47,7 @@
     this._ch = { bgGain: 1, shadowOp: 1, rotDeg: 0 };
     this.stats = { эффектов: 0, тел: 0, видно: 0, записей: 0 };
     this.ok = typeof CSS !== 'undefined' && CSS.supports && CSS.supports('color', 'oklch(from red calc(l * 2) c h)');
-    if (!this.ok) console.warn('[R26] эффекты тел: браузер не умеет относительный цвет (oklch from …) — вспышки выключены');
+    if (!this.ok) console.warn('[Intergentum] эффекты тел: браузер не умеет относительный цвет (oklch from …) — вспышки выключены');
   }
   NodeFx.defineType = function (name, impl) {
     impl.name = name;
@@ -69,7 +70,7 @@
   };
   // вид тела сейчас: элемент, чей фон вспыхивает, и род вида; null — вида нет (отсечено, скрыто)
   P._view = function (i) {
-    const u = this.e.universe, dom = this.e.dom, R = R26.Universe.CLS.ROOM;
+    const u = this.e.universe, dom = this.e.dom, R = Graph.Universe.CLS.ROOM;
     if (u.cls[i] === R) {
       const el = dom.roomEls.get(i);
       if (!el || el.style.display === 'none') return null;
@@ -96,11 +97,11 @@
   // add(ref, type, opts) → хэндл (> 0) | −1 (нет тела, нет типа, тип не применим к роду тела)
   P.add = function (ref, type, opts) {
     const T = TYPES[type];
-    if (!T) { console.warn('[R26] эффекты тел: нет типа', type); return -1; }
+    if (!T) { console.warn('[Intergentum] эффекты тел: нет типа', type); return -1; }
     const r = this._ref(ref); if (!r) return -1;
-    const u = this.e.universe, i = r[0], room = u.cls[i] === R26.Universe.CLS.ROOM;
+    const u = this.e.universe, i = r[0], room = u.cls[i] === Graph.Universe.CLS.ROOM;
     if (room ? T.views.indexOf('room') < 0 : (T.views.indexOf('card') < 0 && T.views.indexOf('bead') < 0)) {
-      console.warn('[R26] эффекты тел: тип ' + type + ' не применим к ' + (room ? 'комнате' : 'ноде')); return -1;
+      console.warn('[Intergentum] эффекты тел: тип ' + type + ' не применим к ' + (room ? 'комнате' : 'ноде')); return -1;
     }
     let rec = this.slot[i];
     if (rec && rec.gen !== r[1]) { this._drop(rec); rec = null; }
@@ -292,5 +293,5 @@
     }
   });
 
-  R26.NodeFx = NodeFx;
-})(window.R26 || (window.R26 = {}));
+  Graph.NodeFx = NodeFx;
+})(window.Intergentum.graph);

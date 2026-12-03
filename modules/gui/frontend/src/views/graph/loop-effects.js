@@ -5,7 +5,7 @@ import { AF, KIND } from '../../world/world.js';
 import { fromDict } from '../../stream/command/codec.js';
 
 export const LOOP_FADE_MS = 1000;
-const ASSET = 'fmaos-dizzy-stars';
+const ASSET = 'intergentum-dizzy-stars';
 
 async function loadStars() {
   const url = new URL('../../assets/dizzy-stars/dizzy-stars.json', import.meta.url);

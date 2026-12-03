@@ -31,6 +31,7 @@
 //
 // Ручки: см. CONTROLS_GUIDE.md раздел «SyntaxView».
 
+import { attachTouchScroll } from '../l1/touch_scroll.js';
 import {Ticker}    from '../l1/ticker.js';
 import {Virt}      from '../l1/virt.js';
 import {TextDoc}   from '../l1/text_doc.js';
@@ -362,6 +363,7 @@ export class SyntaxView {
   onLODChanged(lod) {
     const l = lod | 0;
     if (l === this.lod) return;
+    this.touch.cancel();
     this.lod = l;
     this.node.dataset.lod = String(l);
     if (l < 2) this._blur();
@@ -391,6 +393,7 @@ export class SyntaxView {
     if (ctx && ctx.state) this.restoreView(ctx.state);
   }
   onHide() {
+    this.touch.cancel();
     const s = this.captureView();
     this._reveal = false;          // показ каретки, не успевший до скрытия, — не после показа
     this._blur();
@@ -400,6 +403,7 @@ export class SyntaxView {
   }
 
   destroy() {
+    this.touch.destroy();
     this._offApply(); this._offRelax(); this._offWrite(); this._offMeasure();
     if (this._offDoc) { this._offDoc(); this._offLines(); }
     this.hl.destroy();
@@ -570,11 +574,7 @@ export class SyntaxView {
       if (this.hl.ensure(this._pendingTok + 1, 6)) { this._pendingTok = null; this._markRefill(0, Infinity); }
       else Ticker.request();
     }
-    if (!this.opts.wrap) {
-      const textW = this._viewW - (this.opts.lineNumbers ? (this._digits + 3) * this._charW : 2 * this._charW);
-      const max = Math.max(0, (this._maxLen + 2) * this._charW - textW);
-      if (this._sx > max) this._sx = max;
-    } else this._sx = 0;
+    this._sx = Math.min(this._sx, this._maxScrollX());
     this._sb.update({total: v.total, viewport: v.viewportH, value: v.barY});
   }
 
@@ -772,7 +772,13 @@ export class SyntaxView {
       const t = this._pasteText(e.clipboardData);
       if (t && !this._ro_()) { this.doc.breakGroup(); this.replaceSelection(t, {origin: 'paste'}); this.doc.breakGroup(); }
     });
-    on(view, 'pointerdown', (e) => this._onDown(e));
+    this.touch = attachTouchScroll(view, {
+      accepts: e => !this._hidden && this.lod > 0 && this.opts.claimPointer?.(e, this) !== false,
+      scroll: delta => this.virt.scrollBy(delta),
+      horizontal: delta => this._scrollX(delta),
+      tap: e => { this._onDown(e); this._onUp(e); },
+    });
+    on(view, 'pointerdown', e => { if (e.pointerType !== 'touch') this._onDown(e); });
     on(view, 'pointermove', (e) => this._onMove(e));
     on(view, 'pointerup', (e) => this._onUp(e));
     on(view, 'pointercancel', (e) => this._onUp(e));
@@ -790,6 +796,20 @@ export class SyntaxView {
     this.ta.style.transform = 'translate(' + (r.left - n.left).toFixed(1) + 'px,' + (r.top - n.top).toFixed(1) + 'px)';
   }
 
+  _maxScrollX() {
+    if (this.opts.wrap) return 0;
+    const gutter = this.opts.lineNumbers ? this._digits + 3 : 2;
+    return Math.max(0, (this._maxLen + 2 + gutter) * this._charW - this._viewW);
+  }
+
+  _scrollX(delta) {
+    const next = Math.max(0, Math.min(this._sx + delta, this._maxScrollX()));
+    if (next === this._sx) return false;
+    this._sx = next;
+    Ticker.request();
+    return true;
+  }
+
   _onWheel(e) {
     if (this._hidden || this.lod === 0) return;
     if (this.opts.wheelMode === 'pass') return;
@@ -797,8 +817,8 @@ export class SyntaxView {
     const k = e.deltaMode === 1 ? this._lineH : (e.deltaMode === 2 ? this.virt.viewportH : 1);
     let dx = e.deltaX * k, dy = e.deltaY * k;
     if (e.shiftKey && !dx) { dx = dy; dy = 0; }
-    if (dy) { this.virt.setBarY(this.virt.barY + dy); this.virt.setVisualY(this.virt.barY); }
-    if (dx && !this.opts.wrap) this._sx = Math.max(0, this._sx + dx);
+    if (dy) this.virt.scrollBy(dy);
+    if (dx) this._scrollX(dx);
     Ticker.request();
   }
 

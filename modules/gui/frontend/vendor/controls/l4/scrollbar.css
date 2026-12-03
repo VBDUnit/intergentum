@@ -8,6 +8,7 @@
  * Литералов нет: все числа — токены --sb-* из l2/tokens.css. */
 
 .ctrl-scrollbar {
+  touch-action: none;
   position: absolute;
   right: var(--sb-inset);
   top: 0;

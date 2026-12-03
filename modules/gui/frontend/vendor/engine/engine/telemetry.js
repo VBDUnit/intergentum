@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* R26 · telemetry.js — осциллограф движка: кольцо времён кадра/фаз, перцентили, счётчики.
+/* Intergentum · telemetry.js — осциллограф движка: кольцо времён кадра/фаз, перцентили, счётчики.
    Читается дебаг-панелью. С первого дня (веха M0). */
-(function (R26) {
+(function (Graph) {
   // 2F · П-1: dc-хост может пере-исполнить модуль (стрим-обновление). Повтор запрещён:
   // перезапись прототипов под живыми экземплярами = химера старых и новых методов.
-  var __R = (typeof R26 !== 'undefined' ? R26 : (window.R26 || (window.R26 = {})));
-  if (__R.__loaded_telemetry) { console.warn('[R26] модуль telemetry: повторное исполнение подавлено (П-1)'); return; }
-  __R.__loaded_telemetry = 1;
+  if (Graph.__loaded_telemetry) { console.warn('[Intergentum] модуль telemetry: повторное исполнение подавлено (П-1)'); return; }
+  Graph.__loaded_telemetry = 1;
 
   // конфиг — у экземпляра (06.10.2026): new Telemetry(cfg); без аргумента — конфиг по умолчанию страницы
 
   function Telemetry(cfg) {
-    const N = (cfg || R26.CONFIG).telemetryWindow;
+    const N = (cfg || Graph.CONFIG).telemetryWindow;
     this.N = N;
     this.frameMs = new Float32Array(N);   // кольцо времён кадра
     this.head = 0;
@@ -66,9 +65,9 @@
     for (let i = 0; i < n; i++) tmp[i] = this.frameMs[i];
     // частичная сортировка вставками (n мал: 120)
     for (let i = 1; i < n; i++) { const v = tmp[i]; let j = i - 1; while (j >= 0 && tmp[j] > v) { tmp[j + 1] = tmp[j]; j--; } tmp[j + 1] = v; }
-    const idx = R26.math.clamp(Math.round(p * (n - 1)), 0, n - 1);
+    const idx = Graph.math.clamp(Math.round(p * (n - 1)), 0, n - 1);
     return tmp[idx];
   };
 
-  R26.Telemetry = Telemetry;
-})(window.R26 || (window.R26 = {}));
+  Graph.Telemetry = Telemetry;
+})(window.Intergentum.graph);

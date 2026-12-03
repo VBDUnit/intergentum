@@ -14,8 +14,8 @@
    Смена языка — событие для подписчиков (Lang.watch). Первым подписан центр привязок (./bind.js): он переписывает
    надписи раньше, чем представления перерисуют своё содержимое. */
 
-const KEY = 'fmaos.lang';
-const KEY_BACKEND = 'fmaos.lang.backend';
+const KEY = 'intergentum.lang';
+const KEY_BACKEND = 'intergentum.lang.backend';
 export const FALLBACK = 'en';
 export const AUTO = 'auto';
 

@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* R26 · demiurge.js — ДЕМИУРГ (слой B). Пресеты, цели+скорости, спаун/деспаун.
+/* Intergentum · demiurge.js — ДЕМИУРГ (слой B). Пресеты, цели+скорости, спаун/деспаун.
    Пишет цели в буферы Вселенной. Не знает, как устроен tick; не трогает div'ы.
    Контент тела (label/kind) — НЕ в физике: держим в side-массиве meta (холодный путь). */
-(function (R26) {
+(function (Graph) {
   // 2F · П-1: dc-хост может пере-исполнить модуль (стрим-обновление). Повтор запрещён:
   // перезапись прототипов под живыми экземплярами = химера старых и новых методов.
-  var __R = (typeof R26 !== 'undefined' ? R26 : (window.R26 || (window.R26 = {})));
-  if (__R.__loaded_demiurge) { console.warn('[R26] модуль demiurge: повторное исполнение подавлено (П-1)'); return; }
-  __R.__loaded_demiurge = 1;
+  if (Graph.__loaded_demiurge) { console.warn('[Intergentum] модуль demiurge: повторное исполнение подавлено (П-1)'); return; }
+  Graph.__loaded_demiurge = 1;
 
   // КОНФИГ — у экземпляра: this.cfg (= u.cfg), модульного CFG нет.
-  const CLS = R26.Universe.CLS;
+  const CLS = Graph.Universe.CLS;
 
   const PRESETS = {
     gui:   { cls: CLS.GUI,   w: 805, h: 397, mass: 3 },   // приветственная плашка (автор 10.10.2026: размер с его стенда); было 550×257, 240×104
@@ -26,7 +25,7 @@
     this.cfg = universe.cfg;   // контекст мира — от Вселенной
     this.queue = [];
     // 1.3 · выравниватель — единственная дверь в укладку (словарь трёх событий З-1)
-    this.aligner = new R26.Aligner(universe).setBackend(this._makeBackend());
+    this.aligner = new Graph.Aligner(universe).setBackend(this._makeBackend());
     this.meta = [];
     this.presets = PRESETS;
     this._initEvents(256);
@@ -230,7 +229,7 @@
     // Комнатам ресайз не ставится. Невалидный ответ лямбды → дефолты.
     {
       let L = null;
-      try { L = this.resizeLimits({ idx, preset: p, kind: spec.preset, label: spec.kind, presetW: p.w, presetH: p.h, parentId: spec.parentId, roomId: spec.roomId }); } catch (e) { console.warn('[R26] resizeLimits бросил, дефолты:', e); }
+      try { L = this.resizeLimits({ idx, preset: p, kind: spec.preset, label: spec.kind, presetW: p.w, presetH: p.h, parentId: spec.parentId, roomId: spec.roomId }); } catch (e) { console.warn('[Intergentum] resizeLimits бросил, дефолты:', e); }
       const D = Demiurge.defaultResizeLimits(this.cfg);
       const ok = Array.isArray(L) && L.length === 4 && L.every((v) => typeof v === 'number' && v === v && v >= 0);
       const [mnW, mnH, mxW, mxH] = ok ? L : D;
@@ -300,10 +299,10 @@
   // внешняя на содержимое не влияет никак. Стоит идти от глубоких наружу — и одного
   // прохода достаточно по построению.
   Demiurge.prototype.relayoutForest = function () {
-    const LO = R26.Contour;   // единственное сердце укладки (уровневый layout.js — в obsolete/, 13.10.2026)
+    const LO = Graph.Contour;   // единственное сердце укладки (уровневый layout.js — в obsolete/, 13.10.2026)
     if (!LO) return;
     this._refreshPads();
-    if (R26.LinkForce) R26.LinkForce.prepare(this.u, this);   // Д-42: связи → индексы на такт
+    if (Graph.LinkForce) Graph.LinkForce.prepare(this.u, this);   // Д-42: связи → индексы на такт
     const u = this.u, N = u.count, CLSR = CLS.ROOM, self = this;
     const list = this._fList || (this._fList = []);
     list.length = 0;
@@ -356,7 +355,7 @@
       for (let i = 0; i < N; i++) {
         if (!(u.flags[i] & 1) || (u.flags[i] & 128)) continue;   // парящая: коробки нет законно
         if (!(u.get_target_box_w(i) > 0) || !(u.get_target_box_h(i) > 0)) {
-          console.error('[R26] КОРОБКА НЕ ЗАПИСАНА: i=' + i + ' cls=' + u.cls[i] + ' boxW=' + u.get_target_box_w(i) + ' boxH=' + u.get_target_box_h(i) + ' — кто-то создал тело в обход записи коробки');
+          console.error('[Intergentum] КОРОБКА НЕ ЗАПИСАНА: i=' + i + ' cls=' + u.cls[i] + ' boxW=' + u.get_target_box_w(i) + ' boxH=' + u.get_target_box_h(i) + ' — кто-то создал тело в обход записи коробки');
           break;
         }
       }
@@ -413,7 +412,7 @@
     // 1.5 · рамочные отступы — в масштабе СОДЕРЖИМОГО комнаты (вдвое мельче её собственного,
     // если она вложенная). Иначе на глубине d рамка была бы в 2^d раз толще содержимого.
     const ms = u.roomIdx[r] >= 0 ? u.rscale[r] * 0.5 : 1;
-    const C = this.cfg, FP = R26.framePads(C), FL = FP.L * ms, FT = FP.T * ms, FR = FP.R * ms, FB = FP.B * ms;   // ориентация укладки (П-2)
+    const C = this.cfg, FP = Graph.framePads(C), FL = FP.L * ms, FT = FP.T * ms, FR = FP.R * ms, FB = FP.B * ms;   // ориентация укладки (П-2)
     const stack = this._szStack || (this._szStack = new Int32Array(4096));
     const sxs = this._szX || (this._szX = new Float32Array(4096));
     const sys = this._szY || (this._szY = new Float32Array(4096));
@@ -461,7 +460,7 @@
         }
         if (rm2) continue;                       // нутро вложенной — не члены этой комнаты
         // СТРАХОВКА от кольца в списке детей: без неё битый граф вешает вкладку наглухо
-        for (let cc = u.firstChild[v]; cc >= 0 && (sp < 4090 || (console.error('[R26] ПОТОЛОК: стек _updateRoomFrames переполнен, обход усечён'), false)); cc = u.nextSibling[cc]) {
+        for (let cc = u.firstChild[v]; cc >= 0 && (sp < 4090 || (console.error('[Intergentum] ПОТОЛОК: стек _updateRoomFrames переполнен, обход усечён'), false)); cc = u.nextSibling[cc]) {
           if (u.flags[cc] & 128) continue;   // парящая — не член рамки
           stack[sp] = cc; sxs[sp] = vx + u.get_target_slot_x(cc); sys[sp] = vy + u.get_target_slot_y(cc); sp++;   // цели, не факт
         }
@@ -756,7 +755,7 @@
 
   Demiurge.prototype.addEdge = function (a, b, kind) {
     const u = this.u, edge = u.addEdge(a, b, kind);
-    if (this.cfg.lineageHeads && R26.LinkForce?.hasLinks(u) && u.roomIdx[b] >= 0) this.aligner.markIsland(u.roomIdx[b]);
+    if (this.cfg.lineageHeads && Graph.LinkForce?.hasLinks(u) && u.roomIdx[b] >= 0) this.aligner.markIsland(u.roomIdx[b]);
     return edge;
   };
 
@@ -806,7 +805,7 @@
     for (let c = u.firstChild[i], g = 0; c >= 0 && g <= u.count; c = u.nextSibling[c], g++) {
       if ((u.flags[c] & 1) && !this._isDissolving(c)) {
         u.stats.dissolveRefused = (u.stats.dissolveRefused | 0) + 1;
-        if ((u.stats.dissolveRefused | 0) <= 20) console.warn('[R26] dissolve(' + i + '): у тела живой ребёнок ' + c + ' — отказ (растворяйте от кончиков)');
+        if ((u.stats.dissolveRefused | 0) <= 20) console.warn('[Intergentum] dissolve(' + i + '): у тела живой ребёнок ' + c + ' — отказ (растворяйте от кончиков)');
         return false;
       }
     }
@@ -850,7 +849,7 @@
     let prog = false;
     if (!room && 'progress' in look) {
       let p = look.progress;
-      if (p != null && (typeof p !== 'number' || p !== p)) { console.error('[R26] setNodeLook: progress — не число', p); p = null; }
+      if (p != null && (typeof p !== 'number' || p !== p)) { console.error('[Intergentum] setNodeLook: progress — не число', p); p = null; }
       if (p != null) p = p < 0 ? 0 : (p > 1 ? 1 : p);
       if (m.progress !== p) { m.progress = p; prog = true; }
     }
@@ -1118,10 +1117,10 @@
   Demiurge.prototype.balanceSiblings = function () { this.aligner.invalidateAll(); };
 
   // Диагностика M6·C K1/K2/K3: таблица по всем комнатам, устоявшаяся сцена.
-  // Вызвать вручную: `window.__r26eng.demiurge.diagRooms()` — печатает в console. Замер, не правка.
+  // Вызвать вручную: `window.__intergentumeng.demiurge.diagRooms()` — печатает в console. Замер, не правка.
   Demiurge.prototype.diagRooms = function () {
     const u = this.u, N = u.count, CLSR = CLS.ROOM;
-    const C = this.cfg, FP = R26.framePads(C), FL = FP.L, FT = FP.T, FR = FP.R, FB = FP.B;
+    const C = this.cfg, FP = Graph.framePads(C), FL = FP.L, FT = FP.T, FR = FP.R, FB = FP.B;
     function depth(r) { let d = 0, x = r; while (x >= 0 && u.cls[x] === CLSR && u.roomIdx[x] >= 0) { d++; x = u.roomIdx[x]; if (d > 32) break; } return d; }
     const rows = [];
     for (let r = 0; r < N; r++) {
@@ -1184,7 +1183,7 @@
   // ОБЕ СКОРОСТИ ОБНУЛЯЮТСЯ: локальная и мировая. Иначе пружина продолжает копить импульс
   // в лентах, и в момент снятия ручного места нода дёрнется накопленной скоростью.
   Demiurge.prototype.set_instant_facts_if_need = function () {
-    const u = this.u, M = R26.math;
+    const u = this.u, M = Graph.math;
     const p4 = this._instF4 || (this._instF4 = [0, 0, 0, 0]);
     const o2 = this._instF2 || (this._instF2 = [0, 0]);
     const CLSR = CLS.ROOM;
@@ -1220,7 +1219,7 @@
   Demiurge.prototype.updateFactFrames = function (dt) {
     if (!(dt > 0)) dt = this.cfg.dt;   // внешние вызывающие (приёмки) могут не дать шаг
     const u = this.u, N = u.count, CLSR = CLS.ROOM;
-    const CFG = this.cfg, FP = R26.framePads(CFG), FL = FP.L, FT = FP.T, FR = FP.R, FB = FP.B;   // ориентация укладки (П-2)
+    const CFG = this.cfg, FP = Graph.framePads(CFG), FL = FP.L, FT = FP.T, FR = FP.R, FB = FP.B;   // ориентация укладки (П-2)
     let a = this._factAcc;
     if (!a || a.minX.length < u.cap) {
       const C = u.cap;
@@ -1432,8 +1431,8 @@
     const RM = this._detRoots || (this._detRoots = new Map()), a = [0, 0];
     RM.clear();
     for (let k = 0; k < L.length; k++) {
-      const r = R26.math.rootRoomOf(u, L[k]);
-      if (r >= 0 && !RM.has(r)) { R26.math.localTargetToWorld(u, r, a); RM.set(r, [a[0], a[1]]); }
+      const r = Graph.math.rootRoomOf(u, L[k]);
+      if (r >= 0 && !RM.has(r)) { Graph.math.localTargetToWorld(u, r, a); RM.set(r, [a[0], a[1]]); }
     }
   };
   // сдвиг корневой r с последней отметки; pinsHold — у комнаты есть пины (такт перекладки: стаб. 1 держит содержимое)
@@ -1442,7 +1441,7 @@
     const RM = this._detRoots, m = RM && RM.get(r);
     if (!m || pinsHold) return out;
     const a = this._detA2 || (this._detA2 = [0, 0]);
-    R26.math.localTargetToWorld(this.u, r, a);
+    Graph.math.localTargetToWorld(this.u, r, a);
     out[0] = a[0] - m[0]; out[1] = a[1] - m[1];
     return out;
   };
@@ -1452,7 +1451,7 @@
     const u = this.u, L = this._det, R = this._detRet;
     if ((!L || !L.length) && !(afterLayout && R && R.length)) return 0;
     if (L) this._detPrune();
-    const A = afterLayout ? this._detArrange : null, M = R26.math, d2 = [0, 0];
+    const A = afterLayout ? this._detArrange : null, M = Graph.math, d2 = [0, 0];
     // у каких корневых есть пины (только такт перекладки — им стаб. 1 держит содержимое)
     let pinned = null;
     if (afterLayout && L && L.length) {
@@ -1482,7 +1481,7 @@
     if (!L || !L.length) return 0;
     let n = 0;
     for (let k = 0; k < L.length; k++) { const i = L[k]; if ((u.flags[i] & 1) && u.detached[i] && u.detached_save_target(i)) n++; }
-    if (afterLayout && (this.cfg.detachChildrenMode || 'follow') === 'follow' && R26.Relax) {
+    if (afterLayout && (this.cfg.detachChildrenMode || 'follow') === 'follow' && Graph.Relax) {
       // укладочные := цель В ЛОКАЛЬНЫХ (своё напряжение стравливания — разность слотов, ему и быть нулём)
       const S = u.scope;
       S.layoutWrite++;
@@ -1512,7 +1511,7 @@
   };
   Demiurge.prototype._detReturnArrived = function () {
     const R = this._detRet; if (!R || !R.length) return;
-    const u = this.u, M = R26.math, eps = +this.cfg.detachReturnEpsPx || 0.5;
+    const u = this.u, M = Graph.math, eps = +this.cfg.detachReturnEpsPx || 0.5;
     for (let q = R.length - 1; q >= 0; q--) {
       const e = R[q]; if (!e.held) continue;
       // своё напряжение (как у стравливания): разность слота и укладочного слота, в мировых
@@ -1594,9 +1593,9 @@
     const self = this;
     // 1.6 · СЕРДЦЕ УКЛАДКИ — контурный укладчик (contour.js). Переключатель на уровневый layout.js снят 13.10.2026:
     // файл перенесён в obsolete/ и никем не грузится (решение автора — «в мавзолей», не удалять и не править).
-    const L = function () { return R26.Contour; };
+    const L = function () { return Graph.Contour; };
     return {
-      prepare: function () { self._refreshPads(); if (R26.LinkForce) R26.LinkForce.prepare(self.u, self); },   // Д-42
+      prepare: function () { self._refreshPads(); if (Graph.LinkForce) Graph.LinkForce.prepare(self.u, self); },   // Д-42
       island: function (r) { L().relayoutIsland(self.u, r); },
       forest: function () { self.relayoutForest(); },
       place:  function () { self._stackRootRooms(); },
@@ -1623,7 +1622,7 @@
     for (let k = 0; k < L.length; k++) {
       const i = L[k], kind = u.intentKind[i];
       if (!kind || !(u.flags[i] & 1)) continue;
-      if ((kind === 3 || kind === 5) && CFG.lineageHeads && R26.LinkForce?.hasLinks(u) && u.roomIdx[i] >= 0) {
+      if ((kind === 3 || kind === 5) && CFG.lineageHeads && Graph.LinkForce?.hasLinks(u) && u.roomIdx[i] >= 0) {
         this.aligner.markIsland(u.roomIdx[i]);
       }
       if (kind === 1 || kind === 9 || kind === 13) {
@@ -1720,7 +1719,7 @@
       } else if (kind === 9 || kind === 10) {
         // МГНОВЕННОЕ РОЖДЕНИЕ: факт = уже уложенная цель (мировая цель → локальный факт, как у instant-слоя).
         // Комната стоит в ленте раньше своих членов (родилась раньше) — её факт уже на месте, когда считаются члены.
-        const M = R26.math, o2 = this._instI2 || (this._instI2 = [0, 0]);
+        const M = Graph.math, o2 = this._instI2 || (this._instI2 = [0, 0]);
         M.localTargetToWorld(u, i, o2); M.worldFactToLocal(u, i, o2[0], o2[1], o2);
         u.set_fact_pos(i, o2[0], o2[1]);
         u.set_fact_size(i, u.intentW[i], u.intentH[i]);
@@ -1729,7 +1728,7 @@
         if (u.cls[i] === CLS.ROOM) u.matGen[i] = (u.matGen[i] | 0) + 1;   // матрица = f(pos)
       } else if (kind === 12) {
         // рождена мёртвой: факт = уложенная цель бусины (как у 9, но размер узелка, морф 0, ореола нет)
-        const M = R26.math, o2 = this._instI2 || (this._instI2 = [0, 0]), C = this.cfg;
+        const M = Graph.math, o2 = this._instI2 || (this._instI2 = [0, 0]), C = this.cfg;
         M.localTargetToWorld(u, i, o2); M.worldFactToLocal(u, i, o2[0], o2[1], o2);
         u.set_fact_pos(i, o2[0], o2[1]);
         u.set_fact_size(i, C.ghostW, C.ghostH);
@@ -1751,8 +1750,8 @@
   Demiurge.prototype.calculate_targets_if_need = function (dt) {
     const CFG = this.cfg;
     const S = this.u.scope;
-    if (S.fact !== 0) throw new Error('[R26] ДИСЦИПЛИНА: идёт установка фактических значений');
-    if (S.targets !== 0) throw new Error('[R26] ДИСЦИПЛИНА: установка целевых значений уже начата');
+    if (S.fact !== 0) throw new Error('[Intergentum] ДИСЦИПЛИНА: идёт установка фактических значений');
+    if (S.targets !== 0) throw new Error('[Intergentum] ДИСЦИПЛИНА: установка целевых значений уже начата');
     this._resolveMembership();                    // структура (флаги, счётчики, словарь выравнивателя) — до скоупа целей
     S.targets = 1;
     try {
@@ -1783,19 +1782,19 @@
       // CFG.relaxReframeThresholdPx (10) с прошлого пересчёта — рамки комнат + рестопка корневых, тем же шагом, что после
       // стабилизации. Мелочь не дёргает: не каждый кадр. ОТКАТ: relaxReframeThresholdPx = 0.
       if (did) this._relaxSinceReframe = 0;
-      else if ((+CFG.relaxReframeThresholdPx || 0) > 0 && R26.Relax && R26.Relax.statsOf(this.u).записей > 0) {
-        this._relaxSinceReframe = (this._relaxSinceReframe || 0) + (R26.Relax.statsOf(this.u).максШаг || 0);
+      else if ((+CFG.relaxReframeThresholdPx || 0) > 0 && Graph.Relax && Graph.Relax.statsOf(this.u).записей > 0) {
+        this._relaxSinceReframe = (this._relaxSinceReframe || 0) + (Graph.Relax.statsOf(this.u).максШаг || 0);
         if (this._relaxSinceReframe > CFG.relaxReframeThresholdPx) {
           // Пересчёт — ТОЛЬКО если габарит членов какой-то корневой разошёлся с её размером больше порога (сухой замер
           // PhysStab2.roomFrameWorld, без записи). Иначе не трогаем: reframe переякоривает комнату по членам и ломает
           // стравливание самой комнаты (relax_check Л-5/Л-6 — отклонение 899 px, когда пересчитывали безусловно).
           const N = this.u.count, f4 = this._rsF4 || (this._rsF4 = [0, 0, 0, 0]);
           let changed = false;
-          if (R26.PhysStab2 && R26.PhysStab2.roomFrameWorld) {
+          if (Graph.PhysStab2 && Graph.PhysStab2.roomFrameWorld) {
             for (let r = 0; r < N && !changed; r++) {
               if (!(this.u.flags[r] & 1) || this.u.cls[r] !== CLS.ROOM) continue;
-              if (!R26.PhysStab2.roomFrameWorld(this.u, r, f4)) continue;
-              const sc = R26.math.getWorldScale(this.u, r) || 1;
+              if (!Graph.PhysStab2.roomFrameWorld(this.u, r, f4)) continue;
+              const sc = Graph.math.getWorldScale(this.u, r) || 1;
               if (Math.abs(f4[3] - this.u.get_target_size_h(r) * sc) > CFG.relaxReframeThresholdPx ||
                   Math.abs(f4[2] - this.u.get_target_size_w(r) * sc) > CFG.relaxReframeThresholdPx) changed = true;
             }
@@ -1814,21 +1813,21 @@
   // СНИМОК УКЛАДОЧНЫХ. Скоуп записи укладочных вложен в скоуп целей (решение автора). Что копировать —
   // говорит крючок (а) выравнивателя (aligner.laid).
   Demiurge.prototype.snapshot_layout_calculation = function () {
-    if (!R26.Relax) return 0;
+    if (!Graph.Relax) return 0;
     const S = this.u.scope; S.layoutWrite++;
-    try { return R26.Relax.snapshot(this.u, this.aligner.laid); }
+    try { return Graph.Relax.snapshot(this.u, this.aligner.laid); }
     finally { S.layoutWrite--; }
   };
   // СТРАВЛИВАНИЕ. Скоуп чтения укладочных вложен в скоуп целей. Каждый кадр; без запросов — ни одной записи.
   Demiurge.prototype.relax_targets_calculation = function (dt) {
     const CFG = this.cfg;
-    if (!R26.Relax) return 0;
+    if (!Graph.Relax) return 0;
     if (CFG.relaxEnabled === false || (this.u.stabSuppress & 1)) { this.u.clear_relax_requests(); return 0; }   // бит 1 — перемотка
     const S = this.u.scope; S.layoutRead++;
     // «УПОРЯДОЧИТЬ» (engine.arrange): один кадр без потолка скорости (dt = 0) и без физики — цели ровно на укладку
     const raw = this._relaxRaw; this._relaxRaw = false;
     const physSaved = CFG.relaxPhysics; if (raw) CFG.relaxPhysics = false;
-    try { const n = R26.Relax.tick(this.u, this, raw ? 0 : dt); this._detReturnArrived(); return n; }
+    try { const n = Graph.Relax.tick(this.u, this, raw ? 0 : dt); this._detReturnArrived(); return n; }
     finally { S.layoutRead--; if (raw) CFG.relaxPhysics = physSaved; }
   };
 
@@ -1845,8 +1844,8 @@
   // событиям словаря. Штатная стопка НЕ отключается и остаётся владельцем якорей (в первой
   // попытке её сняли, и мир оставался вообще без владельца при любом сбое).
   Demiurge.prototype.stabilize_nodes_targets_calculation = function (didRelayout) {
-    if (!didRelayout || !R26.Stabilizer) return false;
-    const s = this.stab || (this.stab = new R26.Stabilizer(this.u));
+    if (!didRelayout || !Graph.Stabilizer) return false;
+    const s = this.stab || (this.stab = new Graph.Stabilizer(this.u));
     s.demiurge = this;   // порядок корневых — из явного rootOrder
     s.tick();
     return true;
@@ -1878,7 +1877,7 @@
   // Решение автора: «это тупо косяк, исправить» — рамка обязана быть производной от членов ДО КОНЦА.
   //
   // КАК. После фазы 2, до фазы 3, для каждой комнаты ОТ ГЛУБОКИХ К КОРНЕВЫМ (рамка вложенной — член родительской):
-  //   AABB членов в МИРОВЫХ по целям (R26.PhysStab2.roomFrameWorld — та же формула, что у укладчика, прибор
+  //   AABB членов в МИРОВЫХ по целям (Graph.PhysStab2.roomFrameWorld — та же формула, что у укладчика, прибор
   //   тождества на неё есть) → новая позиция комнаты (корневая — левый-верх, закон автора; вложенная — центр), размер,
   //   происхождение рамки (0,0 / −w/2,−h/2). Комната сдвинулась на Δ → слоты ПРЯМЫХ детей на −Δ: мировые цели членов
   //   НЕ МЕНЯЮТСЯ (матрицы — чистая трансляция, масштаб впечён в слоты → мировая Δ = слотовая Δ). Тот же приём, что
@@ -1889,8 +1888,8 @@
   // СПРАВКА: u.stats.reframe = { такты, комнат, изменено, максСдвиг, максРост }.
   Demiurge.prototype.reframe_rooms_after_stab_calculation = function (didRelayout) {
     const CFG = this.cfg;
-    if (!didRelayout || !R26.PhysStab2 || CFG.stab2Enabled === false || this.u.stabSuppress || CFG.reframeAfterStab === false) return false;
-    const u = this.u, N = u.count, CLSR = CLS.ROOM, M = R26.math;
+    if (!didRelayout || !Graph.PhysStab2 || CFG.stab2Enabled === false || this.u.stabSuppress || CFG.reframeAfterStab === false) return false;
+    const u = this.u, N = u.count, CLSR = CLS.ROOM, M = Graph.math;
     u.check_target_scope();
     const st = this._reframeSt || (this._reframeSt = { такты: 0, комнат: 0, изменено: 0, максСдвиг: 0, максРост: 0 });
     st.такты++; st.комнат = 0; st.изменено = 0; st.максСдвиг = 0; st.максРост = 0;
@@ -1905,7 +1904,7 @@
     const f4 = this._rf4 || (this._rf4 = [0, 0, 0, 0]), w2 = this._rw2 || (this._rw2 = [0, 0]);
     for (let k = 0; k < list.length; k++) {
       const r = list[k];
-      if (!R26.PhysStab2.roomFrameWorld(u, r, f4)) continue;   // пустая комната — рамка укладчика остаётся
+      if (!Graph.PhysStab2.roomFrameWorld(u, r, f4)) continue;   // пустая комната — рамка укладчика остаётся
       st.комнат++;
       const Lw = f4[0], Tw = f4[1], w = f4[2], h = f4[3];
       const root = u.roomIdx[r] < 0;
@@ -1957,7 +1956,7 @@
   // (скоуп записи укладочных, как snapshot). Порядок стопки и формула — те же, что в _stackRootRooms. ОТКАТ: CFG.restackRootsAfterReframe = false.
   Demiurge.prototype.restack_roots_after_reframe_calculation = function (didRelayout, keepOffset) {
     const CFG = this.cfg;
-    if (!didRelayout || CFG.restackRootsAfterReframe === false || !R26.Relax) return false;
+    if (!didRelayout || CFG.restackRootsAfterReframe === false || !Graph.Relax) return false;
     const u = this.u, N = u.count, CLSR = CLS.ROOM, BG = this.cfg.bandGap, V = this.cfg.layoutOrientation === 'v';   // П-4б
     const S = this.u.scope; S.layoutWrite++;
     let cum = 0, n = 0;
@@ -2001,13 +2000,13 @@
   };
   Demiurge.prototype.stabilize_second_tact_physics_calculation = function (didRelayout) {
     const CFG = this.cfg;
-    if (!didRelayout || !R26.PhysStab2 || CFG.stab2Enabled === false || this.u.stabSuppress) return false;
-    R26.PhysStab2.tick(this.u);
+    if (!didRelayout || !Graph.PhysStab2 || CFG.stab2Enabled === false || this.u.stabSuppress) return false;
+    Graph.PhysStab2.tick(this.u);
     return true;
   };
 
   Demiurge.prototype.set_instant_target_if_need = function () {
-    const u = this.u, M = R26.math;
+    const u = this.u, M = Graph.math;
     const p4 = this._instP4 || (this._instP4 = [0, 0, 0, 0]);
     const o2 = this._instO2 || (this._instO2 = [0, 0]);
     // По списку instantList, не по миру: полный скан 10k × 2 шага стоил 0.23 мс/кадр (стенд Д-12).
@@ -2076,5 +2075,5 @@
   // TypeError на каждом рождении, ловился и печатал «resizeLimits бросил, дефолты» — результат тот же (дефолты),
   // но консоль засорялась на каждую ноду. Хозяин по-прежнему переопределяет: engine.demiurge.resizeLimits = (info) => […].
   Demiurge.prototype.resizeLimits = function () { return Demiurge.defaultResizeLimits(this.cfg); };
-  R26.Demiurge = Demiurge;
-})(window.R26 || (window.R26 = {}));
+  Graph.Demiurge = Demiurge;
+})(window.Intergentum.graph);

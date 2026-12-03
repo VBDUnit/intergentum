@@ -20,7 +20,7 @@ from modules.documents.tools.common import typed
 
 OPS = ('info', 'page', 'thumbs')
 SVG, PNG = 'svg', 'png'
-STRUCT = 'application/x-fmaos-record'
+STRUCT = 'application/vbdunit-intergentum-record'
 NOT_DOCUMENT, NO_PAGE, ENCRYPTED, BROKEN = 'not_document', 'no_page', 'encrypted', 'broken'
 PIXELS_PER_INCH = 72
 MAX_THUMBS = 24

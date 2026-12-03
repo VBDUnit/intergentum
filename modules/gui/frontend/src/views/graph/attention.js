@@ -23,9 +23,9 @@ const EMPTY = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www
 // Картинка маркера смотрит «на цель» вправо (+x) — стрелка такая и есть. У знака вопроса цель — точка внизу: поворот
 // на −90° ставит её вправо, дальше движок поворачивает маркер по лучу к ноде (aim 1); якорь — точка, текст — со стороны крючка.
 const STYLES = {
-  arrow: { name: 'fmaos-attention-arrow', frames: { w: 'assets/overlay/marker/arrow_w.png', b: 'assets/overlay/marker/arrow_b.png' },
+  arrow: { name: 'intergentum-attention-arrow', frames: { w: 'assets/overlay/marker/arrow_w.png', b: 'assets/overlay/marker/arrow_b.png' },
     size: [36, 28], pivot: [1, 0.5], textAt: [0, 0.5], angle: 0 },
-  question: { name: 'fmaos-attention-question', frames: { w: 'assets/overlay/marker/ask_w.svg', b: 'assets/overlay/marker/ask_b.svg' },
+  question: { name: 'intergentum-attention-question', frames: { w: 'assets/overlay/marker/ask_w.svg', b: 'assets/overlay/marker/ask_b.svg' },
     size: [15, 31], pivot: [0.5, 1], textAt: [0.5, 0], angle: -90 },
 };
 const BLINK_S = 0.5;

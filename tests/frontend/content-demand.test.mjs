@@ -197,7 +197,7 @@ test('10000 activities with 10000 virtual attachments add no recognition before 
   for (const activity of activities) {
     const chunk = toLibChunk({ id: `source-${activity.id}`, kind: 'binary', hint: null, size: 123, ext: 'stl' },
       { slot: activity.id, sgen: 1 }, 0);
-    assert.equal(chunk.type, 'fmaos-content');
+    assert.equal(chunk.type, 'intergentum-content');
   }
   assert.equal(calls, 0);
   assert.deepEqual(work.counts(), { active: 0, queued: 0, cached: 0 });

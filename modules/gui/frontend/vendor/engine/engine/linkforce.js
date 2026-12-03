@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* R26 · linkforce.js — Д-42 · ДОПОЛНЕНИЕ УКЛАДКИ ДЕРЕВА ПО СВЯЗЯМ (TZ_D42_v3_gibridnaya_ukladka.md, решения автора 09–10.11).
+/* Intergentum · linkforce.js — Д-42 · ДОПОЛНЕНИЕ УКЛАДКИ ДЕРЕВА ПО СВЯЗЯМ (TZ_D42_v3_gibridnaya_ukladka.md, решения автора 09–10.11).
 
    Укладка — по-прежнему дерево (contour.js). Связи меняют её только в двух местах, оба — внутри расчёта мест укладки,
    в том же скоупе целей и в том же такте, что дерево. Состояния между перекладками нет: старт всегда от дерева.
@@ -11,9 +11,9 @@
    Вложенные комнаты решаются раньше внешних (порядок островов — demiurge.relayoutForest); снаружи комната — ящик.
    Межкомнатные связи не учитываются (решение автора). Буферы — типизированные массивы, выделяются при росте ёмкости. */
 (function () {
-  const R26 = (window.R26 = window.R26 || {});
-  if (R26.__loaded_linkforce) return;
-  R26.__loaded_linkforce = 1;
+  const Graph = window.Intergentum.graph;
+  if (Graph.__loaded_linkforce) return;
+  Graph.__loaded_linkforce = 1;
   const F_FLOAT = 128;
 
   const REG = new WeakMap();
@@ -72,7 +72,7 @@
 
   // участник связи: живое тело-нода прямо в комнате (не комната, не узелок, не парящее, не оторванное)
   function eligible(u, i) {
-    return i >= 0 && (u.flags[i] & 1) && !(u.flags[i] & F_FLOAT) && u.cls[i] !== R26.Universe.CLS.ROOM &&
+    return i >= 0 && (u.flags[i] & 1) && !(u.flags[i] & F_FLOAT) && u.cls[i] !== Graph.Universe.CLS.ROOM &&
       !(u.get_target_morph(i) < 0.5) && !(u.detached && u.detached[i]) && u.roomIdx[i] >= 0;
   }
   // На такт укладки: ключи → индексы; только связи с обоими концами в одной комнате; CSR по комнатам.
@@ -165,7 +165,7 @@
     if (!CFG.linkLayoutEnabled || CFG.linkLayoutForces === false) return;
     const s = regOf(u); if (!s.n || !s.springCount[R]) return;
     const q0 = s.rs[R], q1 = s.rs[R + 1];
-    const t0 = performance.now(), B = s.B, CLSR = R26.Universe.CLS.ROOM, V = CFG.layoutOrientation === 'v';
+    const t0 = performance.now(), B = s.B, CLSR = Graph.Universe.CLS.ROOM, V = CFG.layoutOrientation === 'v';
     const fl = u.flags, fc = u.firstChild, ns = u.nextSibling, rsc = u.rscale;
     // буфер острова: обход от тела комнаты в прямом порядке (родитель раньше детей); вложенная комната — лист-ящик
     // ── ШАГ 4: ПАМЯТЬ ПРОШЛОГО РЕЗУЛЬТАТА (тёплый старт, решение (а)) — по телу мира, в кадре острова. Действительна, если те же
@@ -489,8 +489,8 @@
     ST.движимых += m; ST.активных = m; ST.тёплых = warm; ST.пар = np; ST.стрессДерево = e0; ST.стрессИтог = e1; ST.sbar = sbar; ST.итерацийПоследний = it;
     if (!keep && !timedOut) ST.безВыигрыша++;
     if (capped) ST.капов++;
-    if (timedOut) { ST.таймаутов++; console.warn('[R26] linkforce: таймаут такта 2, комната ' + R + ' (' + ms.toFixed(1) + ' мс)'); }
+    if (timedOut) { ST.таймаутов++; console.warn('[Intergentum] linkforce: таймаут такта 2, комната ' + R + ' (' + ms.toFixed(1) + ' мс)'); }
   }
 
-  R26.LinkForce = { setKeys, hasLinks, prepare, order, island, _regOf: regOf };
+  Graph.LinkForce = { setKeys, hasLinks, prepare, order, island, _regOf: regOf };
 })();

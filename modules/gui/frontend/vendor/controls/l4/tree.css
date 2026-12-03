@@ -366,3 +366,5 @@
   background: color-mix(in oklab, transparent, var(--ink) 6%);
 }
 
+
+.ctrl-tree { touch-action: pinch-zoom; }

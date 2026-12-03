@@ -116,6 +116,64 @@ try {
     assert(['cut', 'copy', 'paste'].every(item => editor.items.includes(item)));
     assert(plain.literal && plain.roundtrip && !plain.menu.includes('bold') && plain.menu.includes('paste'));
   }
+  if (!baseline) {
+    await command('Emulation.setTouchEmulationEnabled', {enabled: true, maxTouchPoints: 5}, sessionId);
+    const input = (type, y, x = 150) => command('Input.dispatchTouchEvent', {
+      type, touchPoints: y == null ? [] : [{x, y, id: 1}],
+    }, sessionId);
+    const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+    for (const kind of ['feed', 'tree', 'editor']) {
+      await call('touchCase', kind);
+      const initial = await call('touchPosition');
+      await input('touchStart', 285);
+      for (const y of [265, 245, 225, 205, 185]) {
+        await input('touchMove', y);
+        await pause(12);
+      }
+      await input('touchEnd');
+      const released = await call('touchPosition');
+      await pause(75);
+      const glide = await call('touchPosition');
+      assert(released.position > initial.position, kind + ' follows the finger');
+      assert(glide.position > released.position, kind + ' coasts after release');
+      await input('touchStart', 185);
+      await input('touchEnd');
+      const stopped = await call('touchPosition');
+      await pause(90);
+      assert.deepEqual(await call('touchPosition'), stopped, kind + ' stays stopped');
+      assert(!stopped.taps && !stopped.focused, kind + ' braking tap has no action');
+      await input('touchStart', 185);
+      await input('touchEnd');
+      if (kind === 'tree') assert.equal((await call('touchPosition')).taps, 1);
+      if (kind === 'tree') {
+        await input('touchStart', 185);
+        await input('touchCancel');
+        assert.equal((await call('touchPosition')).taps, 1, 'cancel leaves selection alone');
+        await input('touchStart', 185);
+        await input('touchEnd');
+        assert.equal((await call('touchPosition')).taps, 2, 'selected row receives another tap');
+      }
+      if (kind === 'editor') assert((await call('touchPosition')).focused, 'tap focuses editor');
+    }
+    await call('touchCase', 'palette');
+    const point = await evaluate(`(() => {
+      const row = [...document.querySelectorAll('.ctrl-msg__bubble')].find(el => {
+        const r = el.getBoundingClientRect();
+        return r.top >= 20 && r.bottom < innerHeight && r.width > 0;
+      });
+      const r = row.getBoundingClientRect();
+      return {x: r.left + r.width / 2, y: r.top + r.height / 2};
+    })()`);
+    await input('touchStart', point.y, point.x);
+    await pause(500);
+    await input('touchEnd');
+    assert.equal((await call('touchPosition')).holds, 1, 'long press picks one palette item');
+    await input('touchStart', point.y, point.x);
+    await input('touchMove', point.y - 20, point.x);
+    await pause(500);
+    await input('touchEnd');
+    assert.equal((await call('touchPosition')).holds, 1, 'swipe cancels the long press');
+  }
   console.log(JSON.stringify({ synthetic, drag, structure, graph, waiting, editor, plain, browser_errors: errors }));
   assert.deepEqual(errors, []);
   for (const run of drag) {

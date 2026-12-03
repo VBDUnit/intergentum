@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* R26 · audio.js — ЗВУК В МИРЕ ГРАФА (Д-40, 02.11.2026).
+/* Intergentum · audio.js — ЗВУК В МИРЕ ГРАФА (Д-40, 02.11.2026).
 
    ЛЕНИВО И ВЫКЛЮЧЕНО ПО УМОЛЧАНИЮ (решение автора): пока enable(true) не звали — нет AudioContext, аудиоустройство
    не открывается, звуки не декодируются (load только запоминает источник), таймера нет, кадр движка звук не трогает.
@@ -15,10 +15,10 @@
        фрустума (audioFrustumScreens экранов) — плавное окно в тишину;
      итог = громкость звука + вида + общая + близость + край; ниже audioMinDb — неслышим.
    Позиция — по ФАКТУ (то, что нарисовано), только чтение аксессорами: координат не пишет, скоупы не нужны. */
-(function (R26) {
+(function (Graph) {
   'use strict';
-  if (R26.__loaded_audio) return;
-  R26.__loaded_audio = 1;
+  if (Graph.__loaded_audio) return;
+  Graph.__loaded_audio = 1;
   const num = (v, d) => (typeof v === 'number' && v === v ? v : d);
   const dbToAmp = (db) => (db <= -150 ? 0 : Math.pow(10, db / 20));
   const FREE = 0, PLAY = 1, VIRT = 2, FADE = 3;
@@ -51,7 +51,7 @@
     if (on) {
       if (!this.ctx) {
         const AC = window.AudioContext || window.webkitAudioContext;
-        if (!AC) { console.warn('[R26] звук: браузер без Web Audio'); return false; }
+        if (!AC) { console.warn('[Intergentum] звук: браузер без Web Audio'); return false; }
         this.ctx = new AC();
         this._build();
       }
@@ -117,7 +117,7 @@
       if (this._src.get(key) !== r) return;
       r.buf = buf; r.state = 'ready'; r.src = null; this.stats.декодировано++; r.res(key);
     }).catch((err) => {
-      console.error('[R26] звук: не декодирован', key, err);
+      console.error('[Intergentum] звук: не декодирован', key, err);
       if (this._src.get(key) === r) this._src.delete(key);
       r.rej(err);
     });
@@ -161,7 +161,7 @@
       // РАЗМЕР НАМЕРЕНИЯ (решение автора): больше 1 — громкость по нему, если он больше нарисованного (новорождённый —
       // узелок, а намерение — будущая карточка; рождение звучит как полная нода)
       const iw = u.intentW[i], ih = u.intentH[i];
-      if (iw > 1 || ih > 1) { const ts = this._ts || (this._ts = [0, 0]); R26.math.localToWorldSize(u, i, iw, ih, ts); const St = Math.max(ts[0], ts[1]) * z; if (St > S) S = St; }
+      if (iw > 1 || ih > 1) { const ts = this._ts || (this._ts = [0, 0]); Graph.math.localToWorldSize(u, i, iw, ih, ts); const St = Math.max(ts[0], ts[1]) * z; if (St > S) S = St; }
     } else { wx = px; wy = py; S = num(C.audioRefWorld, 160) * z; }
     const sx = (wx - cam.x) * z, sy = (wy - cam.y) * z;
     const hw = V.w / 2, hh = V.h / 2, vx = V.x + hw, vy = V.y + hh;
@@ -282,7 +282,7 @@
     this.st[s] = FREE; this.snd[s] = null; this.kind[s] = null; this.ch[s] = null;
     if (this._byCh.get(ch) === s) this._byCh.delete(ch);
     this._count();
-    if (!quiet && this._onEnded) { try { this._onEnded(ch); } catch (err) { console.error('[R26] звук: onEnded', err); } }
+    if (!quiet && this._onEnded) { try { this._onEnded(ch); } catch (err) { console.error('[Intergentum] звук: onEnded', err); } }
   };
   P.stop = function (channel, o) {
     const s = this._byCh.get(channel); if (s == null) return false;
@@ -355,5 +355,5 @@
     this._bus.clear(); this._src.clear(); this._byCh.clear();
   };
 
-  R26.Audio = Audio;
-})(window.R26 || (window.R26 = {}));
+  Graph.Audio = Audio;
+})(window.Intergentum.graph);

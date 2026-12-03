@@ -21,7 +21,7 @@ const SCENARIOS = [
 ];
 const STREAMING = [['changed', 'склейка (CHANGED)'], ['appended', 'чанки (APPENDED)']];
 
-const ENGINE_DEBUG_KEY = 'r26.engineDebug';   // тот же ключ читает vendor/engine/engine/debug-flag.js
+const ENGINE_DEBUG_KEY = 'intergentum.engineDebug';   // тот же ключ читает vendor/engine/engine/debug-flag.js
 
 export const STREAM_TITLE = 'Поток';   // прибор для разработки — не переводится
 
@@ -99,7 +99,7 @@ export const createStreamView = instrumentView({
     s.pauseBtn.update({ label: s.mirror.paused ? 'пуск' : 'пауза' });
     const story = s.storyNow();
     for (const [v, b] of s.story) b.update({ variant: v === story ? 'primary' : 'ghost' });
-    const debug = s.debugSaved(), debugNow = !!(window.R26 && window.R26.debugTools);
+    const debug = s.debugSaved(), debugNow = !!(window.Intergentum.graph && window.Intergentum.graph.debugTools);
     for (const [v, b] of s.debug) b.update({ variant: v === debug ? 'primary' : 'ghost' });
     s.debugNote.textContent = debug === debugNow ? '' : 'применится после перезагрузки';
     const m = s.mirror, st = m.stats;

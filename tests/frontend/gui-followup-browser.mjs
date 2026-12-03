@@ -299,7 +299,7 @@ async function graphCases() {
   }
   const host = document.body.appendChild(document.createElement('div'));
   host.style.cssText = 'position:fixed;inset:0';
-  const engine = R26.createEngine({ autoRun: false, startScenario: false, hostLifecycle: true,
+  const engine = Intergentum.graph.createEngine({ autoRun: false, startScenario: false, hostLifecycle: true,
     config: { debugHud: false, accessValidator: true, linkLayoutEnabled: true, cameraStartOnGui: false, assetsBase: enginePath + 'assets/' } });
   engine.attach(host);
   const u = engine.universe, d = engine.demiurge;
@@ -360,7 +360,7 @@ async function graphCases() {
     const linkSlot = ov._slot(link), asset = ov.assets[ov.asset[linkSlot]];
     await until(() => { step(); return asset.atlas.some(level => level.ok.w && level.ok.b); }, 'pulse atlas decoded');
     const pa = [0, 0], pb = [0, 0];
-    R26.math.getWorldPos(u, a, pa); R26.math.getWorldPos(u, b, pb);
+    Intergentum.graph.math.getWorldPos(u, a, pa); Intergentum.graph.math.getWorldPos(u, b, pb);
     for (const theme of ['dark', 'light']) for (const zoom of [0.35, 0.8]) {
       engine.setTheme(theme);
       engine.flyToPoint((pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2, 0, zoom); step(2);
@@ -402,7 +402,7 @@ async function graphCases() {
 function firstAgentCameraCases() {
   const host = document.body.appendChild(document.createElement('div'));
   host.style.cssText = 'position:fixed;inset:0';
-  const engine = R26.createEngine({ autoRun: false, startScenario: false, hostLifecycle: true,
+  const engine = Intergentum.graph.createEngine({ autoRun: false, startScenario: false, hostLifecycle: true,
     config: { debugHud: false, cameraStartOnGui: false, assetsBase: '/static/vendor/engine/assets/' } });
   engine.attach(host);
   const cam = createCameraOwner(engine, host);
@@ -522,7 +522,7 @@ async function linkLifecycleCases() {
     u.lineagePath(parent, child, route);
     const edge = route[0];
     const hasHead = side => !!dom._ehEls?.[2 * edge + side]?.el.parentNode;
-    const visible = h => !!(ov.flags[ov._slot(h)] & R26.Overlay.F.VIS);
+    const visible = h => !!(ov.flags[ov._slot(h)] & Intergentum.graph.Overlay.F.VIS);
     await until(() => { step(); return hasHead(0) && hasHead(1) && visible(dashed) && visible(waiting); },
       'living parent/child heads, sibling arc and tool wait are painted');
     function strokePoint(el, along) {
@@ -566,7 +566,7 @@ async function linkLifecycleCases() {
     ov.hover({ h: solid }, { sx: (dom._eHX1[edge] + dom._eHX2[edge]) / 2, sy: (dom._eHY1[edge] + dom._eHY2[edge]) / 2 });
     check(ov._ctip.visible(), 'a living communication line can show a tooltip');
     kill('child', child);
-    check((u.flags[child] & R26.Universe.F_ALIVE) && dom.edgeEls[edge]?.parentNode === dom.edgesLayer,
+    check((u.flags[child] & Intergentum.graph.Universe.F_ALIVE) && dom.edgeEls[edge]?.parentNode === dom.edgesLayer,
       'a dead child retains its ordinary genealogical edge');
     const stillShown = { heads: hasHead(0) || hasHead(1), arc: visible(dashed), pulse: !!pulseSprite.parentNode,
       liveHandle: ov.isLive(solid) };

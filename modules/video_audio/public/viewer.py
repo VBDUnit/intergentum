@@ -17,7 +17,7 @@ from kernel.multimodal import EffectorExecutionError, EffectorRouteError
 from modules.video_audio import formats, state
 
 OPS = ('info', 'wav', 'storyboard')
-STRUCT = 'application/x-fmaos-record'
+STRUCT = 'application/vbdunit-intergentum-record'
 NOT_MEDIA, BROKEN, NO_FRAMES, NO_IMAGES = 'not_media', 'broken', 'no_frames', 'failed'
 #: Видео, которое браузер играет сам: контейнер и кодек видеодорожки.
 _PLAYABLE_VIDEO = {('mp4', 'h264'), ('mov', 'h264'), ('mkv', 'vp8'), ('mkv', 'vp9'), ('webm', 'vp8'), ('webm', 'vp9')}

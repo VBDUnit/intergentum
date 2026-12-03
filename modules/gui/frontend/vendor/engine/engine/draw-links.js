@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* R26 · draw-links.js — РЕЖИМ РИСОВАНИЯ СТРЕЛОК.
+/* Intergentum · draw-links.js — РЕЖИМ РИСОВАНИЯ СТРЕЛОК.
    Хозяин включает режим (engine.startDrawLinks(opts)), пользователь тянет 3D-линию от ноды к ноде, по отпусканию —
    событие. Что использует (своего — только состояние режима и протяжки):
      · линия — 3D-пунктир оверлея (addLink с концом-точкой { at }, setLinkTo — перецепить на ноду и обратно);
@@ -12,8 +12,9 @@
    Кадр (tick) — из Engine.frame, каждый кадр экрана: конец линии под курсором (мир под ним мог уехать), прилипание,
    автопан у края, плавный вход/выход вида запрещённых. Пока идёт протяжка — будит движок (линия перерисовывается). */
 (function () {
+  const Graph = window.Intergentum.graph;
   const num = (v, d) => (typeof v === 'number' && v === v ? v : d);
-  const CLS = () => R26.Universe.CLS;
+  const CLS = () => Graph.Universe.CLS;
 
   function DrawLinks(engine) {
     this.e = engine;
@@ -105,8 +106,8 @@
       }
     };
     const f = kind === 'sources' ? e.onLinkDrawAskSources : e.onLinkDrawAskTargets;
-    if (typeof f !== 'function') { console.warn('[R26] режим рисования с ask: нет обработчика', kind === 'sources' ? 'onLinkDrawAskSources' : 'onLinkDrawAskTargets'); return q; }
-    try { if (kind === 'sources') f(q); else f(q.fromId, q); } catch (err) { console.error('[R26] ' + (kind === 'sources' ? 'onLinkDrawAskSources' : 'onLinkDrawAskTargets') + ':', err); }
+    if (typeof f !== 'function') { console.warn('[Intergentum] режим рисования с ask: нет обработчика', kind === 'sources' ? 'onLinkDrawAskSources' : 'onLinkDrawAskTargets'); return q; }
+    try { if (kind === 'sources') f(q); else f(q.fromId, q); } catch (err) { console.error('[Intergentum] ' + (kind === 'sources' ? 'onLinkDrawAskSources' : 'onLinkDrawAskTargets') + ':', err); }
     return q;
   };
   P._keys = function (a) { const S = new Set(); if (Array.isArray(a)) for (const r of a) { const i = this.e._resolve(r); if (i >= 0) S.add(i + ':' + (this.e.universe.gen[i] | 0)); } return S; };
@@ -192,7 +193,7 @@
   P.pickAt = function (sx, sy, test, pad) {
     const e = this.e, u = e.universe, m = this.o.minHitPx;
     let best = -1, bd = Infinity;
-    const pk = R26.ResizeHit && R26.ResizeHit.pick(u, e.camera, sx, sy);
+    const pk = Graph.ResizeHit && Graph.ResizeHit.pick(u, e.camera, sx, sy);
     if (pk && test(pk.body)) return pk.body;
     // мелкие: зона не меньше minHitPx по стороне, ближайшее к курсору
     for (const i of this._near(sx, sy, m + pad)) {
@@ -233,7 +234,7 @@
     this._dimGen++; this.e.dom._dimDirty = true;   // при протяжке приглушаются не-цели
     // Д-19: протяжка началась — источник известен; хозяин может сменить текст тултипа (после умолчания opts.tooltip)
     { const f = this.e.onLinkDrawStart;
-      if (typeof f === 'function') { try { f(this.e.nodeIdOf(i), { from: i, h, setTooltip: (txt) => this.setTooltip(txt), tooltip: this._tipText, event: ev || null }); } catch (err) { console.error('[R26] onLinkDrawStart:', err); } } }
+      if (typeof f === 'function') { try { f(this.e.nodeIdOf(i), { from: i, h, setTooltip: (txt) => this.setTooltip(txt), tooltip: this._tipText, event: ev || null }); } catch (err) { console.error('[Intergentum] onLinkDrawStart:', err); } } }
     if (!this.ses) return true;   // хозяин остановил режим из обработчика
     // Д-24: «к кому от X» — линия уже тянется, но не прилипает, пока нет ответа (ответ может прийти и синхронно)
     if (this.o.ask) { const S = this.ses; this._ask('targets', i, (A) => { S.ask = A; }); if (this.ses !== S) return true; }
@@ -280,7 +281,7 @@
     if (!fromLive || tgt < 0) {
       if (ov) ov.remove(S.h);
       if (fromLive) {
-        const w = this._world(S.sx, S.sy), pk = R26.ResizeHit && R26.ResizeHit.pick(u, e.camera, S.sx, S.sy);
+        const w = this._world(S.sx, S.sy), pk = Graph.ResizeHit && Graph.ResizeHit.pick(u, e.camera, S.sx, S.sy);
         const room = pk && u.cls[pk.body] === CLS().ROOM ? pk.body : this._roomAt(w);
         const over = pk && pk.body !== S.from && u.cls[pk.body] !== CLS().ROOM ? pk.body : -1;
         // reason: 'timeout' — ответа «к кому» не дождались; 'not_allowed' — под точкой нода, но к ней нельзя; 'empty' — мимо нод
@@ -303,7 +304,7 @@
   };
   P._emit = function (fn, info) {
     const f = this.e[fn]; if (typeof f !== 'function') return null;
-    try { return fn === 'onLinkDrawn' ? f(info.fromId, info.toId, info) : f(info); } catch (err) { console.error('[R26] ' + fn + ':', err); }
+    try { return fn === 'onLinkDrawn' ? f(info.fromId, info.toId, info) : f(info); } catch (err) { console.error('[Intergentum] ' + fn + ':', err); }
     return null;
   };
 
@@ -355,7 +356,7 @@
     const f = this.e[fn]; if (typeof f !== 'function') return;
     const e = this.e;
     try { f(e.nodeIdOf(S.from), e.nodeIdOf(t), { from: S.from, to: t, h: S.h, setTooltip: (txt) => this.setTooltip(txt), tooltip: this._tipText }); }
-    catch (err) { console.error('[R26] ' + fn + ':', err); }
+    catch (err) { console.error('[Intergentum] ' + fn + ':', err); }
   };
 
   // ── ТУЛТИП У КУРСОРА (только во время протяжки) ──
@@ -375,8 +376,8 @@
     if (!this.ses) this._tipPlace();
   };
   P.leave = function () { this._out = true; if (!this.ses) this._tipSync(); };
-  // тултип — общий элемент у курсора (R26.CursorTip, overlay.js): тот же вид, что у подсказки линии (Д-23)
-  P._ct = function () { return this._ctip || (this._ctip = new R26.CursorTip(this.e)); };
+  // тултип — общий элемент у курсора (Graph.CursorTip, overlay.js): тот же вид, что у подсказки линии (Д-23)
+  P._ct = function () { return this._ctip || (this._ctip = new Graph.CursorTip(this.e)); };
   P._tip = function (txt) {
     const t = this._ct();
     if (txt == null) { t.hide(); return; }
@@ -444,5 +445,5 @@
     return 1 - (1 - m) * this.t;
   };
 
-  R26.DrawLinks = DrawLinks;
+  Graph.DrawLinks = DrawLinks;
 })();

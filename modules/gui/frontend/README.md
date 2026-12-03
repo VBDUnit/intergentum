@@ -27,7 +27,7 @@ src/
   lang/           подключение языков интерфейса
   panel/ files/ links/ palettes/ activity-menu/ activity-settings/   боковая панель и вклады модулей
   styles/ assets/ icons/
-vendor/engine/    движок графа R26 (журнал — CHANGELOG.md, ручки — API_RU.md, порядок скриптов — SCRIPTS.txt)
+vendor/engine/    движок графа Intergentum (журнал — CHANGELOG.md, ручки — API_RU.md, порядок скриптов — SCRIPTS.txt)
 vendor/controls/  библиотека контролов (журнал — CHANGELOG.md, руководство — CONTROLS_GUIDE.md)
 ```
 

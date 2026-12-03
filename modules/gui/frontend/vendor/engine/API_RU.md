@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
-# R26 · РУЧКИ ДВИЖКА ГРАФА (справочник API)
+# Intergentum · РУЧКИ ДВИЖКА ГРАФА (справочник API)
 
 > Одно место для всех публичных ручек. Обновлять при каждой новой ручке. Подробности и история решений —
 > в файлах, указанных у разделов. Если текст расходится с кодом — прав код.
@@ -9,7 +9,7 @@
 ## 1. Компонент
 | Что | Как |
 |---|---|
-| Создать | `const engine = R26.createEngine({ config: {…переопределения}, capacity, autoRun, startScenario })` |
+| Создать | `const engine = Intergentum.graph.createEngine({ config: {…переопределения}, capacity, autoRun, startScenario })` |
 | Жизнью управляет хозяин | `hostLifecycle: true` — движок не принимает решений о существовании тел: `kill` только сдувает в бусину, бусина сама не тает, нет каскадов смерти комнат и суда комнаты, пин-бессмертие не действует; `kill(комнаты)` — вспышка рамки; растворение — `d.dissolve` |
 | Пустой старт | `startScenario: false` — `attach` не строит демо-мир, `clear` в HUD его не возвращает (граф строит хозяин) |
 | Встроить / убрать | `engine.attach(hostEl)` · `engine.detach()` — цикл, слушатели, DOM, наблюдатель размера |
@@ -21,9 +21,9 @@
 | Разбудить дроссель | `engine.wakeUpDude()` |
 | Продакшен | `cfg.debugHud = false`, `cfg.accessValidator = false`, `cfg.enableAnimations` |
 | Тема | `engine.setTheme('dark' \| 'light')` · `engine.getTheme()` → `{ name, palette }` · `engine.dom.toggleTheme()` |
-| Палитра тем | `R26.THEMES.dark / .light` — только чтение (`bg`, `text`, `textdim`, `cardWarm`, `cardCold`, …); `engine.onThemeApplied(name, palette)` — после каждого применения темы |
+| Палитра тем | `Intergentum.graph.THEMES.dark / .light` — только чтение (`bg`, `text`, `textdim`, `cardWarm`, `cardCold`, …); `engine.onThemeApplied(name, palette)` — после каждого применения темы |
 | Шрифты | CSS-переменные на хосте или выше: `--eng-font-ui` (подписи, текст, GUI, тултипы маркеров), `--eng-font-mono` (шапки карточек, подписи комнат, служебное, HUD). Без них — прежние `system-ui` / `ui-monospace`. Только семейства |
-| Путь ассетов | `cfg.assetsBase` (`'assets/'`): пути движка вида `'assets/…'` (конфиг, json и пути внутри, аргументы загрузчиков оверлея) берутся от него. Другие пути (`./assets/…`, `/…`, `http…`) — как есть. Резолвер — `R26.assetUrl(cfg, p)` |
+| Путь ассетов | `cfg.assetsBase` (`'assets/'`): пути движка вида `'assets/…'` (конфиг, json и пути внутри, аргументы загрузчиков оверлея) берутся от него. Другие пути (`./assets/…`, `/…`, `http…`) — как есть. Резолвер — `Intergentum.graph.assetUrl(cfg, p)` |
 
 ## 2. Мир нод — рождение, смерть, связи (Demiurge, `engine.demiurge`)
 | Что | Как |
@@ -163,8 +163,8 @@ room, roomActivityId, event, clientX, clientY }`. Браузерное меню 
 ## 3. Камера и укладка (`engine.js`)
 | Что | Как |
 |---|---|
-| Запись траекторий (отладка) | `R26.recorderOf(engine)` → `.start()` / `.stop()` / `.toggle()` / `.isOn()` / `.download()`; `.last` — последняя запись (JSON `r26-rec-1`: objs, frames; в кадре — изменившиеся строки объектов, камера, сессия жеста, ввод, действия). Кнопки HUD «● запись» / «скачать запись», индикатор REC справа вверху. Кап — `cfg.recMaxObjects` (256), `cfg.recMaxFrames` (7200). Выкл — ноль работы (обёртки только на время записи). Файл `engine/recorder.js` подключается после `engine.js` |
-| Ориентация укладки | `engine.setLayoutOrientation('h' \| 'v')` · `getLayoutOrientation()` — 'h': дети справа, корневые стопкой вниз; 'v': дети снизу, сиблинги вправо (новый справа), корневые рядом вправо. Сразу «упорядочить всё» и общий план. Одна на движок. `cfg.orientationArrangeDetached` (false) — оторванные встают на место укладки. Отступы рамки в 'v' — `cfg.frameVL/VT/VR/VB`; активные — `R26.framePads(cfg)` |
+| Запись траекторий (отладка) | `Intergentum.graph.recorderOf(engine)` → `.start()` / `.stop()` / `.toggle()` / `.isOn()` / `.download()`; `.last` — последняя запись (JSON `intergentum-rec-1`: objs, frames; в кадре — изменившиеся строки объектов, камера, сессия жеста, ввод, действия). Кнопки HUD «● запись» / «скачать запись», индикатор REC справа вверху. Кап — `cfg.recMaxObjects` (256), `cfg.recMaxFrames` (7200). Выкл — ноль работы (обёртки только на время записи). Файл `engine/recorder.js` подключается после `engine.js` |
+| Ориентация укладки | `engine.setLayoutOrientation('h' \| 'v')` · `getLayoutOrientation()` — 'h': дети справа, корневые стопкой вниз; 'v': дети снизу, сиблинги вправо (новый справа), корневые рядом вправо. Сразу «упорядочить всё» и общий план. Одна на движок. `cfg.orientationArrangeDetached` (false) — оторванные встают на место укладки. Отступы рамки в 'v' — `cfg.frameVL/VT/VR/VB`; активные — `Intergentum.graph.framePads(cfg)` |
 | Перелёт к нодам / комнатам / всему | `engine.flyTo(ids, durSec)` — `ids` пусто → общий план; одна нода → она приоритетная |
 | GUI-нода — особый перелёт | `cfg.cameraGuiFitK` (2): камера в 2 раза дальше обычного; `cfg.cameraStartOnGui` — запуск/clear летит на неё (без приоритета) |
 | Перелёт к мировой точке | `engine.flyToPoint(x, y, durSec, scale)` — точка в центр, масштаб по умолчанию текущий |
@@ -271,7 +271,7 @@ engine.removeNodeEffect(h, now)                // доигрывает; now = tr
 engine.flashNode(ref, { gain: 3, decayMs: 1000, pauseMs: 300, count: 3, pow: 2.5, visibleOnly: true })
 engine.stopFlash(ref, now)                     // все вспышки тела
 engine.nodeFx.has(ref, type) · isLive(h) · clear() · stats
-R26.NodeFx.defineType(name, { views, opts(cfg, o), start(fx), step(fx, ctx) → false = конец })   // новый тип
+Intergentum.graph.NodeFx.defineType(name, { views, opts(cfg, o), start(fx), step(fx, ctx) → false = конец })   // новый тип
 ```
 - **Вспышка ('flash')**: мгновенно до `gain`, спад `(1 − t)^pow` за `decayMs`, пауза `pauseMs`. `count` > 0 — столько
   вспышек; 0 — пока тело не станет приоритетным; −1 — пока не снимут. Снятие — текущий спад доигрывает.
@@ -292,7 +292,7 @@ R26.NodeFx.defineType(name, { views, opts(cfg, o), start(fx), step(fx, ctx) → 
 | Ручка | Что |
 |---|---|
 | `cfg.guiSkin` | вкл (LOD 0/1; дальше — обычная плашка) |
-| `cfg.guiSkinK` | логических px на пиксель исходника (0.67 — как в R26 Design) |
+| `cfg.guiSkinK` | логических px на пиксель исходника (0.67 — как в Intergentum Design) |
 | `cfg.guiParallaxRangePx` | экранное расстояние от центра, на котором параллакс бруска максимален (460) |
 - Брусок `assets/gui/gui_back.png` (node.png, обрезан по бруску) и крышка `assets/gui/gui_cap.png` (node_cap.png) — оба 9-срезом
   внахлёст (9 кусков: кромки и центр заходят под соседей на 1.5 px, углы поверх — без стыков; растяжение процентами — ресайз без записей).
@@ -442,7 +442,7 @@ engine.stopSway(ref, now)
   (8) одновременно; один звук у одного тела — не чаще `audioRetriggerMs` (40 мс).
 - **Канал** — непрозрачный ключ (строка или целое; 64-битные — строкой); `0`/не задан — свой. `play` в занятый канал — замена.
 - Вкладка скрыта (`audioMuteHidden`) — контекст на паузе. Лимитер на общей шине (`audioLimiter`).
-- **Покачивание** — эффект `'sway'` (`R26.NodeFx`): поворот карточки вокруг центра (и её тени), только пока качается; концы
+- **Покачивание** — эффект `'sway'` (`Intergentum.graph.NodeFx`): поворот карточки вокруг центра (и её тени), только пока качается; концы
   рёбер, линии оверлея и зона клика не поворачиваются. `count`: > 0 — столько качков; 0 — пока нода не станет приоритетной;
   −1 — пока не снимут. Снятие — доигрывает текущий качок до нуля; `now` — сразу. Со вспышкой — одновременно. Узелок и комната
   не качаются (у узелка эффект ждёт, пока он станет карточкой).

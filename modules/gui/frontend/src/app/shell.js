@@ -29,7 +29,7 @@ import { createLayout } from '../layout/layout.js';
 import { panelTexts } from '../panel/texts.js';
 import { loadValue, saveValue } from '../core/local-store.js';
 
-const KEY = 'fmaos.shell';
+const KEY = 'intergentum.shell';
 
 function readState() { const v = loadValue(KEY, null); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; }
 function writeState(s) { saveValue(KEY, s); }

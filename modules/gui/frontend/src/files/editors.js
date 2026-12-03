@@ -8,7 +8,7 @@
    Режим md по умолчанию — разметка; человек переключил — запоминаем в браузере и следующий md открываем так же. */
 
 const SYNTAX = new Map();            // расширение → { make: () => Syntax, title }
-const MD_MODE_KEY = 'fmaos.editor.md_mode';
+const MD_MODE_KEY = 'intergentum.editor.md_mode';
 
 export const EDIT_MAX = 10 * 1024 * 1024;   // правка — до 10 МБ; больше — только начало, только чтение
 

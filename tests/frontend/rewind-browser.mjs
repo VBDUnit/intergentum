@@ -17,7 +17,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (fn) => { for (let n = 0; n < 400; n++) { if (fn()) return; await sleep(25); } throw new Error('timeout'); };
 try {
   const host = document.querySelector('#app'); host.style.cssText = 'width:1000px;height:700px;position:relative';
-  const engine = R26.createEngine({ autoRun: false, startScenario: false, hostLifecycle: true,
+  const engine = Intergentum.graph.createEngine({ autoRun: false, startScenario: false, hostLifecycle: true,
     config: { debugHud: false, assetsBase: '/modules/gui/frontend/vendor/engine/assets/' } });
   engine.attach(host);
   const mirror = createMirror(), commands = createCommands(mirror), binding = createGraphBinding(engine, mirror);

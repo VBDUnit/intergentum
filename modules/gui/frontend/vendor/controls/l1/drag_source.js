@@ -25,7 +25,9 @@
 // Указатель не захватывается: события идут обычным путём, хозяин ищет цель
 // своим способом (копия — pointer-events: none).
 
-const MOUSE_SLOP = 4, TOUCH_SLOP = 8, LONG_MS = 400, CLICK_EAT_MS = 400;
+import { attachTouchScroll } from './touch_scroll.js';
+
+const MOUSE_SLOP = 4, CLICK_EAT_MS = 400;
 
 // Копия элемента в слое: тот же размер, то же место экрана, тот же вид.
 // Слой лежит вне контрола, поэтому всё, что приходило каскадом от контейнера
@@ -104,17 +106,20 @@ export class DragSource {
     this.active = null;          // {node, item, el}
     this._press = null;
     this._eatUntil = 0;
-    this._down = (e) => this._onDown(e);
+    this._down = (e) => { this._eatUntil = 0; this._onDown(e); };
     this._moveW = (e) => this._onMove(e);
     this._upW = (e) => this._onUp(e);
     this._block = (e) => { if (this._press || this._held) { e.preventDefault(); } };
     this._wheel = (e) => { if (this._held) { e.preventDefault(); e.stopPropagation(); } };
-    this._click = (e) => { if (performance.now() < this._eatUntil) { e.preventDefault(); e.stopPropagation(); this._eatUntil = 0; } };
+    this._click = (e) => { if (performance.now() < this._eatUntil && (e.pointerId == null || e.pointerId === this._releasedId)) { e.preventDefault(); e.stopPropagation(); this._eatUntil = 0; } };
     this._native = (e) => { if (this.enabled && this.layer) e.preventDefault(); };
     this.root.addEventListener('pointerdown', this._down);
     this.root.addEventListener('dragstart', this._native);
     this.root.addEventListener('wheel', this._wheel, {capture: true, passive: false});
     document.addEventListener('click', this._click, true);
+    if (!o.surfaceOwnsTouch) {
+      this._touch = attachTouchScroll(this.root, {hold: e => this.touchHold(e)});
+    }
     this._sync();
   }
 
@@ -133,7 +138,10 @@ export class DragSource {
   }
 
   destroy() {
+    this._touch?.destroy();
     this._cancelPress();
+    this._held = 0;
+    this._unlisten();
     if (this.active) this.end(this.active.node);
     this.root.removeEventListener('pointerdown', this._down);
     this.root.removeEventListener('dragstart', this._native);
@@ -142,29 +150,44 @@ export class DragSource {
     this.root.removeAttribute('data-draggable');
   }
 
+  // The scrolling surface arbitrates touch hold versus pan before taking the item.
+  touchHold(e) {
+    if (!this.enabled || !this.layer || this.active || this._press) return null;
+    const initial = this.pick(e);
+    if (!initial) return null;
+    return () => {
+      const current = this.pick(e);
+      if (!this.enabled || !this.layer || !current || current.item !== initial.item || !initial.el.isConnected) return false;
+      this._arm(e, current);
+      this._start(e);
+      return true;
+    };
+  }
+
   _onDown(e) {
+    if (e.pointerType === 'touch') return;
     if (!this.enabled || !this.layer || this._press || this.active) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (e.altKey) return;
     const p = this.pick(e);
     if (!p) return;
-    this._press = {id: e.pointerId, type: e.pointerType, x: e.clientX, y: e.clientY, p, timer: 0, last: e};
+    this._arm(e, p);
+  }
+
+  _arm(e, p) {
+    this._press = {id: e.pointerId, type: e.pointerType, x: e.clientX, y: e.clientY, p};
     window.addEventListener('pointermove', this._moveW, true);
     window.addEventListener('pointerup', this._upW, true);
     window.addEventListener('pointercancel', this._upW, true);
     document.addEventListener('selectstart', this._block, true);
     document.addEventListener('contextmenu', this._block, true);
-    if (e.pointerType === 'touch') {
-      this._press.timer = setTimeout(() => { const pr = this._press; if (pr) this._start(pr.last); }, LONG_MS);
-    }
   }
 
   _onMove(e) {
     const pr = this._press;
     if (!pr || e.pointerId !== pr.id) return;
-    pr.last = e;
     const d = Math.hypot(e.clientX - pr.x, e.clientY - pr.y);
-    if (pr.type === 'touch') { if (d > TOUCH_SLOP) this._cancelPress(); return; }
+
     if (d > MOUSE_SLOP) this._start(e);
   }
 
@@ -172,6 +195,7 @@ export class DragSource {
     const pr = this._press;
     if (pr && e.pointerId === pr.id) { this._cancelPress(); return; }
     if (this._held && e.pointerId === this._held) {
+      this._releasedId = e.pointerId;
       this._held = 0;
       this._eatUntil = performance.now() + CLICK_EAT_MS;
       this._unlisten();
@@ -181,7 +205,6 @@ export class DragSource {
   _cancelPress() {
     const pr = this._press;
     if (!pr) return;
-    clearTimeout(pr.timer);
     this._press = null;
     if (!this._held) this._unlisten();
   }
@@ -197,7 +220,6 @@ export class DragSource {
   // Чтение раскладки — здесь, в обработчике события.
   _start(e) {
     const pr = this._press;
-    clearTimeout(pr.timer);
     this._press = null;
     const {item, el} = pr.p;
     if (!el.isConnected) { this._unlisten(); return; }

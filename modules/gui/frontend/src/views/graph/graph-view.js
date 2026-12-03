@@ -17,7 +17,7 @@
    - Режиссёр включается вручную (director.js). При выключенном режиссёре камера один раз перелетает к первому
      дочернему агенту (first-agent-camera.js). Касание камеры человеком отменяет автоматику, поэтому перелёты по командам
      интерфейса идут через одну дверь — userFly (сообщает хозяину камеры camera-owner.js, что камеру двинул человек).
-   - Тема движка следует теме приложения; фон приложения берётся из палитры движка (R26.THEMES, onThemeApplied),
+   - Тема движка следует теме приложения; фон приложения берётся из палитры движка (Graph.THEMES, onThemeApplied),
      поэтому панели и граф всегда одного цвета.
    - Шрифты движка — шрифты либы (CSS-переменные --eng-font-*, стили .graph-host).
    - Ассеты движка — из vendor/engine/assets (cfg.assetsBase).
@@ -56,8 +56,8 @@ const FROM = 'graph';
 const ASSETS = 'vendor/engine/assets/';
 
 export function createGraphView(params, ctx) {
-  const R26 = window.R26;
-  if (!R26 || !R26.createEngine) throw new Error('[graph] движок не загружен (vendor/engine, классические скрипты до модулей)');
+  const Graph = window.Intergentum.graph;
+  if (!Graph || !Graph.createEngine) throw new Error('[graph] движок не загружен (vendor/engine, классические скрипты до модулей)');
   const mirror = ctx && ctx.mirror;
 
   let highlight = null;
@@ -89,7 +89,7 @@ export function createGraphView(params, ctx) {
       overlay = document.createElement('div');
       overlay.className = 'graph-controls';
       frame.append(host, overlay);
-      engine = R26.createEngine({
+      engine = Graph.createEngine({
         autoRun: false,
         startScenario: false,
         // жизнью тел управляет модель (патч 3): движок не растворяет бусины, не каскадит смерти комнат, пин-бессмертия нет

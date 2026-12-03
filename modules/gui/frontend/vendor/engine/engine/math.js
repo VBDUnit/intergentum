@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* R26 · math.js — детерминированная арифметика без аллокаций.
+/* Intergentum · math.js — детерминированная арифметика без аллокаций.
    Вся случайность в движке идёт ТОЛЬКО отсюда (hash01). Math.random в кодовой базе нет. */
-(function (R26) {
+(function (Graph) {
   // 2F · П-1: dc-хост может пере-исполнить модуль (стрим-обновление). Повтор запрещён:
   // перезапись прототипов под живыми экземплярами = химера старых и новых методов.
-  var __R = (typeof R26 !== 'undefined' ? R26 : (window.R26 || (window.R26 = {})));
-  if (__R.__loaded_math) { console.warn('[R26] модуль math: повторное исполнение подавлено (П-1)'); return; }
-  __R.__loaded_math = 1;
+  if (Graph.__loaded_math) { console.warn('[Intergentum] модуль math: повторное исполнение подавлено (П-1)'); return; }
+  Graph.__loaded_math = 1;
 
   // ГЕНЕРАТОР · копия rng.js (чистая комната, 21.10.2026, Д-36) — бит-в-бит; конструкция и подбор констант
   // описаны в шапке оригинала (engine/rng/rng.js). Взяты seedOf / hashU32 / hash01; поток createRng движку не нужен.
@@ -46,7 +45,7 @@
   const clamp = (v, lo, hi) => v < lo ? lo : v > hi ? hi : v;
   const lerp = (a, b, t) => a + (b - a) * t;
 
-  R26.math = { hash01, hashU32, seedOf, clamp, lerp };
+  Graph.math = { hash01, hashU32, seedOf, clamp, lerp };
 
   // ============================================================
   // M6·C этап 1 — матрицы комнат (offset + uniform scale, без вращения)
@@ -129,18 +128,18 @@
     return out2;
   }
 
-  R26.math.getRoomMatrix = getRoomMatrix;
-  R26.math.toWorld = toWorld;
-  R26.math.toLocal = toLocal;
+  Graph.math.getRoomMatrix = getRoomMatrix;
+  Graph.math.toWorld = toWorld;
+  Graph.math.toLocal = toLocal;
 
   // 2D₁ · Получить мировую позицию тела i (учитывая матрицу его комнаты). Без аллокаций, out2 = [x,y].
   // Для тела с roomIdx=-1 (корневая комната/тело леса) — posX/posY уже в World.
   // Для тела с roomIdx=r — posX/posY в Local(r), матрица переводит: world = tx(r) + sx(r) · local.
   // ПЕРЕДЕЛКА: раньше здесь был СВОЙ путь через матрицу комнаты. Теперь — та же единая ось,
   // что и у цели (walkChainToWorld, вид FACT). Определение стоит ниже оси, поэтому здесь только
-  // делегирование через R26.math — к моменту вызова ось уже зарегистрирована.
+  // делегирование через Graph.math — к моменту вызова ось уже зарегистрирована.
   function getWorldPos(u, i, out2) {
-    return R26.math.walkChainToWorld(u, i, R26.math.KIND.FACT, out2);
+    return Graph.math.walkChainToWorld(u, i, Graph.math.KIND.FACT, out2);
   }
   // Мировой масштаб тела i (для sizeW/H, кегля, толщин на экране).
   // 1.5 · читает ленту rscale, а не матрицу: после впекания матрица масштаба не несёт (sx ≡ 1).
@@ -149,8 +148,8 @@
     const s = u.rscale[i];
     return s > 0 ? s : 1;
   }
-  R26.math.getWorldPos = getWorldPos;
-  R26.math.getWorldScale = getWorldScale;
+  Graph.math.getWorldPos = getWorldPos;
+  Graph.math.getWorldScale = getWorldScale;
 
   // ============================================================
   // СТАБИЛИЗАЦИЯ · МИРОВАЯ ЦЕЛЬ ТЕЛА (единственное новое выражение всей работы)
@@ -200,7 +199,7 @@
   // Корневая комната тела i (самая внешняя в цепочке roomIdx). Для самой корневой комнаты — она сама.
   // Тело вне комнат — -1. Группировка пинов по комнатам, арифметики смещения здесь нет.
   function rootRoomOf(u, i) {
-    const CLSR = R26.Universe ? R26.Universe.CLS.ROOM : 4;
+    const CLSR = Graph.Universe ? Graph.Universe.CLS.ROOM : 4;
     let r = u.roomIdx[i];
     if (r < 0) return u.cls[i] === CLSR ? i : -1;
     let guard = 0;
@@ -259,10 +258,10 @@
     out2[0] = ww / s; out2[1] = wh / s; return out2;
   }
 
-  R26.math.localToWorldLocation = localToWorldLocation;
-  R26.math.worldToLocalLocation = worldToLocalLocation;
-  R26.math.localToWorldSize = localToWorldSize;
-  R26.math.worldToLocalSize = worldToLocalSize;
+  Graph.math.localToWorldLocation = localToWorldLocation;
+  Graph.math.worldToLocalLocation = worldToLocalLocation;
+  Graph.math.localToWorldSize = localToWorldSize;
+  Graph.math.worldToLocalSize = worldToLocalSize;
 
   // ─────────── ЕДИНАЯ ОСЬ ОБХОДА ЦЕПОЧКИ (переделка по требованию автора) ───────────
   //
@@ -340,18 +339,18 @@
     return walkChainToWorld(u, i, KIND.LAYOUT, out2);
   }
 
-  R26.math.KIND = KIND;
-  R26.math.walkChainToWorld = walkChainToWorld;
-  R26.math.unwalkFromWorld = unwalkFromWorld;
+  Graph.math.KIND = KIND;
+  Graph.math.walkChainToWorld = walkChainToWorld;
+  Graph.math.unwalkFromWorld = unwalkFromWorld;
 
-  R26.math.localFactToWorld = localFactToWorld;
-  R26.math.worldFactToLocal = worldFactToLocal;
-  R26.math.localTargetToWorld = localTargetToWorld;
-  R26.math.worldTargetToLocal = worldTargetToLocal;
-  R26.math.localLayoutToWorld = localLayoutToWorld;
+  Graph.math.localFactToWorld = localFactToWorld;
+  Graph.math.worldFactToLocal = worldFactToLocal;
+  Graph.math.localTargetToWorld = localTargetToWorld;
+  Graph.math.worldTargetToLocal = worldTargetToLocal;
+  Graph.math.localLayoutToWorld = localLayoutToWorld;
 
-  R26.math.getTargetInRootRoomOrigin = getTargetInRootRoomOrigin;
-  R26.math.rootRoomOf = rootRoomOf;
+  Graph.math.getTargetInRootRoomOrigin = getTargetInRootRoomOrigin;
+  Graph.math.rootRoomOf = rootRoomOf;
 
   // ─────────── РАЗМЕР ТЕЛА, КАК ОН НАРИСОВАН ───────────
   // Мировой размер тела (getWorldScale × факт-размер) — это размер КАРТОЧКИ. Узелок рендер рисует меньше: экранная сторона
@@ -376,7 +375,7 @@
     if (u.get_fact_morph(i) < u.cfg.beadViewUntil) { const sh = beadShrink(u, i, camScale); w *= sh; h *= sh; }
     out2[0] = w; out2[1] = h; return out2;
   }
-  R26.math.beadShrink = beadShrink;
-  R26.math.drawnBodyWorldSize = drawnBodyWorldSize;
+  Graph.math.beadShrink = beadShrink;
+  Graph.math.drawnBodyWorldSize = drawnBodyWorldSize;
 
-})(window.R26 || (window.R26 = {}));
+})(window.Intergentum.graph);

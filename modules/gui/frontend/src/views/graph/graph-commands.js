@@ -38,7 +38,7 @@ export const GRAPH_DIRECTOR = 'graph.director';       // команда: реж�
 export const GRAPH_DIRECTOR_ON = 'graphDirector';      // состояние шины { kind: 'director', id: 'on' | 'off' }
 export const GRAPH_STORY = 'graph.story';              // команда: субтитры режиссёра «рассказ» / «события»
 export const GRAPH_STORY_ON = 'graphStory';            // состояние шины { kind: 'story', id: 'on' | 'off' }
-const ORIENT_KEY = 'fmaos.graph.orientation';
+const ORIENT_KEY = 'intergentum.graph.orientation';
 
 // ориентация, выбранная человеком в этом браузере: 'h' | 'v'; не выбирал — дети снизу (владелец, 29.10)
 export function savedOrientation() { try { return localStorage.getItem(ORIENT_KEY) === 'h' ? 'h' : 'v'; } catch (e) { return 'v'; } }

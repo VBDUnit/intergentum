@@ -37,7 +37,7 @@ import { resolve, Lang, bindAttr } from '../core/lang/index.js';
 import { panelTexts } from './texts.js';
 import { loadValue, saveValue } from '../core/local-store.js';
 
-const KEY = 'fmaos.panel';
+const KEY = 'intergentum.panel';
 const MIN_W = 300, MIN_GRAPH_W = 160;
 
 /* П-3, ручки поведения щелчка по ноде (вывести в настройки — потом). */

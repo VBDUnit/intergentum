@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* R26 · resize-hit.js — ХИТБОКСЫ РЕСАЙЗА. Чистая геометрия, без жестов и без состояния.
+/* Intergentum · resize-hit.js — ХИТБОКСЫ РЕСАЙЗА. Чистая геометрия, без жестов и без состояния.
 
    ЧТО ЭТО. Функция-справка: «курсор в такой-то точке холста — над какой зоной ноды он?».
    Ответ: одна из восьми зон края, 'center', либо null (вне ноды). Ничего не меняет, ничего
@@ -23,9 +23,9 @@
    не работает: функция возвращает 'center'.  */
 
 (function () {
-  const R26 = (window.R26 = window.R26 || {});
-  if (R26.__loaded_resize_hit) { console.warn('[R26] модуль resize-hit: повторное исполнение подавлено (П-1)'); return; }
-  R26.__loaded_resize_hit = 1;
+  const Graph = window.Intergentum.graph;
+  if (Graph.__loaded_resize_hit) { console.warn('[Intergentum] модуль resize-hit: повторное исполнение подавлено (П-1)'); return; }
+  Graph.__loaded_resize_hit = 1;
 
   // Зоны. Имена совпадают с курсорами CSS (nwse-resize и т.д. собираются по ним же).
   const ZONE = {
@@ -68,9 +68,9 @@
     camera.localToScreen(u, i, u.get_fact_pos_x(i), u.get_fact_pos_y(i), c);
 
     // ГАБАРИТ на холсте — КАК НАРИСОВАН: мировой размер карточки, у узелка — со сжатием рендера
-    // (R26.math.drawnBodyWorldSize, единственный источник для рендера и ввода). Мировой → экранный — через камеру.
+    // (Graph.math.drawnBodyWorldSize, единственный источник для рендера и ввода). Мировой → экранный — через камеру.
     const s2 = camera._hitS || (camera._hitS = [0, 0]);
-    R26.math.drawnBodyWorldSize(u, i, camera.scale, s2);
+    Graph.math.drawnBodyWorldSize(u, i, camera.scale, s2);
     const w = camera.worldSizeToScreen(s2[0]);
     const h = camera.worldSizeToScreen(s2[1]);
     out.screen = { cx: c.x, cy: c.y, w: w, h: h };
@@ -110,7 +110,7 @@
     // верхняя полоса N > центр — верхний край внутри шапки отдан перемещению (ресайз вверх — за углы или когда шапка
     // мельче полосы). Шапка мельче 6 экранных px — зоны нет (не попасть, пусть будет содержимое).
     if ((z === ZONE.CENTER || z === ZONE.N) && C.nodeHeaderPx > 0) {
-      const hdr = camera.worldSizeToScreen(C.nodeHeaderPx * R26.math.getWorldScale(u, i));
+      const hdr = camera.worldSizeToScreen(C.nodeHeaderPx * Graph.math.getWorldScale(u, i));
       if (hdr >= 6 && dy <= -hh + hdr) z = ZONE.MOVE;
     }
 
@@ -122,7 +122,7 @@
   // Поиск тела под точкой холста: сверху вниз по индексам (позже созданные — выше).
   // Комнаты пропускаются: их ресайз не делается (решение автора — не запрещать, а просто не делать).
   function pick(u, camera, sx, sy) {
-    const CLSR = R26.Universe.CLS.ROOM;
+    const CLSR = Graph.Universe.CLS.ROOM;
     for (let i = u.count - 1; i >= 0; i--) {
       if (!(u.flags[i] & 1) || u.cls[i] === CLSR) continue;
       if (u.get_fact_opacity(i) <= 0.01) continue;
@@ -132,5 +132,5 @@
     return null;
   }
 
-  R26.ResizeHit = { hitTest, pick, ZONE, CURSOR, OPPOSITE };
+  Graph.ResizeHit = { hitTest, pick, ZONE, CURSOR, OPPOSITE };
 })();

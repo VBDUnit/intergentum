@@ -22,7 +22,7 @@ import { activityLook } from '../activity-look.js';
 import { activitySettingsTexts as AT } from '../../activity-settings/texts.js';
 import { KIND } from '../../world/world.js';
 
-const STYLE = 'fmaos-settings-of';
+const STYLE = 'intergentum-settings-of';
 const actId = (v) => (v && v.kind === 'activity' ? v.id : null);
 
 export function createNodeHighlight(engine, binding, mirror, ownFrom) {

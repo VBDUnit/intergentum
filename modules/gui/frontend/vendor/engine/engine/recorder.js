@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* R26 · ЗАПИСЬ ТРАЕКТОРИЙ (отладка, по умолчанию выкл).
+/* Intergentum · ЗАПИСЬ ТРАЕКТОРИЙ (отладка, по умолчанию выкл).
    Покадрово: мировые факт/цель/размер/морф/пин/флаги всех объектов сцены (кап cfg.recMaxObjects, по умолчанию 256 —
    при переполнении: тело сессии, приоритетное, корневые комнаты, затем видимые), камера, сессия жеста директора,
    ввод (указатель, колесо, клавиши), действия (упорядочить, ориентация, перелёт, рождения/смерти, churn и т.п.).
    Пишется только изменившееся (осевшая сцена — пустые кадры не пишутся). Выкл — ноль работы: обёртки ставятся
    на старте записи поверх экземпляра и снимаются на стопе, движок не знает о записи.
-   Только чтение мира — аксессорами get_* и R26.math; ни одной записи в ленты. */
+   Только чтение мира — аксессорами get_* и Graph.math; ни одной записи в ленты. */
 (function () {
-  if (!(window.R26 && window.R26.debugTools)) return;   // набор отладки выключен (debug-flag.js)
-  const R26 = (window.R26 = window.R26 || {});
+  if (!(window.Intergentum.graph && window.Intergentum.graph.debugTools)) return;   // набор отладки выключен (debug-flag.js)
+  const Graph = window.Intergentum.graph;
   const COLS = ['k', 'wx', 'wy', 'ws', 'fw', 'fh', 'tx', 'ty', 'm', 'pin', 'fl', 'flx', 'fly'];
   const NC = COLS.length;
   const r1 = (v) => Math.round(v * 10) / 10, r3 = (v) => Math.round(v * 1000) / 1000;
@@ -50,12 +50,12 @@
     // проверки скоупов остаются в оригинале, обёртка только смотрит.
     this._sel0 = new Set(); this._tw = []; this._s2buf = [];
     // ВТОРАЯ СТАБИЛИЗАЦИЯ — что она сделала с записываемыми ведомыми (только чтение её буфера W ПОСЛЕ такта; файл
-    // stabilizer2.js не тронут, обёртка — на свойство R26.PhysStab2.tick, демиург зовёт его по имени).
-    if (R26.PhysStab2 && typeof R26.PhysStab2.tick === 'function') {
-      const P2 = R26.PhysStab2, orig2 = P2.tick;
+    // stabilizer2.js не тронут, обёртка — на свойство Graph.PhysStab2.tick, демиург зовёт его по имени).
+    if (Graph.PhysStab2 && typeof Graph.PhysStab2.tick === 'function') {
+      const P2 = Graph.PhysStab2, orig2 = P2.tick;
       P2.tick = function (uu) {
         const r = orig2.apply(this, arguments);
-        if (self.on && uu === u) { try { self._s2(u); } catch (err) { console.error('[R26] rec s2', err); } }
+        if (self.on && uu === u) { try { self._s2(u); } catch (err) { console.error('[Intergentum] rec s2', err); } }
         return r;
       };
       this._w.push(() => { P2.tick = orig2; });
@@ -121,11 +121,11 @@
   Recorder.prototype.stop = function () {
     if (!this.on) return null;
     this.on = false;
-    for (let k = this._w.length - 1; k >= 0; k--) { try { this._w[k](); } catch (err) { console.error('[R26] rec unwrap', err); } }
+    for (let k = this._w.length - 1; k >= 0; k--) { try { this._w[k](); } catch (err) { console.error('[Intergentum] rec unwrap', err); } }
     this._w = [];
     const e = this.e, CFG = e.cfg;
     this.last = {
-      format: 'r26-rec-1',
+      format: 'intergentum-rec-1',
       date: new Date().toISOString(),
       page: location.pathname.split('/').pop(),
       durSec: r3((performance.now() - this.t0) / 1000),
@@ -146,7 +146,7 @@
     const L = this.last; if (!L) return false;
     const s = JSON.stringify(L), b = new Blob([s], { type: 'application/json' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(b);
-    a.download = 'r26_rec_' + L.date.replace(/[:.]/g, '-').slice(0, 19) + '.json';
+    a.download = 'intergentum_rec_' + L.date.replace(/[:.]/g, '-').slice(0, 19) + '.json';
     document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
     return s.length;
   };
@@ -169,13 +169,13 @@
       const m = (d.meta && d.meta[i]) || {};
       k = this.objs.length;
       this.objs.push({ i, gen: g, id: m.activityId != null ? m.activityId : null, label: m.label != null ? String(m.label).slice(0, 40) : null, preset: m.preset || null,
-        room: u.cls[i] === R26.Universe.CLS.ROOM, parent: u.parentIdx[i], roomIdx: u.roomIdx[i], since: this.fn });
+        room: u.cls[i] === Graph.Universe.CLS.ROOM, parent: u.parentIdx[i], roomIdx: u.roomIdx[i], since: this.fn });
       this._key.set(key, k);
     }
     return k;
   };
   Recorder.prototype._pick = function () {
-    const e = this.e, u = this.e.universe, CLSR = R26.Universe.CLS.ROOM, cap = this.cap, out = this._sel || (this._sel = []);
+    const e = this.e, u = this.e.universe, CLSR = Graph.Universe.CLS.ROOM, cap = this.cap, out = this._sel || (this._sel = []);
     out.length = 0;
     let live = 0; for (let i = 0; i < u.count; i++) if (u.flags[i] & 1) live++;
     if (live <= cap) { for (let i = 0; i < u.count; i++) if (u.flags[i] & 1) out.push(i); return out; }
@@ -191,7 +191,7 @@
   // тянули), итог x,y, мешают[[объект, роль, комната?, пересечение w×h]]]; мешают — тела буфера, чьи коробки (комната —
   // с отступами рамки) пересекают коридор от итога до факта шириной коробки ведомого. Свои предки не считаются.
   Recorder.prototype._s2 = function (u) {
-    const W = R26.PhysStab2.world; if (!W || !W.n) return;
+    const W = Graph.PhysStab2.world; if (!W || !W.n) return;
     // реформа по уровням: роль и влип — из буфера уровня (W.lrole, W.lstuck); тело вне решённых уровней — роль сборки
     const RL = (q) => (W.lrole && W.lrole[q] >= 0) ? W.lrole[q] : W.role[q];
     const st = u.stats.stab2 || {};
@@ -227,7 +227,7 @@
       dtTop: L.dtTop.slice().sort(by(2)), wTop: L.wTop.slice().sort(by(3)) };
   };
   Recorder.prototype._frame = function (now, ran, wMs) {
-    const e = this.e, u = e.universe, M = R26.math, CLSR = R26.Universe.CLS.ROOM;
+    const e = this.e, u = e.universe, M = Graph.math, CLSR = Graph.Universe.CLS.ROOM;
     this.fn++;
     { const L = this._lag, w = +wMs || 0, dt = L.prev >= 0 ? now - L.prev : 0; L.prev = now; L.frames++;
       if (dt > 25) L.dtOver25++; if (dt > 33) L.dtOver33++; if (dt > 50) L.dtOver50++;
@@ -271,6 +271,6 @@
     if (this.frames.length >= this.maxFrames) this.full = true;
   };
 
-  R26.Recorder = Recorder;
-  R26.recorderOf = function (engine) { return engine.recorder || (engine.recorder = new Recorder(engine)); };
+  Graph.Recorder = Recorder;
+  Graph.recorderOf = function (engine) { return engine.recorder || (engine.recorder = new Recorder(engine)); };
 })();
