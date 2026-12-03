@@ -4,6 +4,8 @@
 """mesh.boolean_exact — точный булеан мешей на плоскостях (P-rep в дробях): дробление кусков,
 метка «внутри/снаружи/на грани», выбор по таблице; сварка Т-стыков и слияние копланарных граней."""
 import math
+from bisect import bisect_left, bisect_right
+from operator import itemgetter
 import array as _array
 import contextlib as _contextlib
 import warnings as _warnings
@@ -448,34 +450,50 @@ def _weld_tjunctions(polys, h=None):
     """
     hh = _builder_h(h)
     hh.stress()
-    # все уникальные вершины результата (Fraction-ключи)
-    allverts = set()
-    for poly in polys:
-        for v in poly:
-            allverts.add(v)
-    allverts = list(allverts)
-    hh.bits_cost(len(allverts) * len(polys), 24)   # вегетативный гейт на объём работы
-    out = []
-    for poly in polys:
-        n = len(poly)
-        newpoly = []
-        for i in range(n):
-            a = poly[i]
-            b = poly[(i + 1) % n]
-            newpoly.append(a)
-            # найти вершины, лежащие строго на ребре a→b, вставить по возрастанию t
-            on_edge = []
-            for v in allverts:
-                if v == a or v == b:
-                    continue
-                t = _point_on_segment(v, a, b)
-                if t is not None:
-                    on_edge.append((t, v))
-            on_edge.sort(key=lambda p: p[0])
-            for _t, v in on_edge:
-                newpoly.append(v)
-        out.append(newpoly)
-    return out
+    corners = sum(map(len, polys))
+    hh.stress_amount(corners / 32.0)
+    with hh.scope():
+        hh.charge(corners * 96)
+        vertices = {v for poly in polys for v in poly}
+        hh.bits_cost(len(vertices) * len(polys), 24)
+        hh.stress_amount(len(vertices) * max(1, len(vertices).bit_length()) / 16.0)
+        axes = [(itemgetter(i), sorted(vertices, key=itemgetter(i))) for i in range(3)]
+        out = []
+        for poly in polys:
+            n = len(poly)
+            newpoly = []
+            for i in range(n):
+                a = poly[i]
+                b = poly[(i + 1) % n]
+                newpoly.append(a)
+                # найти вершины, лежащие строго на ребре a→b, вставить по возрастанию t
+                on_edge = []
+                bounds = [sorted((a[k], b[k])) for k in range(3)]
+                # Choose the narrowest projected interval by vertex count. All
+                # comparisons stay in the same exact coordinates as the weld.
+                ranges = []
+                hh.stress()
+                hh.stress_amount(6 * len(vertices).bit_length() / 64.0)
+                for axis, (key, ordered) in enumerate(axes):
+                    lo, hi = bounds[axis]
+                    first = bisect_left(ordered, lo, key=key)
+                    last = bisect_right(ordered, hi, key=key)
+                    ranges.append((last - first, axis, first))
+                count, axis, first = min(ranges)
+                ordered = axes[axis][1]
+                hh.stress_amount(count / 64.0)
+                for index in range(first, first + count):
+                    v = ordered[index]
+                    if v == a or v == b or any(x < lo or x > hi for x, (lo, hi) in zip(v, bounds)):
+                        continue
+                    t = _point_on_segment(v, a, b)
+                    if t is not None:
+                        on_edge.append((t, v))
+                on_edge.sort(key=lambda p: p[0])
+                for _t, v in on_edge:
+                    newpoly.append(v)
+            out.append(newpoly)
+        return out
 
 
 def _plane_key(poly):
