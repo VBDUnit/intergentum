@@ -58,7 +58,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "3058129193195907dcaf84465af6566b"
 "docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "385e3f6742a587c73035473462b50d95"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "a297ddd8f33cdcbafa7fdb571b607154"
-"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "4f02671fdf7a487b632472f6dee945a6"
+"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "f23a86b963d90d708a1b13cec6aa5268"
 "docs_ru/canon/architecture/modules/architecture_module_hardware.md" = "275443d57fbaecb65124d52b08e4a1a8"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "8355b5afedf82a23c77ed4f2b15585b2"
@@ -1568,4 +1568,9 @@ files = 160
 [[history]]
 date = "2026-12-03"
 verdict = "owner-2026-12-03: экспозиция и стоимость рендера graphics3d"
+files = 160
+
+[[history]]
+date = "2026-12-04"
+verdict = "owner-2026-12-04: имена, просмотрщики и сенсорный ввод GUI Intergentum"
 files = 160
