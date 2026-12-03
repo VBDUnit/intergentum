@@ -224,6 +224,17 @@ def inference_set_newborn_economy(provider, level):
     return level
 
 
+def inference_choose_default_provider(name):
+    """Текущий выбор мира. Политики меняют его без записи настроек оператора."""
+    state.PROVIDERS.choose(name)
+
+
+async def inference_default_provider_status():
+    providers = state.PROVIDERS
+    await providers.refresh_remote(state.CTX)
+    return providers.status(providers.default)
+
+
 def _announced():
     """Провайдеры, которые можно назвать агенту: пригодные (включён, у облачного — токен) и рекламируемые."""
     return tuple(provider for provider in map(state.PROVIDERS.get, state.PROVIDERS.names())
@@ -260,6 +271,10 @@ def inference_flat_chunks(message, self_agent_id):
 
 #: (имя, делегат, описание, класс) — регистрирует `main.py`.
 FUNCTIONS = (
+    ('inference_choose_default_provider', inference_choose_default_provider,
+     'выбрать провайдера по умолчанию в работающем мире', 'atomic'),
+    ('inference_default_provider_status', inference_default_provider_status,
+     'текущий выбор и готовность подключения в этом мире', 'async'),
     ('inference_message_editor_rich', inference_message_editor_rich, 'режим редактирования сообщений', 'atomic'),
     ('inference_get_provider_for', inference_get_provider_for,
      'провайдер и модель, которые инференс выберет агенту сейчас (селекция без побочек), со слитой карточкой модели; '

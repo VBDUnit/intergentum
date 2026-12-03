@@ -48,6 +48,7 @@ export function createFormRender({ host, source }) {
   root.tabIndex = -1;
   let model = null, sig = null;
   const rows = new Map();                 // ключ поля → { field, ctrl, row, err }
+  const keptEditors = new Map();
   const cards = new Map();                // ключ сущности → карточка
   const collapsed = new Set();            // свёрнутые свитки и сущности — переживают пересборку
   const expandedAdv = new Set();          // свитки с открытым «Ещё»
@@ -103,7 +104,8 @@ export function createFormRender({ host, source }) {
       switchLabel,
       refOptions: (ref) => (source.refOptions ? source.refOptions(ref) : Promise.resolve(null)),
       pickPath: source.pickPath || null,
-      set(v, step) { source.set(rec.field, v, step); },
+      set(v, step) { return source.set(rec.field, v, step); },
+      secretEditing(editing) { source.secretEditing?.(k, editing); },
       setVariant(v) { source.setVariant(rec.field, v); },
       setRaw(s) { source.setRaw(rec.field, s); },
       // контрол сам в работе вне своей строки (открыта всплывающая панель)
@@ -133,6 +135,13 @@ export function createFormRender({ host, source }) {
         if (readonly) rec.ctrl.update(field);
       } else if (update) rec.ctrl.update(field);
     };
+    const kept = keptEditors.get(k);
+    if (kept && f.type === 'secret') {
+      keptEditors.delete(k);
+      rec.ctrl = kept;
+      rec.plain = false;
+      kept.attach(ctlBox, f, api);
+    }
     rec.syncControl(f);
     rec.extra = source.decorate?.(f, row);
     if (source.engage) watchEngage(rec);
@@ -397,9 +406,13 @@ export function createFormRender({ host, source }) {
   }
 
   // --- страница ---
-  function clear() {
+  function clear(keep = false) {
     localized.length = 0;
-    for (const r of rows.values()) { if (r.disengage) r.disengage(); r.extra?.destroy(); r.ctrl.destroy(); }
+    for (const [k, r] of rows) {
+      r.disengage?.(); r.extra?.destroy();
+      if (keep && r.ctrl.keepEditor) keptEditors.set(k, r.ctrl);
+      else r.ctrl.destroy();
+    }
     rows.clear(); cards.clear();
     for (const x of leasedAll.splice(0)) x.Ctor.release(x.c);
     if (tabs) { Tabs.release(tabs); tabs = null; }
@@ -409,8 +422,9 @@ export function createFormRender({ host, source }) {
   function render() {
     const top = root.scrollTop;
     // фокус был в форме (кнопка «Добавить», поле) — после пересборки остаётся в ней: Ctrl+S, Ctrl+/ и Ctrl+Z работают
-    const hadFocus = root.contains(document.activeElement);
-    clear();
+    const focused = document.activeElement;
+    const hadFocus = root.contains(focused);
+    clear(model?.ok);
     if (!model || !model.ok) {
       const box = el('div', 'sform-error', root);
       root.scrollTop = 0;
@@ -441,8 +455,15 @@ export function createFormRender({ host, source }) {
     } else {
       renderChildren(tops, el('div', 'sform-body', root), 0, '');
     }
+    for (const editor of keptEditors.values()) {
+      if (editor.keepEditor) source.secretInvalidated?.();
+      editor.destroy();
+    }
+    keptEditors.clear();
     root.scrollTop = top;
-    if (hadFocus && !root.contains(document.activeElement)) root.focus({ preventScroll: true });
+    if (hadFocus && !root.contains(document.activeElement)) {
+      (root.contains(focused) ? focused : root).focus({ preventScroll: true });
+    }
   }
   // вкладки: из шапки; секции без вкладки — во вкладку «Общее» первой; секции ядра — под вкладками
   const GENERAL = '\u0000general';

@@ -13,7 +13,9 @@ import dataclasses
 from kernel.modules import ProtectedSettingsUnavailableError, Settings
 from sync.collections_concurrent import ConcurrentDict
 
+DEFAULT_PROVIDER_GLOBAL = 'default_inference_provider'
 PLACEMENT_CLOUD = 'cloud'
+CONNECTION_FIELDS = ('family', 'dialect', 'placement', 'enabled', 'base_url')
 
 
 @dataclasses.dataclass(frozen=True)
@@ -41,9 +43,23 @@ class Provider:
     sampling: dict
     extra: dict
 
+    pending_restart: bool = False
+
+    @property
+    def readiness(self):
+        if self.pending_restart:
+            return 'restart'
+        if not self.enabled:
+            return 'disabled'
+        if not self.binding_valid:
+            return 'binding'
+        if self.placement == PLACEMENT_CLOUD and not self.token_set:
+            return 'key'
+        return 'ready'
+
     @property
     def usable(self):
-        return self.enabled and self.binding_valid and (self.placement != PLACEMENT_CLOUD or self.token_set)
+        return self.readiness == 'ready'
 
     def stamp(self, model):
         """Штамп провайдера и модели для меты чанков (`inference.provider_stamp`)."""
@@ -112,7 +128,42 @@ class ProviderManager:
                 economy=section.economy, max_parallel=_max_parallel(name, section),
                 sampling=dict(section.sampling), extra=dict(section.extra)))
         self._remote = tuple(remote)
-        self.default = settings.default_provider.casefold() if settings.default_provider else ''
+        self._ctx = ctx
+        self._configured = frozenset(self.names())
+
+    @property
+    def default(self):
+        found, value = self._ctx.kernel_global_try_get_atomic(DEFAULT_PROVIDER_GLOBAL)
+        return value.casefold() if found and isinstance(value, str) else ''
+
+    def choose(self, name):
+        if not isinstance(name, str):
+            raise ValueError('имя провайдера должно быть строкой')
+        key = name.casefold()
+        if self._ctx.kernel_global_try_get_atomic(DEFAULT_PROVIDER_GLOBAL) != (True, key):
+            self._ctx.kernel_global_set_atomic(DEFAULT_PROVIDER_GLOBAL, key)
+
+    def configuration_changed(self, rows):
+        from modules.inference.schema import ProviderSettings
+        defaults = ProviderSettings()
+        self._configured = frozenset(name.casefold() for name in rows)
+        for key, provider in self._providers.snapshot():
+            row = rows.get(provider.section)
+            pending = row is None or any(row.get(k, getattr(defaults, k)) != getattr(provider, k)
+                                         for k in CONNECTION_FIELDS)
+            if pending != provider.pending_restart:
+                self._providers.add_or_update(key, provider, lambda current: dataclasses.replace(
+                    current, pending_restart=pending))
+
+    def status(self, name):
+        provider = self.get(name)
+        if not name:
+            reason = 'unselected'
+        elif name.casefold() not in self._configured:
+            reason = 'missing'
+        else:
+            reason = provider.readiness if provider else 'restart'
+        return {'name': name, 'section': provider.section if provider else name, 'state': reason}
 
     def get(self, name):
         return self._providers.try_get(name.casefold())[1] if isinstance(name, str) else None
@@ -125,8 +176,8 @@ class ProviderManager:
             status = changes.get(Settings.format_path(token_path(provider.section)))
             if status is not None and key not in self._remote:
                 present, version = status
-                self._providers.try_update(key, dataclasses.replace(provider, token_set=present,
-                    binding_valid=provider.binding == version), provider)
+                self._providers.add_or_update(key, provider, lambda current: dataclasses.replace(
+                    current, token_set=present, binding_valid=current.binding == version))
 
     async def refresh_remote(self, ctx):
         for key in self._remote:

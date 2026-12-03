@@ -44,7 +44,7 @@ function createForm({ host, tools, sdoc, file, commands, files, panel }) {
   // --- правка: в черновик ---
   function setField(f, v, step) {
     if (sdoc.readOnly) return;
-    if (f.type === 'secret') { sdoc.writeSecret(f.k, v, f.binding); return; }
+    if (f.type === 'secret') return sdoc.writeSecret(f.k, v, f.binding);
     if (f.sparse) { sdoc.setEntity(f, v, step); return; }
     if (f.set) { sdoc.setRows(f.set, setValueWithField(f.set, f.entity, f.fieldName, v), null, null, step); return; }
     sdoc.set(f.k, v, step);
@@ -55,27 +55,37 @@ function createForm({ host, tools, sdoc, file, commands, files, panel }) {
   }
 
   // --- варианты для ref: настройки модуля-владельца, набор сущностей по имени ---
-  const refCache = new Map();
+  const refCache = new Map(), refWatches = new Map();
+  let confirmed = null, shown = true;
   function refOptions(ref) {
     if (!ref) return Promise.resolve(null);
     if (refCache.has(ref)) return refCache.get(ref);
     const [mod, ...rest] = String(ref).split('.');
     const want = rest.join('.');
-    const own = files && files.settingsFileOf(mod);
-    const p = (own ? files.readSettings(own.id) : Promise.resolve({ status: 'refused' })).then((r) => {
-      if (r.status !== 'done' || !r.value) return null;
-      const m = buildObjectModel(r.value);
-      if (!m.ok) return null;
-      for (const set of m.sets.values()) {
+    const owner = files?.settingsFileOf(mod);
+    const here = sdoc.answer.target === mod || owner?.id === file.id;
+    let read = Promise.resolve(here ? sdoc.answer : null);
+    if (!here && owner && shown) {
+      read = files.readSettings(owner.id).then(r => r.status === 'done' ? r.value : null);
+      if (!refWatches.has(ref) && files.watchSettings) {
+        refWatches.set(ref, files.watchSettings(owner.id, () => { refCache.delete(ref); rebuild(false); }));
+      }
+    }
+    const result = read.then(answer => {
+      if (!answer) return null;
+      for (const set of buildObjectModel(answer).sets.values()) {
         const k = set.path.join('.');
-        if (k === want || k === want + 's' || set.path[set.path.length - 1] === want + 's') {
-          return set.entities.filter((e) => e.name != null).map((e) => ({ value: e.name, label: e.name }));
-        }
+        if (k === want || k === want + 's' || set.path.at(-1) === want + 's')
+          return set.entities.filter(e => e.name != null).map(e => ({ value: e.name, label: e.name }));
       }
       return null;
     }).catch(() => null);
-    refCache.set(ref, p);
-    return p;
+    refCache.set(ref, result);
+    return result;
+  }
+  function stopRefs() {
+    for (const off of refWatches.values()) off();
+    refWatches.clear(); refCache.clear();
   }
 
   // --- выбор пути: меню либы по шагам — корни (рабочая папка, диски) → папки → файл или «эта папка» ---
@@ -148,6 +158,8 @@ function createForm({ host, tools, sdoc, file, commands, files, panel }) {
       return st;
     },
     refOptions,
+    secretInvalidated: () => sdoc.secretInvalidated?.(),
+    secretEditing: (k, editing) => sdoc.secretEditing?.(k, editing),
     pickPath: files ? (kind, anchor) => pickPath(kind, anchor) : null,
     // шапка: поиск по всем настройкам, «нет разметки» (название модуля — уже в шапке вкладки)
     head(h, keep) {
@@ -298,6 +310,10 @@ function createForm({ host, tools, sdoc, file, commands, files, panel }) {
   // --- пересборка из копии и черновика ---
   function rebuild(force) {
     if (!alive) return;
+    if (confirmed !== sdoc.answer) {
+      confirmed = sdoc.answer;
+      for (const ref of refCache.keys()) if (ref.split('.')[0] === confirmed.target) refCache.delete(ref);
+    }
     model = buildObjectModel(sdoc.answer, sdoc.draft);
     R.setModel(model, force);
     computeChanges();
@@ -324,14 +340,14 @@ function createForm({ host, tools, sdoc, file, commands, files, panel }) {
   rebuild(true);
 
   return {
-    onShow() { sdoc.setShown(true); },
-    onHide() { sdoc.setShown(false); },
+    onShow() { shown = true; sdoc.setShown(true); rebuild(false); },
+    onHide() { shown = false; stopRefs(); sdoc.setShown(false); },
     focusSetting: R.focusField,
     focus() { root.focus({ preventScroll: true }); },
     get model() { return model; },
     destroy() {
       alive = false;
-      offDoc(); offCheck();
+      offDoc(); offCheck(); stopRefs();
       closePop();
       if (changesBtn) Button.release(changesBtn);
       R.destroy();

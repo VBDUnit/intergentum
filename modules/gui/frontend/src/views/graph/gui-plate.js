@@ -28,6 +28,7 @@
 import { T, bindText, bindAttr, unbindAttr } from '../../core/lang/index.js';
 import { Bus } from '../../core/bus.js';
 import { openSettingsField } from '../../files/settings/form-view.js';
+import { NOTICE } from '../../stream/command/schema.js';
 import { INTENT } from '../../link/commands.js';
 import { activityLook } from '../activity-look.js';
 import { guiTexts } from './texts.js';
@@ -250,7 +251,8 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
   bindText(setupText, guiTexts.chooseProvider);
   bindText(cfgBtn, guiTexts.configureProviders);
   const configure = (key) => { if (panel) openSettingsField(panel, INFERENCE_SETTINGS, key); };
-  cfgBtn.addEventListener('click', () => configure());
+  let settingKey = 'set:providers';
+  cfgBtn.addEventListener('click', () => configure(settingKey));
   cfgBtn.hidden = !panel;
   function option(label, click) {
     const b = document.createElement('button');
@@ -260,7 +262,7 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
     setupList.append(b);
     return b;
   }
-  option(guiTexts.cloudProvider, () => configure('providers#openrouter.token')).hidden = !panel;
+  option(guiTexts.openRouterPreset, () => configure('providers#openrouter.token')).hidden = !panel;
   option(guiTexts.localProvider, () => configure('set:providers')).hidden = !panel;
   const quick = option(null, pickLocal);
   quick.hidden = true;
@@ -286,12 +288,30 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
       bindText(setupNote, T(guiTexts.providerFailed, { reason: reasonRef(r) })); setupNote.hidden = false;
     }
   }
-  const offProvider = mirror.watchGlobal('default_inference_provider', (name) => setSetup(name === ''));
+  let visible = false, revision = 0;
+  async function refreshProvider() {
+    const requested = ++revision;
+    if (!visible || !commands) return;
+    const r = await commands.send(INTENT.DEFAULT_PROVIDER_STATUS, {}).catch(() => null);
+    if (requested !== revision || !visible) return;
+    const status = r?.status === 'done' ? r.value : null;
+    const reason = status?.state || 'unknown';
+    settingKey = reason === 'key' ? 'providers#' + status.section + '.token' : 'set:providers';
+    setSetup(reason !== 'ready');
+    setupList.hidden = reason !== 'unselected';
+    bindText(setupText, guiTexts['provider.' + reason] || guiTexts.chooseProvider, { name: status?.name || '' });
+    bindText(cfgBtn, reason === 'key' ? guiTexts.enterKey : guiTexts.configureProviders);
+  }
+  if (commands) setSetup(true);
+  const offProvider = mirror.watchGlobal('default_inference_provider', refreshProvider);
+  const offSettings = mirror.listen('notice', ({ kind, value }) => {
+    if (kind === NOTICE.SETTINGS_CHANGED && value?.target === 'inference') refreshProvider();
+  });
   const offPreset = mirror.watchGlobal('inference_lmstudio_preset', (url) => {
     quick.hidden = typeof url !== 'string' || !url;
     if (!quick.hidden) bindText(quick, guiTexts.chooseLocalPreset, { url });
   });
-  c.destroy = () => { clock?.destroy(); offProvider(); offPreset(); if (offCaps) offCaps(); for (const stop of [...selectWaits]) stop(); };
+  c.destroy = () => { clock?.destroy(); visible = false; revision++; offProvider(); offSettings(); offPreset(); if (offCaps) offCaps(); for (const stop of [...selectWaits]) stop(); };
 
   const setLod = (lod) => {
     root.setAttribute('data-ctrl-lod', String(lod));
@@ -299,8 +319,8 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
     ta.tabIndex = lod === 2 ? 0 : -1;
     clock?.setShown(lod === 2);
   };
-  c.onShow = (nodeId, ctx) => { c.node = nodeId; setLod(ctx.lod); };
-  c.onHide = () => { c.node = null; clock?.setShown(false); };
+  c.onShow = (nodeId, ctx) => { c.node = nodeId; setLod(ctx.lod); visible = true; refreshProvider(); };
+  c.onHide = () => { visible = false; revision++; c.node = null; clock?.setShown(false); };
   c.onLODChanged = setLod;
   c.canScroll = () => ta.scrollHeight > ta.clientHeight + 1;
   // файлы из ОС, брошенные на ноду GUI (file-drop.js) — вложениями к задаче, как через скрепку; на мелком LOD и в выборе

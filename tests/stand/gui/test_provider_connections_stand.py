@@ -19,6 +19,8 @@ from tests.stand.inference.test_openai_stand import fixture
 # Семейство, диалект, ID модели, путь API, маршрут генерации, префикс фикстур и заголовок доступа.
 CASES = (
     ('OPENAI_CHAT', 'openai', 'qwen-plus', '/compatible-mode/v1', '/chat/completions', '', 'authorization'),
+    ('OPENAI_CHAT', 'deepseek', 'deepseek-chat', '/v1', '/chat/completions', '', 'authorization'),
+    ('OPENAI_CHAT', 'xai', 'grok-test', '/v1', '/chat/completions', '', 'authorization'),
     ('OPENAI_CHAT', 'azure_openai', 'deployment', '/openai/v1', '/chat/completions', '', 'api-key'),
     ('ANTHROPIC', 'anthropic', 'claude-opus-5-5', '/v1', '/messages', 'anthropic_', 'x-api-key'),
     ('GEMINI', 'gemini', 'gemini-2.5-flash', '/v1beta', '/models/gemini-2.5-flash:streamGenerateContent?alt=sse',
@@ -62,6 +64,8 @@ class ProviderConnectionsTest(unittest.TestCase):
 
     def check_connection(self, folder, stub, family, dialect, model, prefix, route, fixtures, header):
         url = stub.base_url.removesuffix('/v1') + prefix
+        # Сценарий из отчёта оператора использует встроенную карточку с новым адресом и размещением.
+        section = 'lmstudio' if dialect == 'deepseek' else 'acceptance'
         signed = model == 'model-sigv4'
         token = 'EXAMPLE:signing-example' if signed else 'stand-key-example'
         dns_name = 'bedrock-runtime.us-east-1.example'
@@ -85,15 +89,20 @@ class ProviderConnectionsTest(unittest.TestCase):
         class Setup(SameSettings, gui.ProviderSetupTest):
             async def runTest(self):
                 result = await self.result_of('read_settings', target='inference')
-                before = self.entry(result['value'], 'providers')['value']
+                catalog = self.entry(result['value'], 'providers')
+                before = catalog['value']
                 provider = {'family': family, 'dialect': dialect, 'placement': 'cloud', 'base_url': url,
                             'default_model': model, 'models': ['*'], 'enabled': True}
-                change = {'path': ['providers'], 'before': before, 'value': {**before, 'acceptance': provider},
-                          'sources': {'acceptance': None}}
+                change = {'path': ['providers'], 'before': before, 'value': {**before, section: provider},
+                          'bindings': catalog['bindings'], 'sources': {} if section in before else {section: None}}
                 saved = await self.result_of('write_settings', target='inference', entity_changes=[change])
                 self.assertEqual(saved['status'], 'done', saved.get('reason'))
-                version = self.entry(saved['value']['settings'], 'providers')['bindings']['acceptance.token']
-                key = await self.result_of('write_secret_setting', target='inference', field='providers.acceptance.token',
+                version = self.entry(saved['value']['settings'], 'providers')['bindings'][section + '.token']
+                chosen = await self.result_of('write_settings', target='inference',
+                                              changes=[['default_provider', section]])
+                self.assertEqual(chosen['status'], 'done')
+                self.assertEqual((await self.done('default_provider_status'))['state'], 'restart')
+                key = await self.result_of('write_secret_setting', target='inference', field=f'providers.{section}.token',
                                            value=token, binding=version)
                 self.assertEqual(key['status'], 'done', key.get('reason'))
                 self.assertNotIn(token, repr(key))
@@ -106,9 +115,11 @@ class ProviderConnectionsTest(unittest.TestCase):
                     await self.quiet()
                     context = inference_gui.RU if expected == 'content' else inference_gui.EN
                     field = (await self.get(agent, context))['model.provider']
-                    self.assertIn('acceptance', [item['value'] for item in field['options']])
-                    selected = await self.set(agent, {'model.provider': 'acceptance'}, context=context)
-                    self.assertIsNone(selected['model.provider'])
+                    self.assertIn(section, [item['value'] for item in field['options']])
+                    # Первое сообщение идёт по сохранённому умолчанию. Отдельно проверяем явный выбор агента.
+                    if expected == 'tool_calls':
+                        selected = await self.set(agent, {'model.provider': section}, context=context)
+                        self.assertIsNone(selected['model.provider'])
                     self.add(agent, 'Please read the file.')
                     await self.settle(agent)
                     self.assertTrue(any(self.field_of(c) == expected and c.text for c in self.answers(agent)[0].chunks))

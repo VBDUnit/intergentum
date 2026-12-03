@@ -24,7 +24,7 @@
 Как узнать «задан ли» у секрета: ответ тула пишет признак словом на языке системы («задан» / «set»). Пока у ответа
 `full` нет признака значением (вопрос к сессии базовых тулов), слово сверяется с обоими языками; незнакомое — «не
 известно» (`None`)."""
-from kernel.modules import STATE_LOADED, Settings
+from kernel.modules import FUNCTION_ASYNC, STATE_LOADED, Settings
 
 from modules.gui.contributions.contracts import contributions
 from modules.gui.server.calls import DONE, REFUSED
@@ -185,10 +185,20 @@ class SettingsWindow:
         self._last = {}
 
     def register(self, commands):
+        commands.add('default_provider_status', FUNCTION, self.default_provider_status)
         commands.add('settings_list', FUNCTION, self.settings_list)
         commands.add('read_settings', TOOL, self.read_settings)
         commands.add('write_settings', TOOL, self.write_settings)
         commands.add('write_secret_setting', TOOL, self.write_secret_setting)
+
+    async def default_provider_status(self, args, command):
+        ctx = self._ctx
+        module, name = 'inference', 'inference_default_provider_status'
+        if not ctx.kernel_module_exists_atomic(module) or not any(
+                info.name == name and info.function_class == FUNCTION_ASYNC
+                for info in ctx.kernel_get_module_public_functions_atomic(module)):
+            raise Refused('no_function')
+        return await ctx.kernel_call_module_function_async(module, name)
 
     def _allowed(self, tool):
         if not self._ctx.kernel_tool_exists_atomic(tool):

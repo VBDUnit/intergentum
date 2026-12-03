@@ -28,6 +28,11 @@ class EditorSettingsTest(InferenceStandCase):
             await write_settings_async(self.kernel, 'inference', {('default_provider',): name})
             self.assertTrue(await self.wait_for(lambda: active_default() == (True, name)), name)
 
+    async def test_select_unavailable_provider_keeps_the_operator_choice(self):
+        await write_settings_async(self.kernel, 'inference', {('default_provider',): 'openrouter'})
+        self.assertTrue(await self.wait_for(lambda: self.kernel.globals.kernel_global_try_get_atomic(
+            'default_inference_provider') == (True, 'openrouter')))
+
     async def test_saving_provider_options_preserves_the_default_set(self):
         manager = self.kernel.modules
         settings = await manager.kernel_read_settings_async('inference')

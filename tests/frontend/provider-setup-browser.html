@@ -1,0 +1,156 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
+<meta charset="utf-8">
+<title>Provider setup acceptance</title>
+<div id="status"></div><div id="tools"></div><div id="banner"></div><div id="host"></div>
+<script type="module">
+import { buildObjectModel, setValueDuplicated, setValueWithout } from '/src/files/settings/object-model.js';
+import { createGuiPlate } from '/src/views/graph/gui-plate.js';
+import { Lang } from '/src/core/lang/index.js';
+import { createSettingsDoc } from '/src/files/settings/settings-doc.js';
+import { settingsFormView } from '/src/files/settings/form-view.js';
+
+const rpc = async (command, args = {}) => {
+  const reply = await fetch('/command', { method: 'POST', body: JSON.stringify({ command, args }) });
+  if (!reply.ok) throw Error(command + ' failed');
+  return reply.json();
+};
+const assert = (ok, detail) => { if (!ok) throw Error(detail); };
+const until = async (check) => {
+  for (let i = 0; i < 250; i++) {
+    if (await check()) return;
+    await new Promise(resolve => setTimeout(resolve, 40));
+  }
+  throw Error('Timed out: ' + check);
+};
+async function run() {
+  const keyFirst = location.search === '?key-first';
+  const lang = keyFirst ? 'en' : 'ru';
+  Lang.define(lang, lang, lang);
+  Lang.choose(lang);
+  const title = keyFirst ? 'Default provider' : 'Провайдер по умолчанию';
+  const target = 'inference';
+  const file = { id: 'settings:inference' };
+  const els = Object.fromEntries(['tools', 'status', 'banner', 'host'].map(id => [id, document.getElementById(id)]));
+  const panel = { mark() {}, open() {} };
+  let writes = 0;
+  const files = {
+    settingsFileOf: () => file,
+    readSettings: () => rpc('read_settings', { target }),
+    refreshSettings() {},
+    writeSettings: (_, changes, entity_changes) => rpc('write_settings', {target, changes, entity_changes}),
+    writeSecret: (_, field, value, binding) => { writes++; return rpc('write_secret_setting', {target, field, value, binding}); },
+  };
+  const first = (await files.readSettings()).value;
+  const sdoc = createSettingsDoc({ id: file.id, first, els, files, panel });
+  const view = settingsFormView.create({ host: els.host, file, files, sdoc });
+  view.onShow();
+  const events = new EventTarget();
+  let created;
+  const mirror = {
+    byId: new Map(),
+    watchGlobal: () => () => {},
+    watch: () => () => {},
+    listen(kind, callback) {
+      const notify = e => callback(e.detail);
+      events.addEventListener(kind, notify);
+      return () => events.removeEventListener(kind, notify);
+    },
+  };
+  const commands = { async send(name, args) {
+    const reply = await rpc(name, args);
+    if (name === 'create_agent') created = reply;
+    return reply;
+  } };
+  const plate = createGuiPlate({ mirror, commands, panel });
+  document.body.append(plate.el);
+  plate.onShow(null, { lod: 2 });
+  let confirmed = sdoc.answer;
+  const off = sdoc.onChange(() => {
+    if (confirmed === sdoc.answer) return;
+    confirmed = sdoc.answer;
+    events.dispatchEvent(new CustomEvent('notice', { detail: { kind: 'settings_changed', value: { target } } }));
+  });
+  const confirmDefault = async () => {
+    const row = [...document.querySelectorAll('.sform-field')].find(
+      e => e.querySelector('label')?.textContent === title);
+    row.querySelector('.ctrl-select').click();
+    const option = () => [...document.querySelectorAll('.ctrl-select__item')].find(e => e.textContent === 'openrouter');
+    await until(option);
+    option().click();
+    assert(sdoc.dirty, 'Selecting a provider must enable Save');
+    els.tools.querySelector('button').click();
+    await until(() => !sdoc.dirty);
+  };
+  const confirmKey = async () => {
+    view.focusSetting('providers#openrouter.token');
+    const key = document.querySelectorAll('.sform-secret')[1];
+    key.querySelector('button').click();
+    const cancelled = key.querySelector('input');
+    cancelled.value = 'discard-test-only';
+    cancelled.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert(!key.querySelector('input') && writes === 0, 'Escape must discard without writing');
+    key.querySelector('button').click();
+    const input = key.querySelector('input');
+    input.value = 'loopback-test-only';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    if (!keyFirst) {
+      // Rebuild the entity list while an unrelated password editor is open.
+      const currentSet = () => buildObjectModel(sdoc.answer).sets.get('providers');
+      const set = currentSet();
+      sdoc.setRows(set, setValueDuplicated(set, set.entities.find(e => e.name === 'strata'), 'copy.local'));
+      assert(await sdoc.save(), 'Could not save an unrelated provider entry');
+      assert(input.isConnected && input.value === 'loopback-test-only', 'Saving another card discarded the edit');
+      const ref = [...els.host.querySelectorAll('.sform-field')].find(e => e.querySelector('label')?.textContent === title);
+      const select = ref.querySelector('.ctrl-select');
+      select.click();
+      await until(() => [...document.querySelectorAll('.ctrl-select__item')].some(e => e.textContent === 'copy.local'));
+      select.click();
+      const saved = currentSet();
+      sdoc.setRows(saved, setValueWithout(saved, saved.entities.find(e => e.name === 'copy.local')));
+      assert(await sdoc.save(), 'Could not remove the test copy');
+    }
+    input.blur();
+    await new Promise(resolve => setTimeout(resolve, 70));
+    assert(key.contains(input) && writes === 0 && !sdoc.dirty, 'Blur discarded or submitted secret');
+    if (keyFirst) {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    } else {
+      const confirm = [...key.querySelectorAll('button')].find(b => b.textContent === 'Записать');
+      confirm.click();
+      confirm.click();
+    }
+    await until(() => key.textContent.includes(keyFirst ? 'set •••' : 'задан •••'));
+    assert(writes === 1, 'Duplicate secret write');
+  };
+  const state = async () => (await rpc('default_provider_status')).value.state;
+  if (keyFirst) {
+    await confirmKey();
+    assert(await state() === 'unselected', 'Entering a key unexpectedly selected a default');
+    await confirmDefault();
+  } else {
+    await confirmDefault();
+    await until(async () => await state() === 'key');
+    await until(() => plate.el.querySelector('.g-setup__cfg').textContent === 'Задать ключ');
+    assert(plate.el.querySelector('.g-setup__text').textContent.includes('openrouter'), 'Key prompt lost the selected name');
+    await confirmKey();
+  }
+  await until(async () => await state() === 'ready');
+  await until(() => plate.el.querySelector('.g-setup').hidden);
+  plate.el.querySelector('textarea').value = 'Reply once.';
+  plate.el.querySelector('.g-create').click();
+  await until(() => created);
+  assert(created.status === 'done', 'Could not create agent: ' + created.reason);
+  off();
+  plate.destroy();
+  view.destroy();
+  sdoc.destroy();
+}
+try {
+  await run();
+  await rpc('finish', { result: 'ok' });
+} catch (error) {
+  await rpc('finish', { result: String(error.stack) });
+}
+</script>

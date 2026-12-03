@@ -187,6 +187,7 @@ export function buildObjectModel(answer, draft = new Map()) {
           const isSet = secrets[secretKey];
           f = makeField(null, path, tmk, isSet ? SECRET_SHOWN : '', '', !!isSet, true, null, { secretSet: isSet ?? null, binding: entry.bindings?.[secretKey],
             unsavedEntity: !Object.hasOwn(entry.value || {}, name) ||
+              (tmk.bind_origin && own[tmk.bind_origin] !== entry.value?.[name]?.[tmk.bind_origin]) ||
               (draft.get(entry.key)?.[ENTITY_ROWS] && draft.get(entry.key).ids.get(name) !== name) });
           f.type = 'secret';
         } else {

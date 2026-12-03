@@ -301,47 +301,107 @@ registerType('activity', (host, field, api) => {
 
 // --- секрет: значение не показывается никогда ---
 registerType('secret', (host, field, api) => {
-  const all = [];
   const wrap = box(host, 'sform-secret');
   const state = document.createElement('span');
   state.className = 'sform-secret__state';
   wrap.append(state);
-  let cur = field, editing = null;
-  const btns = [];
-  function paint() {
-    free(btns);
-    if (editing) { editing.c.update({ disabled: api.disabled }); return; }
-    state.textContent = cur.value ? t(ST.secretSet) + ' •••' : t(ST.secretEmpty);
+  let cur = field, editor = null, submitButton = null, busy = false, disposed = false;
+  const buttons = [];
+  function button(label, onClick) {
+    const b = leased('button', Button, wrap, { label: t(label), variant: 'ghost', onClick });
+    buttons.push(b);
+    return b.c;
+  }
+  function stopEdit() {
+    if (!editor) return;
+    editor.c.input.removeEventListener('keydown', onKey);
+    editor.c.input.value = '';
+    editor.c.input.removeAttribute('autocomplete');
+    editor.c.input.type = 'text';
+    free([editor]);
+    editor = submitButton = null;
+    api.secretEditing(false);
+  }
+  function idle(message) {
+    free(buttons);
+    state.textContent = message || (cur.value ? t(ST.secretSet) + ' •••' : t(ST.secretEmpty));
     state.title = t(ST.secretNote);
-    if (api.disabled) return;
-    btns.push(leased('button', Button, wrap, { label: t(ST.secretReplace), variant: 'ghost', onClick: () => startEdit() }));
-    if (cur.value) btns.push(leased('button', Button, wrap, { label: t(ST.secretClear), variant: 'ghost', onClick: () => api.set('') }));
+    if (busy || api.disabled) return;
+    button(ST.secretReplace, startEdit);
+    if (cur.value) button(ST.secretClear, () => send(''));
+  }
+  async function send(value) {
+    if (busy || api.disabled) return;
+    const owner = cur.binding;
+    busy = true;
+    stopEdit();
+    idle(t(ST.secretWriting));
+    let ok = false;
+    try { ok = (await api.set(value)) !== false; }
+    finally {
+      busy = false;
+      if (!disposed) idle(owner !== cur.binding ? t(ST.secretOwnerChanged) : ok ? null : t(ST.secretRetry));
+    }
+  }
+  function submit() {
+    if (editor?.c.input.value) send(editor.c.input.value);
+  }
+  function cancel() { stopEdit(); idle(); }
+  function onKey(e) {
+    if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); cancel(); }
   }
   function startEdit() {
-    free(btns);
-    state.textContent = '';
-    editing = leased('textfield', TextField, wrap, { value: '', disabled: api.disabled,
-      onEnter: (s) => { endEdit(); if (s) api.set(s); },
-      onChange: () => { endEdit(); } });
-    editing.c.input.type = 'password';
-    editing.c.input.focus();
+    free(buttons);
+    state.textContent = t(ST.secretHint);
+    editor = leased('textfield', TextField, wrap, { value: '', onEnter: submit,
+      onInput: (s) => submitButton?.update({ disabled: !s }) });
+    editor.c.input.type = 'password';
+    editor.c.input.autocomplete = 'new-password';
+    editor.c.input.addEventListener('keydown', onKey);
+    submitButton = button(ST.secretWrite, submit);
+    submitButton.update({ disabled: true });
+    button(ST.secretCancel, cancel);
+    api.secretEditing(true);
+    editor.c.input.focus();
   }
-  function endEdit() { if (!editing) return; const e = editing; editing = null; e.c.input.type = 'text'; free([e]); paint(); }
-  paint();
-  return { update(f) { cur = f; if (!editing) paint(); }, destroy() { if (editing) { editing.c.input.type = 'text'; free([editing]); } free(btns); free(all); } };
+  function update(f) {
+    const invalidated = editor && (f.binding !== cur.binding || api.disabled);
+    cur = f;
+    if (invalidated) stopEdit();
+    if (!editor && !busy) idle(invalidated ? t(ST.secretOwnerChanged) : null);
+  }
+  idle();
+  return { update, get keepEditor() { return !!editor || busy; },
+    attach(nextHost, f, nextApi) { api = nextApi; nextHost.append(wrap); update(f); },
+    destroy() { disposed = true; stopEdit(); free(buttons); wrap.remove(); } };
 });
 
-// --- ссылка на чужую сущность: варианты — из файла настроек модуля-владельца ---
+// --- ссылка на именованную сущность в подтверждённой копии настроек владельца ---
 registerType('ref', (host, field, api) => {
-  const all = [];
-  const mk = mkOf(field);
-  let cur = field, opts = [];
-  const sel = leased('select', Select, host, { options: [{ value: field.value, label: String(field.value ?? '') }], value: field.value, disabled: api.disabled,
-    onChange: (v) => { if (!sameValue(v, cur.value) || !cur.node) api.set(v); } });
-  all.push(sel);
-  const withCur = (list) => (list.some((o) => o.value === cur.value) || cur.value == null ? list : [{ value: cur.value, label: String(cur.value) }, ...list]);
-  api.refOptions(mk.ref).then((list) => { if (list) { opts = list; sel.c.update({ options: withCur(opts) }); } }).catch(() => {});
-  return { update(f) { cur = f; sel.c.update({ options: withCur(opts.length ? opts : []), value: f.value, disabled: api.disabled }); }, destroy() { free(all); } };
+  let cur = field, opts = [], known = false, pending = null, alive = true;
+  const sel = leased('select', Select, host, { onChange: (v) => { if (!sameValue(v, cur.value) || !cur.node) api.set(v); } });
+  function paint() {
+    const has = opts.some((o) => o.value === cur.value);
+    const label = cur.value && !has && known ? t(ST.refMissing, { name: cur.value }) : String(cur.value ?? '');
+    const options = has ? opts : [{ value: cur.value, label }, ...opts];
+    sel.c.update({ options, value: cur.value, disabled: api.disabled });
+  }
+  function update(f) {
+    cur = f;
+    const request = api.refOptions(mkOf(f).ref);
+    if (pending !== request) {
+      pending = request;
+      request.then((list) => {
+        if (!alive || pending !== request) return;
+        known = Array.isArray(list);
+        opts = list || [];
+        paint();
+      });
+    }
+    paint();
+  }
+  update(field);
+  return { update, destroy() { alive = false; free([sel]); } };
 });
 
 // --- сырой фрагмент TOML (правила, кривые, всё, что форма ещё не умеет) ---

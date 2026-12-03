@@ -155,7 +155,7 @@ class SelectorsTest(ProviderStandCase):
     SETTINGS_TAIL = '\n'.join((
         provider_section('second', base_url='dummy://second', models=('small-1', 'big-2'), default_model='small-1'),
         provider_section('off', base_url='dummy://off', enabled=False),
-        provider_section('cloudy', base_url='dummy://cloudy', placement='cloud'),
+        provider_section('cloudy', base_url='dummy://cloudy', placement='cloud', default_model='dummy-model'),
     ))
 
     def base_url(self, index=-1):
@@ -168,6 +168,30 @@ class SelectorsTest(ProviderStandCase):
         agent = self.agent()
         await self.generate(agent)
         self.assertEqual(self.model(), 'dummy-model')
+
+    async def test_unavailable_default_keeps_its_name_across_key_changes(self):
+        manager = self.kernel.modules
+        self.call('inference_choose_default_provider', 'cloudy')
+        agent = self.agent()
+
+        def picked():
+            with as_module(TESTER):
+                return manager.kernel_call_module_function_non_atomic(MODULE, 'inference_get_provider_for', agent)['provider']
+
+        async def status():
+            with as_module(TESTER):
+                return await manager.kernel_call_module_function_async(MODULE, 'inference_default_provider_status')
+
+        self.assertEqual((await status())['state'], 'key')
+        self.assertIsNone(picked())
+        fallback = self.agent(adjust={'provider': ['cloudy', 'second']})
+        await self.generate(fallback)
+        self.assertEqual(self.base_url(), 'dummy://second')
+        for token in ('example-one', '', 'example-two'):
+            with as_module(TESTER):
+                await manager.kernel_set_settings_secret_async(MODULE, ('providers', 'cloudy', 'token'), token)
+            self.assertTrue(await self.wait_for(lambda: picked() == ('cloudy' if token else None)))
+            self.assertEqual(await status(), {'name': 'cloudy', 'section': 'cloudy', 'state': 'ready' if token else 'key'})
 
     async def test_a_name_and_a_list_first_usable_wins(self):
         agent = self.agent(adjust={'provider': 'SECOND'})

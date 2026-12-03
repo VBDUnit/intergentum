@@ -47,7 +47,7 @@ export function createSettingsDoc({ id, first, els, files, panel, writable = tru
   const readOnly = !writable;
   const watchers = new Set();
   const roWatchers = new Set();
-  const checks = new Set();
+  const checks = new Set(), secretEditors = new Set();
   const buttons = [];
   hookUnload();
 
@@ -101,7 +101,7 @@ export function createSettingsDoc({ id, first, els, files, panel, writable = tru
     const d = draft.size > 0;
     if (d !== dirty) {
       dirty = d;
-      if (dirty) dirtyDocs.add(api); else dirtyDocs.delete(api);
+      if (dirty || secretEditors.size) dirtyDocs.add(api); else dirtyDocs.delete(api);
       panel.mark('file', id, 'dirty', dirty);
       if (dirty && !pinned) { pinned = true; panel.open('file', id, { pin: true }); }
     }
@@ -239,20 +239,22 @@ export function createSettingsDoc({ id, first, els, files, panel, writable = tru
   // --- секрет: сразу, своим тулом ---
   async function writeSecret(k, value, binding) {
     if (readOnly) return false;
+    const started = answer;
     writingSecrets++;
     let r;
     try { r = await files.writeSecret(id, k, value, binding); } catch (err) { r = { status: 'error', reason: (err && err.reason) || 'other' }; }
     writingSecrets--;
     if (!alive) return false;
     if (r.status === 'done' && r.value && r.value.settings) {
-      answer = r.value.settings;
+      if (started === answer) answer = r.value.settings;
+      else pending = true;
       revision++;
       changed();
       flash(FT.saved);
       return true;
     }
     banner(T(ST.secretFailed, { text: r.text || reasonText(r.reason || r.status) }), dismiss);
-    syncTools(); drain();
+    pending = true; syncTools(); drain();
     return false;
   }
 
@@ -297,7 +299,20 @@ export function createSettingsDoc({ id, first, els, files, panel, writable = tru
     onChange(fn) { watchers.add(fn); return () => watchers.delete(fn); },
     onReadOnly(fn) { roWatchers.add(fn); return () => roWatchers.delete(fn); },
     addCheck(fn) { checks.add(fn); return () => checks.delete(fn); },
+    secretInvalidated() { banner(ST.secretOwnerChanged, dismiss); },
+    secretEditing(key, active) {
+      if (!alive) return;
+      if (active) secretEditors.add(key); else secretEditors.delete(key);
+      if (dirty || secretEditors.size) dirtyDocs.add(api); else dirtyDocs.delete(api);
+    },
     requestClose(done) {
+      if (secretEditors.size) {
+        banner(ST.secretDiscard, [
+          { label: FT.dontSave, variant: 'danger', onClick: () => done(true) },
+          { label: FT.cancel, onClick: () => { clearBanner(); done(false); } },
+        ]);
+        return;
+      }
       if (!dirty) { done(true); return; }
       banner(FT.unsaved, [
         { label: FT.save, variant: 'primary', onClick: async () => { if (await save()) done(true); } },
