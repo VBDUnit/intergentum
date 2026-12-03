@@ -119,7 +119,7 @@ class PathIntegrator:
     """Интегратор пути задания (picklable: BVH — по своим правилам, неявное небо — запись лампы).
     Вызов — контракт растрового интегратора: `(hit, res, pkg, layout, seed, shadow) → вектор`."""
     __slots__ = ("bvh", "eps", "far", "max_depth", "rr_depth", "clamp", "strategy", "sky", "emis",
-                 "nlights", "_hit", "_hpkg")
+                 "nlights", "shadow_lights", "may_matte", "_hit", "_hpkg")
 
     def __init__(self, bvh, pkg, max_depth, rr_depth, clamp, strategy, sky):
         self.bvh = bvh
@@ -136,7 +136,11 @@ class PathIntegrator:
         self.sky = sky
         self.emis = -1
         self.nlights = len(pkg.lights)
+        self.shadow_lights = 0
+        self.may_matte = any(material.may_matte for material in pkg.materials)
         for i, L in enumerate(pkg.lights):
+            if L.shadows:
+                self.shadow_lights += 1
             if isinstance(L, EmissiveRecord):
                 self.emis = i
         self._hit = None
@@ -162,8 +166,10 @@ class PathIntegrator:
 
     def work(self, lc):
         """Работа сэмпла СВЕРХ единицы в единицах `light_sample_cost` (АРХ_СВЕТ_КАМЕРЫ §8): на
-        вершину — лампы (выборка + MIS + луч тени), луч продолжения и материал; не меньше растровой."""
-        return self.depth_estimate() * (4 * self.nlights + 6)
+        вершину — выборка лампы, MIS, возможный теневой луч, продолжение пути и материал."""
+        path = self.depth_estimate() * (2 * self.nlights + 2 * self.shadow_lights + 6)
+        # A primary matte hit uses the raster light loop instead of the path loop.
+        return max(path, lc) if self.may_matte else path
 
     # ——— вспомогательное ————————————————————————————————————————————————————————
     def _point(self, pkg):
@@ -719,16 +725,8 @@ def check_path_params(max_depth, rr_depth, clamp, strategy):
 # ─────────────────────────────────────────────────────────────────────────────
 
 class _PathJob(_RaycastJob):
-    """Задание паттрейса: задание рейкаста + интегратор пути. Цена тайла — растровая + работа
-    пути сверх растровой выборки ламп (та же мера, что списывает проход тайла)."""
+    """Задание рейкаста с интегратором пути или Уиттеда для расчёта освещения и цены тайла."""
     __slots__ = ("integrator",)
-
-    def hit_cost(self, rect):
-        S = self.samples
-        n = (rect[3] - rect[1]) * S * (rect[2] - rect[0]) * S
-        lc = light_sample_cost(self.pkg.lights)
-        extra = self.integrator.work(lc) - lc          # та же мера, что списывает проход тайла
-        return n * max(0.0, float(extra)) / 128.0
 
 
 def _render_pathtrace_impl(scene, camera_node=None, width=400, height=300, bvh=None, background=None,
@@ -793,10 +791,14 @@ def _render_pathtrace_impl(scene, camera_node=None, width=400, height=300, bvh=N
         if policy == "path":
             env_light(scene, pkg, env, h)              # окружение-текстура — лампой по важности (E4)
         sky = implicit_sky(scene, pkg, env, h)
+        if policy == "path":
+            h.stress()
+            h.stress_amount((len(pkg.lights) + len(pkg.materials)) / 16.0)
         job.integrator = (PathIntegrator(job.bvh, pkg, max_depth, rr_depth, clamp, strategy, sky)
                           if policy == "path" else WhittedIntegrator(job.bvh, pkg, max_depth, sky))
         n = width * height * samples * samples
-        charge_light_samples(h, pkg, n)
+        if policy != "path":
+            charge_light_samples(h, pkg, n)
         h.stress()
         h.stress_amount(n * job.integrator.work(light_sample_cost(pkg.lights)) / 1024.0)   # работа — до прохода
         result, plan = _mesh_pass(h, job, runner, mesh_pass, width, height, clear_of(bg), tile, want_normal,

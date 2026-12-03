@@ -8,6 +8,42 @@ from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 
 
 class PixelFeedbackTests(unittest.TestCase):
+    def test_exposure_warning_uses_surface_samples_and_inclusive_stops(self):
+        from modules.graphics3d.effectors.frame_feedback import exposure_warning
+        from modules.graphics3d.schema import FrameWarningSettings
+
+        def note(value, hits=64):
+            frame = {'beauty.surface': SimpleNamespace(width=8, height=8, data=[value] * 192),
+                     'coverage.surface': SimpleNamespace(data=[1] * hits + [0] * (64 - hits))}
+            return exposure_warning(frame, ('view', 'top'), FrameWarningSettings())
+
+        self.assertIn('too dark', note(0.18 / 65536))
+        self.assertIn('too bright', note(0.18 * 65536))
+        self.assertEqual('', note(0.18 * 65535))
+        self.assertEqual('', note(0.18 / 65536, 1))
+        self.assertIn('No measurable HDR light', note(0))
+        self.assertEqual('', note(0, 0))
+
+    def test_display_diagnostics_refuse_before_reading_pixels(self):
+        from modules.graphics3d.effectors.frame_feedback import frame_feedback
+        from modules.graphics3d.lib.micro3d.core.errors import EffortExhaustedError, MemoryExceededError
+        from modules.graphics3d.lib.micro3d.core.limits import Homeostasis, Limits
+
+        class Unreadable:
+            def __getitem__(self, _):
+                raise AssertionError('diagnostic read pixels after budget exhaustion')
+
+        tile = SimpleNamespace(width=512, height=512)
+        for markup in (False, True):
+            for serotonin, cortisol, error in ((1, 100000, EffortExhaustedError),
+                                               (10000, 128, MemoryExceededError)):
+                with self.subTest(markup=markup, error=error):
+                    budget = Homeostasis(Limits(serotonin=serotonin, cortisol=cortisol))
+                    with self.assertRaises(error):
+                        frame_feedback(None, Unreadable(), tile, [{'color': tile}], [('view', 'top')],
+                                       dict(color_samples='always', markup=markup, engine=''), budget=budget)
+                    self.assertEqual(budget.live_bytes, 0)
+
     def test_strata_and_swatches(self):
         from modules.graphics3d.effectors.frame_feedback import observation, positions, swatches
         for width, height in ((3, 5), (1701, 481), (1, 75000), (100003, 1)):

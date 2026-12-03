@@ -883,7 +883,7 @@ def _наблюдатель(вызов, рендерер, w, h):
 
 def _кадр_сцены(milieu, мир, renderer="projection", view=None, camera=None, size=(640, 480),
                 mode=None, samples=None, post=None, shadows=None, lighting=None, glass=None,
-                background=None, max_depth=None, seconds=None, passes=None, elements=None, seed=None):
+                background=None, max_depth=None, seconds=None, passes=None, elements=None, seed=None, use_scene_exposure=True):
     """Один кадр сцены любым рендерером. → (кадр с to_rgba8, словарь элементов или None)."""
     w, h = _размер(size)
     if w.bit_length() > БИТ_СТОРОНЫ or h.bit_length() > БИТ_СТОРОНЫ:
@@ -903,7 +903,7 @@ def _кадр_сцены(milieu, мир, renderer="projection", view=None, camer
             if not _дверь_либы.host_has("monotonic"):
                 _отказ("seconds needs a host clock, which is unavailable in this ThreeD session. "
                        "Use passes= instead, e.g. m3d.render(renderer='progressive', passes=4, samples=1)")
-    кв = {}
+    кв = {"scene_exposure": use_scene_exposure and (mode is None or mode.name == "shaded")}
     if seed is not None:
         seed = _зерно_выборок(seed)
     if seed:
@@ -10182,7 +10182,7 @@ class PropertyGroup:
         "eevee": {"taa_render_samples": "eevee_samples", "use_bloom": "use_bloom",
                   "use_gtao": "use_gtao", "use_ssr": None, "use_soft_shadows": None,
                   "use_raytracing": None, "shadow_cube_size": None, "taa_samples": None},
-        "view_settings": {"exposure": "exposure", "gamma": "gamma",
+        "view_settings": {"auto_exposure": "auto_exposure", "exposure": "exposure", "gamma": "gamma",
                           "view_transform": "view_transform", "look": "look"},
         "image_settings": {"file_format": "file_format", "color_mode": "color_mode",
                            "color_depth": None, "compression": None, "quality": None},
@@ -10206,11 +10206,17 @@ class PropertyGroup:
     def _р(self):
         return _bpy(_войти_bpy(self.milieu)).рендер
 
+    def _прочитать(self, ключ, default=None):
+        if ключ in ("exposure", "auto_exposure"):
+            сцена = _войти_bpy(self.milieu).сцена
+            return сцена.auto_exposure if ключ == "auto_exposure" else сцена.exposure_compensation
+        return self._р().get(ключ, default)
+
     @typhon_visible("Read a setting by name (the same as the attribute).")
     def get(self, name: str, default: object = None) -> _ЗНАЧЕНИЕ:
         self.milieu.organism.stress(1)
         ключ = self._ПОЛЯ[self._группа].get(name)
-        return self._р().get(ключ, default) if ключ else default
+        return self._прочитать(ключ, default) if ключ else default
 
 
 def _настройка(имя, группа, тип=None):
@@ -10222,7 +10228,7 @@ def _настройка(имя, группа, тип=None):
         ключ = self._ключ(имя)
         if ключ is None:
             return None
-        return self._р().get(ключ)
+        return self._прочитать(ключ)
     взять.__annotations__["return"] = _ЗНАЧЕНИЕ
 
     def поставить(self, значение):
@@ -10253,6 +10259,14 @@ def _настройка(имя, группа, тип=None):
         if ключ == "file_format" and значение not in ("PNG", "OPEN_EXR", "HDR",
                                                       "OPEN_EXR_MULTILAYER"):
             _отказ("render files are 'PNG', 'OPEN_EXR' or 'HDR' here")
+        if ключ == "auto_exposure":
+            _войти_bpy(self.milieu).сцена.auto_exposure = значение
+            return
+        if ключ == "exposure":
+            if not -64 <= значение <= 64:
+                _отказ("view_settings.exposure: -64 to +64 stops")
+            _войти_bpy(self.milieu).сцена.exposure_compensation = значение
+            return
         self._р()[ключ] = значение
         if ключ == "film_transparent":
             _освежить_мир(self.milieu)
@@ -10264,7 +10278,7 @@ for _группа_имя, _поля in PropertyGroup._ПОЛЯ.items():
     for _поле in _поля:
         _тип = {"resolution_x": int, "resolution_y": int, "resolution_percentage": int,
                 "samples": int, "max_bounces": int, "taa_render_samples": int,
-                "time_limit": float, "exposure": float, "gamma": float, "line_thickness": float,
+                "auto_exposure": bool, "time_limit": float, "exposure": float, "gamma": float, "line_thickness": float,
                 "film_transparent": bool, "use_freestyle": bool, "use_denoising": bool,
                 "use_bloom": bool, "use_gtao": bool, "use_file_extension": bool}.get(_поле)
         if hasattr(PropertyGroup, _поле):
@@ -10802,8 +10816,6 @@ def _рендер_bpy(milieu, путь=None):
         samples = 2
     if р["use_bloom"]:
         пост.append(_m.Bloom())
-    if р["exposure"]:
-        пост.append(_m.Levels(in_white=1.0 / (2.0 ** float(р["exposure"]))))
     режим = {"FACES": _m.face_markup(), "MATERIALS": _m.material_markup()}.get(р["m3d_mode"])
     background = (0.0, 0.0, 0.0, 0.0) if р["film_transparent"] else None
     lighting = "default" if р["engine"] == "BLENDER_WORKBENCH" else None
@@ -10812,7 +10824,7 @@ def _рендер_bpy(milieu, путь=None):
         кадр, _ = _кадр_сцены(milieu, мир, рендерер, None, кам_узел, (w, h), режим, samples,
                               пост or None, None, lighting, стекло, background, р["cycles_max_bounces"]
                               if рендерер in ("pathtrace", "raytrace", "progressive") else None,
-                              seconds, passes, seed=seed)
+                              seconds, passes, seed=seed, use_scene_exposure=р["engine"] != "BLENDER_WORKBENCH")
     с.последний_кадр = кадр
     rr = с.картинки.get("Render Result") or _КартинкаBpy("Render Result")
     rr.кадр = кадр

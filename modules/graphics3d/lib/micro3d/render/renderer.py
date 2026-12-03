@@ -111,6 +111,26 @@ class Renderer:
         # механическая проверка сцены перед кадром (ТЗ_MVP М2): раз на ревизию, вне процесса кадра;
         # находки — предупреждениями (агент видит их вместе с кадром); `scene.check.on_render=False`
         scene._render_check(camera_node if camera_node is not None else scene.active_camera(), w / float(ht))
+        if kw.pop("scene_exposure", False):
+            from .post import Display, expand_chain
+            from .display import resolve_exposure
+            from .post_grade import AutoExposure, SceneExposureDisplay
+            camera = camera_node if camera_node is not None else scene.active_camera()
+            base = resolve_exposure(ev100=camera.payload.ev100() if camera is not None else None)
+            kw["exposure"] = base * 2.0 ** scene.exposure_compensation
+            chain = list(kw.get("post") or ())
+            if scene.auto_exposure and not any(isinstance(step, AutoExposure) for step in chain):
+                display = (kw["exposure"], kw.get("tonemap", "neutral"), kw.get("luma", False))
+                chain = expand_chain(chain)
+                meter = SceneExposureDisplay(base, display)
+                for i in range(len(chain) - 1, -1, -1):
+                    step = chain[i]
+                    if isinstance(step, Display) and step.source == "beauty.surface" and step.output == "color":
+                        chain[i] = meter
+                        break
+                else:
+                    chain.insert(0, meter)
+                kw["post"] = chain
         wanted = list(elements or ()) + list(kw.get("elements") or ())
         if mode is not None:                       # режим — данные: слить с аргументами вызова
             md = resolve_mode(mode)

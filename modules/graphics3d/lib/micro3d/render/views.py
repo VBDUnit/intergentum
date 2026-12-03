@@ -152,6 +152,21 @@ def _camera(scene, view, focus, aspect, margin):
     return Node(scene, -1, "<view %s>" % view.name, cam, pos, q)
 
 
+def view_cameras(scene, views, focus, aspect, margin=FRAME_MARGIN):
+    """Resolve the actual cameras, including the shared scale of opposite views."""
+    cams = {v.name: v.camera if v.camera is not None else _camera(scene, v, focus, aspect, margin)
+            for v in views}
+    ortho = [v for v in views if v.camera is None and v.projection == "ortho"]
+    dirs = {v.name: v.frame(scene.axes)[0] for v in ortho}
+    # ортография: противоположные виды — общая высота кадра (масштаб сравним)
+    for v in ortho:
+        for u in ortho:
+            if u is not v and sum(a * b for a, b in zip(dirs[u.name], dirs[v.name])) < -0.999999:
+                a, b = cams[v.name].payload, cams[u.name].payload
+                a.height = b.height = max(a.height, b.height)
+    return cams
+
+
 def render_views(scene, views=None, mode="face_markup", width=256, height=256, renderer="raycast",
                  focus=None, columns=None, margin=FRAME_MARGIN, title="", **kw):
     """Снять набор видов (по умолчанию `ViewSet.sides()`) режимом `mode` (по умолчанию — разметка
@@ -176,16 +191,7 @@ def render_views(scene, views=None, mode="face_markup", width=256, height=256, r
         own = None
         try:
             aspect = w / float(ht)
-            cams = {v.name: v.camera if v.camera is not None else _camera(scene, v, focus, aspect, margin)
-                    for v in views}
-            ortho = [v for v in views if v.camera is None and v.projection == "ortho"]
-            dirs = {v.name: v.frame(scene.axes)[0] for v in ortho}
-            # ортография: противоположные виды — общая высота кадра (масштаб сравним)
-            for v in ortho:
-                for u in ortho:
-                    if u is not v and sum(a * b for a, b in zip(dirs[u.name], dirs[v.name])) < -0.999999:
-                        a, b = cams[v.name].payload, cams[u.name].payload
-                        a.height = b.height = max(a.height, b.height)
+            cams = view_cameras(scene, views, focus, aspect, margin)
             if mode is None:                               # кадр вида — всегда путь элементов (RenderResult)
                 kw = dict(kw, elements=list(dict.fromkeys(list(kw.get("elements") or ()) + ["color"])))
             own = shared_pool(kw)

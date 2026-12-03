@@ -25,7 +25,7 @@ For material matching use a neutral key and hold the white balance fixed. For a 
 
 Use one broad weak fill to reveal needed detail on the shadow side. Move a narrow rim across the back edge when a dark subject merges with its backdrop. Preserve a dark interval between key and rim on polished materials. For a grounded subject, a readable contact shadow begins at its base. Check receiver placement and material before making the lamp harder.
 
-The explicit render tool uses the saved camera's physical EV100 when present. Its exposure multiplier is 1/(1.2 × 2^EV100), otherwise 1. The bpy script's view-settings exposure belongs to its own render path. Standard lighting and labelled views serve geometry checks. For an almost white or black ordinary frame compare the same view and physical setup at a small size first. Use images-color-diagnostics for a waveform on the subject and a second measurement on the background.
+The explicit render tool uses the saved camera's physical EV100 when present. Its exposure multiplier is 1/(1.2 × 2^EV100), otherwise 1. Shaded frames use automatic exposure by default. The scene saves bpy.context.scene.view_settings.auto_exposure and its exposure compensation in stops (+1 doubles linear brightness). Disable auto exposure to hold a manual setting across lighting comparisons. Standard lighting and labelled views serve geometry checks. For an almost white or black ordinary frame compare the same view and physical setup at a small size first. Use images-color-diagnostics for a waveform on the subject and a second measurement on the background.
 
 See the [examples index](../scripts/INDEX.md) for runnable versions and comparison images.
 

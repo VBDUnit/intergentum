@@ -561,7 +561,11 @@ class RenderJob:
         c = rows * (6.0 + TW / 32.0) + 16.0
         # выборки площадных ламп и неба и лучи AO — тот же вес, что списывает проход тайла
         # (АРХ_СВЕТ_КАМЕРЫ §8, АРХ_ПОСТПРОЦЕСС §9)
-        c += rows * TW * (light_sample_cost(self.pkg.lights) + ao_sample_cost(self.pkg)) / 128.0
+        lc = light_sample_cost(self.pkg.lights)
+        integrator = getattr(self, "integrator", None)
+        if integrator is not None:
+            lc = integrator.work(lc)
+        c += rows * TW * (lc + ao_sample_cost(self.pkg)) / 128.0
         ov = self.overlay
         if ov is not None:
             c += ov.tile_cost(rect)

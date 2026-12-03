@@ -11,7 +11,7 @@ answers with a new version — pass the selected verified name in `scene`.
 
 ## Choosing an operation
 
-Prepare the camera and subject framing in a saved ThreeD script. For a heavy final, call `render_scene` separately with the saved scene and named cameras.
+For a series from an existing model, load threed-camera and threed-lighting before setting up the shot. Make one small get_viewport_screenshot with markup=false from the main delivery camera at the final aspect ratio. Use the GPU with scanline fallback. Check that the intended subject is visible and its form reads, then save that revision before expanding to the other views. Auto exposure is enabled for shaded images. For a heavy final, call `render_scene` separately with the saved scene and named cameras.
 
 Prefer a saved ThreeD script for supported edits. Group linked changes with known inputs. Use a dedicated tool for a capability or diagnostic report specific to it. Check
 `describe_package(package="ThreeD", section="settings")` for supported calls and signatures.

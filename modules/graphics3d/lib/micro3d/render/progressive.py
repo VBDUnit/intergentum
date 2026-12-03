@@ -77,6 +77,12 @@ def render_progressive(scene, camera_node=None, width=400, height=300, renderer=
         while True:
             res = renderer.render(scene, camera_node, w, ht, elements=names, pool=pool, workers=workers,
                                   pass_index=k, **kw)
+            if k == 0 and kw.get("scene_exposure"):
+                # Keep the first view's exposure for all samples of this image.
+                meter = next((n for n in res.post if "display_gain" in n), None)
+                if meter is not None:
+                    kw["scene_exposure"] = False
+                    kw["exposure"] = meter["display_gain"]
             if on_pass is not None:
                 on_pass(k, res)
             if first is None:
@@ -131,5 +137,7 @@ def _reduce(scene, names, first, acc, k, w, ht):
     result = RenderResult(out)
     result.manifest = getattr(first, "manifest", None)
     result.materials = getattr(first, "materials", None)
+    result.post = list(first.post)
+    result.render_engine = first.render_engine
     result.passes = k
     return result

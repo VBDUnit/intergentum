@@ -78,6 +78,11 @@ edge_angle = 30.0
 sketch_tolerance = 0.0001
 
 [frame_warnings]
+#@ title = { ru = "Порог предупреждения об экспозиции, стопы", en = "Extreme exposure warning threshold, stops" }
+#@ min = 0.1
+#@ max = 64.0
+#@ default = 16.0
+exposure_warning_stops = 16.0
 #@ title = { ru = "Верхняя граница тёмного пикселя", en = "Dark pixel upper bound" }
 #@ min = 0
 #@ max = 255
@@ -120,6 +125,9 @@ contrast_tail_percent = 5.0
 min_visible_samples = 32
 
 [viewport]
+#@ title = { ru = "Останавливать рендер при доказанно пустом кадре", en = "Stop rendering when all geometry is outside the frame" }
+#@ default = true
+reject_empty_frame = true
 #@ title = { ru = "Образцы цвета готового вида", en = "Finished view colour samples" }
 #@ help = { ru = "auto — одиночный обычный кадр и подозрительные виды серии; always — все виды; off — скрыть сетку.", en = "auto shows single scene-lit frames and suspect series views; always shows every grid; off hides the grid." }
 #@ type = "choice"

@@ -178,10 +178,11 @@ if (md == 3u && (fl & 4u) != 0u && (fl & 16u) != 0u) {
     N = normalize(T * tn.x + B * tn.y + N * tn.z);
 }
 if (dot(N, V) < 0.0) { N = gn; }
+float3 radiance;
 if (md != 3u) {
     float3 L = normalize(V + envm0.xyz * 0.25 + envm1.xyz * 0.5);   // R*(0.25, 0.5, 0): slightly above, scene axes
     float d = max(dot(N, L), 0.0);
-    COLOR0 = float4(to_srgb(bc.xyz * (0.28 + 0.72 * d)), bc.w);
+    radiance = bc.xyz * (0.28 + 0.72 * d);
 } else {
     float rough = clamp(emis.w, 0.03, 1.0);
     float metal = disp.w;
@@ -258,7 +259,17 @@ if (md != 3u) {
     float3 em = emis.xyz;
     if ((fl & 8u) != 0u) { em = em * srgb_dec(xe.xyz); }
     col += em;
-    COLOR0 = float4(to_srgb(display_rgb(col, disp.x, mode.y)), mode.z == 2u ? bc.w : 1.0);
+    radiance = col;
+}
+if (mode.y == 4u) {
+    float L = dot(radiance, float3(0.2126, 0.7152, 0.0722)) * disp.x;
+    if (mode.z == 2u && bc.w < 0.01) { DISCARD(); }
+    float code = floor(clamp((log2(max(L, 5.421011e-20)) + 64.0) / 128.0, 0.0, 1.0) * 65535.0 + 0.5);
+    float hi = floor(code / 256.0);
+    COLOR0 = float4(hi / 255.0, (code - hi * 256.0) / 255.0, 0.0, L > 0.0 ? (mode.z == 2u ? bc.w : 1.0) : 0.0);
+} else {
+    float3 rgb = md == 3u ? display_rgb(radiance, disp.x, mode.y) : radiance * disp.x;
+    COLOR0 = float4(to_srgb(rgb), mode.z == 2u ? bc.w : 1.0);
 }
 """)
 

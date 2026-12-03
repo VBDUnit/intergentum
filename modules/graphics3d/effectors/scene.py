@@ -24,6 +24,9 @@ from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from kernel.multimodal import (END_OF_STREAM, EXECUTION_POOL_ONLY, AsyncEffectorSession, Converter,
                                EffectorInputError, Field, Generator, Schema)
 from modules.graphics3d import formats, rawimage
+from modules.graphics3d.effectors.camera_report import excluded_objects, geometry_boxes
+from modules.graphics3d.lib.micro3d.render.camera import resolve_camera
+from modules.graphics3d.lib.micro3d.render.views import view_cameras
 from modules.graphics3d.effectors.cad import cad_face_text
 from modules.graphics3d.effectors.frame_feedback import frame_feedback
 from modules.graphics3d.effectors.common import (CODEC_COST, CODEC_DURATION, HEAD_DURATION, Micro3dSession, Warnings,
@@ -126,6 +129,54 @@ def shot_size(parameters, shot):
     return parameters['width'], parameters['height']
 
 
+def check_shots(scene, parameters, shots, layout):
+    messages = []
+    empty = []
+    projection = str(parameters.get('projection') or 'ORTHO').lower()
+    with lib_axes(scene), scene._process() as budget, budget.scope():
+        boxes = geometry_boxes(scene)
+        if not boxes:
+            return messages
+        focus = parameters.get('focus')
+        target = find_node(scene, masks.container(scene, create=False), focus) if focus else None
+        if layout == 'collage':
+            views = masks.shot_view_set(shots, projection)
+            cameras = view_cameras(scene, views, target, 1.0)
+        for shot in shots:
+            kind, node = shot
+            label = masks.shot_label(shot) or 'auto'
+            width, height = shot_size(parameters, shot)
+            aspect = 1.0 if layout == 'collage' else width / height
+            if layout == 'collage':
+                camera = cameras[label]
+            elif kind in ('view', 'direction'):
+                camera = masks.view_camera(scene, node if kind == 'view' else node[1], aspect, projection, target)
+            else:
+                camera = resolve_camera(scene, node, aspect)
+            with budget.scope():
+                groups = excluded_objects(boxes, camera, aspect, budget)
+            if not groups:
+                continue
+            count = sum(map(len, groups.values()))
+            reasons = []
+            for reason, names in groups.items():
+                sample = ', '.join(names[:5])
+                if len(names) > 5:
+                    sample += f' (+{len(names)-5} more)'
+                reasons.append(f'{reason}: {sample}')
+            line = f'{label}: {count}/{len(boxes)} objects outside frame. ' + '; '.join(reasons)
+            if count == len(boxes):
+                if 'behind camera' in groups or 'outside frame' in groups:
+                    line += '. Check camera location and local -Z toward the subject.'
+                if 'before near clip' in groups or 'beyond far clip' in groups:
+                    line += '. Check camera clipping distances.'
+                empty.append(line)
+            messages.append(line)
+    if empty and parameters.get('reject_empty_frame', True):
+        raise EffectorInputError('Render stopped before sampling. ' + '\n'.join(empty))
+    return messages
+
+
 def shot_info(shot, index, total):
     return {'index': index, 'total': total, 'label': masks.shot_label(shot),
             'camera': shot[1].name if shot[0] == 'camera' else ''}
@@ -164,6 +215,9 @@ def draw(scene, parameters, observer=None, stopped=lambda: False, guard=None, *,
         raise EffectorInputError(f'engine is one of {", ".join(ENGINES)}; got {parameters["engine"]!r}')
     mode = _mode(level) if markup else micro3d.RenderMode('shaded')
     light = {'lighting': 'default'} if markup or engine_name == 'WORKBENCH' else {}
+    if not markup and engine_name != 'WORKBENCH':
+        light['scene_exposure'] = True
+        light['elements'] = ['color', 'beauty.surface', 'coverage.surface']
     samples = int(parameters['samples'])
     if engine_name in SAMPLED_ENGINES:
         light['samples'] = samples
@@ -191,8 +245,8 @@ def draw(scene, parameters, observer=None, stopped=lambda: False, guard=None, *,
             (shot,) = shots
             kind, node = shot
             width, height = shot_size(parameters, shot)
-            if kind == 'view':
-                node = masks.view_camera(scene, node, width / height, projection.lower(), target)
+            if kind in ('view', 'direction'):
+                node = masks.view_camera(scene, node if kind == 'view' else node[1], width / height, projection.lower(), target)
             if engine_name == 'PROGRESSIVE':
                 frame = micro3d.render_progressive(scene, node, width, height, renderer=engine,
                                                    passes=max(1, samples), samples=1, mode=mode, **light)
@@ -251,6 +305,7 @@ class ViewportSession(AsyncEffectorSession):
     def _shots(self, scene, warnings):
         parameters = self.parameters
         shots, layout = draw_plan(scene, parameters)
+        warnings = [*warnings, *check_shots(scene, parameters, shots, layout)]
         if layout != 'frames':
             yield self._frame(scene, shots, layout, warnings)
             return
@@ -269,7 +324,7 @@ class ViewportSession(AsyncEffectorSession):
         data = picture_bgra8(picture)
         chunk = rawimage.bgra8_chunk(picture.width, picture.height, data, source_format=SOURCE_FORMAT)
         feedback_budget = creature or scene._new_creature(log_px=picture.width * picture.height)
-        frame_feedback(chunk, data, picture, frames, shots, self.parameters, budget=feedback_budget,
+        frame_feedback(chunk, data, picture, frames, shots, self.parameters, budget=feedback_budget, scene=scene,
                        bgra=True, series=series)
         chunk.meta.set(AREA_SEMILOCAL, MANIFEST_KEY, manifest)
         set_render_engines(chunk, frames)
@@ -371,6 +426,7 @@ def effectors(settings):
                               Field('hardware', 'bool', default=bool(settings.viewport.hardware)),
                               Field('default_views', 'list', default=list(settings.viewport.views)),
                               Field('color_samples', 'str', default=settings.viewport.color_samples),
+                              Field('reject_empty_frame', 'bool', default=settings.viewport.reject_empty_frame),
                               Field('frame_warnings', 'dict', default=asdict(settings.frame_warnings)),
                               Field('engine', 'str', default=''), Field('samples', 'int', default=1),
                               Field('focus', 'str', default=''), Field('projection', 'str', default='ORTHO'),
