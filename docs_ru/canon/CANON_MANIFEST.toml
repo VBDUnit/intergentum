@@ -56,7 +56,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "25dc22a6e0a76023d90b40c228c264f4"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "3058129193195907dcaf84465af6566b"
-"docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "5997095ec5e35f32e2266a652b3a3195"
+"docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "385e3f6742a587c73035473462b50d95"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "a297ddd8f33cdcbafa7fdb571b607154"
 "docs_ru/canon/architecture/modules/architecture_module_gui.md" = "4f02671fdf7a487b632472f6dee945a6"
 "docs_ru/canon/architecture/modules/architecture_module_hardware.md" = "275443d57fbaecb65124d52b08e4a1a8"
@@ -125,7 +125,7 @@
 "docs_ru/canon/concept/modules/concept_module_external_db.md" = "5e82949d14833d17888af3cec54113f2"
 "docs_ru/canon/concept/modules/concept_module_files.md" = "11b02e87b97016275cfe522499574ea6"
 "docs_ru/canon/concept/modules/concept_module_forwarding.md" = "7d9eb52b21c7e3a355ffbf0f306bddf4"
-"docs_ru/canon/concept/modules/concept_module_graphics3d.md" = "6d693379e1dfbb68ee585dc223815a0d"
+"docs_ru/canon/concept/modules/concept_module_graphics3d.md" = "aa9190fbfdd0423d37dabc1c85b194a2"
 "docs_ru/canon/concept/modules/concept_module_graphs.md" = "cfc28090ed936c2f89eba06ac2c69f77"
 "docs_ru/canon/concept/modules/concept_module_gui.md" = "b046df33a164cd776be011895a84802d"
 "docs_ru/canon/concept/modules/concept_module_hardware.md" = "6f0d3e5f46c02a14d1a90086b5bff667"
@@ -1563,4 +1563,9 @@ files = 160
 [[history]]
 date = "2026-12-02"
 verdict = "owner-2026-12-02: навыки QR и ссылки в ячейках XLSX"
+files = 160
+
+[[history]]
+date = "2026-12-03"
+verdict = "owner-2026-12-03: экспозиция и стоимость рендера graphics3d"
 files = 160
