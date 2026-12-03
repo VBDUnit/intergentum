@@ -8,7 +8,7 @@
    api: set(value) — записать значение (правка текста файла); setRaw(text) — заменить значение фрагментом TOML как есть;
    setVariant(value) — сменить вариант вместе с его полями;
    invalid(ref | null, params) — ошибка значения у поля; disabled — только чтение; lang — язык интерфейса;
-   label(title, fallback) — подпись; refOptions(ref) → Promise<[{ value, label }]>.
+   label(title, fallback) — подпись; refOptions(ref) → варианты текущей формы или Promise с вариантами владельца.
 
    Текстовые поля пишут значение при уходе из поля и по Enter (а не на каждую букву): одна правка — один шаг отмены. */
 
@@ -376,32 +376,39 @@ registerType('secret', (host, field, api) => {
     destroy() { disposed = true; stopEdit(); free(buttons); wrap.remove(); } };
 });
 
-// --- ссылка на именованную сущность в подтверждённой копии настроек владельца ---
+// --- ссылка на именованную сущность ---
 registerType('ref', (host, field, api) => {
-  let cur = field, opts = [], known = false, pending = null, alive = true;
-  const sel = leased('select', Select, host, { onChange: (v) => { if (!sameValue(v, cur.value) || !cur.node) api.set(v); } });
-  function paint() {
-    const has = opts.some((o) => o.value === cur.value);
-    const label = cur.value && !has && known ? t(ST.refMissing, { name: cur.value }) : String(cur.value ?? '');
-    const options = has ? opts : [{ value: cur.value, label }, ...opts];
-    sel.c.update({ options, value: cur.value, disabled: api.disabled });
+  let cur = field, pending = null, options = null, alive = true;
+  const sel = leased('select', Select, host, { onChange: v => api.set(v) });
+  const clearBox = document.createElement('span');
+  host.append(clearBox);
+  const clear = leased('button', Button, clearBox, { variant: 'ghost', onClick: () => api.set('') });
+  function paint(list) {
+    const known = Array.isArray(list);
+    const options = list || [];
+    const key = cur.value ?? '';
+    const match = options.find(o => o.value === key)
+      || (cur.mk.ref_casefold && options.find(o => o.value.toLowerCase() === String(key).toLowerCase()));
+    const placeholder = key && known ? t(ST.refMissing, { name: key }) : String(key || t(ST.refNone));
+    sel.c.update({ options, value: match?.value ?? null, placeholder, disabled: api.disabled || !options.length });
+    clearBox.hidden = !key || api.disabled || !(cur.mk.allow_empty ?? (cur.def === ''));
+    clear.c.update({ label: t(ST.refClear) });
   }
   function update(f) {
     cur = f;
-    const request = api.refOptions(mkOf(f).ref);
-    if (pending !== request) {
-      pending = request;
-      request.then((list) => {
-        if (!alive || pending !== request) return;
-        known = Array.isArray(list);
-        opts = list || [];
-        paint();
+    const result = api.refOptions(mkOf(f).ref);
+    if (Array.isArray(result)) { pending = null; paint(result); return; }
+    if (pending !== result) {
+      pending = result;
+      options = null;
+      result.then(list => {
+        if (alive && pending === result) { options = list; paint(list); }
       });
     }
-    paint();
+    paint(options);
   }
   update(field);
-  return { update, destroy() { alive = false; free([sel]); } };
+  return { update, destroy() { alive = false; free([sel, clear]); clearBox.remove(); } };
 });
 
 // --- сырой фрагмент TOML (правила, кривые, всё, что форма ещё не умеет) ---

@@ -90,6 +90,14 @@ class ProviderConnectionsTest(unittest.TestCase):
             async def runTest(self):
                 result = await self.result_of('read_settings', target='inference')
                 catalog = self.entry(result['value'], 'providers')
+                if dialect == 'deepseek' and section not in catalog['value']:
+                    initial = {'family': 'OPENAI_CHAT', 'dialect': 'lmstudio', 'placement': 'local',
+                               'base_url': 'http://localhost:1234/v1'}
+                    old = {'path': ['providers'], 'before': catalog['value'],
+                           'value': {**catalog['value'], section: initial}, 'sources': {section: None}}
+                    saved = await self.result_of('write_settings', target='inference', entity_changes=[old])
+                    self.assertEqual(saved['status'], 'done')
+                    catalog = self.entry(saved['value']['settings'], 'providers')
                 before = catalog['value']
                 provider = {'family': family, 'dialect': dialect, 'placement': 'cloud', 'base_url': url,
                             'default_model': model, 'models': ['*'], 'enabled': True}

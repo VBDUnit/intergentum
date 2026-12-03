@@ -31,7 +31,6 @@ export const guiTexts = defineTexts('gui', {
   attach:      { en: 'Attach a file', ru: 'Прикрепить файл' },
   createAgent: { en: 'Create agent', ru: 'Создать агента' },
   // провайдер инференса по умолчанию не выбран — плашка просит выбрать
-  openRouterPreset: { en: 'Set up OpenRouter', ru: 'Настроить OpenRouter' },
   enterKey: { en: 'Enter key', ru: 'Задать ключ' },
   'provider.key': { en: '{name} needs an API key.', ru: 'Для подключения {name} нужен ключ.' },
   'provider.restart': { en: 'Restart Intergentum to apply {name}.', ru: 'Перезапустите Intergentum, чтобы применить настройки {name}.' },
@@ -41,10 +40,7 @@ export const guiTexts = defineTexts('gui', {
   'provider.unknown': { en: 'Provider status is unavailable.', ru: 'Статус провайдера недоступен.' },
   chooseProvider: { en: 'To let agents think, choose an inference provider', ru: 'Чтобы агенты могли думать, выберите провайдера инференса' },
   cloudProvider: { en: 'Cloud provider', ru: 'Облачный провайдер' },
-  localProvider: { en: 'Your own local server', ru: 'Свой локальный сервер' },
-  chooseLocalPreset: { en: 'Choose {url}', ru: 'Выбрать {url}' },
   configureProviders: { en: 'Configure providers', ru: 'Настроить провайдеров' },
-  providerFailed: { en: 'Did not work: {reason}.', ru: 'Не вышло: {reason}.' },
   'reason.no_provider': { en: 'no such provider', ru: 'такого провайдера нет' },
   // агентов уже много — пустой старт нельзя: просьба, не ошибка
   enterTask: { en: 'Enter a task for the agent', ru: 'Введите задачу для агента' },

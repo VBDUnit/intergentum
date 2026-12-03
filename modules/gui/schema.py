@@ -82,6 +82,7 @@ class ViewerSettings:
 @dataclasses.dataclass
 class FeedSettings:
     keep_last: int = 200
+    message_editor_rich: bool = True
 
 
 @dataclasses.dataclass

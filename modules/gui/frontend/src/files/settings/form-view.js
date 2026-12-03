@@ -20,7 +20,7 @@ import { INTENT } from '../../link/commands.js';
 import { settingsTexts as ST } from './texts.js';
 import { parse } from './toml-cst.js';
 import { literal } from './edit.js';
-import { buildObjectModel, ENTITY_EDIT, RESET, setValueWithField, setValueWithAdded, setValueWithout, setValueRenamed, setValueDuplicated } from './object-model.js';
+import { buildObjectModel, ENTITY_EDIT, RESET, setValueWithField, setValueWithAdded, setValueWithPreset, setValueWithout, setValueRenamed, setValueDuplicated } from './object-model.js';
 import { createFormRender, el, fileFieldState } from './form-render.js';
 
 export const settingsFormView = {
@@ -56,30 +56,26 @@ function createForm({ host, tools, sdoc, file, commands, files, panel }) {
 
   // --- варианты для ref: настройки модуля-владельца, набор сущностей по имени ---
   const refCache = new Map(), refWatches = new Map();
-  let confirmed = null, shown = true;
+  let shown = true;
+  function choices(m, path) {
+    if (!m?.sets) return null;
+    const set = m.sets.get(path) || m.sets.get(path + 's')
+      || [...m.sets.values()].find(s => s.path.at(-1) === path + 's');
+    return set ? set.entities.filter(e => e.name != null).map(e => ({ value: e.name, label: e.name })) : null;
+  }
   function refOptions(ref) {
     if (!ref) return Promise.resolve(null);
+    const [mod, ...parts] = ref.split('.');
+    const path = parts.join('.');
+    if (sdoc.answer.target === mod) return choices(model, path) || [];
     if (refCache.has(ref)) return refCache.get(ref);
-    const [mod, ...rest] = String(ref).split('.');
-    const want = rest.join('.');
     const owner = files?.settingsFileOf(mod);
-    const here = sdoc.answer.target === mod || owner?.id === file.id;
-    let read = Promise.resolve(here ? sdoc.answer : null);
-    if (!here && owner && shown) {
-      read = files.readSettings(owner.id).then(r => r.status === 'done' ? r.value : null);
-      if (!refWatches.has(ref) && files.watchSettings) {
-        refWatches.set(ref, files.watchSettings(owner.id, () => { refCache.delete(ref); rebuild(false); }));
-      }
+    if (!owner || !shown) return Promise.resolve(null);
+    if (!refWatches.has(ref) && files.watchSettings) {
+      refWatches.set(ref, files.watchSettings(owner.id, () => { refCache.delete(ref); rebuild(false); }));
     }
-    const result = read.then(answer => {
-      if (!answer) return null;
-      for (const set of buildObjectModel(answer).sets.values()) {
-        const k = set.path.join('.');
-        if (k === want || k === want + 's' || set.path.at(-1) === want + 's')
-          return set.entities.filter(e => e.name != null).map(e => ({ value: e.name, label: e.name }));
-      }
-      return null;
-    }).catch(() => null);
+    const result = files.readSettings(owner.id).then(r =>
+      r.status === 'done' && r.value ? choices(buildObjectModel(r.value), path) : null).catch(() => null);
     refCache.set(ref, result);
     return result;
   }
@@ -142,7 +138,11 @@ function createForm({ host, tools, sdoc, file, commands, files, panel }) {
     },
     reset: resetField,
     entities: {
-      add(set, name) { sdoc.setRows(set, setValueWithAdded(set, name)); },
+      add(set, name, preset, selectDefault) {
+        const ref = selectDefault && set.mk.default_ref ? { key: set.mk.default_ref, value: name } : null;
+        sdoc.setRows(set, setValueWithAdded(set, name, preset), null, null, true, ref);
+      },
+      preset(set, e, preset) { sdoc.setRows(set, setValueWithPreset(set, e, preset), null, null, true); },
       remove(set, e) { sdoc.setRows(set, setValueWithout(set, e)); },
       rename(set, e, n) { sdoc.setRows(set, setValueRenamed(set, e, n), e.name, n); },
       duplicate(set, e, n) { sdoc.setRows(set, setValueDuplicated(set, e, n)); },
@@ -310,10 +310,6 @@ function createForm({ host, tools, sdoc, file, commands, files, panel }) {
   // --- пересборка из копии и черновика ---
   function rebuild(force) {
     if (!alive) return;
-    if (confirmed !== sdoc.answer) {
-      confirmed = sdoc.answer;
-      for (const ref of refCache.keys()) if (ref.split('.')[0] === confirmed.target) refCache.delete(ref);
-    }
     model = buildObjectModel(sdoc.answer, sdoc.draft);
     R.setModel(model, force);
     computeChanges();

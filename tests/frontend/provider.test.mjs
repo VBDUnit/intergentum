@@ -18,16 +18,21 @@ const w = createWorld();
 const pump = async () => { if (!frames.length) src.pump(); for (const u8 of frames.splice(0)) await applyFrameBytes(w, u8); return takeChanges(w); };
 await pump();
 check(w.globals.get('default_inference_provider') === '', 'пусто — провайдер не выбран');
-check(w.globals.get('inference_lmstudio_preset') === 'http://localhost:1234/v1', 'кадр принёс адрес LM Studio');
 const gui = [...src.debugWorld().values()].find((a) => a.kind === 'tool' && a.toolName === 'launch_gui');
 check((await mc.cmd(INTENT.CREATE_AGENT, { task: 'x' })).reason === 'no_provider', 'без провайдера агента не создать');
 const t = await mc.cmd(INTENT.PALETTE_TARGETS, { module: 'roles', palette: 'roles', item: 'researcher', candidates: [gui.id] });
 check(t.status !== 'done' || !t.value.allow.includes(gui.id), 'без провайдера GUI — не цель броска', JSON.stringify(t));
-const r = await mc.cmd(INTENT.WRITE_SETTINGS, { target: 'inference', changes: [['default_provider', 'lmstudio']] });
-check(r.status === 'done', 'выбор провайдера', JSON.stringify(r));
+const shape = await mc.cmd(INTENT.READ_SETTINGS, { target: 'inference' });
+const cards = shape.value.settings.find(s => s.key === 'providers');
+check(Object.keys(cards.value).length === 0, 'новый профиль без карточек');
+const connection = { family: 'OPENAI_CHAT', base_url: 'http://localhost:1234/v1' };
+const r = await mc.cmd(INTENT.WRITE_SETTINGS, { target: 'inference', changes: [
+  ['providers', { studio: connection }], ['default_provider', 'studio'],
+] });
+check(r.status === 'done', 'добавление и выбор провайдера', JSON.stringify(r));
 for (let k = 0; k < 4; k++) await pump();
 const prov = w.globals.get('default_inference_provider');
-check(prov === 'lmstudio', 'кадр принёс выбранного', prov);
+check(prov === 'studio', 'кадр принёс выбранного', prov);
 check((await mc.cmd(INTENT.CREATE_AGENT, { task: 'x' })).status === 'done', 'теперь агент создаётся');
 src.stop();
 console.log(failed ? `ПРОВАЛЕНО: ${failed}` : 'всё ок');

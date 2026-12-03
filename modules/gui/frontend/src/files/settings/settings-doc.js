@@ -131,29 +131,33 @@ export function createSettingsDoc({ id, first, els, files, panel, writable = tru
     if (v === RESET) return !e.changed;
     return sameValue(v, e.value);
   }
+  function setValue(next, key, value) {
+    if (sameAsSaved(key, value)) next.delete(key);
+    else next.set(key, value);
+  }
   function set(k, v, step) {
     if (readOnly) return;
     const next = new Map(draft);
-    if (sameAsSaved(k, v)) next.delete(k); else next.set(k, v);
+    setValue(next, k, v);
     commit(next, step ? null : k);
   }
-  function setRows(setInfo, value, movedFrom, movedTo, step) {
+  function setRows(setInfo, value, movedFrom, movedTo, step, reference) {
     const k = setInfo.k;
     if (readOnly) return;
-    const saved = entryOf(k);
-    if (setInfo.aot || !saved?.bindings) {
-      set(k, value, step);
-      return;
-    }
-    const previous = draft.get(k);
-    const ids = new Map(previous?.[ENTITY_ROWS] ? previous.ids : Object.keys(saved.value || {}).map(n => [n, n]));
-    if (movedFrom != null && movedTo != null) ids.set(movedTo, ids.get(movedFrom));
-    for (const n of ids.keys()) if (!Object.hasOwn(value, n)) ids.delete(n);
-    for (const n of Object.keys(value)) if (!ids.has(n)) ids.set(n, Symbol());
     const next = new Map(draft);
-    if (!saving && sameAsSaved(k, value) && [...ids].every(([name, id]) => name === id)) next.delete(k);
-    else next.set(k, { [ENTITY_ROWS]: true, path: setInfo.path, before: previous?.before ?? saved.value ?? {},
-      bindings: previous?.bindings ?? saved.bindings, value, ids });
+    if (reference) setValue(next, reference.key, reference.value);
+    const saved = entryOf(k);
+    if (setInfo.aot || !saved?.bindings) setValue(next, k, value);
+    else {
+      const previous = draft.get(k);
+      const ids = new Map(previous?.[ENTITY_ROWS] ? previous.ids : Object.keys(saved.value || {}).map(n => [n, n]));
+      if (movedFrom != null && movedTo != null) ids.set(movedTo, ids.get(movedFrom));
+      for (const n of ids.keys()) if (!Object.hasOwn(value, n)) ids.delete(n);
+      for (const n of Object.keys(value)) if (!ids.has(n)) ids.set(n, Symbol());
+      if (!saving && sameAsSaved(k, value) && [...ids].every(([name, id]) => name === id)) next.delete(k);
+      else next.set(k, { [ENTITY_ROWS]: true, path: setInfo.path, before: previous?.before ?? saved.value ?? {},
+        bindings: previous?.bindings ?? saved.bindings, value, ids });
+    }
     commit(next, step ? null : k);
   }
   function setEntity(field, value, step) {

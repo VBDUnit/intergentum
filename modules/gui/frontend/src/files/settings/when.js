@@ -18,7 +18,7 @@ function tokens(s) {
     if (/\s/.test(c)) { i++; continue; }
     if (c === '(' || c === ')') { out.push({ op: c }); i++; continue; }
     if (s.startsWith('==', i) || s.startsWith('!=', i)) { out.push({ op: s.slice(i, i + 2) }); i += 2; continue; }
-    if (c === '"' || c === "'" || c === '[' || /[-+\d]/.test(c)) {
+    if (c === '"' || c === "'" || c === '[' || c === '{' || /[-+\d]/.test(c)) {
       // значение TOML: отрезаем самое длинное, что разбирается как значение
       let best = null;
       for (let j = s.length; j > i; j--) {

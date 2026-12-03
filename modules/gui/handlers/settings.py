@@ -48,21 +48,8 @@ def unsubscribe_catalogs(ctx):
                                                    announce)
 
 
-def message_editor_rich(ctx):
-    name = 'inference_message_editor_rich'
-    if ctx.kernel_module_exists_atomic('inference') and any(
-            f.name == name and f.function_class == FUNCTION_ATOMIC
-            for f in ctx.kernel_get_module_public_functions_atomic('inference')):
-        return ctx.kernel_call_module_function_atomic('inference', name) is not False
-    return True
-
-
 async def on_settings_changed(payload):
     announce(payload.module)
-    if payload.module == 'inference' and 'use_wysiwyg' in payload.changed:
-        rich = message_editor_rich(state.CTX)
-        for server in state.SERVERS.values_snapshot():
-            server.broadcaster.queue_notice('message_editor_rich', rich)
     if payload.module != MODULE:
         return
     ctx = state.CTX
@@ -79,6 +66,8 @@ async def on_settings_changed(payload):
     from modules.gui.server.server import look_of
     look = look_of(settings)
     for server in state.SERVERS.values_snapshot():
+        if 'feed.message_editor_rich' in payload.changed:
+            server.broadcaster.queue_notice('message_editor_rich', settings.feed.message_editor_rich)
         server.broadcaster.queue_notice('look', look)
         server.reach.rights_changed()                     # `[actions]` на ходу — тул отправки мог смениться
     from modules.gui.server import custom_tabs, tool_views

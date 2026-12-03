@@ -23,10 +23,6 @@ from modules.inference.pipeline.answer import TOKEN_RECEIVING_KEY
 from modules.inference.providers.manager import DEFAULT_PROVIDER_GLOBAL
 from modules.inference.tools import finish_task
 
-LMSTUDIO_PRESET_GLOBAL = 'inference_lmstudio_preset'
-LMSTUDIO_PRESET_URL = 'http://localhost:1234/v1'
-
-
 def on_activity_deleting(payload):
     _found, entry = state.TASKS.try_remove(payload.activity_id)
     if entry is not None:
@@ -45,12 +41,6 @@ def on_all_modules_loaded(payload):
     found, _value = ctx.kernel_global_try_get_atomic(DEFAULT_PROVIDER_GLOBAL)
     if not found:
         state.PROVIDERS.choose(state.SETTINGS.default_provider)
-    found, _value = ctx.kernel_global_try_get_atomic(LMSTUDIO_PRESET_GLOBAL)
-    if not found:
-        provider = state.PROVIDERS.get('lmstudio')
-        available = (provider is not None and provider.enabled and provider.dialect == 'lmstudio'
-                     and provider.placement == 'local' and provider.base_url == LMSTUDIO_PRESET_URL)
-        ctx.kernel_global_set_atomic(LMSTUDIO_PRESET_GLOBAL, LMSTUDIO_PRESET_URL if available else '')
     return None
 
 

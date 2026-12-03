@@ -33,6 +33,7 @@ export function dottedKey(path) {
     ? '"' + part.replaceAll('"', '""') + '"' : part).join('.');
 }
 
+const nameOrder = new Intl.Collator('und', { numeric: true, sensitivity: 'base' });
 const clone = (v) => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
 const nodeOf = (value) => (value === null || value === undefined ? null
   : { raw: literal(value, typeof value === 'number' && !Number.isInteger(value) ? 'float' : ''), kind: typeof value === 'number' && !Number.isInteger(value) ? 'float' : typeof value });
@@ -168,6 +169,7 @@ export function buildObjectModel(answer, draft = new Map()) {
     const list = rows ? (rows.rows || []).map((row) => [row.id, Object.hasOwn(value || {}, row.id) ? value[row.id] : {}, row])
       : aot ? (value || []).map((v, i) => [i, v]) : Object.entries(value || {}).map(([name, fields]) =>
         [name, fields, Object.hasOwn(catalog?.rows || {}, name) ? catalog.rows[name] : null]);
+    if (mk.numbered && !aot && !catalog) list.sort(([a], [b]) => nameOrder.compare(a, b));
     list.forEach(([name, fieldsOf, record], index) => {
       const e = { name: aot ? null : name, index, header: null, fields: [], children: [], set,
         scope: {}, record, canCopy: true };
@@ -292,9 +294,31 @@ export function setValueWithField(set, entity, fname, v) {
   else value[entity.name] = { ...(value[entity.name] || {}), [fname]: v };
   return value;
 }
-export function setValueWithAdded(set, name) {
+// A preset materializes writable fields once. Ordinary edits and reads keep the saved values.
+function presetFields(set, preset) {
+  const values = {};
+  for (const [k, v] of Object.entries(preset?.values || {})) {
+    if (set.writableFields[k] === true && set.template[k]?.type !== 'secret') values[k] = clone(v);
+  }
+  return values;
+}
+export function matchingPreset(set, entity) {
+  const entries = Object.entries(set.mk?.presets || {});
+  const match = set.mk?.preset_match || [];
+  const matches = entries.filter(([, p]) => match.length && match.every(k => entity.scope[k] === p.values[k]));
+  if (matches.length === 1) return matches[0][0];
+  return matches.find(([, p]) => Object.entries(p.values).every(([k, v]) => sameValue(entity.scope[k], v)))?.[0] ?? null;
+}
+export function setValueWithPreset(set, entity, preset) {
+  const row = { ...set.value[entity.name] };
+  for (const k of set.mk.preset_reset || []) {
+    if (set.writableFields[k] === true && set.template[k]?.type !== 'secret') delete row[k];
+  }
+  return { ...set.value, [entity.name]: { ...row, ...presetFields(set, preset) } };
+}
+export function setValueWithAdded(set, name, preset) {
   const value = clone(set.value) ?? (set.aot ? [] : {});
-  if (!set.aot) return { ...value, [name]: templateDefaults(set) };
+  if (!set.aot) return { ...value, [name]: { ...templateDefaults(set), ...presetFields(set, preset) } };
   value.push(templateDefaults(set));
   return value;
 }

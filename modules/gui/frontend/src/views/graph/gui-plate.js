@@ -41,8 +41,8 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
   const root = document.createElement('div');
   root.style.cssText = 'position:absolute;inset:0;';
   root.innerHTML = '<div class="g-root"><div class="g-head"><div class="g-hi"></div></div>'
-    + '<div class="g-setup" hidden><div class="g-setup__text"></div><div class="g-setup__list"></div>'
-    + '<div class="g-row"><div class="g-setup__note" hidden></div><button class="g-btn g-setup__cfg" type="button"></button></div></div>'
+    + '<div class="g-setup" hidden><div class="g-setup__text"></div>'
+    + '<div class="g-row"><button class="g-btn g-setup__cfg" type="button"></button></div></div>'
     + '<div class="g-field"><textarea class="g-ta" spellcheck="false"></textarea>'
     + '<button class="g-clip" type="button"><img alt="" draggable="false"></button></div>'
     + '<div class="g-files" hidden></div>'
@@ -58,7 +58,6 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
 
   const c = { el: root, node: null, greet: true };
   const setupEl = root.querySelector('.g-setup'), setupText = root.querySelector('.g-setup__text');
-  const setupList = root.querySelector('.g-setup__list'), setupNote = root.querySelector('.g-setup__note');
   const cfgBtn = root.querySelector('.g-setup__cfg');
   const mainParts = [root.querySelector('.g-field'), [...root.querySelectorAll('.g-row')].find((r) => !setupEl.contains(r))];   // .g-files — по вложениям, см. ниже
   bindText(root.querySelector('.g-hi'), guiTexts.hello);
@@ -254,19 +253,6 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
   let settingKey = 'set:providers';
   cfgBtn.addEventListener('click', () => configure(settingKey));
   cfgBtn.hidden = !panel;
-  function option(label, click) {
-    const b = document.createElement('button');
-    b.type = 'button'; b.className = 'g-btn g-prov';
-    if (label) bindText(b, label);
-    b.addEventListener('click', click);
-    setupList.append(b);
-    return b;
-  }
-  option(guiTexts.openRouterPreset, () => configure('providers#openrouter.token')).hidden = !panel;
-  option(guiTexts.localProvider, () => configure('set:providers')).hidden = !panel;
-  const quick = option(null, pickLocal);
-  quick.hidden = true;
-  quick.disabled = !commands;
   let setup = false;
   function setSetup(on) {
     if (setup === on) return;
@@ -275,18 +261,6 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
     for (const el of mainParts) if (el) el.hidden = on;
     filesEl.hidden = on || files.length === 0;
     if (on) { setHover(false); hush(); }
-  }
-  async function pickLocal() {
-    if (!setup || quick.hidden || quick.disabled) return;
-    quick.disabled = true;
-    setupNote.hidden = true;
-    let r;
-    try { r = await commands.send(INTENT.WRITE_SETTINGS, { target: 'inference', changes: [['default_provider', 'lmstudio']] }); }
-    catch (e) { r = e && e.reason ? e : { status: 'error', text: String((e && e.message) || e) }; }
-    quick.disabled = false;
-    if (r?.status !== 'done') {
-      bindText(setupNote, T(guiTexts.providerFailed, { reason: reasonRef(r) })); setupNote.hidden = false;
-    }
   }
   let visible = false, revision = 0;
   async function refreshProvider() {
@@ -298,7 +272,6 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
     const reason = status?.state || 'unknown';
     settingKey = reason === 'key' ? 'providers#' + status.section + '.token' : 'set:providers';
     setSetup(reason !== 'ready');
-    setupList.hidden = reason !== 'unselected';
     bindText(setupText, guiTexts['provider.' + reason] || guiTexts.chooseProvider, { name: status?.name || '' });
     bindText(cfgBtn, reason === 'key' ? guiTexts.enterKey : guiTexts.configureProviders);
   }
@@ -307,11 +280,7 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
   const offSettings = mirror.listen('notice', ({ kind, value }) => {
     if (kind === NOTICE.SETTINGS_CHANGED && value?.target === 'inference') refreshProvider();
   });
-  const offPreset = mirror.watchGlobal('inference_lmstudio_preset', (url) => {
-    quick.hidden = typeof url !== 'string' || !url;
-    if (!quick.hidden) bindText(quick, guiTexts.chooseLocalPreset, { url });
-  });
-  c.destroy = () => { clock?.destroy(); visible = false; revision++; offProvider(); offSettings(); offPreset(); if (offCaps) offCaps(); for (const stop of [...selectWaits]) stop(); };
+  c.destroy = () => { clock?.destroy(); visible = false; revision++; offProvider(); offSettings(); if (offCaps) offCaps(); for (const stop of [...selectWaits]) stop(); };
 
   const setLod = (lod) => {
     root.setAttribute('data-ctrl-lod', String(lod));

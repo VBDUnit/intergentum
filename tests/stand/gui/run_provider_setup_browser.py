@@ -80,6 +80,8 @@ class BrowserSetup(gui.ProviderSetupTest):
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as browser:
                     try:
                         self.assertEqual(await asyncio.wait_for(completed, 90), 'ok')
+                        if self.order == 'empty':
+                            return
                         for _ in range(250):
                             if any(r[0] == 'POST' for r in self.stub.requests):
                                 break
@@ -103,16 +105,15 @@ def main():
     if not browser:
         raise SystemExit('Chromium is required')
     stock = (ROOT / 'modules/inference/settings.toml').read_text(encoding='utf-8')
-    for order in ('selection-first', 'key-first'):
+    for order in ('selection-first', 'key-first', 'empty'):
         stub = HttpStub()
         try:
             responses(stub, 'OPENAI_CHAT', 'deepseek-chat', '/v1', '/v1/chat/completions', '')
-            start = stock.index('[providers.openrouter]')
-            end = stock.index('[providers.strata]', start)
-            cell = stock[start:end].replace('enabled = false', 'enabled = true').replace('dialect = "openrouter"', 'dialect = "deepseek"')
-            cell = cell.replace('https://openrouter.ai/api/v1', stub.base_url).replace('*:free', '*')
-            cell = cell.replace('default_model = ""', 'default_model = "deepseek-chat"')
-            settings = stock[:start] + cell + stock[end:]
+            settings = stock
+            if order != 'empty':
+                settings += f'\n[providers.openrouter]\nfamily = "OPENAI_CHAT"\ndialect = "deepseek"\n'
+                settings += f'placement = "cloud"\nbase_url = "{stub.base_url}"\ndefault_model = "deepseek-chat"\n'
+                settings += '[providers.strata]\nenabled = false\n'
             with patch.dict(os.environ, {'NO_PROXY': '*', 'no_proxy': '*'}):
                 # The stand caches a module folder per process. Each launch gets its own test connection.
                 case = BrowserSetup('runTest')

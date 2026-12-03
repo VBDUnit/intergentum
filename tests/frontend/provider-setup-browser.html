@@ -46,8 +46,111 @@ async function run() {
   const sdoc = createSettingsDoc({ id: file.id, first, els, files, panel });
   const view = settingsFormView.create({ host: els.host, file, files, sdoc });
   view.onShow();
+  async function emptyProfile() {
+    const set = () => els.host.querySelector('.sform-ents');
+    const cards = () => [...set().querySelectorAll('.sform-ent')];
+    const defaultRow = () => [...els.host.querySelectorAll('.sform-field')].find(
+      e => e.querySelector('label')?.textContent === title);
+    const openSelect = trigger => {
+      trigger.click();
+      return document.querySelector('.ctrl-select__panel:not([style*="display: none"])');
+    };
+    function verifyMenu(names) {
+      const row = defaultRow();
+      if (!row) { assert(!names.length, 'missing default picker'); return; }
+      const trigger = row.querySelector('.ctrl-select');
+      if (!names.length) {
+        assert(trigger.hasAttribute('disabled') && !openSelect(trigger), 'empty picker offers an entry');
+        return;
+      }
+      const menu = openSelect(trigger);
+      const items = [...menu.querySelectorAll('.ctrl-select__item')].map(e => e.textContent);
+      assert(JSON.stringify(items) === JSON.stringify([...names].sort()), 'dropdown: ' + JSON.stringify(items));
+      trigger.click();
+    }
+    function add(name, type) {
+      set().querySelector('.sform-ents__bar > button').click();
+      const editor = set().querySelector('.sform-name');
+      const menu = openSelect(editor.querySelector('.ctrl-select'));
+      [...menu.querySelectorAll('.ctrl-select__item')].find(e => e.textContent === type).click();
+      const input = editor.querySelector('input[type=text]');
+      input.value = name;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.blur();
+      assert(input.isConnected && input.value === name, 'blur discarded name');
+      [...editor.querySelectorAll('button')].find(b => b.textContent === 'Добавить').click();
+    }
+    assert(!cards().length, 'clean profile contains providers');
+    verifyMenu([]);
+    const names = ['lmstudio', 'deep.one', 'another', 'four', 'five'];
+    for (const [i, name] of names.entries()) {
+      add(name, i ? 'DeepSeek' : 'LM Studio');
+      verifyMenu(names.slice(0, i + 1));
+    }
+    assert(await sdoc.save(), 'save five: ' + els.banner.textContent);
+    verifyMenu(names);
+    const shape = (await files.readSettings()).value.settings;
+    const saved = shape.find(e => e.key === 'providers').value;
+    assert(saved['deep.one'].base_url === 'https://api.deepseek.com/v1', 'incorrect preset');
+    assert(shape.find(e => e.key === 'default_provider').value === 'lmstudio', 'default changed on later adds');
+    assert(cards()[1].querySelector('.sform-ent__name').textContent === '2. deep.one', 'number or ID lost');
+    const details = cards()[1].querySelector('.sform-ent__advanced');
+    assert(!details.open && details.querySelector('input'), 'advanced fields visible on first open');
+    function action(card, label) {
+      card.querySelector('.sform-ent__menu').open = true;
+      [...card.querySelectorAll('button')].find(b => b.textContent === label).click();
+    }
+    action(cards()[1], 'Переименовать');
+    const edit = set().querySelector('.sform-name input[type=text]');
+    const enter = () => edit.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    edit.value = 'LMSTUDIO';
+    enter();
+    assert(set().querySelector('.sform-name [role=alert]').textContent.includes('занято'), 'duplicate lacks explanation');
+    edit.value = '';
+    enter();
+    assert(set().querySelector('.sform-name [role=alert]').textContent.includes('имя'), 'empty name lacks explanation');
+    edit.value = 'renamed.lab';
+    enter();
+    names[1] = 'renamed.lab';
+    verifyMenu(names);
+    assert(await sdoc.save(), 'save rename');
+    verifyMenu(names);
+    const renamed = () => cards().find(c => c.querySelector('.sform-ent__name').textContent.endsWith('. renamed.lab'));
+    const available = openSelect(renamed().querySelector('.sform-field .ctrl-select'));
+    [...available.querySelectorAll('.ctrl-select__item')].find(e => e.textContent === 'Ollama').click();
+    const hostField = () => [...renamed().querySelectorAll('.sform-field')].find(f =>
+      f.querySelector('label')?.textContent === 'Адрес сервера');
+    const hostInput = hostField().querySelector('input');
+    assert(hostInput.value.includes('11434'), 'changing type left the old URL');
+    hostInput.focus();
+    hostInput.value = 'http://localhost:19191';
+    hostInput.dispatchEvent(new Event('input', { bubbles: true }));
+    hostInput.blur();
+    assert(await sdoc.save(), 'save custom URL');
+    const fresh = (await files.readSettings()).value.settings.find(e => e.key === 'providers').value['renamed.lab'];
+    assert(fresh.base_url === 'http://localhost:19191' && fresh.family === 'OLLAMA_NATIVE', 'manual override lost');
+    while (cards().length > 1) {
+      const card = cards().find(c => !c.querySelector('.sform-ent__name').textContent.endsWith('. lmstudio'));
+      card.querySelector('.sform-ent__menu').open = true;
+      [...card.querySelectorAll('button')].find(b => b.textContent === 'Удалить').click();
+    }
+    verifyMenu(['lmstudio']);
+    assert(await sdoc.save(), 'save one');
+    const last = cards()[0];
+    last.querySelector('.sform-ent__menu').open = true;
+    [...last.querySelectorAll('button')].find(b => b.textContent === 'Удалить').click();
+    verifyMenu([]);
+    assert(await sdoc.save(), 'save empty');
+    verifyMenu([]);
+    assert(defaultRow().textContent.includes('карточка отсутствует'), 'missing selection has no explanation');
+    [...defaultRow().querySelectorAll('button')].find(b => b.textContent === 'Сбросить выбор').click();
+    assert(await sdoc.save(), 'clear missing name');
+    verifyMenu([]);
+    view.destroy(); sdoc.destroy();
+  }
   const events = new EventTarget();
   let created;
+  if (location.search === '?empty') { await emptyProfile(); return; }
   const mirror = {
     byId: new Map(),
     watchGlobal: () => () => {},
@@ -85,7 +188,7 @@ async function run() {
   };
   const confirmKey = async () => {
     view.focusSetting('providers#openrouter.token');
-    const key = document.querySelectorAll('.sform-secret')[1];
+    const key = document.querySelector('.sform-secret');
     key.querySelector('button').click();
     const cancelled = key.querySelector('input');
     cancelled.value = 'discard-test-only';

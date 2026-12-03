@@ -5,16 +5,12 @@
 #@ title = { ru = "Провайдер по умолчанию", en = "Default provider" }
 #@ help = { ru = "Кто отвечает агентам, у которых провайдер не задан. При первом запуске провайдера выбирает пользователь. Выбор уже загруженного провайдера действует сразу.", en = "Who answers agents that have no provider set. On first launch the user chooses the provider. Selecting an already loaded provider takes effect immediately." }
 #@ type = "ref"
-#@ ref = "inference.provider"
+#@ ref = "inference.providers"
+#@ ref_casefold = true
+#@ when = 'providers != {} or default_provider != ""'
 #@ default = ""
 #@ apply = "hot"
 default_provider = ""
-
-#@ title = { ru = "Использовать WYSWYG", en = "Use WYSIWYG" }
-#@ help = { ru = "Показывать оформление при редактировании сообщений.", en = "Show formatting when editing messages." }
-#@ default = true
-#@ apply = "hot"
-use_wysiwyg = true
 
 [module]
 name = "inference"
@@ -22,70 +18,57 @@ priority = 199
 
 #@ type = "entities"
 #@ title = { ru = "Провайдеры", en = "Providers" }
-#@ help = { ru = "После изменения карточек рекомендуем перезапустить систему. Если вы переименовали провайдера, укажите новое имя у агентов, которые выбирали его явно.", en = "We recommend restarting after editing provider entries. If you rename a provider, update agents that select it by name." }
 #@ item = { ru = "провайдер", en = "provider" }
-#@ label = "base_url"
+#@ add_title = { ru = "Добавить провайдера", en = "Add provider" }
+#@ preset_title = { ru = "Тип подключения", en = "Connection type" }
+#@ numbered = true
+#@ primary = ["base_url", "token"]
+#@ preset_reset = ["models", "default_model", "extra"]
+#@ default_ref = "default_provider"
+#@ preset_match = ["family", "dialect", "placement"]
 #@ name_casefold = true
-#@ template.family = { default = "OPENAI_CHAT", values = ["OPENAI_CHAT", "ANTHROPIC", "GEMINI", "OLLAMA_NATIVE", "OPENAI_RESPONSES", "COHERE", "BEDROCK"] }
-#@ template.dialect = { default = "generic", values = ["lmstudio", "llamacpp", "openrouter", "openai", "generic", "anthropic", "gemini", "ollama", "deepseek", "vllm", "groq", "mistral", "azure_openai", "xai", "together", "fireworks", "cerebras", "perplexity", "ollama_openai", "gemini_openai", "openai_responses", "azure_responses", "cohere", "bedrock"] }
-#@ template.placement = { default = "local", values = ["local", "cloud"] }
-#@ template.base_url = { default = "", help = { ru = "Смена сервера, порта или схемы сбрасывает ключ. При изменении пути на том же сервере ключ сохраняется.", en = "Changing the host, port or scheme clears the key. Editing the path on the same origin keeps it." } }
-#@ template.token = { type = "secret", default = "", bind_origin = "base_url", help = { ru = "Сначала сохраните карточку. Для уже работающего подключения установка, замена и очистка ключа действуют со следующего запроса.", en = "Save the entry first. For an active connection, setting, replacing or clearing the key takes effect on the next request." } }
-#@ template.enabled = { default = true }
-#@ template.models = { default = ["*"] }
+#@ presets.lmstudio = { title = "LM Studio", name = "lmstudio", primary = ["base_url"], values = { family = "OPENAI_CHAT", dialect = "lmstudio", placement = "local", base_url = "http://localhost:1234/v1" } }
+#@ presets.llamacpp = { title = "llama.cpp / Strata", name = "llamacpp", primary = ["base_url"], values = { family = "OPENAI_CHAT", dialect = "llamacpp", placement = "local", base_url = "http://127.0.0.1:8080/v1" } }
+#@ presets.ollama = { title = "Ollama", name = "Ollama", primary = ["base_url"], values = { family = "OLLAMA_NATIVE", dialect = "ollama", placement = "local", base_url = "http://localhost:11434" } }
+#@ presets.openai = { title = "OpenAI", name = "OpenAI", primary = ["token"], values = { family = "OPENAI_CHAT", dialect = "openai", placement = "cloud", base_url = "https://api.openai.com/v1" } }
+#@ presets.openai_responses = { title = "OpenAI Responses", name = "openai_responses", primary = ["token"], values = { family = "OPENAI_RESPONSES", dialect = "openai_responses", placement = "cloud", base_url = "https://api.openai.com/v1" } }
+#@ presets.anthropic = { title = "Anthropic", name = "Anthropic", primary = ["token"], values = { family = "ANTHROPIC", dialect = "anthropic", placement = "cloud", base_url = "https://api.anthropic.com/v1" } }
+#@ presets.deepseek = { title = "DeepSeek", name = "DeepSeek", primary = ["token"], values = { family = "OPENAI_CHAT", dialect = "deepseek", placement = "cloud", base_url = "https://api.deepseek.com/v1" } }
+#@ presets.gemini = { title = "Google Gemini", name = "gemini", primary = ["token"], values = { family = "GEMINI", dialect = "gemini", placement = "cloud", base_url = "https://generativelanguage.googleapis.com/v1beta" } }
+#@ presets.openrouter = { title = "OpenRouter", name = "OpenRouter", primary = ["token"], values = { family = "OPENAI_CHAT", dialect = "openrouter", placement = "cloud", base_url = "https://openrouter.ai/api/v1" } }
+#@ presets.xai = { title = "xAI (Grok)", name = "xai", primary = ["token"], values = { family = "OPENAI_CHAT", dialect = "xai", placement = "cloud", base_url = "https://api.x.ai/v1" } }
+#@ presets.qwen = { title = "Qwen (DashScope)", name = "qwen", primary = ["token", "base_url"], values = { family = "OPENAI_CHAT", dialect = "openai", placement = "cloud", base_url = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1" } }
+#@ presets.azure_openai = { title = "Azure OpenAI", name = "azure_openai", primary = ["token", "base_url", "default_model"], values = { family = "OPENAI_CHAT", dialect = "azure_openai", placement = "cloud", base_url = "" } }
+#@ presets.azure_responses = { title = "Azure OpenAI Responses", name = "azure_responses", primary = ["token", "base_url", "default_model"], values = { family = "OPENAI_RESPONSES", dialect = "azure_responses", placement = "cloud", base_url = "" } }
+#@ presets.bedrock = { title = "Amazon Bedrock", name = "bedrock", primary = ["token", "base_url", "default_model"], values = { family = "BEDROCK", dialect = "bedrock", placement = "cloud", base_url = "" } }
+#@ presets.cohere = { title = "Cohere", name = "Cohere", primary = ["token"], values = { family = "COHERE", dialect = "cohere", placement = "cloud", base_url = "https://api.cohere.com" } }
+#@ presets.groq = { title = "Groq", name = "Groq", primary = ["token"], values = { family = "OPENAI_CHAT", dialect = "groq", placement = "cloud", base_url = "https://api.groq.com/openai/v1" } }
+#@ presets.mistral = { title = "Mistral", name = "Mistral", primary = ["token"], values = { family = "OPENAI_CHAT", dialect = "mistral", placement = "cloud", base_url = "https://api.mistral.ai/v1" } }
+#@ presets.together = { title = "Together AI", name = "together", primary = ["token"], values = { family = "OPENAI_CHAT", dialect = "together", placement = "cloud", base_url = "https://api.together.xyz/v1" } }
+#@ presets.fireworks = { title = "Fireworks AI", name = "fireworks", primary = ["token"], values = { family = "OPENAI_CHAT", dialect = "fireworks", placement = "cloud", base_url = "https://api.fireworks.ai/inference/v1" } }
+#@ presets.cerebras = { title = "Cerebras", name = "Cerebras", primary = ["token"], values = { family = "OPENAI_CHAT", dialect = "cerebras", placement = "cloud", base_url = "https://api.cerebras.ai/v1" } }
+#@ presets.perplexity = { title = "Perplexity", name = "Perplexity", primary = ["token"], values = { family = "OPENAI_CHAT", dialect = "perplexity", placement = "cloud", base_url = "https://api.perplexity.ai" } }
+#@ presets.vllm = { title = "vLLM", name = "vLLM", primary = ["base_url"], values = { family = "OPENAI_CHAT", dialect = "vllm", placement = "local", base_url = "http://localhost:8000/v1" } }
+#@ presets.ollama_openai = { title = "Ollama (OpenAI API)", name = "ollama_openai", primary = ["base_url"], values = { family = "OPENAI_CHAT", dialect = "ollama_openai", placement = "local", base_url = "http://localhost:11434/v1" } }
+#@ presets.gemini_openai = { title = "Gemini (OpenAI API)", name = "gemini_openai", primary = ["token"], values = { family = "OPENAI_CHAT", dialect = "gemini_openai", placement = "cloud", base_url = "https://generativelanguage.googleapis.com/v1beta/openai" } }
+#@ presets.custom_local = { title = { ru = "Свой локальный сервер", en = "Custom local server" }, name = "custom_local", primary = ["base_url"], values = { family = "OPENAI_CHAT", dialect = "generic", placement = "local", base_url = "" } }
+#@ presets.custom_cloud = { title = { ru = "Свой облачный сервер", en = "Custom cloud endpoint" }, name = "custom_cloud", primary = ["token", "base_url"], values = { family = "OPENAI_CHAT", dialect = "generic", placement = "cloud", base_url = "" } }
+#@ template.family = { title = { ru = "Семейство API", en = "API family" }, default = "OPENAI_CHAT", values = ["OPENAI_CHAT", "ANTHROPIC", "GEMINI", "OLLAMA_NATIVE", "OPENAI_RESPONSES", "COHERE", "BEDROCK"] }
+#@ template.dialect = { title = { ru = "Диалект API", en = "API dialect" }, default = "generic", values = ["lmstudio", "llamacpp", "openrouter", "openai", "generic", "anthropic", "gemini", "ollama", "deepseek", "vllm", "groq", "mistral", "azure_openai", "xai", "together", "fireworks", "cerebras", "perplexity", "ollama_openai", "gemini_openai", "openai_responses", "azure_responses", "cohere", "bedrock"] }
+#@ template.placement = { title = { ru = "Размещение", en = "Location" }, default = "local", values = ["local", "cloud"] }
+#@ template.base_url = { title = { ru = "Адрес сервера", en = "Server URL" }, default = "", help = { ru = "Смена сервера, порта или схемы сбрасывает ключ. При изменении пути на том же сервере ключ сохраняется.", en = "Changing the host, port or scheme clears the key. Editing the path on the same origin keeps it." } }
+#@ template.token = { title = { ru = "Ключ доступа", en = "API key" }, type = "secret", default = "", bind_origin = "base_url", help = { ru = "Сначала сохраните карточку. Для уже работающего подключения установка, замена и очистка ключа действуют со следующего запроса.", en = "Save the entry first. For an active connection, setting, replacing or clearing the key takes effect on the next request." } }
+#@ template.enabled = { title = { ru = "Включён", en = "Enabled" }, default = true }
+#@ template.models = { title = { ru = "Допустимые модели", en = "Allowed models" }, default = ["*"] }
 #@ template.default_model = { default = "", title = { ru = "Модель по умолчанию", en = "Default model" }, help = { ru = "Оставьте пустым для автоматического выбора, когда подходит ровно одна модель. Если подходят несколько, укажите ID.", en = "Leave empty to select a model automatically when exactly one matches. If several match, enter an ID." } }
 #@ template.max_parallel = { type = "int", min = 0, title = { ru = "Генераций разом", en = "Generations at once" }, help = { ru = "0 — без предела. Если не задано, у локального провайдера 1, у облачного — без предела.", en = "0 means unlimited. If unset, local providers allow one and cloud providers are unlimited." } }
-#@ template.advertise = { default = true, advanced = true }
-#@ template.streaming = { default = true, advanced = true }
-#@ template.economy = { type = "int", advanced = true }
+#@ template.advertise = { title = { ru = "Показывать агентам", en = "Advertise to agents" }, default = true, advanced = true }
+#@ template.streaming = { title = { ru = "Потоковый ответ", en = "Stream responses" }, default = true, advanced = true }
+#@ template.economy = { title = { ru = "Уровень экономии", en = "Economy level" }, type = "int", advanced = true }
 #@ template.sampling = { type = "raw", default = {}, advanced = true, title = { ru = "Сэмплинг", en = "Sampling" }, help = { ru = "Общие параметры всех агентов этого провайдера. Например, { temperature = 0.8, top_k = 30 }. Вступают после перезапуска.", en = "Shared parameters for all agents using this provider. For example, { temperature = 0.8, top_k = 30 }. Takes effect after restart." } }
-#@ template.extra = { type = "raw", default = {}, advanced = true }
-#@ template.multimodal = { type = "raw", default = {}, advanced = true }
+#@ template.extra = { title = { ru = "Параметры API", en = "API options" }, type = "raw", default = {}, advanced = true }
+#@ template.multimodal = { title = { ru = "Обработка вложений", en = "Attachment handling" }, type = "raw", default = {}, advanced = true }
 [providers]
-
-#@ title = { ru = "LM Studio на этой машине", en = "LM Studio on this machine" }
-[providers.lmstudio]
-family = "OPENAI_CHAT"
-dialect = "lmstudio"
-placement = "local"
-base_url = "http://localhost:1234/v1"
-#@ type = "secret"
-#@ default = ""
-token = ""
-models = ["*"]
-#@ help = { ru = "Пусто — единственный загруженный экземпляр LM Studio. Если их несколько, укажите ID.", en = "Empty selects the only loaded LM Studio instance. If several are loaded, enter an ID." }
-default_model = ""
-max_parallel = 1
-
-#@ title = { ru = "OpenRouter (бесплатные модели)", en = "OpenRouter (free models)" }
-#@ help = { ru = "Для подключения задайте токен и включите провайдера.", en = "Set a token and enable the provider to connect." }
-[providers.openrouter]
-family = "OPENAI_CHAT"
-dialect = "openrouter"
-placement = "cloud"
-base_url = "https://openrouter.ai/api/v1"
-#@ type = "secret"
-#@ default = ""
-token = ""
-enabled = false
-models = ["*:free"]
-#@ help = { ru = "Выберите ID бесплатной модели, если шаблону соответствует несколько моделей.", en = "Enter a free model ID if several models match the filter." }
-default_model = ""
-
-#@ title = { ru = "Strata на этой машине", en = "Strata on this machine" }
-#@ help = { ru = "Локальный сервер Strata (OpenAI-совместимый, по умолчанию 127.0.0.1:8080). Выключен: включите, когда Strata запущена. Ключ нужен, только если сервер открыт в сеть.", en = "Local Strata server (OpenAI-compatible, 127.0.0.1:8080 by default). Off: turn it on when Strata is running. A key is needed only if the server is open to the network." }
-[providers.strata]
-family = "OPENAI_CHAT"
-dialect = "llamacpp"
-placement = "local"
-base_url = "http://127.0.0.1:8080/v1"
-#@ type = "secret"
-#@ default = ""
-token = ""
-enabled = false
-models = ["*"]
-#@ help = { ru = "Пусто — модель, загруженная в Strata.", en = "Empty — the model loaded in Strata." }
-default_model = ""
 
 #@ title = { ru = "Карточки моделей", en = "Model cards" }
 #@ help = { ru = "Ручной оверрайд знаний о модели (слой 1 арх §4.1).", en = "Manual override of model knowledge (layer 1, arch §4.1)." }
