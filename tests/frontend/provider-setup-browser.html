@@ -181,11 +181,70 @@ async function run() {
     [...defaultRow().querySelectorAll('button')].find(b => b.textContent === 'Сбросить выбор').click();
     assert(await sdoc.save(), 'clear missing name');
     verifyMenu([]);
+    const owner = 'DeepSeek';
+    const entry = async () => (await files.readSettings()).value.settings.find(e => e.key === 'providers');
+    const secret = () => cards().find(c => c.querySelector('.sform-ent__name').textContent.endsWith('. ' + owner))
+      .querySelector('.sform-secret');
+    async function install(value) {
+      assert(secret().querySelector('.sform-secret__state').textContent === 'не задан', 'new card inherited key status');
+      const open = secret().querySelector('button');
+      assert(open?.textContent === 'Установить', 'new card cannot set a key');
+      open.click();
+      const input = secret().querySelector('input[type=password]');
+      assert(input && !input.value, 'new card inherited input');
+      input.value = value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      [...secret().querySelectorAll('button')].find(b => b.textContent === 'Установить ключ').click();
+      await until(() => secret().querySelector('.sform-secret__state').textContent === 'задан •••');
+    }
+    add(owner, 'DeepSeek');
+    await install('initial-test-only');
+    const previous = (await entry()).bindings['DeepSeek.token'];
+    action(cards()[0], 'Удалить');
+    add(owner, 'DeepSeek');
+    add('unrelated', 'DeepSeek');
+    await install('replacement-test-only');
+    const replaced = await entry();
+    assert(replaced.bindings['DeepSeek.token'] !== previous && replaced.secrets['DeepSeek.token'],
+      'same-name replacement did not rotate the binding');
+    assert(!Object.hasOwn(replaced.value, 'unrelated') && sdoc.dirty, 'unrelated draft was saved');
+    action(cards()[1], 'Удалить');
+    action(cards()[0], 'Удалить');
+    assert(await sdoc.save(), 'save deletion before re-adding');
+    assert(!Object.hasOwn((await entry()).value, owner), 'deleted provider persisted');
+    add(owner, 'DeepSeek');
+    await install('after-deletion-test-only');
+    action(cards()[0], 'Удалить');
+    assert(await sdoc.save(), 'save deletion before selecting local server');
+    assert((await rpc('default_provider_status')).value.state === 'missing', 'deleted default was silently replaced');
+    const endpoint = new URLSearchParams(location.search).get('server');
+    async function selectLocal(name) {
+      add(name, 'LM Studio');
+      const card = cards().find(c => c.querySelector('.sform-ent__name').textContent.endsWith('. ' + name));
+      const url = [...card.querySelectorAll('.sform-field')].find(f =>
+        f.querySelector('label')?.textContent === 'Адрес сервера').querySelector('input');
+      url.focus();
+      url.value = endpoint;
+      url.dispatchEvent(new Event('input', { bubbles: true }));
+      url.blur();
+      const options = openSelect(defaultRow().querySelector('.ctrl-select'));
+      [...options.querySelectorAll('.ctrl-select__item')].find(e => e.textContent === name).click();
+      assert(await sdoc.save(), 'save local provider and explicit default');
+      const local = (await entry()).value[name];
+      assert(local.dialect === 'lmstudio' && local.base_url === endpoint, 'local provider settings changed');
+    }
+    // The old 'lmstudio' runtime was already used earlier in this same world.
+    await selectLocal('LMStudio');
+    assert((await rpc('default_provider_status')).value.state === 'restart', 'reused name needs a restart');
+    await selectLocal('Local lab');
+    await until(async () => (await rpc('default_provider_status')).value.state === 'ready');
+    const agent = await rpc('create_agent', { task: 'Reply once.', chunks: [] });
+    assert(agent.status === 'done', 'local agent creation failed: ' + agent.reason);
     view.destroy(); sdoc.destroy();
   }
   const events = new EventTarget();
   let created;
-  if (location.search === '?empty') { await emptyProfile(); await delayedOwnerChoices(); return; }
+  if (new URLSearchParams(location.search).has('empty')) { await emptyProfile(); await delayedOwnerChoices(); return; }
   const mirror = {
     byId: new Map(),
     watchGlobal: () => () => {},
@@ -197,13 +256,30 @@ async function run() {
     },
   };
   const commands = { async send(name, args) {
+    if (name === 'default_provider_status' && transientStatus) {
+      const reason = transientStatus;
+      transientStatus = null;
+      return { status: 'error', reason };
+    }
     const reply = await rpc(name, args);
     if (name === 'create_agent') created = reply;
     return reply;
   } };
+  let transientStatus = keyFirst ? 'no_session' : 'timeout';
   const plate = createGuiPlate({ mirror, commands, panel });
   document.body.append(plate.el);
   plate.onShow(null, { lod: 2 });
+  const retry = plate.el.querySelector('.g-setup__retry');
+  await until(() => !retry.hidden && !retry.disabled);
+  assert(plate.el.querySelector('.g-setup__text').textContent.includes(keyFirst ? 'disconnected' : 'не успел'),
+    'provider status error lost its cause');
+  if (keyFirst) events.dispatchEvent(new CustomEvent('notice', { detail: { kind: 'hello', value: {} } }));
+  await until(() => retry.hidden);
+  transientStatus = 'no_function';
+  events.dispatchEvent(new CustomEvent('notice', { detail: { kind: 'hello', value: {} } }));
+  await until(() => !retry.hidden && !retry.disabled);
+  retry.click();
+  await until(() => retry.hidden);
   let confirmed = sdoc.answer;
   const off = sdoc.onChange(() => {
     if (confirmed === sdoc.answer) return;
@@ -255,7 +331,7 @@ async function run() {
     if (keyFirst) {
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     } else {
-      const confirm = [...key.querySelectorAll('button')].find(b => b.textContent === 'Записать ключ');
+      const confirm = [...key.querySelectorAll('button')].find(b => b.textContent === 'Установить ключ');
       confirm.click();
       confirm.click();
     }
@@ -276,6 +352,10 @@ async function run() {
   }
   await until(async () => await state() === 'ready');
   await until(() => plate.el.querySelector('.g-setup').hidden);
+  transientStatus = 'timeout';
+  events.dispatchEvent(new CustomEvent('notice', { detail: { kind: 'hello', value: {} } }));
+  await until(() => !retry.hidden && !plate.el.querySelector('.g-setup').hidden);
+  await until(() => retry.hidden && plate.el.querySelector('.g-setup').hidden);
   plate.el.querySelector('textarea').value = 'Reply once.';
   plate.el.querySelector('.g-create').click();
   await until(() => created);

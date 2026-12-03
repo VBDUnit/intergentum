@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 from tests.stand.gui import _support, test_settings_window_stand as gui
 from tests.stand.inference._http_stub import HttpStub
+from tests.stand.inference.test_model_selection_stand import loaded, models
 from tests.stand.gui.test_provider_connections_stand import responses
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -74,14 +75,14 @@ class BrowserSetup(gui.ProviderSetupTest):
             thread.start()
             try:
                 url = f'http://127.0.0.1:{server.server_port}/test?{self.order}'
+                if self.order == 'empty':
+                    url += '&server=' + self.stub.base_url
                 flags = ['--headless', '--disable-gpu', '--disable-dev-shm-usage', '--no-sandbox',
                          '--no-first-run', '--disable-background-networking', '--no-proxy-server']
                 with subprocess.Popen([self.browser, *flags, '--user-data-dir=' + profile, url],
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as browser:
                     try:
                         self.assertEqual(await asyncio.wait_for(completed, 90), 'ok')
-                        if self.order == 'empty':
-                            return
                         for _ in range(250):
                             if any(r[0] == 'POST' for r in self.stub.requests):
                                 break
@@ -90,9 +91,13 @@ class BrowserSetup(gui.ProviderSetupTest):
                         self.assertTrue(requests, 'agent did not contact the selected server')
                         _, path, headers, body = requests[0]
                         self.assertEqual(path, '/v1/chat/completions')
-                        self.assertEqual(json.loads(body)['model'], 'deepseek-chat')
-                        self.assertEqual({k.lower(): v for k, v in headers.items()}['authorization'],
-                                         'Bearer loopback-test-only')
+                        auth = {k.lower(): v for k, v in headers.items()}.get('authorization')
+                        if self.order == 'empty':
+                            self.assertEqual(json.loads(body)['model'], 'loaded-local-instance')
+                            self.assertIsNone(auth)
+                        else:
+                            self.assertEqual(json.loads(body)['model'], 'deepseek-chat')
+                            self.assertEqual(auth, 'Bearer loopback-test-only')
                     finally:
                         browser.terminate()
             finally:
@@ -109,6 +114,9 @@ def main():
         stub = HttpStub()
         try:
             responses(stub, 'OPENAI_CHAT', 'deepseek-chat', '/v1', '/v1/chat/completions', '')
+            if order == 'empty':
+                stub.on('/api/v1/models', models({'models': [loaded('on-disk'),
+                                                            loaded('local-model', 'loaded-local-instance')]}))
             settings = stock
             if order != 'empty':
                 settings += f'\n[providers.openrouter]\nfamily = "OPENAI_CHAT"\ndialect = "deepseek"\n'

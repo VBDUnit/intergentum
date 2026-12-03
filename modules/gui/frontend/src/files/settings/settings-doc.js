@@ -199,7 +199,7 @@ export function createSettingsDoc({ id, first, els, files, panel, writable = tru
     if (newField) {
       const set = newField.set, name = newField.entity.name;
       const batch = draft.get(set.k);
-      if (batch?.ids?.get(name) !== newField.newOwner || Object.hasOwn(batch.before, name)) return false;
+      if (!batch?.[ENTITY_ROWS] || batch.ids.get(name) !== newField.newOwner) return false;
       const value = { ...batch.before, [name]: batch.value[name] };
       const ids = new Map(Object.keys(batch.before).map(n => [n, n]));
       ids.set(name, newField.newOwner);
@@ -231,7 +231,7 @@ export function createSettingsDoc({ id, first, els, files, panel, writable = tru
         if (written === v) continue;
         if (written?.[ENTITY_ROWS] && v?.[ENTITY_ROWS]) {
           const names = new Map([...written.ids].map(([n, id]) => [id, n]));
-          const ids = new Map([...v.ids].map(([n, id]) => [n, names.get(id) ?? Symbol()]));
+          const ids = new Map([...v.ids].map(([n, id]) => [n, names.get(id) ?? (typeof id === 'symbol' ? id : Symbol())]));
           const saved = r.value.settings.settings.find((e) => e.key === k);
           rest.set(k, { ...v, before: written.value, bindings: saved?.bindings ?? {}, ids });
         } else if (written?.[ENTITY_EDIT] && v?.[ENTITY_EDIT]) {

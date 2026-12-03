@@ -166,6 +166,9 @@ export function buildObjectModel(answer, draft = new Map()) {
       writable: rules?.writable === true, writableFields: rules?.fields || {} };
     sets.set(lineage.length ? JSON.stringify([...lineage, entry.key]) : entry.path.join('.'), set);
     const secrets = entry.secrets || {};
+    const rowDraft = draft.get(entry.key);
+    const rowIds = rowDraft?.[ENTITY_ROWS] ? rowDraft.ids : null;
+    const retainedOwners = new Set(rowIds?.values());
     const list = rows ? (rows.rows || []).map((row) => [row.id, Object.hasOwn(value || {}, row.id) ? value[row.id] : {}, row])
       : aot ? (value || []).map((v, i) => [i, v]) : Object.entries(value || {}).map(([name, fields]) =>
         [name, fields, Object.hasOwn(catalog?.rows || {}, name) ? catalog.rows[name] : null]);
@@ -186,13 +189,16 @@ export function buildObjectModel(answer, draft = new Map()) {
         const secretKey = dottedKey([name, fname]);
         let f;
         if (tmk.type === 'secret' || Object.hasOwn(secrets, secretKey)) {
-          const isSet = secrets[secretKey];
-          const id = draft.get(entry.key)?.ids?.get(name);
-          const newOwner = tmk.save_with_entity && typeof id === 'symbol' && !Object.hasOwn(entry.value, name) ? id : null;
-          f = makeField(null, path, tmk, isSet ? SECRET_SHOWN : '', '', !!isSet, true, null, { newOwner, destination: own[tmk.bind_origin], secretSet: isSet ?? null, binding: entry.bindings?.[secretKey],
+          const owner = rowIds?.get(name) ?? name;
+          const fresh = typeof owner === 'symbol';
+          const sourceKey = fresh ? null : dottedKey([owner, fname]);
+          const isSet = !fresh && secrets[sourceKey];
+          // A pending rename still owns the original credential until the move is saved.
+          const newOwner = fresh && tmk.save_with_entity && !retainedOwners.has(name) ? owner : null;
+          f = makeField(null, path, tmk, isSet ? SECRET_SHOWN : '', '', !!isSet, true, null, { newOwner, destination: own[tmk.bind_origin], secretSet: isSet ?? null, binding: fresh ? undefined : entry.bindings?.[sourceKey],
             unsavedEntity: !Object.hasOwn(entry.value || {}, name) ||
               (tmk.bind_origin && own[tmk.bind_origin] !== entry.value?.[name]?.[tmk.bind_origin]) ||
-              (draft.get(entry.key)?.[ENTITY_ROWS] && draft.get(entry.key).ids.get(name) !== name) });
+              owner !== name });
           f.type = 'secret';
         } else {
           const present = Object.hasOwn(own, fname);

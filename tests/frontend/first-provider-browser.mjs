@@ -9,7 +9,8 @@ for await (const chunk of process.stdin) input.push(chunk);
 const cfg = JSON.parse(Buffer.concat(input));
 assert.equal(new URL(cfg.url).hostname, '127.0.0.1');
 const local = new URL(cfg.endpoint).hostname === '127.0.0.1';
-assert(local ? cfg.key === 'loopback-test-only' : cfg.endpoint === 'https://api.deepseek.com/v1');
+assert(cfg.savedLocal ? local && !cfg.key :
+  local ? cfg.key === 'loopback-test-only' : cfg.endpoint === 'https://api.deepseek.com/v1');
 const chrome = spawn(cfg.chromium, ['--headless', '--no-sandbox', '--disable-dev-shm-usage',
   '--disable-background-networking', '--remote-debugging-pipe', '--window-size=1440,960',
   '--user-data-dir=' + cfg.profile, 'about:blank'], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
@@ -46,10 +47,13 @@ async function until(label, expr) {
   }
   throw Error('Timed out at ' + label);
 }
-async function prepareConnection(key) {
+async function openWindow() {
   const { targetId } = await command('Target.createTarget', { url: 'about:blank' });
   ({ sessionId: session } = await command('Target.attachToTarget', { targetId, flatten: true }));
   await command('Page.navigate', { url: cfg.url }, session);
+}
+async function prepareConnection(key) {
+  await openWindow();
   await until('Welcome screen opened', 'document.querySelector(".g-setup__cfg")?.getBoundingClientRect().width > 0');
   await evaluate('document.querySelector(".g-setup__cfg").click()');
   await until('Provider settings opened from welcome screen', 'document.querySelector(".sform-ents__bar > button")');
@@ -71,14 +75,26 @@ async function prepareConnection(key) {
   assert.equal(await evaluate(addr + '.value'), cfg.endpoint);
   await evaluate("card().querySelector('.sform-secret button').click()");
   await until('Password editor available before saving', 'document.querySelector(".sform-secret input[type=password]")');
+  for (const width of [320, 540, 860]) {
+    assert(await evaluate(`(() => {
+      const secret = card().querySelector('.sform-secret'), form = secret.closest('.sform');
+      form.style.width = '${width}px';
+      const rect = el => el.getBoundingClientRect();
+      const row = rect(secret.closest('.sform-field')), hint = rect(secret.querySelector('.sform-secret__state'));
+      const input = rect(secret.querySelector('.ctrl-textfield')), buttons = [...secret.querySelectorAll('button')].map(rect);
+      form.style.removeProperty('width');
+      return hint.width >= row.width - 2 && hint.bottom <= input.top + 1 &&
+        buttons.every(b => b.top >= input.bottom - 1 && b.left >= row.left - 1 && b.right <= row.right + 1);
+    })()`), 'Secret editor layout at ' + width);
+  }
   await evaluate('fill(document.querySelector(".sform-secret input[type=password]"),' + JSON.stringify(key) + ')');
   return session;
 }
 async function submitKey() {
   await evaluate(`[...card().querySelectorAll('.sform-secret button')].find(b=>
-    ['Сохранить карточку и ключ','Save connection and API key'].includes(b.textContent)).click()`);
+    ['Установить ключ','Set API key'].includes(b.textContent)).click()`);
 }
-try {
+async function firstConnection() {
   const first = await prepareConnection(cfg.key);
   // A second tab edits the same new card before the first one commits it.
   const second = local ? await prepareConnection('unused-racing-test-key') : null;
@@ -94,12 +110,19 @@ try {
       || document.body.textContent.includes('Не записано') || document.body.textContent.includes('Not saved')`);
     session = first;
   }
-  await until('Agent creation available without restart', `document.querySelector('.g-create')?.getBoundingClientRect().width > 0
+}
+try {
+  if (cfg.savedLocal) await openWindow();
+  else await firstConnection();
+  await until('Agent creation available', `document.querySelector('.g-create')?.getBoundingClientRect().width > 0
     && !document.querySelector('.g-create').disabled`);
   await evaluate(`const task = document.querySelector('.g-ta');
-    fill(task,'Return the three words FIRST CONNECTION OK joined with hyphens, and nothing else.');
+    task.value = 'Return the three words FIRST CONNECTION OK joined with hyphens, and nothing else.';
+    task.dispatchEvent(new Event('input',{bubbles:true}));
     document.querySelector('.g-create').click();`);
-  await until('Agent reply received', 'document.body.textContent.includes(' + JSON.stringify(cfg.answer) + ')');
+  if (!cfg.ambiguous) {
+    await until('Agent reply received', 'document.body.textContent.includes(' + JSON.stringify(cfg.answer) + ')');
+  } else await until('Agent task submitted', 'document.querySelector(".g-ta")?.value === ""');
 } finally {
   if (chrome.exitCode === null) { const closed = once(chrome, 'exit'); chrome.kill(); await closed; }
 }

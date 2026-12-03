@@ -589,7 +589,11 @@ body { background: var(--app-bg); }
 .sform-num > .ctrl-slider { flex: 1 1 auto; min-width: 80px; }
 .sform-list { display: flex; flex-direction: column; gap: 4px; flex: 1 1 auto; min-width: 0; }
 .sform-list__chips { display: flex; flex-wrap: wrap; gap: 4px; }
-.sform-secret { display: flex; align-items: center; gap: var(--sp-2); }
+.sform-secret, .sform-secret__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.sform-field:has(.sform-secret[data-editing]) { grid-template-columns: minmax(0, 1fr); }
+.sform-field:has(.sform-secret[data-editing]) > * { grid-column: 1; }
+.sform-secret[data-editing] { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; }
+.sform-secret[data-editing] > .ctrl-textfield { min-width: 0; }
 .sform-secret__state { color: var(--ink-mut); }
 .sform-raw .ctrl-textarea__input { font-family: var(--font-mono); font-size: 12px; }
 @container (max-width: 420px) {

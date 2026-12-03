@@ -305,10 +305,11 @@ registerType('secret', (host, field, api) => {
   const state = document.createElement('span');
   state.className = 'sform-secret__state';
   wrap.append(state);
+  const actions = box(wrap, 'sform-secret__actions');
   let cur = field, editor = null, submitButton = null, busy = false, disposed = false;
   const buttons = [];
-  function button(label, onClick) {
-    const b = leased('button', Button, wrap, { label: t(label), variant: 'ghost', onClick });
+  function button(label, onClick, variant = 'ghost') {
+    const b = leased('button', Button, actions, { label, variant, onClick });
     buttons.push(b);
     return b.c;
   }
@@ -317,9 +318,11 @@ registerType('secret', (host, field, api) => {
     editor.c.input.removeEventListener('keydown', onKey);
     editor.c.input.value = '';
     editor.c.input.removeAttribute('autocomplete');
+    editor.c.input.removeAttribute('aria-label');
     editor.c.input.type = 'text';
     free([editor]);
     editor = submitButton = null;
+    wrap.removeAttribute('data-editing');
     api.secretEditing(false);
   }
   function idle(message) {
@@ -327,8 +330,8 @@ registerType('secret', (host, field, api) => {
     state.textContent = message || (cur.value ? t(ST.secretSet) + ' •••' : t(ST.secretEmpty));
     state.title = t(ST.secretNote);
     if (busy || api.disabled) return;
-    button(ST.secretReplace, startEdit);
-    if (cur.value) button(ST.secretClear, () => send(''));
+    button(t(ST.secretOpen), startEdit);
+    if (cur.value) button(t(ST.secretClear), () => send(''));
   }
   async function send(value) {
     if (busy || api.disabled) return;
@@ -352,17 +355,20 @@ registerType('secret', (host, field, api) => {
   }
   function startEdit() {
     free(buttons);
-    state.textContent = t(cur.newOwner ? ST.secretWithCardHint : ST.secretHint);
+    const label = api.label(cur.mk?.submit_title, t(ST.secretWrite));
+    state.textContent = t(cur.newOwner ? ST.secretWithCardHint : ST.secretHint, { button: label });
+    state.removeAttribute('title');
+    wrap.setAttribute('data-editing', '');
     editor = leased('textfield', TextField, wrap, { value: '', onEnter: submit,
       onInput: (s) => submitButton?.update({ disabled: !s }) });
     editor.c.input.type = 'password';
     editor.c.input.autocomplete = 'new-password';
+    editor.c.input.setAttribute('aria-label', api.label(cur.title, label));
     editor.c.input.addEventListener('keydown', onKey);
-    submitButton = button(cur.newOwner ? ST.secretWithCard : ST.secretWrite, submit);
-    if (!cur.newOwner && cur.mk?.submit_title)
-      submitButton.update({ label: api.label(cur.mk.submit_title, t(ST.secretWrite)) });
+    wrap.append(actions);
+    submitButton = button(label, submit, 'primary');
     submitButton.update({ disabled: true });
-    button(ST.secretCancel, cancel);
+    button(t(ST.secretCancel), cancel);
     api.secretEditing(true);
     editor.c.input.focus();
   }
