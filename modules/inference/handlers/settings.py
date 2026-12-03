@@ -8,7 +8,7 @@ def on_settings_changed(payload):
     if payload.module != 'inference':
         return
     if any(key == 'providers' or key.startswith('providers.') for key in payload.changed):
-        state.PROVIDERS.configuration_changed(payload.values.get('providers', {}))
+        state.PROVIDERS.configuration_changed(payload)
     if payload.secret_status:
         state.PROVIDERS.update_status(payload.secret_status)
     if 'default_provider' not in payload.changed:

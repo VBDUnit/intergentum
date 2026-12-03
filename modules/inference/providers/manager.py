@@ -138,16 +138,14 @@ class ProviderManager:
 
     def activate_new(self):
         """Материализуем сохранённые подключения вне атомарного обработчика смены настроек."""
-        from kernel.lib.validation import validate
         from kernel.notifications import SEVERITY_WARNING
-        from modules.inference import schema, state
+        from modules.inference import state
         from modules.inference.conversion import levels
         pending = self._new
-        for name, row in tuple(pending.items()):
+        for name, section in tuple(pending.items()):
             if pending is not self._new or self.get(name):
                 continue
             try:
-                section = validate(row, schema.ProviderSettings, where=f'providers.{name}')
                 policy = levels.provider_rules(self._ctx, name, section)
                 present, version = token_status(self._ctx, name)
                 provider = self._provider(name, section, present, version)
@@ -176,11 +174,13 @@ class ProviderManager:
         if self._ctx.kernel_global_try_get_atomic(DEFAULT_PROVIDER_GLOBAL) != (True, key):
             self._ctx.kernel_global_set_atomic(DEFAULT_PROVIDER_GLOBAL, key)
 
-    def configuration_changed(self, rows):
-        from modules.inference.schema import ProviderSettings
+    def configuration_changed(self, payload):
+        from kernel.notifications import SEVERITY_WARNING
+        from modules.inference.schema import InferenceSettings, ProviderSettings
+        rows = payload.values.get('providers', {})
         defaults = ProviderSettings()
         self._configured = frozenset(name.casefold() for name in rows)
-        self._new = {name: row for name, row in rows.items() if not self.get(name)}
+        self._new = {}
         for key, provider in self._providers.snapshot():
             row = rows.get(provider.section)
             pending = row is None or any(row.get(k, getattr(defaults, k)) != getattr(provider, k)
@@ -188,6 +188,15 @@ class ProviderManager:
             if pending != provider.pending_restart:
                 self._providers.add_or_update(key, provider, lambda current: dataclasses.replace(
                     current, pending_restart=pending))
+        additions = [name for name in rows if not self.get(name)]
+        if additions:
+            try:
+                typed = payload.validated(InferenceSettings).providers
+            except ValueError as exc:
+                self._ctx.kernel_notify_atomic(SEVERITY_WARNING, 'inference.provider_settings_invalid',
+                                               {'providers': additions, 'reason': str(exc)})
+            else:
+                self._new = {name: typed[name] for name in additions}
 
     def status(self, name):
         provider = self.get(name)
