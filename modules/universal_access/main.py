@@ -6,12 +6,14 @@
 Оркестратор доступа: пара тулов `open`/`fetch` на одном ядре принимает пачку источников, раздаёт добычу тулам
 поставщиков (скачивание, файлы, поиск) печатью вызовов в свою ленту, добытые байты отдаёт извлекателям-эффекторам
 модулей контента и собирает один ответ. Некритический, жёстких зависимостей нет: поставщики и форматы деградируют
-раздельно. Своих актов, публичных функций и подписок нет (арх §8, §10, §12, §16). Эффекторы (арх §9; ТЗ починки
+раздельно. Публичная функция готовит просмотр веб-страницы. Своих актов и подписок нет (арх §10, §12, §16). Эффекторы (арх §9; ТЗ починки
 `fetch` 06.11): распознавание веб-страницы по байтам и её цена в контексте, извлекатель веб-страниц на своей либе
 `html_to_md`, извлекатель лент RSS / Atom; утверждение `html.is_content` (арх §11).
 
-`init` (арх §4): состояние → настройки → утверждения → эффекторы → тулы. Состояния модуля в кадре снимка нет (оркестрация живёт в телах)."""
+`init` (арх §4): состояние → настройки → утверждения → эффекторы → тулы → бекенд просмотрщика."""
+from kernel.modules import FUNCTION_ASYNC
 from modules.universal_access import schema, state
+from modules.universal_access.public.viewer import FUNCTION, render_html_view
 
 
 def _assertions(ctx):
@@ -25,13 +27,14 @@ def _assertions(ctx):
 
 def _effectors(ctx):
     """Порядок канона контент-модулей: распознавание и токены → извлекатели (HTML, ленты)."""
-    from modules.universal_access.effectors import feeds, html, recognize
+    from modules.universal_access.effectors import feeds, html, preview, recognize
     settings = state.SETTINGS
     normalize = ctx.kernel_normalize_type_hint_atomic
     names = []
     for effector in (*recognize.effectors(normalize, settings.tokens.stub_tokens),
                      *html.effectors(normalize, settings.multimodal.max_images),
-                     *feeds.effectors(normalize, settings.feeds.max_entries, settings.feeds.max_description_chars)):
+                     *feeds.effectors(normalize, settings.feeds.max_entries, settings.feeds.max_description_chars),
+                     *preview.effectors(normalize, settings.tokens.stub_tokens)):
         ctx.kernel_register_effector_atomic(effector)
         names.append(effector.name)
     state.EFFECTORS = tuple(names)
@@ -53,6 +56,8 @@ def init(ctx):
     _assertions(ctx)
     _effectors(ctx)
     _tools(ctx)
+    ctx.kernel_register_public_function_atomic(FUNCTION, render_html_view,
+                                               'Подготовить сохранённую веб-страницу к показу.', FUNCTION_ASYNC)
     return None
 
 
@@ -60,6 +65,7 @@ def unload(ctx):
     """Снятие тулов, эффекторов и утверждений в обратном порядке регистрации (живые исполнения ядро уже остановило),
     сброс состояния."""
     from kernel.tools import ToolInUseError
+    ctx.kernel_unregister_public_function_atomic(FUNCTION)
     for name in reversed(state.TOOLS):
         try:
             ctx.kernel_delete_tool_atomic(name)

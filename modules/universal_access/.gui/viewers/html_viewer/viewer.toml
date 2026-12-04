@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+name = "html_viewer"
+types = ["text/html", "application/xhtml+xml", "application/x-mimearchive"]
+backend = "render_html_view"
+
+[options]
+interactive = true
+wants_wheel = true
