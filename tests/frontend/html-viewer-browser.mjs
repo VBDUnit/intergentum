@@ -10,7 +10,8 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const viewer = new URL('../../modules/universal_access/.gui/viewers/html_viewer/', import.meta.url);
-const [index, script] = await Promise.all(['index.html', 'view.js'].map(name => readFile(new URL(name, viewer), 'utf8')));
+const [index, script, style] = await Promise.all(['index.html', 'view.js', 'view.css']
+  .map(name => readFile(new URL(name, viewer), 'utf8')));
 const jsString = value => JSON.stringify(value).replaceAll('<', '\\u003c');
 const external = [];
 let wrapper;
@@ -49,9 +50,12 @@ try {
   const prepared = python.stdout;
   assert.ok(prepared.includes('<h1>Preview</h1>'));
 
-  const shell = index.replace('</body>', `<script>
+  const shell = index.replace('</head>', `<style>${style}</style></head>`).replace('</body>', `<script>
+    let restored, saved;
     window.viewer = {
-      lang: 'en', theme: 'light', onLang() {}, onTheme() {},
+      lang: 'en', theme: 'light', options: {}, onLang() {}, onTheme() {},
+      on(event, handler) { if (event === 'restore') restored = handler; },
+      setState(state) { saved = state; },
       async call(op) {
         if (op !== 'preview') throw Error(op);
         return { payload: new TextEncoder().encode(${jsString(prepared)}).buffer };
@@ -60,7 +64,25 @@ try {
   </script><script>${script}</script><script>
     document.getElementById('page').addEventListener('load', ({target}) => {
       if (!target.srcdoc) return;
-      parent.postMessage({ preview: target.sandbox.length === 0 && !target.hidden &&
+      const field = document.getElementById('zoom');
+      const viewport = document.getElementById('viewport');
+      const width = target.clientWidth;
+      restored({ zoom: 2 });
+      let zoom = field.value === '200' && saved === undefined;
+      document.getElementById('smaller').click();
+      zoom &&= field.valueAsNumber < 200;
+      document.getElementById('bigger').click();
+      zoom &&= field.value === '200' && saved.zoom === 2;
+      field.value = '4500';
+      field.dispatchEvent(new Event('change'));
+      zoom &&= field.value === '3000' && saved.zoom === 30 && target.clientWidth === width &&
+        viewport.scrollWidth > viewport.clientWidth && document.getElementById('bigger').disabled;
+      field.value = '';
+      field.dispatchEvent(new Event('change'));
+      zoom &&= field.value === '3000';
+      document.getElementById('reset').click();
+      zoom &&= field.value === '100' && saved.zoom === 1;
+      parent.postMessage({ preview: zoom && target.sandbox.length === 0 && !viewport.hidden &&
         target.contentDocument === null && target.srcdoc.includes('<h1>Preview</h1>') }, '*');
     });
   </script></body>`);
@@ -135,7 +157,7 @@ try {
   }, sessionId);
   assert.equal(verified.result.value, 'passed', JSON.stringify(verified));
   assert.deepEqual(external, []);
-  console.log('ok HTML preview is isolated and does not request external content');
+  console.log('ok HTML preview zoom, reset and isolation');
 } finally {
   socket?.close();
   if (chrome && chrome.exitCode === null && chrome.signalCode === null) {

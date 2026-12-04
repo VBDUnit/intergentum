@@ -32,6 +32,7 @@ BINARY = ('read_binary_file_pf', 'write_binary_file_pf', 'append_binary_file_pf'
 DECLARED.update({'feed_directories': FUNCTION_ATOMIC, 'feed_attachment': FUNCTION_ATOMIC})
 DECLARED.update({name: FUNCTION_NON_ATOMIC for name in BINARY})
 DECLARED.update({name + '_async': FUNCTION_ASYNC for name in BINARY})
+DECLARED.update({'companion_file_plan': FUNCTION_ASYNC, 'allowed_working_directory': FUNCTION_ASYNC})
 #: Папка (ТЗ `TZ_files_one_door.md` §3.5): дверь для модулей, которым нужна пустая папка (распаковка архива).
 DECLARED.update({'create_directory_pf': FUNCTION_NON_ATOMIC, 'create_directory_pf_async': FUNCTION_ASYNC})
 #: Виртуальные диски (арх §8): создание и снос без сохранения — долгие синхронные, остальное — асинхронные.

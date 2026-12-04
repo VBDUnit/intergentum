@@ -18,6 +18,7 @@ from kernel.acts import names as act_names
 from kernel.entities.chunks import BinaryChunk
 from modules.files import feed, router, state, textio
 from modules.files.public import api
+from sync.threads import run_blocking
 
 DIRECTIONS = ('forward', 'backward')
 
@@ -236,6 +237,31 @@ def _scoped_path(base, path):
     if api.canonize_path(base, path) != expected:
         raise PermissionError(errno.EACCES, 'the scoped path was redirected', expected)
     return expected
+
+
+async def companion_file_plan(source, suffix, names, max_size):
+    """Запрошенные файлы в соседней папке с суффиксом: имя → (точный путь, размер). Чтение требует своих прав."""
+    return await run_blocking(_companion_file_plan, source, suffix, names, max_size, sanity=state.alive)
+
+
+def _companion_file_plan(source, suffix, names, max_size):
+    root, parts = api.split_path(source)
+    if not root or not parts or not suffix.startswith('_') or not suffix[1:].isalnum():
+        return {}
+    parent = api.join_path(root, parts[:-1])
+    folder = parts[-1].rsplit('.', 1)[0] + suffix
+    result = {}
+    for name in names:
+        if not name.startswith(folder + '/'):
+            continue
+        try:
+            target = _scoped_path(parent, name)
+            found = _sync(act_names.FS_FILE_INFO_ACT_NAME, target)
+        except (OSError, ValueError):
+            continue
+        if found.is_file and 0 < found.size <= max_size:
+            result[name] = (target, found.size)
+    return result
 
 
 async def _write_scoped(chunk, base, path):
@@ -585,6 +611,8 @@ async def check_binary_filled_pf_async(path, byte_value=0):
 FUNCTIONS = (
     ('read_binary_file_pf', read_binary_file_pf, 'файл → бинарный чанк (path) — долгая синхронная', False),
     ('read_binary_file_pf_async', read_binary_file_pf_async, 'файл → бинарный чанк (path)', True),
+    ('companion_file_plan', companion_file_plan, 'Литеральные файлы в соседней папке с суффиксом '
+     '(source, suffix, names, max_size) → {name: (path, size)}; прав чтения не выдаёт', True),
     ('write_binary_file_pf', write_binary_file_pf, 'чанк → файл атомарно: временный файл рядом и переименование '
      '(chunk, path, overwrite=False); тело чанка — синхронной попыткой (холодное — BlockingIOError)', False),
     ('write_binary_file_pf_async', write_binary_file_pf_async, 'чанк → файл атомарно окнами: временный файл рядом и '

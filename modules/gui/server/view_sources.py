@@ -18,6 +18,9 @@
 больше `[viewer].open_files_max`: сверх — отпускается самый давний. Файл поменялся, пока открыт, — чтение чанка-ссылки
 откажет ошибкой блока (`BlockError`): труба отвечает 409 `changed`, окно открывает файл заново (новый знак — и кеш
 ответов не отдаст старых страниц)."""
+from functools import partial
+
+from kernel.modules import FUNCTION_ASYNC
 from sync.atomic import Atomic
 from sync.async_floor import AsyncLock
 from sync.collections_concurrent import ConcurrentDict
@@ -39,15 +42,17 @@ ARCHIVE_PREFIX = 'archive:'
 ARCHIVE_CHUNKS = 128
 READ_BINARY_TOOL = 'read_binary_file'
 FILE_KINDS = ('f', 'l')
+COMPANION_PLAN = 'companion_file_plan'
 
 
 class Opened:
-    __slots__ = ('session_id', 'chunk', 'entry_id', 'seq')
+    __slots__ = ('session_id', 'chunk', 'entry_id', 'path', 'seq')
 
-    def __init__(self, session_id, chunk, entry_id, seq):
+    def __init__(self, session_id, chunk, entry_id, path, seq):
         self.session_id = session_id
         self.chunk = chunk
         self.entry_id = entry_id
+        self.path = path
         self.seq = seq
 
 
@@ -84,6 +89,38 @@ class ViewSources:
         if self._server.windows.has_view(session_id):
             return None
         return self._server.broadcaster.chunk_by_id(source)
+
+    def companion_files(self, source, session_id):
+        """Способ запросить файлы рядом с этим живым источником. У вложений и записей его нет."""
+        found, opened = self._files.try_get(source)
+        if not found or opened.session_id != session_id:
+            return None
+        return partial(self._companion_files, source, opened)
+
+    def _still_open(self, source, opened):
+        if self._files.try_get(source)[1] is not opened:
+            return False
+        entry = files_tree.entry_path(self._ctx, opened.entry_id)
+        return entry is not None and entry['path'] == opened.path
+
+    async def _companion_files(self, source, opened, suffix, names, max_size):
+        ctx, module = self._ctx, files_tree.FILES
+        if not self._still_open(source, opened) or not any(
+            item.name == COMPANION_PLAN and item.function_class == FUNCTION_ASYNC
+            for item in ctx.kernel_get_module_public_functions_atomic(module)
+        ):
+            return {}
+        plan = await ctx.kernel_call_module_function_async(module, COMPANION_PLAN, opened.path, suffix, names, max_size)
+        return {name: (size, partial(self._read_companion, source, opened, path, size))
+                for name, (path, size) in plan.items()}
+
+    async def _read_companion(self, source, opened, path, size):
+        if not self._still_open(source, opened):
+            return None
+        outcome = await self._server.calls.run(READ_BINARY_TOOL, (('path', path),))
+        if outcome.status != DONE or not self._still_open(source, opened):
+            return None
+        return next((chunk for chunk in outcome.chunks if isinstance(chunk, BinaryChunk) and chunk.size == size), None)
 
     def _archive_view(self, key):
         session, revision, intent, _ = key
@@ -180,7 +217,7 @@ class ViewSources:
             if chunk is None:
                 return REFUSED, 'refused', outcome.text, None
             token = PREFIX + auth.random_hex(self._ctx, 16)
-            self._files.set(token, Opened(session.id, chunk, entry_id, self._seq.increment()))
+            self._files.set(token, Opened(session.id, chunk, entry_id, path, self._seq.increment()))
             self._limit(session.id)
             hint = chunk.type_hint
             viewer = registry.registry_value().get(self._ctx.kernel_normalize_type_hint_atomic(hint)) if hint else None

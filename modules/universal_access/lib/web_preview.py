@@ -8,7 +8,7 @@ from email.message import EmailMessage
 from email.parser import BytesHeaderParser, BytesParser
 from html import escape
 from html.parser import HTMLParser
-from urllib.parse import unquote, unquote_to_bytes, urljoin
+from urllib.parse import unquote, unquote_to_bytes, urljoin, urlsplit
 
 from .html_to_md._encoding import detect_and_decode
 from .html_to_md._srcset import _parse_srcset_entries
@@ -18,6 +18,7 @@ MHTML = 'application/x-mimearchive'
 MHTML_EXTENSIONS = ('mht', 'mhtml')
 HEADER_BYTES = 8192
 MAX_SOURCE = 32 * 1024 * 1024
+MAX_RENDERED = 64 * 1024 * 1024
 MAX_PART = 8 * 1024 * 1024
 MAX_PARTS = 256
 IMAGE_TYPES = frozenset(('image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif',
@@ -25,6 +26,7 @@ IMAGE_TYPES = frozenset(('image/png', 'image/jpeg', 'image/gif', 'image/webp', '
 CSS_URL = re.compile(r'''(?<![\w-])url\(\s*(?:"([^"]*)"|'([^']*)'|([^'"()]*?))\s*\)''', re.I)
 STYLE_END = re.compile(r'<(?=/style)', re.I)
 ARIA_ATTR = re.compile(r'aria-[a-z][a-z-]*')
+IMAGE_SLOT = re.compile(rb'\x00([0-9]+)\x00')
 CSP = ("default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; "
        "base-uri 'none'; form-action 'none'")
 
@@ -146,6 +148,66 @@ class Resources:
         return _decode(self.read(part), part.get_content_charset()), _url(self.base, location) if location else base
 
 
+def _relative_asset(reference):
+    """Путь из URL сохранённой страницы. Query и fragment не входят в имя файла."""
+    reference = reference.strip()
+    if not reference or any(char in reference for char in '\\\r\n\t\x00'):
+        return ''
+    try:
+        url = urlsplit(reference)
+        path = unquote(url.path, errors='strict')
+    except ValueError:
+        return ''
+    if url.scheme or url.netloc or path.startswith('/') or any(char in path for char in '\\:\r\n\t\x00'):
+        return ''
+    parts = path.split('/')
+    if '..' in parts or '{{' in path or len(path) > 1024:
+        return ''
+    return '/'.join(part for part in parts if part and part != '.')
+
+
+class ImageReferences(Resources):
+    def __init__(self):
+        super().__init__()
+        self.names = {}
+
+    def image(self, reference, base):
+        name = _relative_asset(reference)
+        if name and len(self.names) < MAX_PARTS:
+            self.names[name] = None
+        return ''
+
+
+class LocalImageSlots(Resources):
+    def __init__(self, names):
+        super().__init__()
+        self.slots = {name: f'\x00{index}\x00' for index, name in enumerate(names)}
+
+    def image(self, reference, base):
+        return self.slots.get(_relative_asset(reference)) or super().image(reference, base)
+
+
+def inline_images(template, images, limit):
+    """Заполнить слоты после проверки точного размера, включая повторные ссылки на картинки."""
+    prefixes = [f'data:{kind};base64,'.encode('ascii') for kind, _data in images]
+    sizes = [len(prefix) + 4 * ((len(data) + 2) // 3) for prefix, (_kind, data) in zip(prefixes, images)]
+    length = len(template)
+    for match in IMAGE_SLOT.finditer(template):
+        length += sizes[int(match[1])] - len(match[0])
+        if length > limit:
+            return None
+
+    encoded = {}
+
+    def image(match):
+        index = int(match[1])
+        if index not in encoded:
+            encoded[index] = prefixes[index] + base64.b64encode(images[index][1])
+        return encoded[index]
+
+    return IMAGE_SLOT.sub(image, template)
+
+
 def _decode(data, charset=None):
     return detect_and_decode(data, charset, repair_double_encoded=False).text
 
@@ -197,7 +259,7 @@ class Preview(HTMLParser):
     def _append(self, target, value):
         self.remaining -= len(value.encode('utf-8'))
         if self.remaining < 0:
-            raise Refusal('too-large')
+            raise Refusal('render-limit')
         target.append(value)
 
     def _css(self, value, base):
@@ -212,7 +274,7 @@ class Preview(HTMLParser):
             replacement = f'url("{image}")' if image else 'none'
             remaining += len(match[0].encode('utf-8')) - len(replacement)
             if remaining < 0:
-                raise Refusal('too-large')
+                raise Refusal('render-limit')
             return replacement
 
         return STYLE_END.sub(lambda _match: r'\3c ', CSS_URL.sub(substitute, value))
@@ -295,15 +357,32 @@ class Preview(HTMLParser):
                 + ''.join(self.styles) + f'</head><body{self.body_attrs}>' + ''.join(self.body) + '</body></html>')
 
 
-def prepare(data, archive, charset, limit):
+def _parse(source, assets, limit):
+    parser = Preview(assets, limit)
+    parser.feed(source)
+    parser.close()
+    return parser
+
+
+def image_references(data, charset):
+    assets = ImageReferences()
     try:
-        source, assets = _archive(data) if archive else (_decode(data, charset), Resources())
-        parser = Preview(assets, limit)
-        parser.feed(source)
-        parser.close()
+        _parse(_decode(data, charset), assets, MAX_RENDERED)
+    except Refusal as error:
+        return {'error': str(error), 'names': []}
+    except (RecursionError, ValueError):
+        return {'error': 'broken', 'names': []}
+    return {'error': '', 'names': list(assets.names)}
+
+
+def prepare(data, archive, charset, limit, names=()):
+    try:
+        # Декодер убирает NUL из исходника. Такие байты в шаблоне появляются только на местах наших картинок.
+        source, assets = _archive(data) if archive else (_decode(data, charset), LocalImageSlots(names))
+        parser = _parse(source, assets, limit)
         rendered = parser.document().encode('utf-8')
         if len(rendered) > limit:
-            raise Refusal('too-large')
+            raise Refusal('render-limit')
     except Refusal as error:
         return {'error': str(error), 'data': b''}
     except (RecursionError, ValueError):

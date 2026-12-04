@@ -68,15 +68,16 @@ STANDARD_BODY_MAX = 64 * 1024 * 1024
 
 class ViewerApi:
     """Что бекенд-часть просмотрщика получает от gui: чанк из кадров этого интерфейса — сам чанк, сведения, чтение тела
-    окнами.
+    окнами. У живого файла companion_files даёт ограниченный доступ к файлам в соседней папке через модуль файлов.
     Остальное (файлы, эффекторы, оповещения) бекенд-часть делает сама, своим контекстом: она — публичная функция своего
     модуля (решение владельца 28.10)."""
 
-    def __init__(self, chunk, preview_limit=None, preview_memory=None, type_hint=None):
+    def __init__(self, chunk, preview_limit=None, preview_memory=None, type_hint=None, companion_files=None):
         self._chunk = chunk
         self.preview_limit = preview_limit
         self.preview_memory = preview_memory
         self._type_hint = type_hint
+        self.companion_files = companion_files
 
     @property
     def chunk(self):
@@ -444,8 +445,11 @@ class ViewerRoutes:
         if info is None:
             raise LookupError(f'у модуля «{viewer.module}» нет функции «{viewer.backend}»')
         detected = await self._server.content_detection.resolve(chunk, session, ticket)
-        kwargs = {'api': ViewerApi(chunk, preview_limit, self._server.preview_budget.settings.decoded_bytes,
-                                  detected.content_type)} if 'api' in info.signature else {}
+        kwargs = {}
+        if 'api' in info.signature:
+            companions = self._server.view_sources.companion_files(chunk_id, session)
+            kwargs['api'] = ViewerApi(chunk, preview_limit, self._server.preview_budget.settings.decoded_bytes,
+                                      detected.content_type, companions)
         identifier = chunk.id.value if chunk_id.startswith(ARCHIVE_PREFIX) else chunk_id
         return await ctx.kernel_call_module_function_async(viewer.module, function, identifier, op, args, **kwargs)
 

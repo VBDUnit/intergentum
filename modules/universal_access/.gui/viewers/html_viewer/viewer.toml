@@ -7,3 +7,8 @@ backend = "render_html_view"
 [options]
 interactive = true
 wants_wheel = true
+
+[options.view]
+zoom_min = 0.25
+zoom_max = 30
+zoom_step = 1.15

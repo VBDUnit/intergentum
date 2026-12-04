@@ -8,6 +8,8 @@ body {
   font: 14px system-ui, sans-serif;
   color: #24292f;
   background: #fff;
+  display: flex;
+  flex-direction: column;
 }
 body.dark {
   color: #e6edf3;
@@ -17,12 +19,36 @@ body.dark {
   margin: 0;
   padding: 1rem;
 }
+#viewport {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
 #page {
   display: block;
   width: 100%;
   height: 100%;
+  margin-inline: auto;
   border: 0;
   background: #fff;
+}
+#zoom-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 7px;
+  font-variant-numeric: tabular-nums;
+}
+#zoom-bar button, #zoom {
+  color-scheme: light;
+  font: inherit;
+}
+body.dark #zoom-bar button, body.dark #zoom { color-scheme: dark; }
+#zoom-value { white-space: nowrap; }
+#zoom {
+  width: 4.5em;
+  margin-inline-end: 2px;
+  text-align: right;
 }
 [hidden] {
   display: none !important;

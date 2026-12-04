@@ -2,7 +2,9 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Регистрация веб-просмотрщика и подготовка страницы через GUI и пул."""
 import importlib
+from base64 import b64decode
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from kernel.serialization import kernel_deserialize_non_atomic, kernel_serialize_non_atomic
 from kernel.serialization.record import Record
@@ -11,6 +13,7 @@ from tests.stand.gui.test_actions_stand import ActionsCase
 from tests.stand.gui.test_viewers_stand import VIEWER_CALL
 
 VIEWER = 'universal_access.html_viewer'
+PIXEL = b'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0c0AAAAASUVORK5CYII='
 ARCHIVE = b"""MIME-Version: 1.0
 Snapshot-Content-Location: https://example.test/article.html
 Content-Type: multipart/related; boundary="saved"; type="text/html"; start="<main>"
@@ -58,13 +61,14 @@ class HtmlViewerTest(ActionsCase):
         self.assertTrue(await self.wait_for(lambda: self.broadcaster.chunk_by_id(chunk.id.value) is chunk))
         return chunk.id.value
 
-    async def preview(self, source):
-        lease = await self.done('content_preview_begin', source=source)
+    async def preview(self, source, manual=False):
+        lease = await self.done('content_preview_begin', source=source, manual=manual)
         headers = {'X-Token': self.token, 'X-Session': self.session, 'X-Preview': lease['token']}
         for op in ('gui.preview', 'preview'):
             data = kernel_serialize_non_atomic((Record(VIEWER_CALL, (1, 7, source, op, {})),))
             answer = await self.request('POST', f'/api/viewer/{VIEWER}/call', headers, data)
             self.assertEqual(answer.status, 200, answer.body)
+        await self.done('content_preview_end', token=lease['token'])
         return answer
 
     async def test_registered_viewer_opens_html_attachment(self):
@@ -101,7 +105,43 @@ class HtmlViewerTest(ActionsCase):
         self.server.preview_budget.settings.auto_bytes = 2048
         source = await self.attach(b'<html><body>' + b'A' * 4096 + b'</body></html>', 'text/html', 'html')
         limited = await self.preview(source)
-        self.assertEqual(kernel_deserialize_non_atomic(limited.body)[0][0].fields[2]['error'], 'too-large')
+        self.assertEqual(kernel_deserialize_non_atomic(limited.body)[0][0].fields[2]['error'], 'preview_too_large')
+
+    async def test_saved_page_companions_are_scoped_and_retryable(self):
+        root = Path(module_set(True, with_universal_access=True), 'workspace')
+        folder = Path(self.enterContext(TemporaryDirectory(dir=root)))
+        page = folder / 'Статья; пример.html'
+        sidecar = folder / 'Статья; пример_files'
+        sidecar.mkdir()
+        pixel = b64decode(PIXEL)
+        # PNG permits trailing bytes. The local raster is larger than the normal preview budget in this test.
+        (sidecar / 'иконка.png').write_bytes(pixel + b'\0' * 4096)
+        (folder / 'elsewhere.png').write_bytes(pixel)
+        try:
+            (sidecar / 'redirect.png').symlink_to(folder / 'elsewhere.png')
+        except OSError:
+            pass
+        url = './Статья%3B%20пример_files/иконка.png'
+        data = (f'<!doctype html><meta charset="utf-8"><h1>Local page</h1><img src="{url}?v=1" alt="local">'
+                f'<img srcset="{url} 1x" alt="fallback"><img src="elsewhere.png" alt="outside">'
+                '<img src="Статья; пример_files/%2e%2e/elsewhere.png" alt="parent">'
+                '<img src="Статья; пример_files/redirect.png" alt="redirect">'
+                f'<img src="https://example.test/{url}" alt="remote">').encode()
+        page.write_bytes(data)
+        tree = importlib.import_module('modules.files.tree_scan')
+        self.assertTrue(await self.wait_for(lambda: tree.entry_id_of(str(page)) is not None, 10))
+        result = await self.result_of('view_file_open', id=tree.entry_id_of(str(page)))
+        self.assertEqual(result['status'], 'done', result)
+        opened = result['value']
+        self.server.preview_budget.settings.auto_bytes = 4096
+        normal = await self.preview(opened['source'])
+        self.assertEqual(kernel_deserialize_non_atomic(normal.body)[0][0].fields[2]['error'], 'preview_too_large')
+        enlarged = await self.preview(opened['source'], manual=True)
+        self.assertEqual(enlarged.body.count(b'src="data:image/png;base64,'), 2)
+        for alt in (b'outside', b'parent', b'redirect', b'remote'):
+            self.assertIn(b'<img alt="' + alt + b'">', enlarged.body)
+        attachment = await self.attach(data, 'text/html', 'html')
+        self.assertNotIn(b'src="', (await self.preview(attachment)).body)
 
     async def test_opens_large_saved_page_from_files_without_html_tag(self):
         path = Path(module_set(True, with_universal_access=True), 'workspace', 'local.htm')
