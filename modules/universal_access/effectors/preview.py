@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Распознавание MHTML по шапке и подготовка статического представления в пуле."""
-from kernel.multimodal import (EXECUTION_POOL_ONLY, UNIVERSAL_BINARY, Analyzer, AsyncSingleShotSession, Field,
-                               Schema, SingleShotSession, SyncAttemptRefusedError)
+from kernel.entities.chunks import TextChunk
+from kernel.multimodal import (EXECUTION_POOL_ONLY, UNIVERSAL_BINARY, Analyzer, AsyncSingleShotSession, Converter,
+                               Field, Schema, SingleShotSession, SyncAttemptRefusedError)
+from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from modules.universal_access.effectors.recognize import RECOGNIZED, TokensSession
 from modules.universal_access.lib import web_preview
 
-PREPARE = 'analyzer_web_page_preview'
+PREPARE = 'converter_any_web_page_preview'
 
 
 def _archive(chunk, head):
@@ -31,9 +33,12 @@ class IsArchiveAsync(AsyncSingleShotSession):
 class Prepare(AsyncSingleShotSession):
     async def process(self, input, parameters):
         if input.size > web_preview.MAX_SOURCE:
-            return {'error': 'too-large', 'data': b''}
+            return TextChunk('too-large', type_hint='text/plain')
         source = bytes(await input.read_all_async())
-        return web_preview.prepare(source, parameters['archive'], parameters['charset'], parameters['limit'])
+        result = web_preview.prepare(source, parameters['archive'], parameters['charset'], parameters['limit'])
+        if result['error'] is not None:
+            return TextChunk(result['error'], type_hint='text/plain')
+        return DetachedBinaryChunk(result['data'], type_hint='text/html', extension='html')
 
 
 def effectors(normalize, stub_tokens):
@@ -44,7 +49,8 @@ def effectors(normalize, stub_tokens):
         Analyzer(name=f'get_{normalize(mime)}_tokens', session=TokensSession, input_types=(mime,),
                  parameters=(Field('stub_tokens', 'int', default=int(stub_tokens)),),
                  output_schema=Schema((Field('value', 'int'),)), cost=1, max_duration=1.0),
-        Analyzer(name=PREPARE, session=Prepare, universality=UNIVERSAL_BINARY, execution=EXECUTION_POOL_ONLY,
-                 parameters=(Field('archive', 'bool'), Field('charset', 'str'), Field('limit', 'int')),
-                 output_schema=Schema((Field('error', 'any'), Field('data', 'bytes'))), max_duration=20.0),
+        Converter(name=PREPARE, session=Prepare, universality=UNIVERSAL_BINARY, execution=EXECUTION_POOL_ONLY,
+                  output_types=('text/html', 'text/plain'), lossy=True,
+                  parameters=(Field('archive', 'bool'), Field('charset', 'str'), Field('limit', 'int')),
+                  max_duration=20.0),
     )

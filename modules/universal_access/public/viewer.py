@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Бекенд просмотрщика сохранённых веб-страниц."""
+from kernel.entities.chunks import TextChunk
 from modules.universal_access import state
 from modules.universal_access.effectors.preview import PREPARE
 from modules.universal_access.lib.web_preview import HTML_TYPES, MAX_SOURCE, MHTML, MHTML_EXTENSIONS
@@ -20,6 +21,6 @@ async def render_html_view(chunk_id, op, args, api):
     prepared = await state.CTX.kernel_get_effector_atomic(PREPARE).invoke_async(api.chunk, {
         'archive': archive, 'limit': budget, 'charset': api.meta().get('content_type') or '',
     })
-    if prepared['error'] is not None:
-        return 'struct', {'error': prepared['error']}
-    return 'text/html', prepared['data']
+    if isinstance(prepared, TextChunk):
+        return 'struct', {'error': prepared.text}
+    return 'text/html', bytes(await prepared.read_all_async())

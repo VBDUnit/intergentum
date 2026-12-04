@@ -212,6 +212,14 @@ class Recognition(AccessStandCase):
         for data in (b'<?xml version="1.0"?><rss/>', b'<svg xmlns="x"/>', b'hello <html> world', b'<htmlx>'):
             self.assertNotEqual(self.detect(data), 'text/html', data)
 
+    def test_saved_files_support_an_omitted_html_tag_and_long_prologue(self):
+        long_prologue = b'<!--' + b'A' * 2048 + b'--><!DOCTYPE html>'
+        for data in (b'<head><meta charset="utf-8"></head>', b'<body><p>Saved page</p>', long_prologue):
+            self.assertEqual(self.detect(data, 'html'), 'text/html')
+            self.assertNotEqual(self.detect(data), 'text/html')
+        for data in (b'<header>', b'<metadata>', b'<?xml version="1.0"?><rss/>', b'plain words'):
+            self.assertNotEqual(self.detect(data, 'html'), 'text/html')
+
     def test_assertion_and_tokens(self):
         rules = self.kernel.rules
         acts = self.kernel.activities

@@ -19,9 +19,10 @@ def _chunks(argument):
 
 
 def _head(chunk):
+    limit = sniff.head_bytes(chunk.extension)
     if isinstance(chunk, TextChunk):
-        return chunk.text[:sniff.HEAD_BYTES].encode('utf-8')
-    head = chunk.try_read(0, min(chunk.size, sniff.HEAD_BYTES))
+        return chunk.text[:limit].encode('utf-8')
+    head = chunk.try_read(0, min(chunk.size, limit))
     if head is None:
         raise ValueError(f'{chunk.visible_name}: the head is not in memory')
     return bytes(head)
@@ -33,7 +34,7 @@ def is_content(argument, ctx=None):
         return fail(ctx, f'аргумент не чанк: {type(argument).__name__}',
                     f'the argument is not a chunk: {type(argument).__name__}')
     for chunk in chunks:
-        if not sniff.is_html(_head(chunk)):
+        if not sniff.is_html(_head(chunk), chunk.extension):
             return fail(ctx, f'{chunk.visible_name} — не веб-страница', f'{chunk.visible_name} is not a web page')
     return True
 

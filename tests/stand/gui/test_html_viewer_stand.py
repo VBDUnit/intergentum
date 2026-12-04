@@ -103,15 +103,21 @@ class HtmlViewerTest(ActionsCase):
         limited = await self.preview(source)
         self.assertEqual(kernel_deserialize_non_atomic(limited.body)[0][0].fields[2]['error'], 'too-large')
 
-    async def test_opens_htm_from_files_without_attachment_hint(self):
+    async def test_opens_large_saved_page_from_files_without_html_tag(self):
         path = Path(module_set(True, with_universal_access=True), 'workspace', 'local.htm')
-        path.write_bytes(b'<!doctype html><html><body><h1>Local page</h1></body></html>')
+        path.write_bytes(b'<!--' + b'A' * 2048 + b'--><head><title>Page</title></head>'
+                         b'<body><h1>Local page</h1>' + b'<p>Local page</p>' * 141000 + b'</body>')
         self.addCleanup(path.unlink, missing_ok=True)
         tree = importlib.import_module('modules.files.tree_scan')
         self.assertTrue(await self.wait_for(lambda: tree.entry_id_of(str(path)) is not None, 10))
-        result = await self.result_of('view_file_open', id=tree.entry_id_of(str(path)))
+        entry = tree.entry_id_of(str(path))
+        read = await self.result_of('fs_read', id=entry, offset=0, limit=256 * 1024)
+        self.assertEqual(read['status'], 'done', read.get('reason'))
+        self.assertEqual(read['value']['hint'], 'text/html')
+        result = await self.result_of('view_file_open', id=entry)
         self.assertEqual(result['status'], 'done', result)
         opened = result['value']
         self.assertEqual(opened['viewer']['viewer'], VIEWER)
         response = await self.preview(opened['source'])
         self.assertIn(b'<h1>Local page</h1>', response.body)
+        self.assertGreater(len(response.body), 2 * 1024 * 1024)

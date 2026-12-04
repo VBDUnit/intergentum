@@ -14,27 +14,28 @@ from modules.universal_access import sniff
 
 RECOGNIZED = Schema((Field('value', 'any'), Field('extensions', 'list', default=[])))
 INT = Schema((Field('value', 'int'),))
-#: Предел времени: один килобайт шапки.
+#: Предел времени: чтение короткой шапки.
 HEAD_DURATION = 1.0
 
 
-def _answer(head):
-    if sniff.is_html(head):
+def _answer(head, extension):
+    if sniff.is_html(head, extension):
         return {'value': sniff.HTML, 'extensions': list(sniff.EXTENSIONS)}
     return {'value': None, 'extensions': []}
 
 
 class IsHtmlSession(SingleShotSession):
     def process(self, input, parameters):
-        head = input.try_read(0, min(input.size, sniff.HEAD_BYTES))
+        head = input.try_read(0, min(input.size, sniff.head_bytes(input.extension)))
         if head is None:
             raise SyncAttemptRefusedError(f'head of {input.diagnostic_name} is not in memory')
-        return _answer(head)
+        return _answer(head, input.extension)
 
 
 class IsHtmlAsyncSession(AsyncSingleShotSession):
     async def process(self, input, parameters):
-        return _answer(bytes(await input.read_async(0, min(input.size, sniff.HEAD_BYTES))))
+        head = await input.read_async(0, min(input.size, sniff.head_bytes(input.extension)))
+        return _answer(head, input.extension)
 
 
 class TokensSession(SingleShotSession):

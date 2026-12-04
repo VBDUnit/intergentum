@@ -1,18 +1,21 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""HTML по первым байтам (ТЗ починки `fetch` 06.11) — правило браузеров (WHATWG MIME Sniffing §7.1, «HTML»): после
-BOM, пробелов, комментариев `<!-- … -->` и объявления `<?xml … ?>` в первом килобайте стоит `<!doctype html` или
-`<html` (регистр не важен), за которым пробел или `>`. Пробы на `<head`/`<body`/`<script` нет: на XML и шаблонах они
-дают ложные срабатывания. Одна реализация на анализатор распознавания и утверждение."""
+"""HTML по первым байтам. Для файлов с HTML-расширением допускаются длинный пролог
+и опущенный тег html. Расширение само по себе тип не подтверждает."""
+import re
 
 HTML = 'text/html'
-EXTENSIONS = ('html', 'htm')
-#: Сколько байт смотреть: пролог страницы (BOM, комментарии, объявление XML) укладывается с запасом.
+EXTENSIONS = ('html', 'htm', 'xhtml')
 HEAD_BYTES = 1024
+FILE_HEAD_BYTES = 4096
 _BOMS = ((b'\xef\xbb\xbf', 'utf-8'), (b'\xff\xfe', 'utf-16-le'), (b'\xfe\xff', 'utf-16-be'))
-_OPENINGS = ('<!doctype html', '<html')
 _SPACE = ' \t\n\r\f'
-_END = _SPACE + '>'
+_PAGE_OPEN = re.compile(r'(?:<!doctype[ \t\n\r\f]+html|<html)(?=[ \t\n\r\f>])', re.I | re.ASCII)
+_FILE_OPEN = re.compile(r'<(?:head|body|meta|title)(?=[ \t\n\r\f>/])', re.I | re.ASCII)
+
+
+def head_bytes(extension):
+    return FILE_HEAD_BYTES if (extension or '').casefold() in EXTENSIONS else HEAD_BYTES
 
 
 def _text(head):
@@ -27,9 +30,10 @@ def _skip(text, position, opening, closing):
     return None if end < 0 else end + len(closing)
 
 
-def is_html(head):
-    """Байты начала чанка (не больше `HEAD_BYTES`) — HTML?"""
-    text = _text(bytes(head[:HEAD_BYTES]))
+def is_html(head, extension=None):
+    """Распознать начало веб-страницы после BOM, комментариев и пролога."""
+    limit = head_bytes(extension)
+    text = _text(bytes(head[:limit]))
     position = 0
     while position is not None and position < len(text):
         while position < len(text) and text[position] in _SPACE:
@@ -39,10 +43,6 @@ def is_html(head):
         elif text.startswith('<?xml', position):
             position = _skip(text, position, '<?xml', '?>')
         else:
-            lowered = text[position:position + 16].lower()
-            for opening in _OPENINGS:
-                after = position + len(opening)
-                if lowered.startswith(opening) and after < len(text) and text[after] in _END:
-                    return True
-            return False
+            return bool(_PAGE_OPEN.match(text, position)
+                        or limit == FILE_HEAD_BYTES and _FILE_OPEN.match(text, position))
     return False
