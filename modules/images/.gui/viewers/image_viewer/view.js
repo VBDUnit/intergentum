@@ -38,6 +38,7 @@
   // открывается как есть, а не в 1000%; решение владельца 27.10).
   const view = { scale: 1, x: 0, y: 0, fitted: true, enlarged: false };
   let source = null;        // { url, vector, width, height }
+  let imageRect = null;     // начало и шаг исходных пикселей в координатах поля просмотра
   let pixels = null;        // ImageData кадра на экране (для цвета под курсором)
   let animation = null;     // { url, count, durations, index, playing }
   let pointer = null;
@@ -295,9 +296,17 @@
   }
 
   function apply() {
-    picture.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
-    picture.classList.toggle("pixelated", !!source && !source.vector && view.scale > SMOOTH_UNTIL);
-    drawGrid();
+    if (!source) return;
+    // Размер задаётся после зума: CSS scale увеличивал и ошибку округления исходного <img> при дробном DPR.
+    picture.style.width = `${source.width * view.scale}px`;
+    picture.style.height = `${source.height * view.scale}px`;
+    picture.style.transform = `translate(${view.x}px, ${view.y}px)`;
+    picture.classList.toggle("pixelated", !source.vector && view.scale > SMOOTH_UNTIL);
+    const box = stage.getBoundingClientRect();
+    const rect = picture.getBoundingClientRect();
+    imageRect = { x: rect.left - box.left, y: rect.top - box.top,
+                  stepX: rect.width / source.width, stepY: rect.height / source.height };
+    drawGrid(box);
     paintCaption();
     publishState();
   }
@@ -308,9 +317,8 @@
     return GRID_ALPHA * t * t * (3 - 2 * t);      // S-кривая
   }
 
-  function drawGrid() {
+  function drawGrid(box) {
     const ratio = window.devicePixelRatio || 1;
-    const box = stage.getBoundingClientRect();
     grid.width = Math.round(box.width * ratio);
     grid.height = Math.round(box.height * ratio);
     grid.style.width = `${box.width}px`;
@@ -318,23 +326,26 @@
     const context = grid.getContext("2d");
     context.clearRect(0, 0, grid.width, grid.height);
     const alpha = gridAlpha();
-    if (!alpha) return;
-    const x0 = Math.max(0, Math.floor(-view.x / view.scale));
-    const y0 = Math.max(0, Math.floor(-view.y / view.scale));
-    const x1 = Math.min(source.width, Math.ceil((box.width - view.x) / view.scale));
-    const y1 = Math.min(source.height, Math.ceil((box.height - view.y) / view.scale));
+    if (!alpha || !grid.width || !grid.height) return;
+    const { x: left, y: top, stepX, stepY } = imageRect;
+    const ratioX = grid.width / box.width;
+    const ratioY = grid.height / box.height;
+    const x0 = Math.max(0, Math.floor(-left / stepX));
+    const y0 = Math.max(0, Math.floor(-top / stepY));
+    const x1 = Math.min(source.width, Math.ceil((box.width - left) / stepX));
+    const y1 = Math.min(source.height, Math.ceil((box.height - top) / stepY));
     context.strokeStyle = `rgba(128, 128, 128, ${alpha})`;
     context.lineWidth = 1;
     context.beginPath();
     for (let x = x0; x <= x1; x++) {
-      const at = Math.round((view.x + x * view.scale) * ratio) + 0.5;
-      context.moveTo(at, Math.round((view.y + y0 * view.scale) * ratio));
-      context.lineTo(at, Math.round((view.y + y1 * view.scale) * ratio));
+      const at = Math.round((left + x * stepX) * ratioX) + 0.5;
+      context.moveTo(at, Math.round((top + y0 * stepY) * ratioY));
+      context.lineTo(at, Math.round((top + y1 * stepY) * ratioY));
     }
     for (let y = y0; y <= y1; y++) {
-      const at = Math.round((view.y + y * view.scale) * ratio) + 0.5;
-      context.moveTo(Math.round((view.x + x0 * view.scale) * ratio), at);
-      context.lineTo(Math.round((view.x + x1 * view.scale) * ratio), at);
+      const at = Math.round((top + y * stepY) * ratioY) + 0.5;
+      context.moveTo(Math.round((left + x0 * stepX) * ratioX), at);
+      context.lineTo(Math.round((left + x1 * stepX) * ratioX), at);
     }
     context.stroke();
   }
@@ -349,9 +360,9 @@
       return;
     }
     const parts = [`${source.width}×${source.height}`, `${Math.round(view.scale * 1000) / 10}%`];
-    if (pointer) {
-      const x = Math.floor((pointer.x - view.x) / view.scale);
-      const y = Math.floor((pointer.y - view.y) / view.scale);
+    if (pointer && imageRect) {
+      const x = Math.floor((pointer.x - imageRect.x) / imageRect.stepX);
+      const y = Math.floor((pointer.y - imageRect.y) / imageRect.stepY);
       if (x >= 0 && y >= 0 && x < source.width && y < source.height) {
         parts.push(`${x}, ${y}`);
         if (pixels && pixels.width === source.width) {
