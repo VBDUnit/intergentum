@@ -44,6 +44,7 @@ export const guiTexts = defineTexts('gui', {
   'statusError.transport': { en: 'Lost the connection to Intergentum while reading the provider status.', ru: 'Во время запроса статуса прервалась связь с Intergentum.' },
   'statusError.no_function': { en: 'The inference module is unavailable in this session.', ru: 'В этой сессии недоступна функция статуса модуля инференса.' },
   'provider.unknown': { en: 'Could not read the provider status ({reason}).', ru: 'Не удалось получить статус провайдера ({reason}).' },
+  providerChoiceFailed: { en: 'Could not select provider: {reason}', ru: 'Не удалось выбрать провайдера: {reason}' },
   chooseProvider: { en: 'To let agents think, choose an inference provider', ru: 'Чтобы агенты могли думать, выберите провайдера инференса' },
   cloudProvider: { en: 'Cloud provider', ru: 'Облачный провайдер' },
   configureProviders: { en: 'Configure providers', ru: 'Настроить провайдеров' },

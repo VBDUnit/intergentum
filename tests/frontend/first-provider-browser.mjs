@@ -94,6 +94,19 @@ async function submitKey() {
   await evaluate(`[...card().querySelectorAll('.sform-secret button')].find(b=>
     ['Установить ключ','Set API key'].includes(b.textContent)).click()`);
 }
+async function emptyDemoScene() {
+  await openWindow();
+  await until('Live GUI available', 'window.__app?.mirror?.backendSource');
+  await evaluate("window.__app.mirror.start({ ...window.__app.mirror.mockSource, scenario: 'empty' })");
+  await until('Empty scene offers demo', 'document.querySelector(".g-prov")?.getBoundingClientRect().width > 0');
+  await evaluate('document.querySelector(".g-prov").click()');
+  await until('Demo task field available', 'document.querySelector(".g-ta")?.getBoundingClientRect().width > 0');
+  assert.equal(await evaluate('window.__app.panel.count'), 0);
+  await evaluate(`const task = document.querySelector('.g-ta');
+    task.value = 'Demo task'; task.dispatchEvent(new Event('input'));
+    document.querySelector('.g-create').click();`);
+  await until('Demo agent appeared', '[...window.__app.mirror.byId.values()].some(slot => window.__app.mirror.A.kind[slot] === 1)');
+}
 async function firstConnection() {
   const first = await prepareConnection(cfg.key);
   // A second tab edits the same new card before the first one commits it.
@@ -123,6 +136,7 @@ try {
   if (!cfg.ambiguous) {
     await until('Agent reply received', 'document.body.textContent.includes(' + JSON.stringify(cfg.answer) + ')');
   } else await until('Agent task submitted', 'document.querySelector(".g-ta")?.value === ""');
+  if (local && !cfg.savedLocal) await emptyDemoScene();
 } finally {
   if (chrome.exitCode === null) { const closed = once(chrome, 'exit'); chrome.kill(); await closed; }
 }

@@ -741,11 +741,16 @@ export function createMockSource(opts = {}) {
     // тулы настроек: копия настроек и изменения (канон v26.131), как у настоящего модуля gui; target — имя модуля
     [INTENT.DEFAULT_PROVIDER_STATUS]: () => {
       const name = providerNow();
-      const p = settings.value('settings:inference', 'providers')?.[name];
+      const providers = settings.value('settings:inference', 'providers');
+      const p = providers?.[name];
       const rows = settings.read({ target: 'inference' }).value?.settings.find(e => e.key === 'providers');
       const state = !name ? 'unselected' : !p ? 'missing' : p.enabled === false ? 'disabled'
         : p.placement === 'cloud' && !rows?.secrets?.[name + '.token'] ? 'key' : 'ready';
-      return { status: STATUS.DONE, value: { name, section: name, state } };
+      const value = { name, section: name, state };
+      if (state === 'unselected' && providers?.demo?.placement === 'local' && providers.demo.enabled !== false) {
+        value.quick_provider = 'demo';
+      }
+      return { status: STATUS.DONE, value };
     },
     [INTENT.READ_SETTINGS]: (args) => settings.read(args),
     [INTENT.WRITE_SETTINGS]: (args) => settingsWritten(args.target, settings.write(args)),

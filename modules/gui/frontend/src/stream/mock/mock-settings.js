@@ -374,7 +374,7 @@ export function createMockSettings({ nowUs, noProvider }) {
   const byId = new Map();
   for (const f of FILES) {
     const text = noProvider && f.id === 'settings:inference'
-      ? f.text.replace(DEMO_PROVIDERS, '').replace(/^default_provider = ".*"$/m, 'default_provider = ""') : f.text;
+      ? f.text.replace(DEMO_PROVIDERS, '[providers.demo]\nfamily = "OPENAI_CHAT"\nplacement = "local"\n\n').replace(/^default_provider = ".*"$/m, 'default_provider = ""') : f.text;
     const n = { ...f, text, size: enc.encode(text).length, mtime: started - 3600e6, access: f.access !== false };
     byId.set(f.id, n);
   }

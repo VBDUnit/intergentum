@@ -24,16 +24,21 @@ const t = await mc.cmd(INTENT.PALETTE_TARGETS, { module: 'roles', palette: 'role
 check(t.status !== 'done' || !t.value.allow.includes(gui.id), 'без провайдера GUI — не цель броска', JSON.stringify(t));
 const shape = await mc.cmd(INTENT.READ_SETTINGS, { target: 'inference' });
 const cards = shape.value.settings.find(s => s.key === 'providers');
-check(Object.keys(cards.value).length === 0, 'новый профиль без карточек');
-const connection = { family: 'OPENAI_CHAT', base_url: 'http://localhost:1234/v1' };
-const r = await mc.cmd(INTENT.WRITE_SETTINGS, { target: 'inference', changes: [
-  ['providers', { studio: connection }], ['default_provider', 'studio'],
-] });
-check(r.status === 'done', 'добавление и выбор провайдера', JSON.stringify(r));
+const choice = (await mc.cmd(INTENT.DEFAULT_PROVIDER_STATUS, {})).value.quick_provider;
+check(choice === 'demo' && !!cards.value[choice], 'макет предлагает готового демопровайдера');
+const r = await mc.cmd(INTENT.WRITE_SETTINGS, { target: 'inference', changes: [['default_provider', choice]] });
+check(r.status === 'done', 'выбор готового провайдера', JSON.stringify(r));
+check((await mc.cmd(INTENT.DEFAULT_PROVIDER_STATUS, {})).value.state === 'ready', 'демопровайдер готов');
 for (let k = 0; k < 4; k++) await pump();
 const prov = w.globals.get('default_inference_provider');
-check(prov === 'studio', 'кадр принёс выбранного', prov);
+check(prov === choice, 'кадр принёс выбранного', prov);
 check((await mc.cmd(INTENT.CREATE_AGENT, { task: 'x' })).status === 'done', 'теперь агент создаётся');
+const connection = { family: 'OPENAI_CHAT', base_url: 'http://localhost:1234/v1' };
+const configured = await mc.cmd(INTENT.WRITE_SETTINGS, { target: 'inference', changes: [
+  ['providers', { studio: connection }], ['default_provider', 'studio'],
+] });
+check(configured.status === 'done', 'провайдера также можно добавить и выбрать через настройки');
+check((await mc.cmd(INTENT.DEFAULT_PROVIDER_STATUS, {})).value.name === 'studio', 'применена настройка оператора');
 src.stop();
 console.log(failed ? `ПРОВАЛЕНО: ${failed}` : 'всё ок');
 process.exit(failed ? 1 : 0);

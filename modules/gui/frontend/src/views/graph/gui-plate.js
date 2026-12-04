@@ -42,7 +42,8 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
   root.style.cssText = 'position:absolute;inset:0;';
   root.innerHTML = '<div class="g-root"><div class="g-head"><div class="g-hi"></div></div>'
     + '<div class="g-setup" hidden><div class="g-setup__text"></div>'
-    + '<div class="g-row"><button class="g-btn g-setup__retry" type="button" hidden></button>'
+    + '<div class="g-row"><button class="g-btn g-prov" type="button" hidden></button>'
+    + '<button class="g-btn g-setup__retry" type="button" hidden></button>'
     + '<button class="g-btn g-setup__cfg" type="button"></button></div></div>'
     + '<div class="g-field"><textarea class="g-ta" spellcheck="false"></textarea>'
     + '<button class="g-clip" type="button"><img alt="" draggable="false"></button></div>'
@@ -59,6 +60,7 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
 
   const c = { el: root, node: null, greet: true };
   const setupEl = root.querySelector('.g-setup'), setupText = root.querySelector('.g-setup__text');
+  const quickBtn = root.querySelector('.g-prov');
   const cfgBtn = root.querySelector('.g-setup__cfg');
   const retryBtn = root.querySelector('.g-setup__retry');
   const mainParts = [root.querySelector('.g-field'), [...root.querySelectorAll('.g-row')].find((r) => !setupEl.contains(r))];   // .g-files — по вложениям, см. ниже
@@ -267,6 +269,21 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
     if (on) { setHover(false); hush(); }
   }
   let visible = false, revision = 0, retryTimer;
+  let quickProvider = '';
+  quickBtn.addEventListener('click', async () => {
+    if (!visible || !quickProvider || quickBtn.disabled) return;
+    quickBtn.disabled = true;
+    const requested = revision;
+    const result = await commands.send(INTENT.WRITE_SETTINGS, {
+      target: 'inference', changes: [['default_provider', quickProvider]],
+    }).catch(() => ({ reason: 'transport' }));
+    if (requested !== revision || !visible) return;
+    if (result?.status === 'done') refreshProvider();
+    else {
+      quickBtn.disabled = false;
+      bindText(setupText, guiTexts.providerChoiceFailed, { reason: reasonRef(result) });
+    }
+  });
   function refreshProvider() {
     clearTimeout(retryTimer);
     return readProvider(0);
@@ -274,6 +291,8 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
   async function readProvider(attempt) {
     const requested = ++revision;
     if (!visible || !commands) return;
+    quickProvider = '';
+    quickBtn.hidden = true;
     retryBtn.disabled = true;
     const r = await commands.send(INTENT.DEFAULT_PROVIDER_STATUS, {}).catch(() => ({ reason: 'transport' }));
     if (requested !== revision || !visible) return;
@@ -281,6 +300,10 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
     const reason = status?.state || 'unknown';
     settingKey = reason === 'key' ? 'providers#' + status.section + '.token' : 'set:providers';
     if (reason === 'missing') settingKey = 'default_provider';
+    quickProvider = reason === 'unselected' ? status.quick_provider || '' : '';
+    quickBtn.textContent = quickProvider;
+    quickBtn.hidden = !quickProvider;
+    quickBtn.disabled = false;
     setSetup(reason !== 'ready');
     retryBtn.disabled = false;
     retryBtn.hidden = reason !== 'unknown';
