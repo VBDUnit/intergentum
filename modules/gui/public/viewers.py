@@ -18,6 +18,7 @@ Id просмотрщика — `<модуль>.<имя папки>`: имя п�
 import dataclasses
 import os
 
+from kernel.modules import FUNCTION_ATOMIC, ModuleNotLoadedError, ModuleUnloadingError, PublicFunctionNotFoundError
 from sync.atomic import Atomic
 from sync.collections_concurrent import ConcurrentDict
 
@@ -57,6 +58,7 @@ class Viewer:
     #: Необязательная публичная async-функция сведений о представлении (без тяжёлой подготовки).
     describe: str | None = None
     embedded: bool = False
+    preview_limits: str | None = None
     revision: int = dataclasses.field(default=0, compare=False)
 
     @property
@@ -71,19 +73,21 @@ class Viewer:
         """Запись для снимка — значение замкнутого набора 078."""
         return {'module': self.module, 'name': self.name, 'folder': self.folder, 'options': dict(self.options),
                 'backend': self.backend, 'scripts': list(self.scripts),
-                'styles': list(self.styles), 'describe': self.describe, 'embedded': self.embedded}
+                'styles': list(self.styles), 'describe': self.describe, 'embedded': self.embedded,
+                'preview_limits': self.preview_limits}
 
     @classmethod
     def from_value(cls, value):
         return cls(value['module'], value['name'], value['folder'], tuple(sorted(value['options'].items())),
-                   value['backend'], tuple(value['scripts']), tuple(value['styles']), value.get('describe'), value.get('embedded', False))
+                   value['backend'], tuple(value['scripts']), tuple(value['styles']), value.get('describe'),
+                   value.get('embedded', False), value.get('preview_limits'))
 
 
 def options_of(options):
     """Опции манифеста или вызова → кортеж пар (только известные ключи; неизвестные — ошибка, чтобы опечатка не
     проглатывалась)."""
     options = dict(options or {})
-    unknown = sorted(set(options) - set(OPTION_KEYS) - {'backend', 'describe'})
+    unknown = sorted(set(options) - set(OPTION_KEYS) - {'backend', 'describe', 'preview_limits'})
     if unknown:
         raise ValueError(f'неизвестные опции просмотрщика: {", ".join(unknown)}')
     out = {'interactive': bool(options.get('interactive', False)), 'wants_wheel': bool(options.get('wants_wheel', False)),
@@ -155,6 +159,7 @@ def registry_value():
     `[views].trusted`: окно может поднять просмотрщик в своей странице, без песочницы — решение владельца 28.10)."""
     trusted = set(state.SETTINGS.views.trusted) if state.SETTINGS is not None else set()
     out = {}
+    limits_by_viewer = {}
     for content_type, viewer_id in state.VIEWER_TYPES.snapshot():
         found, viewer = state.VIEWERS.try_get(viewer_id)
         if found:
@@ -167,6 +172,12 @@ def registry_value():
                                  'inline': _inline(options.get('inline'), content_type)}
             if viewer.describe:
                 out[content_type]['describe'] = True
+            if viewer.preview_limits:
+                if viewer_id not in limits_by_viewer:
+                    limits_by_viewer[viewer_id] = preview_limits_of(state.CTX, viewer.module, viewer.preview_limits)
+                limits = limits_by_viewer[viewer_id]
+                if limits is not None:
+                    out[content_type]['preview_limits'] = list(limits)
     return out
 
 
@@ -215,6 +226,29 @@ def viewer_by_id(viewer_id):
     return state.VIEWERS.try_get(viewer_id)[1] if isinstance(viewer_id, str) else None
 
 
+def preview_limits_of(ctx, module, name):
+    """Запросить у поставщика настроенные пределы в порядке обычный, по кнопке."""
+    if not name or not ctx.kernel_module_exists_atomic(module):
+        return None
+    try:
+        if not any(info.name == name and info.function_class == FUNCTION_ATOMIC and info.signature.startswith('()')
+                   for info in ctx.kernel_get_module_public_functions_atomic(module)):
+            return None
+        limits = ctx.kernel_call_module_function_atomic(module, name)
+    except (ModuleNotLoadedError, ModuleUnloadingError, PublicFunctionNotFoundError):
+        return None
+    if (not isinstance(limits, (tuple, list)) or len(limits) != 2 or any(type(value) is not int for value in limits)
+            or not 1024 <= limits[0] <= limits[1] <= (1 << 53) - 1):
+        raise ValueError('preview_limits — пара целых байтовых пределов 1024 <= auto <= manual')
+    return tuple(limits)
+
+
+def validate_preview_limits(ctx, module, name):
+    if name is not None and (not isinstance(name, str) or preview_limits_of(ctx, module, name) is None):
+        raise ValueError('preview_limits — имя атомарной публичной функции модуля без аргументов')
+    return name
+
+
 def _caller(ctx):
     """Модуль, позвавший публичную функцию: ближайший кадр контекста действия не модуля gui."""
     for frame in reversed(ctx.kernel_get_action_context_atomic()):
@@ -241,8 +275,9 @@ def gui_register_chunk_viewer(content_type, viewer_dir, options=None):
         if not any(info.name == describe and info.function_class == FUNCTION_ASYNC
                    for info in ctx.kernel_get_module_public_functions_atomic(owner)):
             raise ValueError('describe — имя асинхронной публичной функции своего модуля')
+    limits = validate_preview_limits(ctx, owner, options.get('preview_limits'))
     viewer = Viewer(owner, os.path.basename(os.path.normpath(folder)), folder, options_of(options), backend,
-                    describe=describe)
+                    describe=describe, preview_limits=limits)
     register(ctx, owner, (content_type,), viewer)
     return None
 

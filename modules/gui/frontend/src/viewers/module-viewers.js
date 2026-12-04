@@ -37,9 +37,9 @@ import { contentError, createCapacity } from './capacity.js';
 const VIEWER_CALL = 0x10100;
 const VIEWER_RESULT = 0x10101;
 const VERSION = 1;
-const STRUCT_TYPE = 'application/x-fmaos-record';
+const STRUCT_TYPE = 'application/vbdunit-intergentum-record';
 // тип чанка либы для источника с просмотрщиком модуля (лента — chunk-types.js; вкладка — mount)
-export const VIEWER_CHUNK = 'fmaos-viewer';
+export const VIEWER_CHUNK = 'intergentum-viewer';
 
 // правило ядра (kernel/lib/type_hints.py): нижний регистр, всё кроме латиницы, цифр и `_` → `_`
 export const normalizeType = (hint) => String(hint || '').toLowerCase().replace(/[^a-z0-9_]/g, '_');
@@ -329,7 +329,7 @@ export function createModuleViewers(mirror, commands) {
   const entryOf = (hint) => hint && Object.hasOwn(registry, normalizeType(hint)) ? registry[normalizeType(hint)] : null;
   const documentNow = (id) => { const rec = documents.get(id); return rec ? rec.text : null; };
 
-  function previewBinding(ctrl, source, { onResultLimit, manual = false } = {}) {
+  function previewBinding(ctrl, source, { entry, onResultLimit, manual = false } = {}) {
     let scope = null;
     const binding = {
       get scope() { return scope; },
@@ -338,7 +338,7 @@ export function createModuleViewers(mirror, commands) {
       temperature(temp) {
         if (temp === 'cold') { scope?.close(); scope = null; return; }
         if (!scope) {
-          scope = previews.scope(source);
+          scope = previews.scope(source, entry);
           if (manual) scope.promote();
           const created = scope;
           scope.onLimit = (bytes, resultRequest) => {
@@ -402,7 +402,7 @@ export function createModuleViewers(mirror, commands) {
     function start(text, manual = false) {
       onReady?.();
       ctrl = IframeHost.lease();
-      binding = previewBinding(ctrl, source, { manual, onResultLimit: offerRetry });
+      binding = previewBinding(ctrl, source, { entry, manual, onResultLimit: offerRetry });
       ctrl.mount(host, {
         chunk: { ...libChunk({ key, entry, source, name, size, onChanged }), size: binding.bytes, sourceSize: size },
         srcdoc: text, options: entry.view || {}, placement: 'panel',

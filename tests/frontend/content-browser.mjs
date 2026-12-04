@@ -106,8 +106,8 @@ async function lifecycle() {
   const clip = document.createElement('div');
   clip.style.cssText = 'position:absolute;left:0;top:40px;width:400px;height:120px;overflow:hidden';
   const host = document.createElement('div'); host.style.height = '100px'; clip.append(host); document.body.append(clip);
-  const complex = ChunkRegistry.get('fmaos-content'), ctrl = complex.lease();
-  let opts = { lod: 0, chunk: { type: 'fmaos-content', id: 'a', source: 'a', mime: null, size: 100, name: 'a.stl' } };
+  const complex = ChunkRegistry.get('intergentum-content'), ctrl = complex.lease();
+  let opts = { lod: 0, chunk: { type: 'intergentum-content', id: 'a', source: 'a', mime: null, size: 100, name: 'a.stl' } };
   ctrl.mount(host, opts); await frames();
   check(calls === 0, 'mounted low LOD does not recognize');
   opts = { ...opts, lod: 2 }; ctrl.update(opts); Ticker.request(); await until(() => calls === 1);
@@ -136,11 +136,11 @@ async function reconcileFeedPreviews() {
     remember() {}, match: () => entry, documentNow: () => doc,
     detect: () => ({ promise: Promise.resolve({ type: 'model/stl' }), release() {} }),
     watchTypes: () => () => {}, watch: () => () => {},
-    libChunk: o => ({ type: 'fmaos-viewer', id: o.key, viewer: 'archive', source: o.source, name: o.name }),
+    libChunk: o => ({ type: 'intergentum-viewer', id: o.key, viewer: 'archive', source: o.source, name: o.name }),
     previewBinding: () => ({ close() {}, temperature() {}, load() {} }),
   });
   const feed = new Feed({ host });
-  const preview = id => ({ type: 'fmaos-content', id, name: id, source: id, ref: { cid: id } });
+  const preview = id => ({ type: 'intergentum-content', id, name: id, source: id, ref: { cid: id } });
   const msg = (id, chunks) => ({ id, author: 'agent', name: 'agent', nature: 'agent', chunks });
   const frame = name => [...host.querySelectorAll('iframe')].find(el => el.title === name);
   try {
@@ -176,10 +176,10 @@ async function previewGeometry() {
     remember() {}, match: () => entry, documentNow: () => doc,
     detect: source => ({ promise: Promise.resolve({ type: source.startsWith('image') ? 'image/png' : 'model/stl' }), release() {} }),
     watchTypes: () => () => {}, watch: () => () => {},
-    libChunk: o => ({ type: 'fmaos-viewer', id: o.key, viewer: 'geometry', source: o.source }),
+    libChunk: o => ({ type: 'intergentum-viewer', id: o.key, viewer: 'geometry', source: o.source }),
     previewBinding: () => ({ close() { closes++; }, temperature() {}, load() {} }),
   });
-  const complex = ChunkRegistry.get('fmaos-content');
+  const complex = ChunkRegistry.get('intergentum-content');
   for (const [source, selector] of [['image-reserve', 'img'], ['model-reserve', 'iframe']]) {
     let ctrl = complex.lease();
     const o = { width: 350, lod: 2, chunk: { id: source, source, ref: { cid: source }, name: 'fixture' } };
@@ -318,7 +318,7 @@ async function independentPanel() {
     const payload = op === 'gui.preview' ? { version: 1, mode: 'finite', transfer_bytes: null, decoded_bytes: null } : { size: 100, type: 'model/stl' };
     if (op === 'gui.preview' && streamMode) Object.assign(payload, { mode: 'stream', operation: 'segment', part_bytes: 8, buffer_bytes: 16, bytes_per_s: 1024 });
     return new Response(encodeBlock([{ t: T.RECORD, label: 0x10101, fields: [1, fields[1], toDict(payload)] }]),
-      { headers: { 'Content-Type': 'application/x-fmaos-record' } });
+      { headers: { 'Content-Type': 'application/vbdunit-intergentum-record' } });
   };
   let initialViewport;
   const onMessage = e => {
@@ -522,7 +522,7 @@ async function documentPageLimit() {
     calls.push({ op, page: args.page, manual: lease.manual, exceeded });
     if (exceeded) return new Response('', { status: 413 });
     lease.used += bytes.length;
-    return new Response(bytes, { headers: { 'Content-Type': op === 'page' ? 'image/svg+xml' : 'application/x-fmaos-record' } });
+    return new Response(bytes, { headers: { 'Content-Type': op === 'page' ? 'image/svg+xml' : 'application/vbdunit-intergentum-record' } });
   };
   const entry = { viewer: 'documents.document_viewer', backend: true, view: { prefetch: 1 } };
   notice({ kind: 'hello', value: { session: 'fixture',

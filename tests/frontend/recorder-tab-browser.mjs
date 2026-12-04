@@ -13,7 +13,7 @@ import { createSandboxView, BASE_STYLES } from '../../modules/gui/frontend/src/c
 function pointerAt(host, { type, fraction }) {
   const slider = host.querySelector('.ctrl-slider');
   const bounds = slider.querySelector('.ctrl-slider__groove').getBoundingClientRect();
-  slider.dispatchEvent(new PointerEvent(type, { pointerId: 1, button: 0, clientX: bounds.left + bounds.width * fraction }));
+  slider.dispatchEvent(new PointerEvent(type, { pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, clientX: bounds.left + bounds.width * fraction }));
 }
 
 function clickRecorderControl(host, action) {
@@ -237,4 +237,56 @@ export function mount(host, api) {
       'повторное открытие и скачивание используют исходное задание');
   }
   mounted.destroy(); host.remove();
+}
+
+export async function testRecordingCatalog(check) {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const listeners = new Map(), pending = [];
+  let active = 0, peak = 0;
+  const api = {
+    controls: { Button, Slider, Toggle, Select, TextField, TextArea }, lang: 'ru',
+    module: { i: { model: { recordings: { version: 1 } } }, p: [] },
+    worldViewState: { session: 'catalog', phase: 'idle', intent: 0 }, worldView: {},
+    on(name, fn) { listeners.set(name, fn); return () => listeners.delete(name); },
+    pick: value => value.ru,
+    el(tag, cls, parent) { const n = document.createElement(tag); if (cls) n.className = cls; parent.append(n); return n; },
+    async call(op, args) {
+      if (op !== 'recordings') return { status: 'done', value: null };
+      peak = Math.max(peak, ++active);
+      try { return await new Promise(resolve => pending.push({ ...args, resolve })); }
+      finally { active--; }
+    },
+  };
+  const mounted = mount(host, api);
+  const status = host.querySelector('[role=status]'), box = host.querySelector('[aria-busy]');
+  const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+  const timeout = { status: 'error', reason: 'timeout' };
+  const answer = async (version = 2) => {
+    const { from, count, resolve } = pending.shift();
+    const items = Array.from({ length: Math.min(count, 235 - from) }, (_, n) => ({ id: 'clip_' + (from + n), frames: 1 }));
+    resolve({ status: 'done', value: { version, total: 235, items, scan: { phase: 'ready' } } });
+    await flush();
+  };
+  try {
+    check(!status.hidden && box.getAttribute('aria-busy') === 'true' && !box.textContent, 'первая страница ожидается');
+    listeners.get('state')({ i: { model: { recordings: { version: 2 } } }, p: [] });
+    pending.shift().resolve(timeout);
+    await flush();
+    check(!status.textContent.includes('timeout') && pending.length === 1, 'обогнанная ошибка отброшена');
+    await answer();
+    const visible = box.querySelectorAll('.rt__item').length;
+    check(visible > 0 && visible < 235 && pending.length === 1, 'первая порция готова до следующего ответа');
+    box.scrollTop = 42;
+    box.querySelector('.rt__delete').click();
+    pending.shift().resolve(timeout);
+    await flush();
+    check(box.querySelectorAll('.rt__item').length === visible && status.textContent.includes('timeout'), 'сбой оставляет строки');
+    status.querySelector('button').click();
+    check(pending[0].from === visible, 'повтор продолжает с неудачной страницы');
+    while (pending.length) await answer();
+    check(peak === 1 && box.querySelectorAll('.rt__item').length === 235, 'каталог дочитан одним запросом за раз');
+    check(status.hidden && !status.textContent.includes('timeout') && box.scrollTop === 42, 'ошибка снята, прокрутка сохранена');
+    check(host.querySelector('dialog').open && host.querySelector('dialog').textContent.includes('clip_0'), 'цель удаления сохранена');
+  } finally { mounted.destroy(); host.remove(); }
 }

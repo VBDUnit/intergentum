@@ -15,7 +15,7 @@
 from modules.archives import engine, formats, state
 
 OPS = ('tree', 'info')
-STRUCT = 'application/x-fmaos-record'
+STRUCT = 'application/vbdunit-intergentum-record'
 
 
 async def render_archive_view(chunk_id, op, args, api):

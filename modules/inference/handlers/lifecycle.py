@@ -20,12 +20,8 @@ from modules.inference.metrics import bank
 from modules.inference.pipeline import gate, phase, watchdog
 from modules.inference.providers import selection
 from modules.inference.pipeline.answer import TOKEN_RECEIVING_KEY
+from modules.inference.providers.manager import DEFAULT_PROVIDER_GLOBAL
 from modules.inference.tools import finish_task
-
-DEFAULT_PROVIDER_GLOBAL = 'default_inference_provider'
-LMSTUDIO_PRESET_GLOBAL = 'inference_lmstudio_preset'
-LMSTUDIO_PRESET_URL = 'http://localhost:1234/v1'
-
 
 def on_activity_deleting(payload):
     _found, entry = state.TASKS.try_remove(payload.activity_id)
@@ -44,13 +40,7 @@ def on_all_modules_loaded(payload):
     ctx.kernel_spawn_task_non_atomic(warm_model_lists, ctx, name='inference.models_warm')
     found, _value = ctx.kernel_global_try_get_atomic(DEFAULT_PROVIDER_GLOBAL)
     if not found:
-        ctx.kernel_global_set_atomic(DEFAULT_PROVIDER_GLOBAL, state.PROVIDERS.default)
-    found, _value = ctx.kernel_global_try_get_atomic(LMSTUDIO_PRESET_GLOBAL)
-    if not found:
-        provider = state.PROVIDERS.get('lmstudio')
-        available = (provider is not None and provider.enabled and provider.dialect == 'lmstudio'
-                     and provider.placement == 'local' and provider.base_url == LMSTUDIO_PRESET_URL)
-        ctx.kernel_global_set_atomic(LMSTUDIO_PRESET_GLOBAL, LMSTUDIO_PRESET_URL if available else '')
+        state.PROVIDERS.choose(state.SETTINGS.default_provider)
     return None
 
 

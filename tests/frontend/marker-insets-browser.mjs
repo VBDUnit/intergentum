@@ -5,7 +5,7 @@ export async function testMarkerInsets(check) {
   const host = document.createElement('div');
   host.style.cssText = 'position:relative;width:800px;height:600px';
   document.body.append(host);
-  const engine = R26.createEngine({ autoRun: false, startScenario: false, hostLifecycle: true,
+  const engine = Intergentum.graph.createEngine({ autoRun: false, startScenario: false, hostLifecycle: true,
     config: { debugHud: false, enableAnimations: false, assetsBase: '/static/vendor/engine/assets/' } });
   engine.attach(host);
   const ov = engine.overlay, d = engine.demiurge, u = engine.universe, cam = engine.camera;
@@ -21,7 +21,7 @@ export async function testMarkerInsets(check) {
   } });
   try {
     step();
-    const assets = ['r26-scene', 'test-static-arrow'].map(name => ov.assets[ov.assetByName.get(name)]);
+    const assets = ['intergentum-scene', 'test-static-arrow'].map(name => ov.assets[ov.assetByName.get(name)]);
     for (let i = 0; i < 120 && !assets.every(a => a.have === a.need); i++) await new Promise(requestAnimationFrame);
     check(assets.every(a => a.have === a.need), 'marker assets ready');
     const r = [0, 0, 0, 0], k = 0.25;

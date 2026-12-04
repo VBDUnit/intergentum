@@ -26,7 +26,7 @@ from tests._support.module_packages import load_modules
 from tests.base import ROOT
 from tests.contract.kernel.tools_manager._support import ToolsAsyncContractCase
 
-COPIES = ('graphics3d', 'files')
+COPIES = ('graphics3d', 'files', 'safe_shell')
 DOORS = ('run_python', 'run_python_file', 'run_shell_command', 'describe_package', 'list_dir')
 SKILLS = ('threed-modeling', 'threed-cad', 'threed-detailing', 'threed-rendering', 'threed-looking',
           'threed-camera', 'threed-lighting', 'threed-diagnostics', 'threed-materials')

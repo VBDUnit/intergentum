@@ -55,6 +55,19 @@ class _ToolCalls(Graphics3dStandCase):
 class ToolsStand(_ToolCalls):
     # --- scene_new ---
 
+    async def test_batch_checks_all_cameras_before_sampling(self):
+        scene = self.m3d.Scene()
+        scene.add_box(name='Subject', translation=(0, 0, -4))
+        scene.add_camera(self.m3d.PerspectiveCamera(), name='Good')
+        scene.add_camera(self.m3d.PerspectiveCamera(), name='Away', translation=(0, 0, -10))
+        self.attach('batch', self.m3d.encode_m3d(scene))
+        text, chunks = await self.answer('render_scene', scene='batch.m3d', camera='Good,Away',
+                                         engine='RAYCAST', resolution_x='64', resolution_y='64')
+        self.assertIn('stopped before sampling', text)
+        self.assertIn('camera Away', text)
+        self.assertIn('behind camera: Subject', text)
+        self.assertFalse(chunks)
+
     async def test_report_and_visible_pixels_from_the_same_camera(self):
         s = self.m3d.Scene()
         s.add_box(name='front',translation=(0,0,-3))
@@ -295,6 +308,8 @@ class ToolsStand(_ToolCalls):
         """Ход — новыми сообщениями: опорные кадры целиком и между ними новые тайлы кусками; кусок совпадает с тем же
         местом итогового кадра пиксель в пиксель (решение владельца 13.11)."""
         scene = self.scene()
+        # Whole-frame HDR metering can change the final display after a tile was sent.
+        scene.auto_exposure = False
         with scene.edit():
             scene.add_camera(name='front_cam', translation=(0, 0.5, 6))
         self.attach('desk', self.m3d.encode_m3d(scene))

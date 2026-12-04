@@ -8,6 +8,9 @@ description: Sets up light, shadows, reflections and color relationships for a 3
 
 Give the subject a readable shape, a deliberate highlight and enough separation from its surroundings. For surface assignments and roughness comparisons, load `threed-materials`. Judge lighting from the delivery camera with the scene materials visible.
 
+Open [Power, colour and test frames](references/power-and-colour.md) for units, measured values
+for POINT, SPOT, AREA and SUN, warm/cool linear RGB, and comparative frames. Compare panels at their physical size and distance. For a strong exposure warning, inspect the subject and lamp directions in analyze_model.
+
 ## Choosing an operation
 
 Set the environment or adjust one light in a saved ThreeD script. Compare the same camera view after each adjustment.
@@ -336,8 +339,7 @@ shadow edge and contact patch from the delivery camera. Double the distance and 
 and start at 4 W. Use a short script to change this group, then check one shaded frame.
 For metal, orient the panel until the camera sees its edge reflected beside a darker region.
 
-Open [Power, colour and test frames](references/power-and-colour.md) for units, measured values
-for POINT, SPOT, AREA and SUN, warm/cool linear RGB, and comparative frames.
+
 
 1. [ ] Pick a visual intent and a real reference when supplied. Identify the surface that needs the main highlight, the shadow detail to retain, and the desired mood.
 2. [ ] Set a camera and a background that separate the silhouette. Give a grounded subject a receiving surface and check that it actually meets the surface. Choose a background value that leaves the outline visible.

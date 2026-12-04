@@ -170,4 +170,4 @@ async def run_async(session):
 
 def recordings_value():
     """Ключ модели о списке записей: сколько и версия списка (сам список вкладка берёт страницами)."""
-    return {'count': len(storage.recordings()), 'version': state.LIST_VERSION.increment() + 1}
+    return {'count': state.INDEXES.size(), 'version': state.LIST_VERSION.increment() + 1}

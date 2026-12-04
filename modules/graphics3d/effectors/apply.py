@@ -994,7 +994,7 @@ class DiagnosticsSession(Micro3dSession):
         lines += [check_title] + [f'  {line}' for line in findings or ['no problems found']]
         lines += [f'warning: {line}' for line in caught.texts()]
         if parameters.get('camera'):
-            with lib_axes(scene):
+            with lib_axes(scene), scene._process() as budget, budget.scope():
                 lines.extend(camera_report(scene, parameters['camera'], name, parameters['width'], parameters['height']))
         return {'text': '\n'.join(lines), 'bodies': len(measures), 'contacts': len(contacts),
                 'findings': len(findings), 'kinds': kinds}

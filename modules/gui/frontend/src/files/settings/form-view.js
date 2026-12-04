@@ -20,7 +20,7 @@ import { INTENT } from '../../link/commands.js';
 import { settingsTexts as ST } from './texts.js';
 import { parse } from './toml-cst.js';
 import { literal } from './edit.js';
-import { buildObjectModel, ENTITY_EDIT, RESET, setValueWithField, setValueWithAdded, setValueWithout, setValueRenamed, setValueDuplicated } from './object-model.js';
+import { buildObjectModel, dottedKey, ENTITY_EDIT, RESET, setValueWithField, setValueWithAdded, setValueWithPreset, setValueWithout, setValueRenamed, setValueDuplicated } from './object-model.js';
 import { createFormRender, el, fileFieldState } from './form-render.js';
 
 export const settingsFormView = {
@@ -44,10 +44,26 @@ function createForm({ host, tools, sdoc, file, commands, files, panel }) {
   // --- правка: в черновик ---
   function setField(f, v, step) {
     if (sdoc.readOnly) return;
-    if (f.type === 'secret') { sdoc.writeSecret(f.k, v, f.binding); return; }
+    if (f.type === 'secret') {
+      if (f.newOwner) return saveWithSecret(f, v, step);
+      return sdoc.writeSecret(f.k, v, f.binding, step);
+    }
     if (f.sparse) { sdoc.setEntity(f, v, step); return; }
     if (f.set) { sdoc.setRows(f.set, setValueWithField(f.set, f.entity, f.fieldName, v), null, null, step); return; }
     sdoc.set(f.k, v, step);
+  }
+  async function saveWithSecret(field, value, report) {
+    const saved = await sdoc.saveDraft(field);
+    if (!saved) { report?.(t(ST.cardSaveFailed)); return false; }
+    const entry = saved.settings.find(e => e.key === field.set.k);
+    const binding = entry?.bindings?.[dottedKey([field.entity.name, field.fieldName])];
+    const current = model.entityFields.get(field.k);
+    if (!alive || !binding || current?.binding !== binding || current.unsavedEntity ||
+        current.mk.readonly || current.destination !== field.destination) {
+      report?.(t(ST.secretOwnerChanged));
+      return false;
+    }
+    return sdoc.writeSecret(field.k, value, binding, report);
   }
   function resetField(f) {
     if (f.set) { setField(f, f.def); return; }
@@ -55,27 +71,33 @@ function createForm({ host, tools, sdoc, file, commands, files, panel }) {
   }
 
   // --- варианты для ref: настройки модуля-владельца, набор сущностей по имени ---
-  const refCache = new Map();
+  const refCache = new Map(), refWatches = new Map();
+  let shown = true;
+  function choices(m, path) {
+    if (!m?.sets) return null;
+    const set = m.sets.get(path) || m.sets.get(path + 's')
+      || [...m.sets.values()].find(s => s.path.at(-1) === path + 's');
+    return set ? set.entities.filter(e => e.name != null).map(e => ({ value: e.name, label: e.name })) : null;
+  }
   function refOptions(ref) {
     if (!ref) return Promise.resolve(null);
+    const [mod, ...parts] = ref.split('.');
+    const path = parts.join('.');
+    if (sdoc.answer.target === mod) return choices(model, path) || [];
     if (refCache.has(ref)) return refCache.get(ref);
-    const [mod, ...rest] = String(ref).split('.');
-    const want = rest.join('.');
-    const own = files && files.settingsFileOf(mod);
-    const p = (own ? files.readSettings(own.id) : Promise.resolve({ status: 'refused' })).then((r) => {
-      if (r.status !== 'done' || !r.value) return null;
-      const m = buildObjectModel(r.value);
-      if (!m.ok) return null;
-      for (const set of m.sets.values()) {
-        const k = set.path.join('.');
-        if (k === want || k === want + 's' || set.path[set.path.length - 1] === want + 's') {
-          return set.entities.filter((e) => e.name != null).map((e) => ({ value: e.name, label: e.name }));
-        }
-      }
-      return null;
-    }).catch(() => null);
-    refCache.set(ref, p);
-    return p;
+    const owner = files?.settingsFileOf(mod);
+    if (!owner || !shown) return Promise.resolve(null);
+    if (!refWatches.has(ref) && files.watchSettings) {
+      refWatches.set(ref, files.watchSettings(owner.id, () => { refCache.delete(ref); rebuild(false); }));
+    }
+    const result = files.readSettings(owner.id).then(r =>
+      r.status === 'done' && r.value ? choices(buildObjectModel(r.value), path) : null).catch(() => null);
+    refCache.set(ref, result);
+    return result;
+  }
+  function stopRefs() {
+    for (const off of refWatches.values()) off();
+    refWatches.clear(); refCache.clear();
   }
 
   // --- выбор пути: меню либы по шагам — корни (рабочая папка, диски) → папки → файл или «эта папка» ---
@@ -132,7 +154,11 @@ function createForm({ host, tools, sdoc, file, commands, files, panel }) {
     },
     reset: resetField,
     entities: {
-      add(set, name) { sdoc.setRows(set, setValueWithAdded(set, name)); },
+      add(set, name, preset, selectDefault) {
+        const ref = selectDefault && set.mk.default_ref ? { key: set.mk.default_ref, value: name } : null;
+        sdoc.setRows(set, setValueWithAdded(set, name, preset), null, null, true, ref);
+      },
+      preset(set, e, preset) { sdoc.setRows(set, setValueWithPreset(set, e, preset), null, null, true); },
       remove(set, e) { sdoc.setRows(set, setValueWithout(set, e)); },
       rename(set, e, n) { sdoc.setRows(set, setValueRenamed(set, e, n), e.name, n); },
       duplicate(set, e, n) { sdoc.setRows(set, setValueDuplicated(set, e, n)); },
@@ -141,13 +167,15 @@ function createForm({ host, tools, sdoc, file, commands, files, panel }) {
     state(f) {
       const st = fileFieldState(f);
       if (f.type === 'secret') {
-        if (f.unsavedEntity) return { ...st, readonly: true, changed: false, canReset: false, note: t(ST.saveBeforeSecret) };
+        if (f.unsavedEntity && !f.newOwner) return { ...st, readonly: true, changed: false, canReset: false, note: t(ST.saveBeforeSecret) };
         return { ...st, changed: false, canReset: false };
       }
       if ((f.changed || f.drafted) && (f.apply === 'restart' || f.apply === 'fixed')) st.note = t(f.apply === 'fixed' ? ST.applyFixed : ST.applyRestart);
       return st;
     },
     refOptions,
+    secretInvalidated: () => sdoc.secretInvalidated?.(),
+    secretEditing: (k, editing) => sdoc.secretEditing?.(k, editing),
     pickPath: files ? (kind, anchor) => pickPath(kind, anchor) : null,
     // шапка: поиск по всем настройкам, «нет разметки» (название модуля — уже в шапке вкладки)
     head(h, keep) {
@@ -324,14 +352,14 @@ function createForm({ host, tools, sdoc, file, commands, files, panel }) {
   rebuild(true);
 
   return {
-    onShow() { sdoc.setShown(true); },
-    onHide() { sdoc.setShown(false); },
+    onShow() { shown = true; sdoc.setShown(true); rebuild(false); },
+    onHide() { shown = false; stopRefs(); sdoc.setShown(false); },
     focusSetting: R.focusField,
     focus() { root.focus({ preventScroll: true }); },
     get model() { return model; },
     destroy() {
       alive = false;
-      offDoc(); offCheck();
+      offDoc(); offCheck(); stopRefs();
       closePop();
       if (changesBtn) Button.release(changesBtn);
       R.destroy();

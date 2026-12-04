@@ -12,7 +12,7 @@
   этого интерфейса или знак файла, открытого окном (`view_sources.py`; решение владельца 03.11: просмотрщик открывает и
   вложение, и файл). Бекенда нет — 404; источник неизвестен или чужой сессии — 404; файл поменялся, пока открыт
   (чтение чанка-ссылки — ошибка блока) — 409 `changed`; иначе вызов бекенда со сроком `[viewer].call_timeout_s` (вышел — 504). Ответ:
-  байты — как есть с их типом; структура — записью `VIEWER_RESULT` типом `application/x-fmaos-record`. Поломка бекенда
+  байты — как есть с их типом; структура — записью `VIEWER_RESULT` типом `application/vbdunit-intergentum-record`. Поломка бекенда
   — 502 с текстом без стека и WARNING `gui.viewer_backend_failed` (просмотрщик, `op`; без содержимого запроса).
   Операции на `gui.` (`gui.info`, `gui.body`, `gui.asset`) отвечает сам gui любому просмотрщику, с бекенд-частью и без
   (решение архитектора 27.10): у кода песочницы нет ни сети, ни токена, а просмотрщику без бекенд-части нужны байты
@@ -51,7 +51,7 @@ LIST_ACT = 'fs.dir.list_async'
 READ_ACT = 'fs.file.read_async'
 INDEX = 'index.html'
 ASSETS = 'assets'
-STRUCT_TYPE = 'application/x-fmaos-record'
+STRUCT_TYPE = 'application/vbdunit-intergentum-record'
 TEXT = 'text/plain; charset=utf-8'
 DOCUMENT_HEADERS = {'content-type': TEXT, 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff',
                     'content-security-policy': 'sandbox'}
@@ -68,15 +68,16 @@ STANDARD_BODY_MAX = 64 * 1024 * 1024
 
 class ViewerApi:
     """Что бекенд-часть просмотрщика получает от gui: чанк из кадров этого интерфейса — сам чанк, сведения, чтение тела
-    окнами.
+    окнами. У живого файла companion_files даёт ограниченный доступ к файлам в соседней папке через модуль файлов.
     Остальное (файлы, эффекторы, оповещения) бекенд-часть делает сама, своим контекстом: она — публичная функция своего
     модуля (решение владельца 28.10)."""
 
-    def __init__(self, chunk, preview_limit=None, preview_memory=None, type_hint=None):
+    def __init__(self, chunk, preview_limit=None, preview_memory=None, type_hint=None, companion_files=None):
         self._chunk = chunk
         self.preview_limit = preview_limit
         self.preview_memory = preview_memory
         self._type_hint = type_hint
+        self.companion_files = companion_files
 
     @property
     def chunk(self):
@@ -444,8 +445,11 @@ class ViewerRoutes:
         if info is None:
             raise LookupError(f'у модуля «{viewer.module}» нет функции «{viewer.backend}»')
         detected = await self._server.content_detection.resolve(chunk, session, ticket)
-        kwargs = {'api': ViewerApi(chunk, preview_limit, self._server.preview_budget.settings.decoded_bytes,
-                                  detected.content_type)} if 'api' in info.signature else {}
+        kwargs = {}
+        if 'api' in info.signature:
+            companions = self._server.view_sources.companion_files(chunk_id, session)
+            kwargs['api'] = ViewerApi(chunk, preview_limit, self._server.preview_budget.settings.decoded_bytes,
+                                      detected.content_type, companions)
         identifier = chunk.id.value if chunk_id.startswith(ARCHIVE_PREFIX) else chunk_id
         return await ctx.kernel_call_module_function_async(viewer.module, function, identifier, op, args, **kwargs)
 

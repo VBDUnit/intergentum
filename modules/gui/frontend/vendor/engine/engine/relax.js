@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* R26 · relax.js — СТРАВЛИВАНИЕ НАПРЯЖЕНИЯ (укладочные координаты).
+/* Intergentum · relax.js — СТРАВЛИВАНИЕ НАПРЯЖЕНИЯ (укладочные координаты).
 
    ЧТО ЭТО. Стабилизация (фазы 1–3) сдвигает цели относительно того, что положил укладчик. Разница —
    НАПРЯЖЕНИЕ. Здесь два дела:
@@ -17,11 +17,11 @@
    в арифметике сдвига.
 
    ПОДЭТАП: снимок + прямая тяга. Физики ящиков и разводки корневых ещё нет (шаги 5–6).  */
-(function (R26) {
+(function (Graph) {
   'use strict';
-  if (R26.__loaded_relax) { console.warn('[R26] модуль relax: повторное исполнение подавлено (П-1)'); return; }
-  R26.__loaded_relax = 1;
-  const M = R26.math;
+  if (Graph.__loaded_relax) { console.warn('[Intergentum] модуль relax: повторное исполнение подавлено (П-1)'); return; }
+  Graph.__loaded_relax = 1;
+  const M = Graph.math;
   const _a = [0, 0], _b = [0, 0];
 
   // ПРИБОР — у МИРА (u.stats.relax), не у модуля (06.10.2026, движок-компонент): два движка — два прибора.
@@ -40,7 +40,7 @@
   //   place   → якоря всех корневых (стопка переписывает их все).
   function snapshot(u, laid) {
     const stats = statsOf(u);
-    const CLSR = R26.Universe.CLS.ROOM;
+    const CLSR = Graph.Universe.CLS.ROOM;
     let bodies = 0, anchors = 0;
     if (!laid || laid.forest) {
       for (let i = 0; i < u.count; i++) {
@@ -203,7 +203,7 @@
   }
 
   function physics(u, nDriven) {
-    const CFG = u.cfg, BP = window.R26Boxes, CLSR = R26.Universe.CLS.ROOM, stats = statsOf(u);
+    const CFG = u.cfg, BP = window.Intergentum.graph.Boxes, CLSR = Graph.Universe.CLS.ROOM, stats = statsOf(u);
     P.passDriven = CFG.relaxDrivenPassDriven !== false;
     stats.физика = 0; stats.внешних = 0; stats.толчков = 0; stats.подвинутоСоседей = 0; stats.телВБуфере = 0; stats.влипло = 0; stats.мераДо = 0; stats.мераПосле = 0; stats.отсечка = 0;
     if (!BP || CFG.relaxPhysics === false) return nDriven;
@@ -223,7 +223,7 @@
       P.idx[k] = i; slot[i] = k; P.room[k] = r; P.isRoom[k] = u.cls[i] === CLSR ? 1 : 0;
       M.localTargetToWorld(u, i, _a); P.cx[k] = _a[0]; P.cy[k] = _a[1];
       let bw = u.get_target_box_w(i), bh = u.get_target_box_h(i);
-      if (P.isRoom[k]) { const ms = (u.rscale[i] > 0 ? u.rscale[i] : 1) * 0.5; const FP = R26.framePads(CFG); bw += (FP.L + FP.R) * ms; bh += (FP.T + FP.B) * ms; }
+      if (P.isRoom[k]) { const ms = (u.rscale[i] > 0 ? u.rscale[i] : 1) * 0.5; const FP = Graph.framePads(CFG); bw += (FP.L + FP.R) * ms; bh += (FP.T + FP.B) * ms; }
       else { M.localToWorldSize(u, i, bw, bh, _b); bw = _b[0]; bh = _b[1]; }
       P.ex[k] = bw / 2; P.ey[k] = bh / 2;
       P.role[k] = (P.cx[k] === P.cx[k] && P.cy[k] === P.cy[k] && P.ex[k] > 0 && P.ey[k] > 0) ? 0 : 2;
@@ -414,7 +414,7 @@
     return written;
   }
 
-  // ПРОБА ОДНОГО ТЕЛА для консоли (узелки — бусины без тултипа): R26.Relax.probe(engine.universe, i).
+  // ПРОБА ОДНОГО ТЕЛА для консоли (узелки — бусины без тултипа): Graph.Relax.probe(engine.universe, i).
   // Скоуп чтения открывает сама — прибор. Мир передаётся явно: модуль не знает, какой движок «главный».
   function probe(u, i) {
     if (!u) return null;
@@ -425,8 +425,8 @@
     return { тело: i, цель: absA.map(v => +v.toFixed(2)), укладка: absB.map(v => +v.toFixed(2)),
              напряжениеСвоё: +own.toFixed(3), напряжениеАбс: +Math.hypot(absA[0] - absB[0], absA[1] - absB[1]).toFixed(3),
              пин: u.get_pin_weight(i), запрос: u.get_relax_request(i),
-             узелок: u.get_target_morph(i) < 0.5, комната: u.cls[i] === R26.Universe.CLS.ROOM, родитель: u.parentIdx[i], вКомнате: u.roomIdx[i], дети: kids };
+             узелок: u.get_target_morph(i) < 0.5, комната: u.cls[i] === Graph.Universe.CLS.ROOM, родитель: u.parentIdx[i], вКомнате: u.roomIdx[i], дети: kids };
   }
 
-  R26.Relax = { snapshot: snapshot, shiftLayoutAnchor: shiftLayoutAnchor, measure: measure, measureAbs: measureAbs, ownTension: ownTension, tick: tick, probe: probe, statsOf: statsOf };
-})(window.R26 || (window.R26 = {}));
+  Graph.Relax = { snapshot: snapshot, shiftLayoutAnchor: shiftLayoutAnchor, measure: measure, measureAbs: measureAbs, ownTension: ownTension, tick: tick, probe: probe, statsOf: statsOf };
+})(window.Intergentum.graph);

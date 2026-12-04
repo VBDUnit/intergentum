@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* R26 · drag-targets.js — ЦЕЛИ ПЕРЕТАСКИВАНИЯ.
+/* Intergentum · drag-targets.js — ЦЕЛИ ПЕРЕТАСКИВАНИЯ.
 
    Перетаскивание ведёт ХОЗЯИН: копия элемента едет в его слое поверх всего, указатель захвачен этим слоем, события мыши
    движок не видит. От движка — три вещи:
@@ -12,7 +12,7 @@
    Разрешение — лента у ЭТОГО модуля, не у тела: ok[i] = gen + 1. Переродившийся слот и новорождённая — не в списке. */
 (function () {
   'use strict';
-  const R26 = window.R26 || (window.R26 = {});
+  const Graph = window.Intergentum.graph;
   const num = (v, d) => (typeof v === 'number' && isFinite(v) ? v : d);
 
   function DragTargets(engine) {
@@ -52,7 +52,7 @@
   P.dimK = function (i, shadow) {
     if (this.t <= 0) return 1;
     const u = this.e.universe;
-    if (u.cls[i] === R26.Universe.CLS.ROOM) return 1;
+    if (u.cls[i] === Graph.Universe.CLS.ROOM) return 1;
     if (i < this.ok.length && this.ok[i] === (u.gen[i] | 0) + 1) return 1;
     const C = this.e.cfg, m = shadow ? num(C.drawDimShadowK, 0.3) : num(C.drawDimOpacity, 0.35);
     return 1 - (1 - m) * this.t;
@@ -120,5 +120,5 @@
     const S = this.ses; return !!(S && !S.space && !S.mid && this.e._edgeAutoPanSpeed(S.sx, S.sy));
   };
 
-  R26.DragTargets = DragTargets;
+  Graph.DragTargets = DragTargets;
 })();

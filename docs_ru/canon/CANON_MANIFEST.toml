@@ -32,7 +32,7 @@
 "docs_ru/canon/architecture/kernel/architecture_stack_overview.md" = "0ccb498f49b194178134ee790b86e64b"
 "docs_ru/canon/architecture/modules/appendix_budget_guard_research_tokens.md" = "9e6401ff13c9613262dd040ffd9c2aa5"
 "docs_ru/canon/architecture/modules/appendix_draft_agent_model_selection_methodology.md" = "0b3a82e78ed7e7cc85dfd5fdd0c4b91c"
-"docs_ru/canon/architecture/modules/appendix_gui_settings_markup.md" = "1f1c9ddeeff2f8672cf0be53edc9e188"
+"docs_ru/canon/architecture/modules/appendix_gui_settings_markup.md" = "d3422875c67167bc512b8988de3435a9"
 "docs_ru/canon/architecture/modules/appendix_idle_guard_research_dead_agents.md" = "66d5db5940194f10a1c564065c112b50"
 "docs_ru/canon/architecture/modules/appendix_inference_thinking_blocks_policy.md" = "5815a50466606a8532c548d5486496e5"
 "docs_ru/canon/architecture/modules/appendix_loop_guard_domain_spec.md" = "c2db6e08fed63bb1ce295430124c9215"
@@ -51,19 +51,19 @@
 "docs_ru/canon/architecture/modules/architecture_module_budget_control.md" = "13d6e7a729bdc2577b81aa12b0caddb3"
 "docs_ru/canon/architecture/modules/architecture_module_clipboard.md" = "33b2375cd013255d7cc269182a30d1a2"
 "docs_ru/canon/architecture/modules/architecture_module_compress.md" = "c1bc49bbfb588b85b035b0b908de5c43"
-"docs_ru/canon/architecture/modules/architecture_module_documents.md" = "9417ec9349f70e4745196705755ce092"
+"docs_ru/canon/architecture/modules/architecture_module_documents.md" = "8710338d06fb4773420598dd18ec4867"
 "docs_ru/canon/architecture/modules/architecture_module_download.md" = "70b0bfbaedb74216edf001e60fcb3a9e"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "25dc22a6e0a76023d90b40c228c264f4"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "3058129193195907dcaf84465af6566b"
-"docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "5997095ec5e35f32e2266a652b3a3195"
+"docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "385e3f6742a587c73035473462b50d95"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "a297ddd8f33cdcbafa7fdb571b607154"
-"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "4f02671fdf7a487b632472f6dee945a6"
+"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "060a4ac8923abb8bd0f99a0008fa72bd"
 "docs_ru/canon/architecture/modules/architecture_module_hardware.md" = "275443d57fbaecb65124d52b08e4a1a8"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "8355b5afedf82a23c77ed4f2b15585b2"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "8b18ee2391ddc68bd41c81c3f4c68aa7"
-"docs_ru/canon/architecture/modules/architecture_module_inference.md" = "83d29bb5d854bb2c190ee86d8c637a0b"
+"docs_ru/canon/architecture/modules/architecture_module_inference.md" = "8aee26bce3ff1e67e95238a7119736f6"
 "docs_ru/canon/architecture/modules/architecture_module_inference_effectors.md" = "2a367bcb7e9777766ad5a2ab687fee7c"
 "docs_ru/canon/architecture/modules/architecture_module_interroom.md" = "a3b97bd32d9142fc370293d312bce89e"
 "docs_ru/canon/architecture/modules/architecture_module_local_db.md" = "6644c7b792c92e8690aac81991b79da2"
@@ -79,7 +79,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_process_manager.md" = "853ee5c4d9ef4e6ed4195884ba79db90"
 "docs_ru/canon/architecture/modules/architecture_module_python_scripts.md" = "bfbad9918375768cc760915665b1219c"
 "docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "a6c10c23820b52ea6423596e34037ad1"
-"docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "2693410e6cff7632a043ecc9ba18eebd"
+"docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "3f261be7caea0a292e3072cf8c585f73"
 "docs_ru/canon/architecture/modules/architecture_module_resource_locks.md" = "3ed20c31132b667b323f44b0ce71a033"
 "docs_ru/canon/architecture/modules/architecture_module_roles.md" = "4c85f9350ed6cf6908b456046aee79af"
 "docs_ru/canon/architecture/modules/architecture_module_safe_shell.md" = "d1d62ec978dd207851571221f4957983"
@@ -125,7 +125,7 @@
 "docs_ru/canon/concept/modules/concept_module_external_db.md" = "5e82949d14833d17888af3cec54113f2"
 "docs_ru/canon/concept/modules/concept_module_files.md" = "11b02e87b97016275cfe522499574ea6"
 "docs_ru/canon/concept/modules/concept_module_forwarding.md" = "7d9eb52b21c7e3a355ffbf0f306bddf4"
-"docs_ru/canon/concept/modules/concept_module_graphics3d.md" = "6d693379e1dfbb68ee585dc223815a0d"
+"docs_ru/canon/concept/modules/concept_module_graphics3d.md" = "aa9190fbfdd0423d37dabc1c85b194a2"
 "docs_ru/canon/concept/modules/concept_module_graphs.md" = "cfc28090ed936c2f89eba06ac2c69f77"
 "docs_ru/canon/concept/modules/concept_module_gui.md" = "b046df33a164cd776be011895a84802d"
 "docs_ru/canon/concept/modules/concept_module_hardware.md" = "6f0d3e5f46c02a14d1a90086b5bff667"
@@ -149,7 +149,7 @@
 "docs_ru/canon/concept/modules/concept_module_processes.md" = "64f5919c4ad2981d23a443e3f1eba545"
 "docs_ru/canon/concept/modules/concept_module_python_scripts.md" = "94d052f4456fc323b83a9faa5c1186a8"
 "docs_ru/canon/concept/modules/concept_module_recognizer.md" = "628f636bbd54f46a407bff3094c9acf7"
-"docs_ru/canon/concept/modules/concept_module_recorder.md" = "2a996cc53411aa460264506d6dc8f288"
+"docs_ru/canon/concept/modules/concept_module_recorder.md" = "e01ff2314506d5777f42096f11b76506"
 "docs_ru/canon/concept/modules/concept_module_resource_locks.md" = "b645774c9fb31a05867805a595be43f7"
 "docs_ru/canon/concept/modules/concept_module_roles.md" = "70a63328691c22cb85df02acbcac940a"
 "docs_ru/canon/concept/modules/concept_module_safe_shell.md" = "30b93bea41b1fba0546b8fd075c4575b"
@@ -1558,4 +1558,29 @@ files = 160
 [[history]]
 date = "2026-12-02"
 verdict = "owner-2026-12-02: передача сохранённой CAD-сцены между тулами"
+files = 160
+
+[[history]]
+date = "2026-12-02"
+verdict = "owner-2026-12-02: навыки QR и ссылки в ячейках XLSX"
+files = 160
+
+[[history]]
+date = "2026-12-03"
+verdict = "owner-2026-12-03: экспозиция и стоимость рендера graphics3d"
+files = 160
+
+[[history]]
+date = "2026-12-04"
+verdict = "owner-2026-12-04: имена, просмотрщики и сенсорный ввод GUI Intergentum"
+files = 160
+
+[[history]]
+date = "2026-12-04"
+verdict = "owner-2026-12-04: ключ карточки и статус локального подключения"
+files = 160
+
+[[history]]
+date = "2026-12-04"
+verdict = "owner-2026-12-04: постепенная загрузка каталога записей"
 files = 160

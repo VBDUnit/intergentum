@@ -26,7 +26,7 @@ from modules.graphics3d import formats, state
 from modules.graphics3d.effectors.frame_feedback import frame_feedback
 from modules.graphics3d.effectors.common import Warnings, body, input_refusal, limits, multiplier_field, prepare
 from modules.graphics3d.effectors.scene import (MANIFEST_KEY, RENDER_COST, SHOT_KEY, TRACING_ENGINES, WARNINGS_KEY,
-                                               check_frame_bytes, draw, draw_plan, manifest_entries, set_render_engines,
+                                               check_frame_bytes, check_shots, draw, draw_plan, manifest_entries, set_render_engines,
                                                shot_info)
 from modules.graphics3d.effectors.views import scene_of
 from modules.graphics3d.lib.micro3d.core.errors import (DecodeError, EffortExhaustedError, LimitExceededError,
@@ -190,12 +190,17 @@ class LiveRenderSession(AsyncEffectorSession):
             # CANON-QUESTION: отдельный множитель лог-резерва работы финальной трассировки (арх §7.6, §9, §13).
             factor = parameters['work_budget_multiplier']
             render_limits = limits(parameters)
+            if engine == 'CYCLES':
+                # Calibration at unit tracing multiplier; the module default is 2.
+                render_limits.buf_reserve_floor = 3_500_000
+                render_limits.buf_reserve_coeff = 4_250_000
+                render_limits.buf_reserve_ref_px = 500_000
             render_limits.buf_reserve_floor *= factor
             render_limits.buf_reserve_coeff *= factor
         with Warnings() as caught:
             scene = scene_of(data, hint, parameters, scene_limits=render_limits)
             shots, layout = draw_plan(scene, parameters)
-        warnings = caught.texts()
+        warnings = [*caught.texts(), *check_shots(scene, parameters, shots, layout)]
         if layout != 'frames':
             yield self._frame(scene, parameters, ceiling, shots, layout, warnings)
             return
@@ -224,7 +229,7 @@ class LiveRenderSession(AsyncEffectorSession):
         png = encode_png(picture.width, picture.height, 4, rgba, Homeostasis(ceiling))
         chunk = DetachedBinaryChunk(png, type_hint='image/png', extension='png')
         feedback_budget = creature or scene._new_creature(log_px=picture.width * picture.height)
-        frame_feedback(chunk, rgba, picture, frames, shots, parameters, budget=feedback_budget,
+        frame_feedback(chunk, rgba, picture, frames, shots, parameters, budget=feedback_budget, scene=scene,
                        series=bool(shot and shot['total'] > 1))
         kind, node = shots[0]
         progress = {'fraction': 1.0, 'unit': '', 'done': 0, 'total': 0, 'view': 0, 'views': 0,
@@ -306,6 +311,7 @@ def effectors(settings):
                               Field('hardware', 'bool', default=False),
                               Field('default_views', 'list', default=list(settings.viewport.views)),
                               Field('color_samples', 'str', default=settings.viewport.color_samples),
+                              Field('reject_empty_frame', 'bool', default=settings.viewport.reject_empty_frame),
                               Field('frame_warnings', 'dict', default=asdict(settings.frame_warnings)),
                               Field('engine', 'str', default=''), Field('samples', 'int', default=1),
                               Field('seed', 'int', default=0),

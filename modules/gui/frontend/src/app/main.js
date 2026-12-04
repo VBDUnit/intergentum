@@ -8,7 +8,7 @@
    3. Регистрация представлений в реестре; контур 1 (воркер + зеркало модели) и запуск источника кадров.
    4. Оболочка: раскладка из реестра по дереву панелей + кнопки управления ею в шапках.
 
-   Движок графа к этому моменту уже загружен классическими скриптами в index.html (window.R26). */
+   Движок графа к этому моменту уже загружен классическими скриптами в index.html (window.Intergentum.graph). */
 
 import { createToolViews } from '../views/graph/tool-views.js';
 import { createModuleViewers, setModuleViewers } from '../viewers/module-viewers.js';

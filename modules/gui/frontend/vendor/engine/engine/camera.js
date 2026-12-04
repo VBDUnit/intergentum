@@ -1,20 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* R26 · camera.js — вьюпорт: pan/zoom, мир↔экран. Не тело.
+/* Intergentum · camera.js — вьюпорт: pan/zoom, мир↔экран. Не тело.
    Координаты камеры — мировые корневого уровня. Матрица: экран = (мир - cam) * scale + halfViewport-ish.
    Реализация: worldLayer получает transform translate(px,py) scale(k); origin 0,0. */
-(function (R26) {
+(function (Graph) {
   // 2F · П-1: dc-хост может пере-исполнить модуль (стрим-обновление). Повтор запрещён:
   // перезапись прототипов под живыми экземплярами = химера старых и новых методов.
-  var __R = (typeof R26 !== 'undefined' ? R26 : (window.R26 || (window.R26 = {})));
-  if (__R.__loaded_camera) { console.warn('[R26] модуль camera: повторное исполнение подавлено (П-1)'); return; }
-  __R.__loaded_camera = 1;
+  if (Graph.__loaded_camera) { console.warn('[Intergentum] модуль camera: повторное исполнение подавлено (П-1)'); return; }
+  Graph.__loaded_camera = 1;
 
   // конфиг — у экземпляра (06.10.2026, движок-компонент): new Camera(cfg); без аргумента — конфиг по умолчанию страницы
-  const { clamp } = R26.math;
+  const { clamp } = Graph.math;
 
   function Camera(cfg) {
-    this.cfg = cfg || R26.CONFIG;
+    this.cfg = cfg || Graph.CONFIG;
     this.x = 0;       // мировая точка в левом-верхнем углу (до scale)
     this.y = 0;
     this.scale = 1;
@@ -79,7 +78,7 @@
   // ЛОКАЛЬНОЕ (в метрике комнаты тела i) → ЭКРАННОЕ. Две ступени, своего счёта нет.
   Camera.prototype.localToScreen = function (u, i, lx, ly, out) {
     const t = this._l2s || (this._l2s = [0, 0]);
-    R26.math.localFactToWorld(u, i, lx, ly, t);
+    Graph.math.localFactToWorld(u, i, lx, ly, t);
     return this.worldToScreen(t[0], t[1], out);
   };
 
@@ -88,7 +87,7 @@
     const t = this._s2l || (this._s2l = { x: 0, y: 0 });
     this.screenToWorld(sx, sy, t);
     const o = this._s2lo || (this._s2lo = [0, 0]);
-    R26.math.worldFactToLocal(u, i, t.x, t.y, o);
+    Graph.math.worldFactToLocal(u, i, t.x, t.y, o);
     out.x = o[0]; out.y = o[1];
     return out;
   };
@@ -108,5 +107,5 @@
     this._dirty = true;
   };
 
-  R26.Camera = Camera;
-})(window.R26 || (window.R26 = {}));
+  Graph.Camera = Camera;
+})(window.Intergentum.graph);

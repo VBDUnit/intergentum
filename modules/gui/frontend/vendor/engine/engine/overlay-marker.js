@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* R26 · МАРКЕР — указатель на цель, в том числе за краем экрана (решения автора 09.10.2026). Тип 'marker' слоя оверлея.
+/* Intergentum · МАРКЕР — указатель на цель, в том числе за краем экрана (решения автора 09.10.2026). Тип 'marker' слоя оверлея.
 
    Всё 2D, размер экранный и постоянный (зум камеры не влияет). Цель: тело (нода / узелок / комната — то, что нарисовано),
    мировая точка или вся сцена; точка внутри цели — доли (u, v) её прямоугольника.
@@ -35,10 +35,10 @@
      ov.setMarker(h, { …те же поля… });  ov.remove(h)
 */
 (function () {
-  const R26 = (window.R26 = window.R26 || {});
-  if (R26.__loaded_overlay_marker) { console.warn('[R26] модуль overlay-marker: повторное исполнение подавлено (П-1)'); return; }
-  R26.__loaded_overlay_marker = 1;
-  const O = R26.Overlay; if (!O) { console.error('[R26] overlay-marker: нужен overlay.js'); return; }
+  const Graph = window.Intergentum.graph;
+  if (Graph.__loaded_overlay_marker) { console.warn('[Intergentum] модуль overlay-marker: повторное исполнение подавлено (П-1)'); return; }
+  Graph.__loaded_overlay_marker = 1;
+  const O = Graph.Overlay; if (!O) { console.error('[Intergentum] overlay-marker: нужен overlay.js'); return; }
   const P = O.prototype, F = O.F, KIND = O.KIND;
   const num = (v, d) => (typeof v === 'number' && v === v ? v : d);
   // шрифт тултипа — семейство с хоста (--eng-font-ui, запрос фронтенда Д-1), запасное — прежнее
@@ -49,9 +49,9 @@
     d = d || {};
     const i = this._assetIndex(name);
     const frames = (d.frames || []).map((f) => (typeof f === 'string' ? { src: f } : f)).map((f) => ({
-      src: R26.assetUrl(this.cfg, typeof f.src === 'string' ? { w: f.src, b: f.src } : f.src), text: f.text, color: f.color, ok: {}, img: {}
+      src: Graph.assetUrl(this.cfg, typeof f.src === 'string' ? { w: f.src, b: f.src } : f.src), text: f.text, color: f.color, ok: {}, img: {}
     }));
-    if (!frames.length) throw new Error('[R26] оверлей: у стиля маркера «' + name + '» нет кадров');
+    if (!frames.length) throw new Error('[Intergentum] оверлей: у стиля маркера «' + name + '» нет кадров');
     const sz = d.size || [32, 32];
     const S = {
       name, ready: true, type: 'marker', frames, interval: Math.max(0.02, num(d.interval, 0.5)), W: sz[0], H: sz[1],
@@ -106,7 +106,7 @@
     let tk, bi = -1, bg = -1;
     if (o.target === 'scene') tk = 'scene';
     else if (o.target && typeof o.target === 'object' && o.target.at) tk = 'world';   // строка-id тоже имеет .at (String.prototype.at)
-    else { const r = this._s2; if (!this._ref(o.target, r)) { console.warn('[R26] оверлей.addMarker: нет цели', o.target); return -1; } tk = 'body'; bi = r[0]; bg = r[1]; }
+    else { const r = this._s2; if (!this._ref(o.target, r)) { console.warn('[Intergentum] оверлей.addMarker: нет цели', o.target); return -1; } tk = 'body'; bi = r[0]; bg = r[1]; }
     const s = this._alloc();
     this.kind[s] = KIND.OBJ;
     this.bA[s] = bi; this.gA[s] = bg; this.bB[s] = -1;
@@ -133,7 +133,7 @@
   const SR = [0, 0, 0, 0];
   function sceneScan(ov, ctx) {
     const u = ctx.u, cam = ctx.cam, dom = ctx.dom, Sc = ov._mkScene || (ov._mkScene = { has: false, allOff: false, r: [0, 0, 0, 0] });
-    const CLSR = R26.Universe.CLS.ROOM, ord = u.get_root_order ? u.get_root_order() : [], V = ov._mkView;
+    const CLSR = Graph.Universe.CLS.ROOM, ord = u.get_root_order ? u.get_root_order() : [], V = ov._mkView;
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, any = false, onScr = false;
     for (let k = 0; k < ord.length; k++) {
       const r = ord[k];
@@ -155,7 +155,7 @@
     ov._mkWarm(A);
     const V = ov._mkView, Cx = V.cx, Cy = V.cy;
     if (!(V.x1 > V.x0 && V.y1 > V.y0)) return 0;
-    const st = ov._mst(s), o = st.o, cam = ctx.cam, G = R26.OverlayGeom;
+    const st = ov._mst(s), o = st.o, cam = ctx.cam, G = Graph.OverlayGeom;
     st.opI = op; st.opC = op / (ctx.prioM > 0 ? ctx.prioM : 1);   // opC — для порога клика, без притушивания над приоритетной
     let want = 1, rad = Z4;
     if (st.tk === 'body') {
@@ -365,7 +365,7 @@
       // АВТО-МАРКЕР «где всё»
       const C = ov.cfg;
       if (C.overlayAutoMarker !== false) {
-        const name = C.overlayAutoMarkerStyle || 'r26-scene';
+        const name = C.overlayAutoMarkerStyle || 'intergentum-scene';
         if (!ov.assetByName.has(name) && C.overlayAutoMarkerSrc) {
           ov.defineMarkerStyle(name, { frames: C.overlayAutoMarkerSrc, interval: num(+C.markerAutoInterval, 0.5), size: [36, 28], pivot: [1, 0.5], textAt: [0, 0.5] });
         }
@@ -420,7 +420,7 @@
       const g = geomOf(A, st, GQ), c = Math.cos(st.a) * st.k, sn = Math.sin(st.a) * st.k, Q = ov._mkQ || (ov._mkQ = new Float32Array(10));
       const xs = [-A.pivot[0] * g.W, (1 - A.pivot[0]) * g.W], ys = [-A.pivot[1] * g.H, (1 - A.pivot[1]) * g.H], ord = [0, 0, 1, 0, 1, 1, 0, 1, 0, 0];
       for (let k = 0; k < 5; k++) { const lx = xs[ord[2 * k]], ly = ys[ord[2 * k + 1]]; Q[2 * k] = st.x + c * lx - sn * ly; Q[2 * k + 1] = st.y + sn * lx + c * ly; }
-      const r = P.r, rcx = (r[0] + r[2]) / 2, rcy = (r[1] + r[3]) / 2, PIP = R26.OverlayGeom.pointInPoly;
+      const r = P.r, rcx = (r[0] + r[2]) / 2, rcy = (r[1] + r[3]) / 2, PIP = Graph.OverlayGeom.pointInPoly;
       // рамка внутри ноды (центр рамки в ноде) | кромки пересекаются | нода внутри рамки (центр ноды в рамке)
       const quadHit = () => { const cx = (Q[0] + Q[4]) / 2, cy = (Q[1] + Q[5]) / 2;
         return (cx >= r[0] && cx <= r[2] && cy >= r[1] && cy <= r[3]) || ov._polyOverPrio(Q, 5, P, false, false) || PIP(rcx, rcy, Q, 4); };

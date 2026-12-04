@@ -95,7 +95,7 @@ export function createMockFs({ rnd, nowUs, budget = 4 * 1024 * 1024, notify }) {
 
   // --- начальная ФС ---
   function seedFs() {
-    const w = node(null, 'w', '/home/operator/projects/fmaos-demo');
+    const w = node(null, 'w', '/home/operator/projects/intergentum-demo');
     roots.push(w);
     const src = dir(w, 'src');
     for (const part of ['app', 'core', 'views', 'world', 'stream']) {
@@ -413,7 +413,7 @@ function seeded(seed) {
 }
 
 // Демонстрационный README: заголовки, список, таблица, код, картинка из дерева и ссылки (на файл, на якорь, наружу).
-const README = `# fmaos-demo
+const README = `# intergentum-demo
 
 Рабочая папка демо-стенда. Файлы здесь правят агенты — и вы, во вкладке файла.
 

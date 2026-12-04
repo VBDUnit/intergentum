@@ -18,9 +18,7 @@
    - Скрепка — выбор файлов; каждый сразу грузится в мешок (uploads.js), под полем — список с состоянием и «×»
      (убрать — загрузка выбрасывается). Создание ждёт конца загрузок: агент получает задачу уже с вложениями.
 
-   - Пока инференс сообщает о пустом провайдере по умолчанию, вместо поля задачи показан выбор подключения.
-     Быстрый выбор LM Studio доступен для штатного адреса из кадра. Выбор сохраняется обычной командой настроек,
-     поле задачи открывается, когда кадр подтвердит применение.
+   - Плашка запрашивает у инференса состояние подключения при показе, при подключении окна и после изменений настроек.
 
    Экземпляр — из пула движка: состояние (поле, вложения) живёт в экземпляре, пул его не сбрасывает; bind(id) / unbind()
    — чья GUI-нода сейчас (от неё — получатели «всем»). */
@@ -28,6 +26,7 @@
 import { T, bindText, bindAttr, unbindAttr } from '../../core/lang/index.js';
 import { Bus } from '../../core/bus.js';
 import { openSettingsField } from '../../files/settings/form-view.js';
+import { NOTICE } from '../../stream/command/schema.js';
 import { INTENT } from '../../link/commands.js';
 import { activityLook } from '../activity-look.js';
 import { guiTexts } from './texts.js';
@@ -35,13 +34,17 @@ import { guiTexts } from './texts.js';
 const FROM = 'gui-plate';
 
 const INFERENCE_SETTINGS = 'settings:inference';   // файл настроек модуля инференса (провайдеры)
+const STATUS_RETRY_MS = [1000, 3000];
+const TRANSIENT_STATUS = new Set(['timeout', 'transport', 'no_session', 'session_changed']);
 
 export function createGuiPlate({ engine, mirror, commands, uploads, reach, links, panel, windowClock, clipIcon }) {
   const root = document.createElement('div');
   root.style.cssText = 'position:absolute;inset:0;';
   root.innerHTML = '<div class="g-root"><div class="g-head"><div class="g-hi"></div></div>'
-    + '<div class="g-setup" hidden><div class="g-setup__text"></div><div class="g-setup__list"></div>'
-    + '<div class="g-row"><div class="g-setup__note" hidden></div><button class="g-btn g-setup__cfg" type="button"></button></div></div>'
+    + '<div class="g-setup" hidden><div class="g-setup__text"></div>'
+    + '<div class="g-row"><button class="g-btn g-prov" type="button" hidden></button>'
+    + '<button class="g-btn g-setup__retry" type="button" hidden></button>'
+    + '<button class="g-btn g-setup__cfg" type="button"></button></div></div>'
     + '<div class="g-field"><textarea class="g-ta" spellcheck="false"></textarea>'
     + '<button class="g-clip" type="button"><img alt="" draggable="false"></button></div>'
     + '<div class="g-files" hidden></div>'
@@ -57,8 +60,9 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
 
   const c = { el: root, node: null, greet: true };
   const setupEl = root.querySelector('.g-setup'), setupText = root.querySelector('.g-setup__text');
-  const setupList = root.querySelector('.g-setup__list'), setupNote = root.querySelector('.g-setup__note');
+  const quickBtn = root.querySelector('.g-prov');
   const cfgBtn = root.querySelector('.g-setup__cfg');
+  const retryBtn = root.querySelector('.g-setup__retry');
   const mainParts = [root.querySelector('.g-field'), [...root.querySelectorAll('.g-row')].find((r) => !setupEl.contains(r))];   // .g-files — по вложениям, см. ниже
   bindText(root.querySelector('.g-hi'), guiTexts.hello);
   const clock = windowClock?.mount(root.querySelector('.g-head'), 'plate', false);
@@ -249,22 +253,12 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
   // --- провайдер не выбран: выбор вместо поля ---
   bindText(setupText, guiTexts.chooseProvider);
   bindText(cfgBtn, guiTexts.configureProviders);
+  bindText(retryBtn, guiTexts.retryStatus);
+  retryBtn.addEventListener('click', refreshProvider);
   const configure = (key) => { if (panel) openSettingsField(panel, INFERENCE_SETTINGS, key); };
-  cfgBtn.addEventListener('click', () => configure());
+  let settingKey = 'set:providers';
+  cfgBtn.addEventListener('click', () => configure(settingKey));
   cfgBtn.hidden = !panel;
-  function option(label, click) {
-    const b = document.createElement('button');
-    b.type = 'button'; b.className = 'g-btn g-prov';
-    if (label) bindText(b, label);
-    b.addEventListener('click', click);
-    setupList.append(b);
-    return b;
-  }
-  option(guiTexts.cloudProvider, () => configure('providers#openrouter.token')).hidden = !panel;
-  option(guiTexts.localProvider, () => configure('set:providers')).hidden = !panel;
-  const quick = option(null, pickLocal);
-  quick.hidden = true;
-  quick.disabled = !commands;
   let setup = false;
   function setSetup(on) {
     if (setup === on) return;
@@ -274,24 +268,60 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
     filesEl.hidden = on || files.length === 0;
     if (on) { setHover(false); hush(); }
   }
-  async function pickLocal() {
-    if (!setup || quick.hidden || quick.disabled) return;
-    quick.disabled = true;
-    setupNote.hidden = true;
-    let r;
-    try { r = await commands.send(INTENT.WRITE_SETTINGS, { target: 'inference', changes: [['default_provider', 'lmstudio']] }); }
-    catch (e) { r = e && e.reason ? e : { status: 'error', text: String((e && e.message) || e) }; }
-    quick.disabled = false;
-    if (r?.status !== 'done') {
-      bindText(setupNote, T(guiTexts.providerFailed, { reason: reasonRef(r) })); setupNote.hidden = false;
+  let visible = false, revision = 0, retryTimer;
+  let quickProvider = '';
+  quickBtn.addEventListener('click', async () => {
+    if (!visible || !quickProvider || quickBtn.disabled) return;
+    quickBtn.disabled = true;
+    const requested = revision;
+    const result = await commands.send(INTENT.WRITE_SETTINGS, {
+      target: 'inference', changes: [['default_provider', quickProvider]],
+    }).catch(() => ({ reason: 'transport' }));
+    if (requested !== revision || !visible) return;
+    if (result?.status === 'done') refreshProvider();
+    else {
+      quickBtn.disabled = false;
+      bindText(setupText, guiTexts.providerChoiceFailed, { reason: reasonRef(result) });
     }
-  }
-  const offProvider = mirror.watchGlobal('default_inference_provider', (name) => setSetup(name === ''));
-  const offPreset = mirror.watchGlobal('inference_lmstudio_preset', (url) => {
-    quick.hidden = typeof url !== 'string' || !url;
-    if (!quick.hidden) bindText(quick, guiTexts.chooseLocalPreset, { url });
   });
-  c.destroy = () => { clock?.destroy(); offProvider(); offPreset(); if (offCaps) offCaps(); for (const stop of [...selectWaits]) stop(); };
+  function refreshProvider() {
+    clearTimeout(retryTimer);
+    return readProvider(0);
+  }
+  async function readProvider(attempt) {
+    const requested = ++revision;
+    if (!visible || !commands) return;
+    quickProvider = '';
+    quickBtn.hidden = true;
+    retryBtn.disabled = true;
+    const r = await commands.send(INTENT.DEFAULT_PROVIDER_STATUS, {}).catch(() => ({ reason: 'transport' }));
+    if (requested !== revision || !visible) return;
+    const status = r?.status === 'done' ? r.value : null;
+    const reason = status?.state || 'unknown';
+    settingKey = reason === 'key' ? 'providers#' + status.section + '.token' : 'set:providers';
+    if (reason === 'missing') settingKey = 'default_provider';
+    quickProvider = reason === 'unselected' ? status.quick_provider || '' : '';
+    quickBtn.textContent = quickProvider;
+    quickBtn.hidden = !quickProvider;
+    quickBtn.disabled = false;
+    setSetup(reason !== 'ready');
+    retryBtn.disabled = false;
+    retryBtn.hidden = reason !== 'unknown';
+    const failure = r?.reason || 'invalid_reply';
+    if (reason === 'unknown' && TRANSIENT_STATUS.has(failure) && attempt < STATUS_RETRY_MS.length) {
+      retryTimer = setTimeout(() => readProvider(attempt + 1), STATUS_RETRY_MS[attempt]);
+    }
+    const message = reason === 'unknown' ? guiTexts['statusError.' + failure] || guiTexts['provider.unknown'] :
+      guiTexts['provider.' + reason] || guiTexts.chooseProvider;
+    bindText(setupText, message, { name: status?.name || '', reason: r?.text || failure });
+    bindText(cfgBtn, reason === 'key' ? guiTexts.enterKey : guiTexts.configureProviders);
+  }
+  if (commands) setSetup(true);
+  const offProvider = mirror.watchGlobal('default_inference_provider', refreshProvider);
+  const offSettings = mirror.listen('notice', ({ kind, value }) => {
+    if (kind === 'hello' || (kind === NOTICE.SETTINGS_CHANGED && value?.target === 'inference')) refreshProvider();
+  });
+  c.destroy = () => { clock?.destroy(); visible = false; revision++; clearTimeout(retryTimer); offProvider(); offSettings(); if (offCaps) offCaps(); for (const stop of [...selectWaits]) stop(); };
 
   const setLod = (lod) => {
     root.setAttribute('data-ctrl-lod', String(lod));
@@ -299,8 +329,8 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
     ta.tabIndex = lod === 2 ? 0 : -1;
     clock?.setShown(lod === 2);
   };
-  c.onShow = (nodeId, ctx) => { c.node = nodeId; setLod(ctx.lod); };
-  c.onHide = () => { c.node = null; clock?.setShown(false); };
+  c.onShow = (nodeId, ctx) => { c.node = nodeId; setLod(ctx.lod); visible = true; refreshProvider(); };
+  c.onHide = () => { visible = false; revision++; clearTimeout(retryTimer); c.node = null; clock?.setShown(false); };
   c.onLODChanged = setLod;
   c.canScroll = () => ta.scrollHeight > ta.clientHeight + 1;
   // файлы из ОС, брошенные на ноду GUI (file-drop.js) — вложениями к задаче, как через скрепку; на мелком LOD и в выборе

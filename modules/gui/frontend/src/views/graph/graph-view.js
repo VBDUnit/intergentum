@@ -17,7 +17,7 @@
    - Режиссёр включается вручную (director.js). При выключенном режиссёре камера один раз перелетает к первому
      дочернему агенту (first-agent-camera.js). Касание камеры человеком отменяет автоматику, поэтому перелёты по командам
      интерфейса идут через одну дверь — userFly (сообщает хозяину камеры camera-owner.js, что камеру двинул человек).
-   - Тема движка следует теме приложения; фон приложения берётся из палитры движка (R26.THEMES, onThemeApplied),
+   - Тема движка следует теме приложения; фон приложения берётся из палитры движка (Graph.THEMES, onThemeApplied),
      поэтому панели и граф всегда одного цвета.
    - Шрифты движка — шрифты либы (CSS-переменные --eng-font-*, стили .graph-host).
    - Ассеты движка — из vendor/engine/assets (cfg.assetsBase).
@@ -56,8 +56,8 @@ const FROM = 'graph';
 const ASSETS = 'vendor/engine/assets/';
 
 export function createGraphView(params, ctx) {
-  const R26 = window.R26;
-  if (!R26 || !R26.createEngine) throw new Error('[graph] движок не загружен (vendor/engine, классические скрипты до модулей)');
+  const Graph = window.Intergentum.graph;
+  if (!Graph || !Graph.createEngine) throw new Error('[graph] движок не загружен (vendor/engine, классические скрипты до модулей)');
   const mirror = ctx && ctx.mirror;
 
   let highlight = null;
@@ -67,10 +67,17 @@ export function createGraphView(params, ctx) {
   let zoom = null, vbd = null, surface = null, overlay = null, frame = null, theses = null;
   let inView = null, dropTarget = null, hiddenSync = null, cam = null, director = null, firstAgent = null, offDirClock = null;
   let overviewAfterTick = false;     // «упорядочить всё»: общий план — после тика, в котором движок пересчитал цели
+  const startsWithBackend = mirror?.sourceCfg?.kind === 'backend';
+  let initialFramingPending = startsWithBackend;
   let initialCamera = ctx.initialCamera, awaitingCameraPaint = false;
 
   function applyPalette(palette) {
     if (palette && palette.bg) document.documentElement.style.setProperty('--app-bg', palette.bg);
+  }
+
+  function finishInitialFraming() {
+    initialFramingPending = false;
+    initialCamera = null;
   }
 
   return {
@@ -82,14 +89,14 @@ export function createGraphView(params, ctx) {
       overlay = document.createElement('div');
       overlay.className = 'graph-controls';
       frame.append(host, overlay);
-      engine = R26.createEngine({
+      engine = Graph.createEngine({
         autoRun: false,
         startScenario: false,
         // жизнью тел управляет модель (патч 3): движок не растворяет бусины, не каскадит смерти комнат, пин-бессмертия нет
         hostLifecycle: true,
         // debugMode — модальное окно-«сирена» движка на перенос начала координат: в приложении не нужно
         config: Object.assign({ debugHud: false, debugMode: false, accessValidator: false, assetsBase: ASSETS,
-          overlayLiveActivityLinks: true }, params.config || {}),
+          overlayLiveActivityLinks: true, cameraStartOnGui: !startsWithBackend }, params.config || {}),
       });
       engine.onThemeApplied = (name, palette) => applyPalette(palette);
       engine.attach(host);
@@ -118,7 +125,7 @@ export function createGraphView(params, ctx) {
       // Человек взялся за граф — одна дверь (camera-owner.js): камера (ввод в движке, команды интерфейса) и ноды (нажал на
       // карточку, колесо над ней, ввод в поле ноды); автоматика камеры уступает
       cam = createCameraOwner(engine, host);
-      if (initialCamera) offBus.push(cam.onUser((kind) => { if (kind === 'nav') initialCamera = null; }));
+      offBus.push(cam.onUser((kind) => { if (kind === 'nav') finishInitialFraming(); }));
       // Перелёт по команде человека в интерфейсе — одна дверь: автоматика камеры выключается (камеру взял человек).
       // ids пусто — общий план; sec не задано — время движка по умолчанию.
       const userFly = (ids, sec, opts) => {
@@ -277,7 +284,10 @@ export function createGraphView(params, ctx) {
           wake: () => { engine.wakeUpDude(); Clock.wake(); } });
         firstAgent = createFirstAgentCamera({ engine, host, mirror, binding, cam, director });
         offBus.push(Bus.on(GRAPH_DIRECTOR, () => director.toggle()));
-        offBus.push(director.watch((on) => Bus.set(GRAPH_DIRECTOR_ON, { kind: 'director', id: on ? 'on' : 'off' }, FROM)));
+        offBus.push(director.watch((on) => {
+          if (on) finishInitialFraming();
+          Bus.set(GRAPH_DIRECTOR_ON, { kind: 'director', id: on ? 'on' : 'off' }, FROM);
+        }));
         Bus.set(GRAPH_DIRECTOR_ON, { kind: 'director', id: 'off' }, FROM);
         // субтитры: «рассказ» / «события» (переключатель в полосе)
         offBus.push(Bus.on(GRAPH_STORY, () => director.toggleStory()));
@@ -292,19 +302,21 @@ export function createGraphView(params, ctx) {
         order: 30,
         tick(now) {
           if (!visible) return;
-          const ticked = step(now);
-          if (ticked && awaitingCameraPaint) { awaitingCameraPaint = false; host.style.removeProperty('visibility'); }
-          if (ticked && initialCamera && mirror?.guiActivityId && mirror.byId.has(mirror.guiActivityId)) {
-            const camera = initialCamera;
-            initialCamera = null;
-            if (camera.gui === mirror.guiActivityId && restoreWindowCamera(engine, host, binding, camera)) {
-              // Показываем холст после того, как рендер применил перенесённую камеру.
-              host.style.visibility = 'hidden';
-              awaitingCameraPaint = true;
-            }
+          if (!step(now)) return;
+          if (awaitingCameraPaint) { awaitingCameraPaint = false; host.style.removeProperty('visibility'); }
+          if (initialFramingPending && mirror.sourceCfg?.kind === 'backend' && !mirror.worldView?.state.shown &&
+              mirror.guiActivityId && engine.isNodeExpanded(binding.nodeOfActivity(mirror.guiActivityId))) {
+            // Стартовый кадр ставим той же командой, что и «Всё в кадре». Вкладка с перенесённой камерой сначала пробует её.
+            const restored = initialCamera?.gui === mirror.guiActivityId && restoreWindowCamera(engine, host, binding, initialCamera);
+            if (!restored) engine.flyTo([], 0);
+            finishInitialFraming();
+            // Рендер применит новую камеру в следующем кадре.
+            host.style.visibility = 'hidden';
+            awaitingCameraPaint = true;
           }
-          if (overviewAfterTick && ticked) { overviewAfterTick = false; engine.flyTo([]); }
-          if (ticked && !document.hidden) firstAgent?.afterFrame();
+          if (overviewAfterTick) { overviewAfterTick = false; engine.flyTo([]); }
+          // Если агент родился во время загрузки этой вкладки, начальный кадр ставится до перелёта к нему.
+          if (!document.hidden && (!initialFramingPending || mirror.sourceCfg?.kind !== 'backend')) firstAgent?.afterFrame();
         },
         nextDueMs(now) {
           if (!visible) return Infinity;

@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* R26 · universe.js — ВСЕЛЕННАЯ (слой A). SoA-буферы, силы, релаксация, тик.
+/* Intergentum · universe.js — ВСЕЛЕННАЯ (слой A). SoA-буферы, силы, релаксация, тик.
    Ни DOM, ни времени стены, ни Math.random. Worker-отделима by design.
    M1: force-based раскладка — притяжение к слоту справа от родителя + пружины рёбер +
    отталкивание соседей + удержание комнаты у полки. Никаких фазовых автоматов.
    Grid/сон/rebasing/герметичные комнаты — M2/M6. */
-(function (R26) {
+(function (Graph) {
   // 2F · П-1: dc-хост может пере-исполнить модуль (стрим-обновление). Повтор запрещён:
   // перезапись прототипов под живыми экземплярами = химера старых и новых методов.
-  var __R = (typeof R26 !== 'undefined' ? R26 : (window.R26 || (window.R26 = {})));
-  if (__R.__loaded_universe) { console.warn('[R26] модуль universe: повторное исполнение подавлено (П-1)'); return; }
-  __R.__loaded_universe = 1;
+  if (Graph.__loaded_universe) { console.warn('[Intergentum] модуль universe: повторное исполнение подавлено (П-1)'); return; }
+  Graph.__loaded_universe = 1;
 
   // КОНФИГ — у ЭКЗЕМПЛЯРА (this.cfg), не у страницы: модульного CFG нет.
 
@@ -23,11 +22,11 @@
   function Universe(cap, ctx) {
     cap = cap || 1024;
     // КОНТЕКСТ МИРА (06.10.2026, движок-компонент): конфиг, счётчики скоупов, приборы — свои у каждой Вселенной.
-    // Без контекста — контекст по умолчанию страницы (R26.CONFIG / R26.SCOPE): так живут стенды и лаборатория.
-    // Движок всегда передаёт свой ({ cfg: R26.makeConfig(), scope: R26.makeScope() }).
+    // Без контекста — контекст по умолчанию страницы (Graph.CONFIG / Graph.SCOPE): так живут стенды и лаборатория.
+    // Движок всегда передаёт свой ({ cfg: Graph.makeConfig(), scope: Graph.makeScope() }).
     ctx = ctx || {};
-    this.cfg = ctx.cfg || R26.CONFIG;
-    this.scope = ctx.scope || R26.SCOPE;
+    this.cfg = ctx.cfg || Graph.CONFIG;
+    this.scope = ctx.scope || Graph.SCOPE;
     this.stats = {};   // приборы мира: relax, stab, stab2, stab3, reframe, director, input, poolAudit, lastDump, …
     this.cap = cap;
     this.count = 0;
@@ -348,13 +347,13 @@
   Universe.prototype.check_target_scope = function () {
     const S = this.scope;
     if (S.targets <= 0 || (S.fact > 0 && !(S.rebase > 0)))
-      throw new Error('[R26] ДИСЦИПЛИНА: попытка записи ЦЕЛЕВЫХ значений вне скоупа целей (targets=' + S.targets + ', fact=' + S.fact + ')');
+      throw new Error('[Intergentum] ДИСЦИПЛИНА: попытка записи ЦЕЛЕВЫХ значений вне скоупа целей (targets=' + S.targets + ', fact=' + S.fact + ')');
   };
   // Факт пишется ТОЛЬКО в скоупе факта и ТОЛЬКО когда скоуп целей закрыт.
   Universe.prototype.check_factial_scope = function () {
     const S = this.scope;
     if (S.fact <= 0 || (S.targets > 0 && !(S.rebase > 0)))
-      throw new Error('[R26] ДИСЦИПЛИНА: попытка записи ФАКТИЧЕСКИХ значений вне скоупа факта (targets=' + S.targets + ', fact=' + S.fact + ')');
+      throw new Error('[Intergentum] ДИСЦИПЛИНА: попытка записи ФАКТИЧЕСКИХ значений вне скоупа факта (targets=' + S.targets + ', fact=' + S.fact + ')');
   };
 
   // ─────────────────────────── ЦЕЛИ · чтение ───────────────────────────
@@ -389,7 +388,7 @@
     const T = this._detTrace;
     if (T.n++ > T.max) return;
     const st = String(new Error().stack || '').split('\n').slice(2, 9).map((l) => l.trim().replace(/\(?(?:https?|file):\/\/[^)]*\/([^/)]+)\)?/, '$1')).join('\n    ');
-    console.warn('[R26 ОТОРВАННАЯ] тело ' + i + ' · ' + what + ' (' + ox.toFixed(1) + ', ' + oy.toFixed(1) + ') → (' + nx.toFixed(1) + ', ' + ny.toFixed(1) +
+    console.warn('[Graph ОТОРВАННАЯ] тело ' + i + ' · ' + what + ' (' + ox.toFixed(1) + ', ' + oy.toFixed(1) + ') → (' + nx.toFixed(1) + ', ' + ny.toFixed(1) +
       ') · такт ' + this._tickNo + ' · шаг ' + (this._phaseName || '?') + '\n    ' + st);
   };
   Universe.prototype.set_target_anchor = function (i, x, y) {
@@ -561,12 +560,12 @@
   Universe.prototype.check_layout_write_scope = function () {
     const S = this.scope;
     if (!(S.layoutWrite > 0) || !(S.targets > 0))
-      throw new Error('[R26] ДИСЦИПЛИНА: попытка записи УКЛАДОЧНЫХ вне скоупа снимка (layoutWrite=' + S.layoutWrite + ', targets=' + S.targets + ')');
+      throw new Error('[Intergentum] ДИСЦИПЛИНА: попытка записи УКЛАДОЧНЫХ вне скоупа снимка (layoutWrite=' + S.layoutWrite + ', targets=' + S.targets + ')');
   };
   Universe.prototype.check_layout_read_scope = function () {
     const S = this.scope;
     if (!(S.layoutRead > 0))
-      throw new Error('[R26] ДИСЦИПЛИНА: попытка чтения УКЛАДОЧНЫХ вне скоупа стравливания (layoutRead=' + S.layoutRead + ')');
+      throw new Error('[Intergentum] ДИСЦИПЛИНА: попытка чтения УКЛАДОЧНЫХ вне скоупа стравливания (layoutRead=' + S.layoutRead + ')');
   };
   Universe.prototype.set_layout_slot = function (i, dx, dy) {
     this.check_layout_write_scope();
@@ -589,7 +588,7 @@
   Universe.prototype.detached_save_target = function (i) {
     this.check_target_scope();
     const a = this._detA || (this._detA = [0, 0]);
-    R26.math.localTargetToWorld(this, i, a);
+    Graph.math.localTargetToWorld(this, i, a);
     if (!(a[0] === a[0]) || !(a[1] === a[1])) return false;
     this.detPX_target[i] = a[0]; this.detPY_target[i] = a[1];
     return true;
@@ -606,7 +605,7 @@
     const wx = px + (ox || 0), wy = py + (oy || 0);
     // допуск 1e-6: круговой счёт «сохранить → восстановить» даёт шум последних разрядов — не будить тело ради него
     if (p >= 0 && (this.flags[p] & F_ALIVE)) {
-      R26.math.localTargetToWorld(this, p, q);
+      Graph.math.localTargetToWorld(this, p, q);
       const sx = wx - q[0], sy = wy - q[1];
       this._detWriting = true;
       try { if (Math.abs(sx - this.get_target_slot_x(i)) > 1e-6 || Math.abs(sy - this.get_target_slot_y(i)) > 1e-6) { this.set_target_slot(i, sx, sy); if (this.wake) this.wake(i); } }
@@ -774,7 +773,7 @@
             Number.isFinite(this.opacity_fact[i]) && Number.isFinite(this.morph_fact[i]))) {
         this._halted = true;
         const dump = this._nanDump(i, 'phase-finite-fail after ' + this._phaseName);
-        console.error('[R26] NaN после фазы ' + this._phaseName + ', i=' + i + ' тик=' + this._tickNo);
+        console.error('[Intergentum] NaN после фазы ' + this._phaseName + ', i=' + i + ' тик=' + this._tickNo);
         console.error(JSON.stringify(dump, null, 2));
         this.stats.lastDump = dump;
         return;
@@ -819,7 +818,7 @@
       if (par >= 0 && !(fl[par] & F_ALIVE)) {
         this._halted = true;
         const dump = this._nanDump(i, 'live body has dead parentIdx=' + par);
-        console.error('[R26] ASSERT: living i=' + i + ' has dead parentIdx=' + par); console.error(JSON.stringify(dump, null, 2));
+        console.error('[Intergentum] ASSERT: living i=' + i + ' has dead parentIdx=' + par); console.error(JSON.stringify(dump, null, 2));
         this.stats.lastDump = dump; return;
       }
       const rm = this.roomIdx[i];
@@ -827,7 +826,7 @@
         if (!(fl[rm] & F_ALIVE) || cls[rm] !== CLS.ROOM) {
           this._halted = true;
           const dump = this._nanDump(i, 'live body has dead/invalid roomIdx=' + rm);
-          console.error('[R26] ASSERT: living i=' + i + ' has bad roomIdx=' + rm); console.error(JSON.stringify(dump, null, 2));
+          console.error('[Intergentum] ASSERT: living i=' + i + ' has bad roomIdx=' + rm); console.error(JSON.stringify(dump, null, 2));
           this.stats.lastDump = dump; return;
         }
         // цепь конечна
@@ -836,7 +835,7 @@
         if (g >= 32) {
           this._halted = true;
           const dump = this._nanDump(i, 'roomIdx chain non-terminating');
-          console.error('[R26] ASSERT: roomIdx chain from i=' + i + ' looped'); console.error(JSON.stringify(dump, null, 2));
+          console.error('[Intergentum] ASSERT: roomIdx chain from i=' + i + ' looped'); console.error(JSON.stringify(dump, null, 2));
           this.stats.lastDump = dump; return;
         }
         // ИНВАРИАНТ ДОСТИЖИМОСТИ (фундамент под Н-2').
@@ -862,7 +861,7 @@
           if (!ok) {
             this._halted = true;
             const dump = this._nanDump(i, 'member of room ' + rm + ' NOT reachable from room body via parentIdx');
-            console.error('[R26] ASSERT: инвариант достижимости нарушен: i=' + i + ' член комнаты ' + rm +
+            console.error('[Intergentum] ASSERT: инвариант достижимости нарушен: i=' + i + ' член комнаты ' + rm +
               ', но по parentIdx до тела комнаты не дойти (parentIdx=' + this.parentIdx[i] + ')');
             console.error(JSON.stringify(dump, null, 2));
             this.stats.lastDump = dump; return;
@@ -876,7 +875,7 @@
       if (!(fl[a] & F_ALIVE) || !(fl[b] & F_ALIVE)) {
         this._halted = true;
         const dump = this._nanDump(a >= 0 ? a : b, 'live edge e=' + e + ' has dead end a=' + a + ' b=' + b);
-        console.error('[R26] ASSERT: live edge e=' + e + ' dead end'); console.error(JSON.stringify(dump, null, 2));
+        console.error('[Intergentum] ASSERT: live edge e=' + e + ' dead end'); console.error(JSON.stringify(dump, null, 2));
         this.stats.lastDump = dump; return;
       }
     }
@@ -892,13 +891,13 @@
       if (this.parentIdx[k] === i) {
         this._halted = true;
         const dump = this._nanDump(k, 'reap i=' + i + ' still held as parentIdx by living k=' + k);
-        console.error('[R26] ASSERT: reap i=' + i + ' held by parentIdx of k=' + k); console.error(JSON.stringify(dump, null, 2));
+        console.error('[Intergentum] ASSERT: reap i=' + i + ' held by parentIdx of k=' + k); console.error(JSON.stringify(dump, null, 2));
         this.stats.lastDump = dump; return;
       }
       if (this.roomIdx[k] === i) {
         this._halted = true;
         const dump = this._nanDump(k, 'reap i=' + i + ' still held as roomIdx by living k=' + k);
-        console.error('[R26] ASSERT: reap i=' + i + ' held by roomIdx of k=' + k); console.error(JSON.stringify(dump, null, 2));
+        console.error('[Intergentum] ASSERT: reap i=' + i + ' held by roomIdx of k=' + k); console.error(JSON.stringify(dump, null, 2));
         this.stats.lastDump = dump; return;
       }
     }
@@ -907,7 +906,7 @@
       if (a === i || b === i) {
         this._halted = true;
         const dump = this._nanDump(i, 'reap i=' + i + ' still held by edge e=' + e + ' (' + a + '->' + b + ')');
-        console.error('[R26] ASSERT: reap i=' + i + ' held by edge e=' + e); console.error(JSON.stringify(dump, null, 2));
+        console.error('[Intergentum] ASSERT: reap i=' + i + ' held by edge e=' + e); console.error(JSON.stringify(dump, null, 2));
         this.stats.lastDump = dump; return;
       }
     }
@@ -918,7 +917,7 @@
   // ставит САМА Вселенная по достижении порога — см. Фазу C. Оставлено как no-op-совместимость.
   Universe.prototype.markDying = function (i) {
     // 2F · истинный no-op: прежнее тело писало tgtOpacity=0 в обход демиурга (смерть без узелка).
-    console.warn('[R26] markDying устарел (G2): смерть ведёт Demiurge.kill. Вызов проигнорирован, i=' + i);
+    console.warn('[Intergentum] markDying устарел (G2): смерть ведёт Demiurge.kill. Вызов проигнорирован, i=' + i);
   };
   Universe.prototype.drainReap = function () {
     // П-3: пары (idx,gen). Ген мисматч → старая запись, скип.
@@ -1095,7 +1094,7 @@
         if (!v || typeof v.BYTES_PER_ELEMENT !== 'number') continue;
         if (v.length === oldCap) short.push(k + '=' + v.length);
       }
-      if (short.length) console.error('[R26] РЕЕСТР РОСТА НЕПОЛОН: ленты тел короче ёмкости ' + n + ' → ' + short.join(', ') +
+      if (short.length) console.error('[Intergentum] РЕЕСТР РОСТА НЕПОЛОН: ленты тел короче ёмкости ' + n + ' → ' + short.join(', ') +
         ' — чтение за границей даст undefined и NaN в геометрии');
     }
   };
@@ -1110,7 +1109,7 @@
   // потом ROOM тела корневые НЕ меняем (они уже в мире), вложенные ROOM конвертируем в Local родителя.
   Universe.prototype.migrateToLocal = function () {
     if (this._localSpace) return;   // идемпотентно
-    const M = R26.math, N = this.count;
+    const M = Graph.math, N = this.count;
     const out = { sx: 0, tx: 0, ty: 0 };
     for (let i = 0; i < N; i++) {
       if (!(this.flags[i] & 1) || this.cls[i] === CLS.ROOM) continue;
@@ -1234,7 +1233,7 @@
     if (anim) {
       for (let i = 0; i < n; i++) {
         if (!(fl[i] & F_ALIVE) || !(this.get_pin_weight(i) > 0)) continue;
-        R26.math.localFactToWorld(this, i, px(i), py(i), s2);
+        Graph.math.localFactToWorld(this, i, px(i), py(i), s2);
         this.set_fact_pin_snap(i, s2[0], s2[1]);
         pinCount++;
       }
@@ -1328,7 +1327,7 @@
         const wx = this.get_fact_pin_snap_x(i), wy = this.get_fact_pin_snap_y(i);
         // ЦЕЛЬ: только из целевых величин (слоты + якорь) — закон дисциплины.
         // Она неподвижна между перекладками — пружине есть куда ехать без погони за целью.
-        R26.math.localTargetToWorld(this, i, t2);
+        Graph.math.localTargetToWorld(this, i, t2);
         const dx = t2[0] - wx, dy = t2[1] - wy;
         const vx = this.get_fact_world_vel_x(i), vy = this.get_fact_world_vel_y(i);
         let nx, ny, nvx, nvy;
@@ -1346,7 +1345,7 @@
         this.set_fact_world_vel(i, nvx, nvy);
         // ОБРАТНО В ЛОКАЛЬНЫЕ: вычитается УЖЕ НОВАЯ цепочка (после прохода 2) — именно так
         // компенсируется смещение комнат за этот кадр. Факт через факт — закон соблюдён.
-        R26.math.worldFactToLocal(this, i, nx, ny, l2);
+        Graph.math.worldFactToLocal(this, i, nx, ny, l2);
         setPos(i, l2[0], l2[1]);
         // ЛОКАЛЬНАЯ СКОРОСТЬ ПИНА ОБНУЛЕНА проходом 3 и так и остаётся: пока тело залочено,
         // его состояние живёт в мировой скорости, локальная не используется.
@@ -1400,7 +1399,7 @@
       if (!(fl[i] & F_DYING) && this.get_target_opacity(i) === 0 && this.get_fact_opacity(i) <= reapOp) {
         // 2F · инвариант владения: tgtOpacity=0 легально пишет только демиург — узелкам и (РК) телам комнат.
         // F_DISSOLVE (64) — растворение по команде хозяина (demiurge.dissolve живой ноды, патч 3): законно, не аномалия
-        if (this.get_target_morph(i) > 0.5 && this.cls[i] !== CLS.ROOM && !(fl[i] & F_DISSOLVE)) console.error('[R26] АНОМАЛИЯ: нода i=' + i + ' с tgtOpacity=0 — кто-то гасит живую в обход kill');
+        if (this.get_target_morph(i) > 0.5 && this.cls[i] !== CLS.ROOM && !(fl[i] & F_DISSOLVE)) console.error('[Intergentum] АНОМАЛИЯ: нода i=' + i + ' с tgtOpacity=0 — кто-то гасит живую в обход kill');
         fl[i] |= F_DYING; this._reap.push(i, this.gen[i]);
       }
       // morph
@@ -1434,7 +1433,7 @@
     for (let i = 0; i < n; i++) if (fl[i] & F_ALIVE) {
       if (this._nanGuard && !(Number.isFinite(px(i)) && Number.isFinite(py(i)))) {
         this._halted = true;
-        console.error('[R26] NaN в позиции i=' + i + ' на тике ' + this._tickNo);
+        console.error('[Intergentum] NaN в позиции i=' + i + ' на тике ' + this._tickNo);
         return;
       }
       this.dirty[d++] = i;
@@ -1456,7 +1455,7 @@
   // view = { x, y, scale, vw, vh } — камера (мир → экран), null — без отсева (все в кадре). enter — тела, вошедшие
   // в парение с прошлого шага (место в зазоре назначается здесь, один раз). Возвращает: сколько парящих в кадре.
   Universe.prototype.float_fact_step = function (dt, view, enter) {
-    const C = this.cfg, n = this.count, fl = this.flags, CLSR = CLS.ROOM, M = R26.math;
+    const C = this.cfg, n = this.count, fl = this.flags, CLSR = CLS.ROOM, M = Graph.math;
     this.check_factial_scope();
     if (this._orderDirty) this._rebuildOrder();
     if (enter && enter.length) { for (let k = 0; k < enter.length; k++) this._floatHome(enter[k]); enter.length = 0; }
@@ -1530,7 +1529,7 @@
   //   родитель — тело комнаты (корень острова): от локального нуля комнаты.
   Universe.prototype._floatHome = function (i) {
     if (!(this.flags[i] & F_ALIVE) || !(this.flags[i] & F_FLOAT)) return;
-    const C = this.cfg, M = R26.math, p = this.parentIdx[i], g = this.gen[i] | 0;
+    const C = this.cfg, M = Graph.math, p = this.parentIdx[i], g = this.gen[i] | 0;
     const rs = this.rscale[i] > 0 ? this.rscale[i] : 1, ghost = (+C.ghostW || 12) * rs;
     const r1 = M.hash01(i, g * 11 + 5), r2 = M.hash01(i, g * 11 + 6);
     // В ОСЯХ УКЛАДКИ (D — глубина, C — сиблинги): в 'v' закон парения сам кладёт D вниз. Холодный путь: один раз на вход.
@@ -1559,5 +1558,5 @@
 
   // \u0421\u0442\u0430\u0440\u044b\u0439 _maybeRebase \u0423\u0414\u0410\u041b\u0401\u041d: \u043e\u043d \u043f\u0438\u0441\u0430\u043b \u0438 \u0446\u0435\u043b\u0438, \u0438 \u0444\u0430\u043a\u0442 \u0432\u0441\u0435\u043c \u0442\u0435\u043b\u0430\u043c \u0438\u0437\u043d\u0443\u0442\u0440\u0438 \u0430\u043d\u0438\u043c\u0430\u0446\u0438\u0438 \u0438 \u043f\u0443\u0431\u043b\u0438\u043a\u043e\u0432\u0430\u043b\n  // \u0434\u0435\u043b\u044c\u0442\u0443 \u0434\u043b\u044f \u043a\u0430\u043c\u0435\u0440\u044b \u043e\u0442\u0434\u0435\u043b\u044c\u043d\u044b\u043c \u043a\u0430\u043d\u0430\u043b\u043e\u043c. \u0422\u0435\u043f\u0435\u0440\u044c \u044d\u0442\u043e \u043e\u0441\u043e\u0431\u0430\u044f \u043e\u043f\u0435\u0440\u0430\u0446\u0438\u044f \u043e\u0442\u0434\u0435\u043b\u044c\u043d\u044b\u043c \u0448\u0430\u0433\u043e\u043c \u0442\u0438\u043a\u0430:\n  // engine.rebase_if_need() \u2192 engine.global_move_world(dx, dy) \u2014 \u0441\u0434\u0432\u0438\u0433\u0430\u0435\u0442 \u043a\u043e\u0440\u043d\u0435\u0432\u044b\u0435 \u043a\u043e\u043c\u043d\u0430\u0442\u044b, \u0442\u0435\u043b\u0430 \u0432\u043d\u0435\n  // \u043a\u043e\u043c\u043d\u0430\u0442 \u0438 \u043a\u0430\u043c\u0435\u0440\u0443 \u043e\u0434\u043d\u0438\u043c \u043f\u0440\u043e\u0445\u043e\u0434\u043e\u043c (\u0432\u043b\u043e\u0436\u0435\u043d\u043d\u043e\u0435 \u0435\u0434\u0435\u0442 \u0441\u0430\u043c\u043e \u2014 \u0445\u0440\u0430\u043d\u0435\u043d\u0438\u0435 \u043e\u0442\u043d\u043e\u0441\u0438\u0442\u0435\u043b\u044c\u043d\u043e\u0435).
 
-  R26.Universe = Universe;
-})(window.R26 || (window.R26 = {}));
+  Graph.Universe = Universe;
+})(window.Intergentum.graph);

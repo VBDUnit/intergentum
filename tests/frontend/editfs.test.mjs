@@ -23,7 +23,7 @@ const byName = (name, dir = null) => [...fsMap.values()].find((n) => {
 
 const readme = byName('README.md');
 const r = await send(INTENT.FS_READ_TEXT, { id: readme.id, limit: 10 * 1024 * 1024 });
-check(r.status === 'done' && r.value.text.startsWith('# fmaos-demo') && r.value.encoding === 'utf-8' && r.value.newline === '\n', 'README читается текстом, utf-8, \\n');
+check(r.status === 'done' && r.value.text.startsWith('# intergentum-demo') && r.value.encoding === 'utf-8' && r.value.newline === '\n', 'README читается текстом, utf-8, \\n');
 check(typeof r.value.expect === 'string' && r.value.truncated === false, 'есть expect, не обрезан');
 
 const w1 = await send(INTENT.FS_WRITE_TEXT, { id: readme.id, text: r.value.text + '\nновая строка\n', expect: r.value.expect });

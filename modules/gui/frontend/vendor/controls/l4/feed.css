@@ -47,3 +47,5 @@
   background: color-mix(in oklab, var(--ink) 7%, transparent);
   border-radius: var(--radius-sm);
 }
+
+.ctrl-feed { touch-action: pinch-zoom; }

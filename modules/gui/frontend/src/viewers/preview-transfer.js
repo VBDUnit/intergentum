@@ -59,7 +59,7 @@ export function createPreviewTransfers(commands, serverCapacity = createCapacity
     reserved -= bytes;
     byteCapacity.release();
   }
-  function scope(source) {
+  function scope(source, entry = null) {
     let opening = null, token = null, allowance = 0, memory = 0, manual = false, ended = false, generation = 0;
     let address = source, addressClosing = null;
     let descriptor = null;
@@ -187,13 +187,19 @@ export function createPreviewTransfers(commands, serverCapacity = createCapacity
         if (opening) return opening;
         const signal = lifetime.signal;
         const requestedAddress = address;
-        const requested = manual ? config.manual_bytes : config.auto_bytes;
-        if (requested > config.window_bytes) throw previewError('too-large');
-        if (reserved + requested > config.window_bytes) evictUnused?.();
-        if (reserved + requested > config.window_bytes) throw previewError('busy', byteCapacity);
+        const limits = entry?.preview_limits;
+        const requested = limits
+          ? (manual ? limits[1] : Math.min(limits[0], config.window_bytes))
+          : (manual ? config.manual_bytes : config.auto_bytes);
+        const window = manual && limits ? Math.max(config.window_bytes, requested) : config.window_bytes;
+        if (requested > window) throw previewError('too-large');
+        if (reserved + requested > window) evictUnused?.();
+        if (reserved + requested > window) throw previewError('busy', byteCapacity);
         reserved += requested;
         let granted = false;
-        const pending = commands.send('content_preview_begin', { source: requestedAddress, manual }).then(async r => {
+        const args = { source: requestedAddress, manual };
+        if (limits) args.viewer = entry.viewer;
+        const pending = commands.send('content_preview_begin', args).then(async r => {
           if (r.status !== 'done') throw previewError(r.reason || 'failed', r.reason === 'busy' ? serverCapacity : undefined);
           const lease = r.value?.token;
           if (typeof lease !== 'string') throw previewError('failed');

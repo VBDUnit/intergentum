@@ -46,6 +46,39 @@ test('a refused lease releases the window reservation while the frame stays open
   scope.close();
 });
 
+test('a configured viewer can reserve the window for a confirmed large preview', async () => {
+  const calls = [];
+  const entry = { viewer: 'module.viewer', preview_limits: [64, 256] };
+  const budget = createPreviewTransfers({ async send(name, args) {
+    calls.push([name, args]);
+    if (name === 'content_preview_begin') {
+      const limit = args.viewer ? (args.manual ? 256 : 64) : 16;
+      return { status: 'done', value: { token: args.source, limit } };
+    }
+    return { status: 'done' };
+  } });
+  budget.configure({ auto_bytes: 16, manual_bytes: 64, window_bytes: 128 });
+  const page = budget.scope('page', entry);
+  const other = budget.scope('other');
+  await other.open();
+  await page.open();
+  assert.equal(page.limit, 64);
+  assert.equal(other.limit, 16);
+  page.promote();
+  await assert.rejects(page.open(), { code: 'busy' });
+  other.close();
+  await page.open();
+  assert.equal(page.limit, 256);
+  assert.deepEqual(calls.at(-1), ['content_preview_begin', { source: 'page', manual: true, viewer: entry.viewer }]);
+  const waiting = budget.scope('another');
+  await assert.rejects(waiting.open(), { code: 'busy' });
+  page.close();
+  await waiting.open();
+  assert.equal(waiting.limit, 16);
+  waiting.close();
+  assert.equal(budget.counts().reserved, 0);
+});
+
 test('sliding buffer releases old parts and allows traffic beyond the finite cap', async () => {
   const { scope, budget, calls } = fixture();
   const original = globalThis.fetch;

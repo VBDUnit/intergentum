@@ -195,6 +195,46 @@ print(m3d.report())
                      'pathtrace via pathtrace, 32x24, Cam, 2 samples per pixel side (4 initial paths per pixel)'):
             self.assertIn(line, output, self.text_of(answer))
 
+    async def test_saved_exposure_matches_backend_render(self):
+        from modules.graphics3d.effectors.scene import draw
+        from modules.graphics3d.lib import micro3d
+        from modules.graphics3d.lib.micro3d.image.png import decode_png
+        from modules.graphics3d.lib.micro3d.core.limits import Homeostasis
+
+        await self.catalog_ready()
+        script = f'''import bpy, m3d
+scene = bpy.context.scene
+scene.render.engine = "CYCLES"
+scene.cycles.samples = 1
+scene.cycles.max_bounces = 8
+scene.cycles.use_denoising = False
+scene.render.resolution_x = 32
+scene.render.resolution_y = 24
+assert scene.view_settings.auto_exposure
+for auto, stops, name in [(True, 1, "auto"), (False, -2, "manual")]:
+    scene.view_settings.auto_exposure = auto
+    scene.view_settings.exposure = stops
+    folder = {self.work!r} + "/" + name
+    m3d.save(folder + ".m3d")
+    m3d.load(folder + ".m3d", replace=True)
+    assert bpy.context.scene.view_settings.get("auto_exposure") == auto
+    assert bpy.context.scene.view_settings.exposure == stops
+    m3d.render(renderer="pathtrace", size=(32,24), samples=1, path=folder + ".png")
+print("exposure roundtrip")
+'''
+        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        self.assertEqual(self.script_output(answer, 'stdout'), ['exposure roundtrip\n'], self.text_of(answer))
+        images = []
+        for name in ('auto', 'manual'):
+            sc = micro3d.decode_m3d(Path(self.work, name + '.m3d').read_bytes()).scene
+            picture, _, _ = draw(sc, dict(level='SURFACE', width=32, height=24, markup=False,
+                                          engine='CYCLES', samples=1, hardware=False, views='', camera='',
+                                          default_views=['iso']))
+            image = decode_png(Path(self.work, name + '.png').read_bytes(), Homeostasis())
+            self.assertEqual(bytes(image.data), bytes(picture.to_rgba8()))
+            images.append(image.data)
+        self.assertNotEqual(*images)
+
     async def test_bpy_and_m3d_use_the_same_cycles_seed(self):
         await self.catalog_ready()
         path = Path(self.work, 'seed.png')

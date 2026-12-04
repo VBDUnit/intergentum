@@ -51,7 +51,7 @@ function mountEmbedded(host, name, { load, lang, onLang, onRegistry }) {
   let offLang, offRegistry;
   const theme = () => document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
   const post = (type, rest) => {
-    if (ready && frame) frame.contentWindow?.postMessage({ type: 'r26:' + type, ...rest }, '*');
+    if (ready && frame) frame.contentWindow?.postMessage({ type: 'intergentum:' + type, ...rest }, '*');
   };
   const environment = () => {
     post('lang', { lang: lang() });
@@ -83,8 +83,8 @@ function mountEmbedded(host, name, { load, lang, onLang, onRegistry }) {
     paintError();
   }
   function receive(event) {
-    if (frame && event.source === frame.contentWindow && event.data?.type === 'r26:error') fail(event.data.message);
-    if (frame && event.source === frame.contentWindow && event.data?.type === 'r26:height') {
+    if (frame && event.source === frame.contentWindow && event.data?.type === 'intergentum:error') fail(event.data.message);
+    if (frame && event.source === frame.contentWindow && event.data?.type === 'intergentum:height') {
       const height = Number(event.data.h);
       if (Number.isFinite(height) && height > 0) frame.style.height = Math.min(height, 1200) + 'px';
     }

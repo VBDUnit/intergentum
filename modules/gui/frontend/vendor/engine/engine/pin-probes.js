@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* R26 · pin-probes.js — ПРИБОРЫ СТАБИЛИЗАЦИИ ФАКТИЧЕСКИХ КООРДИНАТ.
+/* Intergentum · pin-probes.js — ПРИБОРЫ СТАБИЛИЗАЦИИ ФАКТИЧЕСКИХ КООРДИНАТ.
 
    Пишутся ДО движка мировой пружины и ПОСЛЕ конвертеров. Каждый обязан доказать чувствительность —
    уметь покраснеть на заведомо сломанном состоянии. Прибор, не умеющий краснеть, ничего не
@@ -12,20 +12,20 @@
    churn ничего не рождал).
 
    Вызов из консоли:
-     R26.PinProbes.scene(u)               — только преамбула
-     R26.PinProbes.identity(u)            — прибор №2: тождество конвертеров
-     R26.PinProbes.chain(u, pin)          — прибор №3: разложение по звеньям
-     R26.PinProbes.health(u)              — прибор №4: здоровье мировой пружины
-     const t = R26.PinProbes.track(eng);  — прибор №1: трасса (t.sample() каждый кадр, t.report())
+     Graph.PinProbes.scene(u)               — только преамбула
+     Graph.PinProbes.identity(u)            — прибор №2: тождество конвертеров
+     Graph.PinProbes.chain(u, pin)          — прибор №3: разложение по звеньям
+     Graph.PinProbes.health(u)              — прибор №4: здоровье мировой пружины
+     const t = Graph.PinProbes.track(eng);  — прибор №1: трасса (t.sample() каждый кадр, t.report())
 */
 
 (function () {
-  if (!(window.R26 && window.R26.debugTools)) return;   // набор отладки выключен (debug-flag.js)
-  const R26 = (window.R26 = window.R26 || {});
-  if (R26.__loaded_pin_probes) { console.warn('[R26] модуль pin-probes: повторное исполнение подавлено (П-1)'); return; }
-  R26.__loaded_pin_probes = 1;
+  if (!(window.Intergentum.graph && window.Intergentum.graph.debugTools)) return;   // набор отладки выключен (debug-flag.js)
+  const Graph = window.Intergentum.graph;
+  if (Graph.__loaded_pin_probes) { console.warn('[Intergentum] модуль pin-probes: повторное исполнение подавлено (П-1)'); return; }
+  Graph.__loaded_pin_probes = 1;
 
-  const CLSR = () => (R26.Universe ? R26.Universe.CLS.ROOM : 4);
+  const CLSR = () => (Graph.Universe ? Graph.Universe.CLS.ROOM : 4);
   const F_ALIVE = 1;
 
   // Глубина вложенности тела: сколько комнат над ним по цепочке roomIdx.
@@ -70,7 +70,7 @@
   // При ошибке масштаба невязка вылезет РОВНО в 2^глубина и укажет на природу ошибки.
   // ═════════════════════════════════════════════════════════════════════
   function identity(u, tol) {
-    const M = R26.math;
+    const M = Graph.math;
     tol = tol || 1e-9;
     const a = [0, 0], b = [0, 0];
     let n = 0, worst = 0, wi = -1, wd = 0, bad = 0;
@@ -121,7 +121,7 @@
   //
   // Здесь НЕТ объяснений — только числа. Вывод делается ПОСЛЕ, по результату.
   function velocityBalance(eng, frames) {
-    const u = eng.universe, M = R26.math, R = CLSR();
+    const u = eng.universe, M = Graph.math, R = CLSR();
     frames = frames || 60;
     const pins = [];
     for (let i = 0; i < u.count; i++) if ((u.flags[i] & F_ALIVE) && u.get_pin_weight(i) > 0) pins.push(i);
@@ -287,7 +287,7 @@
   // и наоборот — плавно уползти без единого рывка (смещение растёт, шаг мал).
   // ═════════════════════════════════════════════════════════════════════
   function track(eng) {
-    const u = eng.universe, M = R26.math;
+    const u = eng.universe, M = Graph.math;
     const w = [0, 0];
     const S = {
       eng: eng, u: u, pins: [], frames: 0,
@@ -373,5 +373,5 @@
     return S;
   }
 
-  R26.PinProbes = { scene, sceneWarning, identity, chain, health, track, depthOf, velocityBalance };
+  Graph.PinProbes = { scene, sceneWarning, identity, chain, health, track, depthOf, velocityBalance };
 })();

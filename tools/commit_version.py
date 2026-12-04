@@ -17,8 +17,9 @@ ROOT = Path(__file__).resolve().parents[1]
 MAIN = 'refs/heads/main'
 ORIGIN_MAIN = 'refs/remotes/origin/main'
 VERSION_FILE = 'kernel/__init__.py'
+CITATION_FILE = 'CITATION.cff'
 TABLES = ('kernel_table.toml', 'modules_table.toml')
-GENERATED = (VERSION_FILE, *TABLES)
+GENERATED = (VERSION_FILE, CITATION_FILE, *TABLES)
 PROGRAM_PATHS = ('kernel/', 'sync/', 'modules/', 'launch/', 'launch.sh', 'launch.bat', 'launch.command',
                  'modules_table.toml', 'pyproject.toml', 'tools/intergentum_build.py')
 FIRST_VERSION = '0.1.0'
@@ -96,6 +97,23 @@ def set_version(path, version):
         path.write_bytes(b''.join(lines))
 
 
+def set_citation_version(path, version):
+    """Обновить верхнеуровневое поле version, сохранив остальной текст CFF."""
+    source = path.read_bytes()
+    fields = list(re.finditer(rb'^version[ \t]*:[^\r\n]*', source, re.MULTILINE))
+    if len(fields) != 1:
+        raise VersionError(f'{CITATION_FILE}: ожидается одно верхнеуровневое поле version')
+    field = fields[0]
+    value = re.fullmatch(rb"""(version[ \t]*:[ \t]+)(['"]?)[\w.+-]+\2([ \t]*(?:\#[^\r\n]*)?)""",
+                         field[0])
+    if value is None:
+        raise VersionError(f'{CITATION_FILE}: ожидается однострочное значение поля version')
+    prefix, quote, suffix = value.groups()
+    updated = prefix + quote + version.encode('ascii') + quote + suffix
+    if updated != field[0]:
+        path.write_bytes(source[:field.start()] + updated + source[field.end():])
+
+
 def check_push(lines):
     for line in lines:
         _, candidate, destination, base = line.split()
@@ -119,7 +137,7 @@ def check_version(base, candidate):
 
 def check_generated_paths():
     if git('diff', '--quiet', '--', *GENERATED, ok=(0, 1)).returncode:
-        raise VersionError('В файле версии или таблицах есть неподготовленные изменения. '
+        raise VersionError('В файле версии, CITATION.cff или таблицах есть неподготовленные изменения. '
                            'Добавьте нужные изменения в индекс перед запуском.')
 
 
@@ -160,6 +178,7 @@ def prepare_index():
         checkout_tree(tree, candidate, folder / 'index')
         if version is not None:
             set_version(candidate / VERSION_FILE, version)
+            set_citation_version(candidate / CITATION_FILE, version)
         for table in TABLES:
             subprocess.run((sys.executable, '-B', f'tools/{Path(table).stem}.py'), cwd=candidate, check=True)
         check_startup(candidate, folder / 'settings')

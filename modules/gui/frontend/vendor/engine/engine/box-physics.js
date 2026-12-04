@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* R26 · box-physics.js — РЕШАТЕЛЬ РАСТАЛКИВАНИЯ ПРЯМОУГОЛЬНИКОВ БЕЗ ПОВОРОТОВ.
+/* Intergentum · box-physics.js — РЕШАТЕЛЬ РАСТАЛКИВАНИЯ ПРЯМОУГОЛЬНИКОВ БЕЗ ПОВОРОТОВ.
 
    ГРАНИЦА ОТВЕТСТВЕННОСТИ — ЖЁСТКАЯ:
      ЗНАЕТ:    плоские массивы cx, cy, ex, ey (центры и ПОЛУэкстенты), роль тела, цели ведомых.
-     НЕ ЗНАЕТ: что такое нода, комната, слот, якорь, скоуп, rscale, parentIdx, DOM, R26-движок.
+     НЕ ЗНАЕТ: что такое нода, комната, слот, якорь, скоуп, rscale, parentIdx, DOM, Graph-движок.
      ОТДАЁТ:   новые позиции + журнал толчков + счётчики (итерации, активное множество, причина).
 
    Зачем так. Первая попытка второго такта развалилась потому, что физику ящиков и координатную
@@ -478,7 +478,9 @@
     return { outer: it, best: best, last: res };
   }
 
-  root.R26Boxes = {
+  const app = root.Intergentum ||= {};
+  const graph = app.graph ||= {};
+  graph.Boxes = {
     _grid: function (W) { var g = W._grid; return g ? { ячеек: g.nc, размерЯчейки: Math.round(g.cell), записей: g.used } : null; },
     profOn: function (W) { W._prof = { pairsCalls: 0, pairsMs: 0, cands: 0, resolveMs: 0, overlapMs: 0, overlapCalls: 0 }; },
     profOff: function (W) { var p = W._prof; W._prof = null; return p; },

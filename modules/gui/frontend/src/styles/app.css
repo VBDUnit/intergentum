@@ -589,7 +589,11 @@ body { background: var(--app-bg); }
 .sform-num > .ctrl-slider { flex: 1 1 auto; min-width: 80px; }
 .sform-list { display: flex; flex-direction: column; gap: 4px; flex: 1 1 auto; min-width: 0; }
 .sform-list__chips { display: flex; flex-wrap: wrap; gap: 4px; }
-.sform-secret { display: flex; align-items: center; gap: var(--sp-2); }
+.sform-secret, .sform-secret__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.sform-field:has(.sform-secret[data-editing]) { grid-template-columns: minmax(0, 1fr); }
+.sform-field:has(.sform-secret[data-editing]) > * { grid-column: 1; }
+.sform-secret[data-editing] { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; }
+.sform-secret[data-editing] > .ctrl-textfield { min-width: 0; }
 .sform-secret__state { color: var(--ink-mut); }
 .sform-raw .ctrl-textarea__input { font-family: var(--font-mono); font-size: 12px; }
 @container (max-width: 420px) {
@@ -642,7 +646,14 @@ body { background: var(--app-bg); }
 .sform-field--in-header .sform-field__label { white-space: normal; }
 .sform-preset-help { flex-basis: 100%; color: var(--ink-dim); font-size: var(--sz-xs); }
 .sform-ent[data-collapsed] .sform-ent__body { display: none; }
-.sform-name { flex: 0 1 200px; }
+.sform-ents__bar { flex-wrap: wrap; }
+.sform-name { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); flex: 1 1 100%; min-width: 0; }
+.sform-name > :is(.ctrl-select, .ctrl-textfield) { flex: 1 1 12em; min-width: 0; }
+.sform-name > .sform-note { flex-basis: 100%; }
+.sform-ent__actions { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
+.sform-ent__menu > summary, .sform-ent__advanced > summary { cursor: pointer; color: var(--ink-dim); padding: var(--sp-1) var(--sp-2); }
+.sform-ent__menu > summary { list-style: none; text-align: end; }
+.sform-ent__advanced { margin-top: var(--sp-1); border-top: 1px solid var(--line); }
 /* текст не разбирается */
 .sform-error { display: flex; flex-direction: column; gap: var(--sp-2); align-items: flex-start; padding: var(--sp-3); }
 .sform-search { position: relative; margin-bottom: var(--sp-2); }

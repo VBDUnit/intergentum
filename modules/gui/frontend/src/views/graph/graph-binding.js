@@ -61,7 +61,7 @@ export function createGraphBinding(engine, mirror, colors = null) {
   const d = engine.demiurge;
   const A = mirror.A;
   // Лимиты ресайза (ручка движка, ставятся при рождении тела): плашке GUI — свой минимум, остальным — по умолчанию.
-  const defLimits = window.R26.Demiurge.defaultResizeLimits(engine.cfg);
+  const defLimits = window.Intergentum.graph.Demiurge.defaultResizeLimits(engine.cfg);
   d.resizeLimits = (info) => (info.kind === 'gui' ? [GUI_MIN_W, GUI_MIN_H, defLimits[2], defLimits[3]] : defLimits);
   let nodeOf = new Int32Array(1024).fill(-1);     // слот активности → индекс тела движка
   let sgenOf = new Uint32Array(1024);             // поколение слота на момент рождения ноды

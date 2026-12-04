@@ -22,6 +22,7 @@ from kernel.action_context import FRAME_ATOMIC_OPERATION
 from kernel.activities import FEED_INSERTED, MessageChangePayload, added_messages, feed_changes
 from kernel.entities.activity import AgentActivity
 from kernel.entities.chunks import TextChunk
+from kernel.modules import FUNCTION_ATOMIC
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from kernel.notifications import SEVERITY_WARNING
@@ -34,7 +35,7 @@ FINISHED_KEY = 'budget_control.finished'
 NO_FORWARD_KEY = 'no_forward'
 INFERENCE_DISABLE_KEY = 'inference.disable'
 ANSWER_KEY = 'answer'
-DEFAULT_PROVIDER_GLOBAL = 'default_inference_provider'
+CHOOSE_DEFAULT = 'inference_choose_default_provider'
 TEARDOWN_OPERATIONS = frozenset(('activities.delete_room', 'activities.delete_room_if_exists'))
 FALLBACK = 'Keep it lean: lead with the result and skip the recap — and finish the task.'
 
@@ -234,10 +235,10 @@ def on_agent_created(payload):
     for threshold, provider in sorted(((float(k), v) for k, v in policy.mapping.items())):
         if worst >= threshold:
             chosen = provider
-    if chosen is not None:
-        found, current = ctx.kernel_global_try_get_atomic(DEFAULT_PROVIDER_GLOBAL)
-        if not found or current != chosen:
-            ctx.kernel_global_set_atomic(DEFAULT_PROVIDER_GLOBAL, chosen)
+    if chosen is not None and ctx.kernel_module_exists_atomic('inference'):
+        functions = ctx.kernel_get_module_public_functions_atomic('inference')
+        if any(f.name == CHOOSE_DEFAULT and f.function_class == FUNCTION_ATOMIC for f in functions):
+            ctx.kernel_call_module_function_atomic('inference', CHOOSE_DEFAULT, chosen)
     return None
 
 

@@ -29,15 +29,41 @@ async def recorder_stop_recording():
 
 async def recorder_list_recordings(start=0, count=50):
     """Страница списка записей, новые первыми → `{total, items: [{id, frames, started, ended, recording, packed}]}`."""
+    return await recording_page(start, count, refresh_archives=True)
+
+
+async def refresh_archive_flags():
+    """Один листинг корня учитывает также архивы, добавленные или убранные вне рекордера."""
+    root, _ = storage.root()
+    if root is None:
+        return
+    version = state.LIST_VERSION.get()
+    try:
+        entries = await storage.run_act(storage.LIST_ACT, root)
+    except FileNotFoundError:
+        entries = ()
+    if state.LIST_VERSION.get() != version:
+        return  # состояние упаковки изменилось, пока читался каталог
+    archives = {item.name for item in entries if item.is_file and item.name.endswith(pack.SUFFIX)}
+    for index in state.INDEXES.values_snapshot():
+        index.packed = index.name + pack.SUFFIX in archives
+
+
+async def recording_page(start, count, *, refresh_archives):
     if type(start) is not int or start < 0 or type(count) is not int or not 0 < count <= PAGE_LIMIT:
         raise ValueError(f'страница — from ≥ 0 и 0 < count ≤ {PAGE_LIMIT}')
-    found = storage.recordings()
+    if refresh_archives:
+        await refresh_archive_flags()
+    found = storage.recording_names()
     live = state.RECORDING.get()
     items = []
-    for index in found[start:start + count]:
+    for name in found[start:start + count]:
+        index = playback.index_of(name)
+        if index is None:
+            continue
         item = index.summary()
         item['recording'] = live is not None and live.index is index
-        item['packed'] = await pack.packed(index)
+        item['packed'] = index.packed
         items.append(item)
     return {'total': len(found), 'items': items}
 
@@ -81,6 +107,7 @@ async def _pack_task(index):
         ctx.kernel_notify_atomic(SEVERITY_WARNING, 'recorder.pack_failed',
                                  {'recording': index.name, 'reason': f'{type(error).__name__}: {error}'})
     else:
+        index.packed = True
         ctx.kernel_notify_atomic(SEVERITY_INFO, 'recorder.recording_packed', {'recording': index.name, **result})
     finally:
         pack.publish(index.name, None)

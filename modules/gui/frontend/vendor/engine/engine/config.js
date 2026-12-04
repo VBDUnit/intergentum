@@ -1,22 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* R26 · config.js — единственный объект тюнинга (T-константы).
+/* Intergentum · config.js — единственный объект тюнинга (T-константы).
    Всё, что крутится на стенде, живёт здесь. Ничего «магического» по коду. */
-(function (R26) {
+(function (Graph) {
   // 2F · П-1: dc-хост может пере-исполнить модуль (стрим-обновление). Повтор запрещён:
   // перезапись прототипов под живыми экземплярами = химера старых и новых методов.
-  var __R = (typeof R26 !== 'undefined' ? R26 : (window.R26 || (window.R26 = {})));
-  if (__R.__loaded_config) { console.warn('[R26] модуль config: повторное исполнение подавлено (П-1)'); return; }
-  __R.__loaded_config = 1;
+  if (Graph.__loaded_config) { console.warn('[Intergentum] модуль config: повторное исполнение подавлено (П-1)'); return; }
+  Graph.__loaded_config = 1;
 
   // ИДЕМПОТЕНТНОСТЬ: этот файл может исполниться больше одного раза (загрузчик хоста /
   // hot-reload). Если каждый раз создавать НОВЫЙ объект, то модули, захватившие `const CFG =
-  // R26.CONFIG` ДО второго исполнения, останутся на старом — два разных конфига в одном мире,
+  // Graph.CONFIG` ДО второго исполнения, останутся на старом — два разных конфига в одном мире,
   // крутишь слайдер — часть движка его не видит. Именно это и происходило (найдено в G2).
   //
   // Мутируем СУЩЕСТВУЮЩИЙ объект → идентичность вечная, сколько бы раз файл ни исполнился.
   // Побочный плюс: значения, накрученные слайдерами, НЕ сбрасываются при hot-reload других файлов.
-  const CFG = R26.CONFIG || (R26.CONFIG = {});
+  const CFG = Graph.CONFIG || (Graph.CONFIG = {});
   // ДИСЦИПЛИНА ДВУХ СКОУПОВ. Флаги вложенности —
   // железобетонная разметка: ЦЕЛИ пишутся только при SCOPE.targets > 0 и SCOPE.fact === 0,
   // ФАКТ — только при SCOPE.fact > 0 и SCOPE.targets === 0. Проверяет каждый set_* в Вселенной,
@@ -32,12 +31,12 @@
   //
   // КОНТЕКСТ МИРА. Счётчики скоупов и конфиг
   // принадлежат ВСЕЛЕННОЙ (u.scope, u.cfg), а не странице: два движка — два мира — два набора счётчиков.
-  // R26.SCOPE / R26.CONFIG — КОНТЕКСТ ПО УМОЛЧАНИЮ: на нём живёт Вселенная, созданная без контекста
-  // (стенды, лаборатория). Движок всегда создаёт свой: R26.makeConfig() + R26.makeScope().
-  R26.makeScope = function () { return { targets: 0, fact: 0, layoutWrite: 0, layoutRead: 0, rebase: 0 }; };
-  R26.SCOPE = R26.SCOPE || R26.makeScope();
-  if (R26.SCOPE.rebase === undefined) R26.SCOPE.rebase = 0;
-  if (R26.SCOPE.layoutWrite === undefined) { R26.SCOPE.layoutWrite = 0; R26.SCOPE.layoutRead = 0; }
+  // Graph.SCOPE / Graph.CONFIG — КОНТЕКСТ ПО УМОЛЧАНИЮ: на нём живёт Вселенная, созданная без контекста
+  // (стенды, лаборатория). Движок всегда создаёт свой: Graph.makeConfig() + Graph.makeScope().
+  Graph.makeScope = function () { return { targets: 0, fact: 0, layoutWrite: 0, layoutRead: 0, rebase: 0 }; };
+  Graph.SCOPE = Graph.SCOPE || Graph.makeScope();
+  if (Graph.SCOPE.rebase === undefined) Graph.SCOPE.rebase = 0;
+  if (Graph.SCOPE.layoutWrite === undefined) { Graph.SCOPE.layoutWrite = 0; Graph.SCOPE.layoutRead = 0; }
   const DEFAULTS = {
     // --- время ---
     dt: 1 / 60,              // устарело после реформы: тик идёт на РЕАЛЬНОМ dt. Оставлено для headless-приёмок,
@@ -381,12 +380,12 @@
     // за экраном, показать маркер на центр сцены (клик — общий план). Стиль — по имени; нет своего — встроенная заглушка
     // (два кадра src, мигание markerAutoInterval). Разводка маркеров у края — зазор markerGapPx.
     overlayAutoMarker: true,
-    overlayAutoMarkerStyle: 'r26-scene',
+    overlayAutoMarkerStyle: 'intergentum-scene',
     overlayAutoMarkerSrc: ['assets/overlay/marker/arrow_w.png', 'assets/overlay/marker/arrow_b.png'],
     markerAutoInterval: 0.5,
     markerGapPx: 6,
     // БАЗОВЫЙ ПУТЬ АССЕТОВ (10.10.2026, запрос фронтенда Д-3): пути вида 'assets/…' — от логического корня ассетов движка;
-    // резолвер R26.assetUrl заменяет префикс 'assets/' на assetsBase. Касается всех путей движка: конфиг, описания json
+    // резолвер Graph.assetUrl заменяет префикс 'assets/' на assetsBase. Касается всех путей движка: конфиг, описания json
     // и пути внутри них, аргументы загрузчиков оверлея. Остальные пути ('./assets/…', '/…', 'http…', 'data:') — как есть.
     assetsBase: 'assets/',
     // СОДЕРЖИМОЕ: смен LOD контролов за кадр (onLODChanged) — по очереди, видимые, центр экрана первым (13.10.2026)
@@ -394,12 +393,12 @@
     // ТЕНИ НОД (09.10.2026, решение автора; dom-backend.js): спрайт под нодой на LOD 0. Множитель — к пику спрайта своей
     // темы (тёмные — 100 %, светлые — 40 %, автор 09.10.2026: светлые вдвое плотнее). Набор — любые картинки: соотношение и ядро движок вычисляет сам.
     nodeShadow: true,
-    // GUI-НОДА — скевоморфный скин (10.10.2026, канон R26 Design; dom-backend.js «GUI-НОДА»): брусок + крышка 9-срезом,
+    // GUI-НОДА — скевоморфный скин (10.10.2026, канон Graph Design; dom-backend.js «GUI-НОДА»): брусок + крышка 9-срезом,
     // параллакс бруска от центра экрана. guiSkinK — логических px на пиксель исходника; диапазон параллакса — экранные px.
     guiSkin: true,
     cameraGuiFitK: 2,         // перелёт к GUI-ноде: во сколько раз дальше обычного (плашка с воздухом)
     cameraStartOnGui: true,   // облёт при запуске/clear — на GUI-ноду, если она есть
-    guiSkinK: 0.67,   // (10.10.2026, автор: кромка как в R26 Design)
+    guiSkinK: 0.67,   // (10.10.2026, автор: кромка как в Graph Design)
     guiParallaxRangePx: 460,
     guiStackLayers: 1,      // (автор 10.10.2026: параллакс убрать) — только передний слой; >1 — вернуть стопку     // ВРЕМЕННО (эксперимент TMP_GUI_BARE): слоёв в стопке
     guiStackShiftPx: 16,   // потолок, экранные px (автор: вернуть как был)
@@ -496,7 +495,7 @@
     relaxPanRate: 0.06,          // П7 · ставка всем запиненным в кадре при панорамировании (1/с); 09.10.2026, автор: 0.5 → 0.06 (очень медленно — так и нужно)
     relaxZoomRate: 0.11,         // П7 · при зуме (1/с); 09.10.2026, автор: 1.0 → 0.11
     directorSettleEps: 0.5,      // пин ставится только ноде, чей факт догнал цель (мировые px): в пути — не пинить
-    stabAvg: 'median',       // алгоритм усреднения смещений пинов: имена — R26.Stabilizer.avgNames()
+    stabAvg: 'median',       // алгоритм усреднения смещений пинов: имена — Graph.Stabilizer.avgNames()
     stabWinsor: 0.2,         // доля веса, отсекаемая с каждого хвоста в winsor
     // Порог записи якоря: считанный якорь отличается от текущего меньше этого — не пишем.
     // Задан автором как 1e-9: если счёт верен, дрожать нечему, и порог остаётся страховкой.
@@ -593,18 +592,18 @@
   for (const k in DEFAULTS) if (!(k in CFG)) CFG[k] = copyVal(DEFAULTS[k]);
   // СВЕЖИЙ КОНФИГ ЭКЗЕМПЛЯРА: копия умолчаний + переопределения хозяина. Неизвестный ключ — громкое
   // предупреждение (опечатка в имени настройки иначе молча не действует).
-  R26.makeConfig = function (overrides) {
+  Graph.makeConfig = function (overrides) {
     const out = {};
     for (const k in DEFAULTS) out[k] = copyVal(DEFAULTS[k]);
     if (overrides) for (const k in overrides) {
-      if (!(k in DEFAULTS)) console.warn('[R26] makeConfig: неизвестная настройка «' + k + '»');
+      if (!(k in DEFAULTS)) console.warn('[Intergentum] makeConfig: неизвестная настройка «' + k + '»');
       out[k] = copyVal(overrides[k]);
     }
     return out;
   };
   // РАМОЧНЫЕ ОТСТУПЫ АКТИВНОЙ ОРИЕНТАЦИИ: единственный источник для всех, кто меряет рамку.
   // Объект — один на конфиг (без аллокаций); читать сразу, не хранить.
-  R26.framePads = function (cfg) {
+  Graph.framePads = function (cfg) {
     const o = cfg._framePads || (cfg._framePads = { L: 0, T: 0, R: 0, B: 0 });
     if (cfg.layoutOrientation === 'v') { o.L = cfg.frameVL; o.T = cfg.frameVT; o.R = cfg.frameVR; o.B = cfg.frameVB; }
     else { o.L = cfg.frameL; o.T = cfg.frameT; o.R = cfg.frameR; o.B = cfg.frameB; }
@@ -612,17 +611,17 @@
   };
   // РЕЗОЛВЕР ПУТЕЙ АССЕТОВ (cfg.assetsBase). p — строка или { тон: строка } (кадры по темам) → то же с разрешёнными путями.
   // Зовётся один раз — при загрузке/определении ассета, не в кадре.
-  R26.assetUrl = function (cfg, p) {
+  Graph.assetUrl = function (cfg, p) {
     if (typeof p !== 'string') {
       if (!p || typeof p !== 'object') return p;
-      const o = {}; for (const k in p) o[k] = R26.assetUrl(cfg, p[k]); return o;
+      const o = {}; for (const k in p) o[k] = Graph.assetUrl(cfg, p[k]); return o;
     }
     let b = cfg && cfg.assetsBase;
     if (b == null || b === 'assets/' || p.indexOf('assets/') !== 0) return p;
     b = String(b); if (b && b[b.length - 1] !== '/') b += '/';
     return b + p.slice(7);
   };
-  R26.CONFIG_DEFAULTS = DEFAULTS;
+  Graph.CONFIG_DEFAULTS = DEFAULTS;
   for (const k in DEFAULTS) if (Array.isArray(DEFAULTS[k])) Object.freeze(DEFAULTS[k]);
   Object.freeze(DEFAULTS);   // умолчания неизменны: менять можно только конфиг экземпляра
-})(window.R26 || (window.R26 = {}));
+})(window.Intergentum.graph);

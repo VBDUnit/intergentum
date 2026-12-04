@@ -13,7 +13,7 @@
 //   warm — iframe в DOM, display:none, JS жив (rAF браузер сам засыпает)
 //   cold — iframe УБИТ, остался постер; клик по постеру — реинкарнация
 //
-// Viewport-broadcast: {type:'r26:viewport', rect, scale, host, visible,
+// Viewport-broadcast: {type:'intergentum:viewport', rect, scale, host, visible,
 // gesture} — экранное положение слота с учётом ВСЕХ transform предков
 // (панорама/масштаб графа входят в getBoundingClientRect бесплатно).
 // Для параллакса: контент знает, где он в кадре, и крутит камеру.
@@ -24,19 +24,19 @@
 //   матрицы: ноль layout-чтений во время жеста + флаг gesture, по которому
 //   мы не переназначаем температуры до конца жеста.
 //
-// Обратный канал от контента: {type:'r26:height', h} — желаемая высота,
+// Обратный канал от контента: {type:'intergentum:height', h} — желаемая высота,
 // клампится токеном --iframe-max-h (дока §6).
-// {type:'r26:aspect', ratio} — ширина / высота слота в ленте. Слот следует
+// {type:'intergentum:aspect', ratio} — ширина / высота слота в ленте. Слот следует
 // за своей шириной средствами CSS, даже когда кадр ещё скрыт.
 //
 // Состояние (договор жизненного цикла, l1/lifecycle.js). Песочницу убивают
 // без предупреждения (холод, тормоза, уход из окна), поэтому она СДАЁТ
 // состояние заранее, по мере изменений:
-//   из песочницы  {type:'r26:state', state}   — «вот моё состояние», любое
+//   из песочницы  {type:'intergentum:state', state}   — «вот моё состояние», любое
 //                                               клонируемое значение
-//   в песочницу   {type:'r26:restore', state} — после загрузки, если есть что
-//                 {type:'r26:show'} / {type:'r26:hide'} / {type:'r26:lod', lod}
-// На 'r26:hide' песочница может прислать последнее 'r26:state'; хост ждёт
+//   в песочницу   {type:'intergentum:restore', state} — после загрузки, если есть что
+//                 {type:'intergentum:show'} / {type:'intergentum:hide'} / {type:'intergentum:lod', lod}
+// На 'intergentum:hide' песочница может прислать последнее 'intergentum:state'; хост ждёт
 // его недолго и не обижается, если не дождался. Ключ состояния — stateKey из
 // опций или ключ показа; без них — id чанка.
 // LOD ниже 2 — только постер: на сжатом плане живой код не нужен.
@@ -47,8 +47,8 @@
 //
 // Язык интерфейса (Л-6): рантайм создаётся с текущим кодом — viewer.lang;
 // смена языка уходит всем кадрам с живым JS (live и warm) сообщением
-// {type:'r26:lang', lang}, рантайм обновляет viewer.lang и зовёт подписчиков
-// viewer.onLang(fn). Тот же r26:lang шлётся на каждую загрузку кадра: язык
+// {type:'intergentum:lang', lang}, рантайм обновляет viewer.lang и зовёт подписчиков
+// viewer.onLang(fn). Тот же intergentum:lang шлётся на каждую загрузку кадра: язык
 // мог смениться между созданием и onload.
 
 import {Pool}   from '../l1/pool.js';
@@ -105,11 +105,11 @@ function hostTheme() {
 // Смена языка: подписи постера, title и lang кадра, сообщение внутрь.
 Texts.onChange((ev) => { for (const h of Array.from(mounted)) h._relabel(ev); });
 
-// Смена темы хозяина (data-theme корня): внутрь — r26:theme, рантайм обновляет viewer.theme и зовёт viewer.onTheme.
+// Смена темы хозяина (data-theme корня): внутрь — intergentum:theme, рантайм обновляет viewer.theme и зовёт viewer.onTheme.
 if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {
   new MutationObserver(() => {
     const theme = hostTheme();
-    for (const h of Array.from(mounted)) h._post({type: 'r26:theme', theme});
+    for (const h of Array.from(mounted)) h._post({type: 'intergentum:theme', theme});
   }).observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']});
 }
 
@@ -117,15 +117,15 @@ if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') 
 if (typeof window !== 'undefined') {
   window.addEventListener('message', (e) => {
     const d = e.data;
-    if (!d || typeof d.type !== 'string' || d.type.slice(0, 4) !== 'r26:') return;
+    if (!d || typeof d.type !== 'string' || !d.type.startsWith('intergentum:')) return;
     for (const h of mounted) {
       if (h._iframe && h._iframe.contentWindow === e.source) {
-        if (d.type === 'r26:height') h._requestSize('height', d.h);
-        else if (d.type === 'r26:aspect' && h.opts?.placement === 'feed') h._requestSize('aspect', d.ratio);
-        else if (d.type === 'r26:state') h._acceptState(d.state);
-        else if (d.type === 'r26:call') h._acceptCall(d);
-        else if (d.type === 'r26:value') h._acceptValue(d.value);
-        else if (d.type === 'r26:open') h._acceptOpen();
+        if (d.type === 'intergentum:height') h._requestSize('height', d.h);
+        else if (d.type === 'intergentum:aspect' && h.opts?.placement === 'feed') h._requestSize('aspect', d.ratio);
+        else if (d.type === 'intergentum:state') h._acceptState(d.state);
+        else if (d.type === 'intergentum:call') h._acceptCall(d);
+        else if (d.type === 'intergentum:value') h._acceptValue(d.value);
+        else if (d.type === 'intergentum:open') h._acceptOpen();
         return;
       }
     }
@@ -235,7 +235,7 @@ function factory() {
     _acceptCall(d) {
       const id = d.id;
       // Текст — на языке интерфейса в момент отказа; код — для просмотрщика.
-      const fail = (code, msg) => this._reply({type: 'r26:reply', id, ok: false, code,
+      const fail = (code, msg) => this._reply({type: 'intergentum:reply', id, ok: false, code,
         error: msg || Texts.t('iframe.err.' + code)});
       const failWith = (e) => {
         const code = (e && typeof e.code === 'string' && e.code) || 'failed';
@@ -266,7 +266,7 @@ function factory() {
         if (this._iframe !== iframe) return;        // песочницу убили — отвечать некому
         const payload = res && res.payload;
         const tr = payload instanceof ArrayBuffer ? [payload] : payload?.bytes instanceof ArrayBuffer ? [payload.bytes] : [];
-        this._reply({type: 'r26:reply', id, ok: true, contentType: res && res.contentType, payload}, tr);
+        this._reply({type: 'intergentum:reply', id, ok: true, contentType: res && res.contentType, payload}, tr);
       }, (e) => {
         done();
         if (this._iframe !== iframe) return;
@@ -316,7 +316,7 @@ function factory() {
     _relabel(ev) {
       this._paintPosterState();
       this._paintLabel();
-      if (ev && ev.reason === 'lang') this._post({type: 'r26:lang', lang: Texts.lang()});
+      if (ev && ev.reason === 'lang') this._post({type: 'intergentum:lang', lang: Texts.lang()});
     },
     _key: null, _state: undefined, _lod: 2, _hideWaiters: null,
 
@@ -343,12 +343,12 @@ function factory() {
       this._lastSent = '';
       Ticker.request();
       // Язык — первым: просмотрщик рисует восстановленное уже на нужном языке.
-      this._post({type: 'r26:lang', lang: Texts.lang()});
-      this._post({type: 'r26:theme', theme: hostTheme()});
+      this._post({type: 'intergentum:lang', lang: Texts.lang()});
+      this._post({type: 'intergentum:theme', theme: hostTheme()});
       if (this._state === undefined && this.stateKey) this._state = Lifecycle.peek(this.stateKey);
-      if (this._state !== undefined) this._post({type: 'r26:restore', state: this._state});
-      this._post({type: 'r26:lod', lod: this._lod});
-      this._post({type: 'r26:show'});
+      if (this._state !== undefined) this._post({type: 'intergentum:restore', state: this._state});
+      this._post({type: 'intergentum:lod', lod: this._lod});
+      this._post({type: 'intergentum:show'});
     },
 
     onShow(key, ctx) {
@@ -360,7 +360,7 @@ function factory() {
     },
     onHide() {
       if (!this._iframe) return this._state;
-      this._post({type: 'r26:hide'});
+      this._post({type: 'intergentum:hide'});
       return new Promise((res) => {
         (this._hideWaiters || (this._hideWaiters = [])).push(res);
         setTimeout(() => res(this._state), HIDE_WAIT_MS);
@@ -370,7 +370,7 @@ function factory() {
       // Опция тоже: иначе следующий update() строки вернул бы старый LOD.
       if (this.opts && this.opts.lod != null) this.opts.lod = lod | 0;
       this._lod = this.heavyLod = lod | 0;
-      this._post({type: 'r26:lod', lod: this._lod});
+      this._post({type: 'intergentum:lod', lod: this._lod});
       Ticker.request();
     },
 
@@ -445,7 +445,7 @@ function factory() {
     _queueBroadcast(rect, scale, vis, vw, vh, gesture) {
       if (!this._iframe || this._temp === 'cold') return;
       const msg = {
-        type: 'r26:viewport',
+        type: 'intergentum:viewport',
         rect: {x: +rect.left.toFixed(1), y: +rect.top.toFixed(1),
                w: +rect.width.toFixed(1), h: +rect.height.toFixed(1)},
         scale: +scale.toFixed(3),

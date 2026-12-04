@@ -27,6 +27,7 @@
 // onContextMenu(kind, id, {x, y, event, keyboard}) — правый щелчок по строке
 // или рамке комнаты и клавиша меню / Shift+F10 на выделенной (Л-15).
 
+import { attachTouchScroll } from '../l1/touch_scroll.js';
 import {Virt}         from '../l1/virt.js';
 import {Ticker}       from '../l1/ticker.js';
 import {IdSpringBank} from '../l1/id_spring_bank.js';
@@ -284,6 +285,11 @@ export class TreeView {
     // отпускание над той же целью — щелчок. Нативный click требует ОДИН узел
     // DOM на нажатие и отпускание, а дерево между ними вправе сменить узел
     // (финал морфа, уход строки из окна) — щелчок терялся.
+    this.touch = attachTouchScroll(this.node, {
+      accepts: e => !this._suspended && !e.target.closest('.ctrl-scrollbar'),
+      consume: () => { this._press = null; this._lastClick = null; this._clearHover(); },
+      scroll: delta => { this._reconcileForInput(); return this.virt.scrollBy(delta); },
+    });
     this._onPointerDown   = (e) => this._handleDown(e);
     this._onPointerUp     = (e) => this._handleUp(e);
     this._onPointerCancel = () => { this._press = null; };
@@ -296,7 +302,9 @@ export class TreeView {
     this.node.addEventListener('contextmenu',   this._onContextMenu);
 
     // Hover / freeze. Колесо — свой скролл: ведёт barY, visualY следует.
-    this._onPointerMove  = (e) => { this._trackOwnHover(e); this._trackHover(e); };
+    this._onPointerMove  = (e) => {
+      if (e.pointerType !== 'touch') { this._trackOwnHover(e); this._trackHover(e); }
+    };
     this._onPointerLeave = () => { this._press = null; this._setOwnHover(null, null, null); this._clearHover(); };
     this._onWheel        = (e) => this._handleWheel(e);
     this._onTouchMove    = () => this._clearHover();
@@ -330,6 +338,7 @@ export class TreeView {
   }
 
   destroy() {
+    this.touch.destroy();
     this.virt.destroy();
     for (const t of this.liveBoxes.values()) relBox(t);
     for (const g of this.liveGuides.values()) relGuide(g);
@@ -423,6 +432,7 @@ export class TreeView {
     Ticker.request();
   }
   onHide() {
+    this.touch.cancel();
     this._clearHover();
     this._reconcileForInput();   // поездка reveal не переживает сон
     this._press = null;
@@ -1146,6 +1156,7 @@ export class TreeView {
       return;
     }
     this.setSelected(tg.t, tg.id);
+    if (e.pointerType === 'touch') this.opts.onTap?.(tg.t, tg.id);
     // Двойной. Мышь: счёт щелчков браузера (mouseup.detail) — он считает по
     // системному интервалу и расстоянию и не зависит от узла DOM; решение
     // примет _handleMouseUp, который придёт сразу следом. Перо/тач или
@@ -1287,11 +1298,7 @@ export class TreeView {
   _handleWheel(e) {
     e.preventDefault();
     this._reconcileForInput();
-    const max = this.virt.getMaxY();
-    let y = this.virt.barY + e.deltaY;
-    if (y < 0) y = 0; else if (y > max) y = max;
-    this.virt.setBarY(y);
-    this.virt.setVisualY(this.virt.barY);
+    this.virt.scrollBy(e.deltaY);
     // После прокрутки под неподвижным указателем оказалась ДРУГАЯ строка.
     // pointermove не придёт (мышь не двигалась), так что якорь берём сами.
     this._anchorAtPointer(e.clientY);

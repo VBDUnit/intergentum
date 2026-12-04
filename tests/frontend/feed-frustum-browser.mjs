@@ -18,7 +18,7 @@ export async function testFeedFrustum(host) {
     await new Promise((resolve, reject) => { script.onload = resolve; script.onerror = reject; document.head.append(script); });
   }
   host.style.cssText = 'position:relative;width:760px;height:550px';
-  const engine = R26.createEngine({ autoRun: false, startScenario: false, hostLifecycle: true,
+  const engine = Intergentum.graph.createEngine({ autoRun: false, startScenario: false, hostLifecycle: true,
     config: { debugHud: false, assetsBase: base + 'assets/' } });
   engine.attach(host);
   const world = createWorld(), A = {}, watchers = new Set();
@@ -53,7 +53,7 @@ export async function testFeedFrustum(host) {
     for (const fn of watchers) fn({ world: true, resets: true, created: changes.acts, attr: [], died: [], gone: [] });
     for (let i = 0; i < 180; i++) { binding.flush(); engine.step(1 / 60); }
     const body = binding.nodeOfActivity('agent'), pos = [0, 0];
-    R26.math.getWorldPos(engine.universe, body, pos);
+    Intergentum.graph.math.getWorldPos(engine.universe, body, pos);
     engine.flyToPoint(pos[0], pos[1], 0, 1);
     await frames(15);
     const f = getFeed();
@@ -82,6 +82,24 @@ export async function testFeedFrustum(host) {
     engine.flyToPoint(camera.cx, camera.cy, 0, camera.k);
     await frames(25);
     check(getFeed()?.captureView().stick, 'tail stays pinned when node returns');
+    // A second finger over an agent's open feed belongs to its content.
+    const rect = getFeed().node.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
+    const touch = (type, id, dx) => getFeed().node.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, pointerType: 'touch', pointerId: id, isPrimary: id === 1,
+      clientX: cx + dx, clientY: cy, button: 0, buttons: 1,
+    }));
+    const stationary = engine.getCamera();
+    touch('pointerdown', 1, 0);
+    check(engine.input.primaryRole === 'content', 'open feed owns touch');
+    touch('pointerdown', 2, 15);
+    touch('pointermove', 2, 30);
+    touch('pointermove', 2, 55);
+    touch('pointercancel', 1, 0);
+    touch('pointercancel', 2, 55);
+    const afterTouch = engine.getCamera();
+    check(['cx', 'cy', 'k'].every(key => stationary[key] === afterTouch[key]) &&
+      engine.input.pointers.size === 0, 'content gesture leaves camera still and releases both contacts');
     return { anchor: restored.ids[0], before: before.anchorY, after: restored.anchorY, tailRestored: true, acquired, released };
   } finally { content.destroy(); binding.destroy(); engine.detach(); }
 }

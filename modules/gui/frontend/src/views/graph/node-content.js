@@ -43,7 +43,7 @@ export function installNodeContent(engine, mirror, opts = {}) {
   }
 
   function makeFeed() {
-    const v = createFeedView(feeds, { send, edit, remove, stop });
+    const v = createFeedView(feeds, { send, edit, remove, stop, followOnSend: true });
     const c = { el: v.el, view: v };
     c.onShow = (nodeId, ctx) => v.onShow(`${PLACE}/${v.activityId}`, { lod: ctx.lod, getScale: ctx.getScale, emit: ctx.emit });
     c.onHide = () => v.onHide();

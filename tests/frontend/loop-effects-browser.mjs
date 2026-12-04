@@ -22,7 +22,7 @@ async function run() {
   }
   const host = document.createElement('div');
   host.style.cssText = 'position:relative;width:1000px;height:700px'; document.body.append(host);
-  const engine = R26.createEngine({ autoRun: false, startScenario: false, hostLifecycle: true,
+  const engine = Intergentum.graph.createEngine({ autoRun: false, startScenario: false, hostLifecycle: true,
     config: { debugHud: false, accessValidator: true, assetsBase: base + 'assets/' } });
   engine.attach(host);
   let world = createWorld(), serial = 0, now = 0;
@@ -44,7 +44,7 @@ async function run() {
   const stage = state => B.metaSetRec('activity', 'agent', 'semilocal', 'loop_guard.stage', 'loop_guard', toDict({ state, incident: 1 }));
   const sprite = () => {
     const ov = engine.overlay;
-    for (let i = 0; i < ov.liveN; i++) { const s = ov.live[i]; if (ov.assets[ov.asset[s]]?.name === 'fmaos-dizzy-stars') return s; }
+    for (let i = 0; i < ov.liveN; i++) { const s = ov.live[i]; if (ov.assets[ov.asset[s]]?.name === 'intergentum-dizzy-stars') return s; }
     return -1;
   };
   try {
@@ -89,7 +89,7 @@ async function run() {
     tick(); tick(); geometry(body, slot);
     check(Math.abs(ov.aabb[slot * 4 + 2] - ov.aabb[slot * 4] - beforeResize) > 1, 'sprite width updates with card resize');
     const pos = [0, 0], overview = engine.getCamera(), view = engine._view();
-    R26.math.getWorldPos(engine.universe, body, pos);
+    Intergentum.graph.math.getWorldPos(engine.universe, body, pos);
     const size = engine.screenRectOf(body), worldWidth = size.w / overview.k;
     const zoomOnStars = width => {
       engine.flyToPoint(pos[0], pos[1] - size.h / overview.k * 0.77, 0, width / worldWidth);

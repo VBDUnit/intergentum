@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+import { TreeView } from '../../modules/gui/frontend/vendor/controls/l4/tree.js';
+import { SyntaxView } from '../../modules/gui/frontend/vendor/controls/l4/syntax_view.js';
 import { Feed } from '../../modules/gui/frontend/vendor/controls/l4/feed.js';
 import { EditorRow, MessageRow } from '../../modules/gui/frontend/vendor/controls/l4/message.js';
 import { ChunkRegistry } from '../../modules/gui/frontend/vendor/controls/l4/chunk_host.js';
@@ -60,7 +62,37 @@ async function teleport(r, idx, align) {
   r.teleportTo(idx, align);
   await settle();
 }
+let touchView, taps, holds;
 globalThis.feedProbe = {
+  async touchCase(kind) {
+    touchView?.destroy();
+    touchView = null;
+    feed?.destroy();
+    feed = null;
+    taps = holds = 0;
+    if (kind === 'tree') {
+      const items = Array.from({length: 160}, (_, i) =>
+        ({id: String(i), kind: 'file', level: 0, data: {label: 'Item ' + i}}));
+      touchView = new TreeView({host, items, onTap: () => taps++});
+    } else if (kind === 'editor') {
+      touchView = new SyntaxView({host, text: Array.from({length: 160}, (_, i) => 'line ' + i).join('\n')});
+      touchView.node.style.height = '100%';
+    } else {
+      mount(160, () => [44, 44]);
+      if (kind === 'palette') {
+        feed.update({draggable: true, dragLayer: document.body, onDragStart(info) {
+          holds++;
+          feed.endDrag(info.node);
+        }});
+      }
+      await teleport(feed.reel, 0, 'start');
+    }
+    await settle(10);
+  },
+  touchPosition() {
+    return { position: touchView ? touchView.virt.visualY : feed.reel.fraction(),
+      taps, holds, focused: !!touchView?.ta && document.activeElement === touchView.ta };
+  },
   async modelCases() {
     const r = mount(100, i => i === 20 ? [820,820] : [24,24]);
     await teleport(r,20,'start');

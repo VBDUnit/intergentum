@@ -28,6 +28,8 @@ from modules.recorder import state, words
 
 ROOT_FOLDER = 'recordings'
 WORKING_DIR = 'working_dir'
+ARCHIVE_SUFFIX = '.tar.xz'
+SCAN_BATCH = 16
 BODIES = 'bodies'
 FRAME_SUFFIX = '.frame'
 TEMP_SUFFIX = '.tmp'
@@ -88,6 +90,7 @@ class Index:
         self.deleted = False
         self.source_version = None
         self.schedule = None
+        self.packed = False
 
     @property
     def bodies(self):
@@ -100,9 +103,11 @@ class Index:
         return tuple(self.entries.snapshot())
 
     def summary(self):
-        entries = self.snapshot()
-        return {'id': self.name, 'frames': len(entries), 'started': entries[0].time if entries else None,
-                'ended': entries[-1].time if entries else None}
+        count = self.count()
+        first = self.entries.try_get(0)[1] if count else None
+        last = self.entries.try_get(count - 1)[1] if count else None
+        return {'id': self.name, 'frames': count, 'started': first.time if first else None,
+                'ended': last.time if last else None}
 
     def group(self, position):
         """Опорная группа позиции: номер позиции I не позже неё и позиции до неё включительно; I нет — `None`."""
@@ -252,32 +257,42 @@ async def mark_folder(name, path):
 
 # --- скан -------------------------------------------------------------------------------------------------------
 
-async def scan():
+async def scan(progress=None):
     """Перечитать корень: индексы всех записей. Запись, которую пишет писалка, не трогаем (её индекс живой).
     Корня нет — записей нет. Вернуть число записей."""
     path, _ = root()
-    recording = state.RECORDING.get()
-    live = recording.index.name if recording is not None else None
-    found = {}
+    initial = dict(state.INDEXES.snapshot())
+    listing = []
     if path is not None and await run_act(EXISTS_ACT, path):
         await mark_root(path)
-        for entry in await run_act(LIST_ACT, path):
-            if not entry.is_dir or RECORDING_NAME.match(entry.name) is None or entry.name == live:
+        listing = await run_act(LIST_ACT, path)
+    names = sorted((item.name for item in listing if item.is_dir and RECORDING_NAME.fullmatch(item.name)),
+                   key=recording_order, reverse=True)
+    archives = {item.name for item in listing if item.is_file and item.name.endswith(ARCHIVE_SUFFIX)}
+    for processed, name in enumerate(names, 1):
+        previous = initial.pop(name, None)
+        index = Index(name, os.path.join(path, name))
+        live = state.RECORDING.get()
+        if live is None or live.index.name != name:
+            try:
+                await mark_folder(name, index.path)
+                await load_index(index)
+            except FileNotFoundError:
                 continue
-            index = Index(entry.name, os.path.join(path, entry.name))
-            await mark_folder(entry.name, index.path)        # записи, сделанные до описаний папок
-            await load_index(index)
-            found[entry.name] = index
-    for name in state.INDEXES.keys_snapshot():
-        if name != live and name not in found:
-            removed, gone = state.INDEXES.try_remove(name)
-            if removed:
-                gone.deleted = True
-    for name, index in found.items():
-        known, old = state.INDEXES.try_get(name)
-        if known and old.count() == index.count() and old.source_version == index.source_version and not old.deleted:
-            continue                            # окна держат прежний индекс; файлы те же
-        state.INDEXES.set(name, index)
+            current = state.INDEXES.try_get(name)[1]
+            if current is previous:
+                if current is None or current.deleted or current.count() != index.count() or current.source_version != index.source_version:
+                    index.packed = name + ARCHIVE_SUFFIX in archives
+                    state.INDEXES.set(name, index)
+                else:
+                    current.packed = current.packed or name + ARCHIVE_SUFFIX in archives
+        if progress and (processed == 1 or processed % SCAN_BATCH == 0):
+            progress(processed, len(names))
+    for name, old in initial.items():
+        live = state.RECORDING.get()
+        if (live is None or live.index is not old) and state.INDEXES.try_get(name)[1] is old:
+            state.INDEXES.try_remove(name)
+            old.deleted = True
     return state.INDEXES.size()
 
 
@@ -311,10 +326,18 @@ async def load_index(index):
                                        {'recording': index.name, 'files': strange})
 
 
-def recordings():
+def recording_order(name):
+    return name.split('_', 1)[1], name
+
+
+def recording_names():
     """Записи по времени начала, новые первыми."""
-    indexes = [index for index in state.INDEXES.values_snapshot() if not index.deleted]
-    return sorted(indexes, key=lambda index: index.name.split('_', 1)[1], reverse=True)
+    generation = state.INDEXES.change_counter
+    cached, ordered = state.CATALOG_ORDER.get()
+    if generation != cached:
+        ordered = tuple(sorted(state.INDEXES.keys_snapshot(), key=recording_order, reverse=True))
+        state.CATALOG_ORDER.set((generation, ordered))
+    return ordered
 
 
 # --- удаление -----------------------------------------------------------------------------------------------------

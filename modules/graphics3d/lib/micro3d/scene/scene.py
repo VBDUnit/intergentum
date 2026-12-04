@@ -57,7 +57,7 @@ class Scene:
 
     __slots__ = ("_axes", "_active_h", "_live_bytes", "_limits", "root", "_next_id", "_next_salt",
                  "node_count", "_active_camera", "unit", "_environment", "_fonts", "_names", "_check",
-                 "_check_sig", "_surfaces")
+                 "_check_sig", "_surfaces", "auto_exposure", "exposure_compensation")
 
     def __init__(self, limits=None, unit=1.0, up="Y", *, _h=None):
         """unit — метров в одной единице сцены (1.0 — метры, как glTF; 0.001 — мм). Читает его
@@ -74,6 +74,8 @@ class Scene:
             raise MalformedError("unit: a positive finite number (meters per scene unit)")
         if not (u > 0.0) or u == float("inf"):
             raise MalformedError("unit: a positive finite number (meters per scene unit)")
+        self.auto_exposure = True
+        self.exposure_compensation = 0.0
         self.unit = u
         self._limits = limits if limits is not None else DEFAULT
         self._active_h = None                  # существо ТЕКУЩЕГО процесса (или None)

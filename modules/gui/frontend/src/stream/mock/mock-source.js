@@ -614,10 +614,6 @@ export function createMockSource(opts = {}) {
   // состояние (и в I, и в P). kernel_languages — языки ядра; kernel_language_next — настройка «язык после перезапуска».
 
   const providerNow = () => String(settings.value('settings:inference', 'default_provider') ?? '');
-  const localPreset = () => {
-    const p = settings.value('settings:inference', 'providers')?.lmstudio;
-    return p?.base_url === 'http://localhost:1234/v1' && p.enabled !== false ? p.base_url : '';
-  };
   const hasProvider = () => !!settings.value('settings:inference', 'providers')?.[providerNow()];
   function guiState() {
     return B.dict({ sessions: 1, kernel_languages: [...SUPPORTED_LANGUAGES], kernel_language_next: KERNEL.language });
@@ -743,9 +739,22 @@ export function createMockSource(opts = {}) {
     [INTENT.FS_WRITE_TEXT]: noSettings((args) => writeText(args)),
     // тулы настроек (К-Н1): текст файла целиком, те же аргументы и ответы, что у текстовых тулов; target — id файла
     // тулы настроек: копия настроек и изменения (канон v26.131), как у настоящего модуля gui; target — имя модуля
+    [INTENT.DEFAULT_PROVIDER_STATUS]: () => {
+      const name = providerNow();
+      const providers = settings.value('settings:inference', 'providers');
+      const p = providers?.[name];
+      const rows = settings.read({ target: 'inference' }).value?.settings.find(e => e.key === 'providers');
+      const state = !name ? 'unselected' : !p ? 'missing' : p.enabled === false ? 'disabled'
+        : p.placement === 'cloud' && !rows?.secrets?.[name + '.token'] ? 'key' : 'ready';
+      const value = { name, section: name, state };
+      if (state === 'unselected' && providers?.demo?.placement === 'local' && providers.demo.enabled !== false) {
+        value.quick_provider = 'demo';
+      }
+      return { status: STATUS.DONE, value };
+    },
     [INTENT.READ_SETTINGS]: (args) => settings.read(args),
     [INTENT.WRITE_SETTINGS]: (args) => settingsWritten(args.target, settings.write(args)),
-    [INTENT.WRITE_SECRET_SETTING]: (args) => settings.writeSecret(args),
+    [INTENT.WRITE_SECRET_SETTING]: (args) => settingsWritten(args.target, settings.writeSecret(args)),
   };
 
   // Запись текста из редактора: модуль gui зовёт лентой GUI-активности тул write_file модуля
@@ -774,7 +783,7 @@ export function createMockSource(opts = {}) {
   }
 
   function providerSettingsChanged() {
-    pending.push(B.globalVar('default_inference_provider', providerNow()), B.globalVar('inference_lmstudio_preset', localPreset()));
+    pending.push(B.globalVar('default_inference_provider', providerNow()));
   }
 
   // Записали настройки окном: у модуля gui — новый вид нод, у инференса — провайдеры; в мире — короткий тул у GUI
@@ -1136,7 +1145,7 @@ export function createMockSource(opts = {}) {
     for (const a of acts.values()) records.push(actRec(a));
     records.push(B.globalVar('kernel_pause', worldPaused));
     records.push(B.globalVar('kernel_language', language));   // язык ядра (kernel/language.py)
-    records.push(B.globalVar('default_inference_provider', providerNow()), B.globalVar('inference_lmstudio_preset', localPreset()));
+    records.push(B.globalVar('default_inference_provider', providerNow()));
     records.push(B.moduleState('gui', 'i', guiState()));
     records.push(B.moduleState('files', 'i', fsValue(fs.stateI())));
     records.push(customTabs.recordI());

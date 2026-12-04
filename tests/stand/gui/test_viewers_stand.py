@@ -184,7 +184,7 @@ class CallTest(ViewersCase):
         self.assertEqual((response.status, response.headers['content-type'], response.body), (200, 'image/png',
                                                                                               b'page-3'))
         info = await self.call(f'{PROBE}.probe_view', chunk.id.value, 'info', {'language': 'en'})
-        self.assertEqual(info.headers['content-type'], 'application/x-fmaos-record')
+        self.assertEqual(info.headers['content-type'], 'application/vbdunit-intergentum-record')
         record = kernel_deserialize_non_atomic(info.body)[0][0]
         self.assertEqual((record.label, record.fields[1]), (VIEWER_RESULT, 7))
         self.assertEqual(record.fields[2], {'size': 104, 'head': b'PRB1', 'language': 'en'})

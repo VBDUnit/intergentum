@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* R26 · СЛОЙ ОВЕРЛЕЯ — мир оверлеев экземпляра движка. Решения автора — §0 плана.
+/* Intergentum · СЛОЙ ОВЕРЛЕЯ — мир оверлеев экземпляра движка. Решения автора — §0 плана.
 
    Что здесь: реестр ассетов, ленты экземпляров (линии и объекты), хэндлы, анимации, кадр (геометрия → DOM),
    попадание указателя. Чего здесь НЕТ: записи в ленты мира нод. Мир нод только читается — дверями и через
@@ -38,9 +38,9 @@
    3D-пунктира shadow, main, glow, arrow — пунктир в 3D, он и его тени над всеми плоскими оверлеями (решение автора). Тип кладёт элементы в нужный слой; порядок не зависит от того, кто нарисовался первым.
 */
 (function () {
-  const R26 = (window.R26 = window.R26 || {});
-  if (R26.__loaded_overlay) { console.warn('[R26] модуль overlay: повторное исполнение подавлено (П-1)'); return; }
-  R26.__loaded_overlay = 1;
+  const Graph = window.Intergentum.graph;
+  if (Graph.__loaded_overlay) { console.warn('[Intergentum] модуль overlay: повторное исполнение подавлено (П-1)'); return; }
+  Graph.__loaded_overlay = 1;
 
   // ── ТУЛТИП У КУРСОРА (общий вид: режим рисования, подсказка линии — Д-23) ──
   // Один элемент в хосте, вне слоёв; запись — только при смене текста / темы / позиции. Сторона: левая половина экрана —
@@ -82,7 +82,7 @@
     const tr = 'translate(' + Math.round(x) + 'px,' + Math.round(y) + 'px)';
     if (el._tr !== tr) { el.style.transform = tr; el._tr = tr; }
   };
-  R26.CursorTip = CursorTip;
+  Graph.CursorTip = CursorTip;
 
   const KIND = { LINK: 1, OBJ: 2 };
   const F = { ALIVE: 1, CLICK: 2, REMOVE_FADED: 4, ORPHAN: 8, VIS: 16, PULSE: 32, HOVER: 64, NODE_WIDTH: 128 };   // HOVER — ловит наведение, не клик
@@ -99,7 +99,7 @@
   function Overlay(engine) {
     this.e = engine;
     this.cfg = engine.cfg;
-    const U = R26.Universe;
+    const U = Graph.Universe;
     this._linkBodyFlags = U.F_ALIVE | (this.cfg.overlayLiveActivityLinks ? U.F_ACT_LIVE : 0);
     this.assets = [];
     this.assetByName = new Map();
@@ -173,7 +173,7 @@
     // а кадр переключает уровень, только когда он готов у ВСЕХ частей (иначе остаётся на прежнем).
     for (const p of A.parts) for (const L of p.lods) {
       L.ok = {}; L.img = {};
-      L.src = R26.assetUrl(this.cfg, L.src);   // cfg.assetsBase — один раз, при определении (кадр пишет готовый путь)
+      L.src = Graph.assetUrl(this.cfg, L.src);   // cfg.assetsBase — один раз, при определении (кадр пишет готовый путь)
       const srcs = typeof L.src === 'string' ? { w: L.src, b: L.src } : L.src;
       for (const tone in srcs) {
         const im = new Image(); L.img[tone] = im; im.src = srcs[tone];
@@ -181,7 +181,7 @@
         (im.decode ? im.decode() : Promise.reject()).then(done, () => { im.onload = done; if (im.complete && im.naturalWidth) done(); });
       }
     }
-    if (A.parts.length > MAXP) throw new Error('[R26] оверлей: у ассета «' + name + '» частей больше ' + MAXP);
+    if (A.parts.length > MAXP) throw new Error('[Intergentum] оверлей: у ассета «' + name + '» частей больше ' + MAXP);
     this.assets[i] = A;
     if (this.e && this.e.wakeUpDude) this.e.wakeUpDude();
     return i;
@@ -189,7 +189,7 @@
   // ПРОСТОЙ АССЕТ (план §2). lods: [{ size: n | [w,h], src, cols, rows }]; curve/hull — в долях [0..1].
   Overlay.prototype.defineAsset = function (name, desc) {
     const lods = (desc.lods || []).map((L) => { const s = Array.isArray(L.size) ? L.size : [L.size, L.size]; return { w: s[0], h: s[1], src: L.src, cols: L.cols || 1, rows: L.rows || 1 }; });
-    if (!lods.length) throw new Error('[R26] оверлей: у ассета «' + name + '» нет уровней');
+    if (!lods.length) throw new Error('[Intergentum] оверлей: у ассета «' + name + '» нет уровней');
     lods.sort((a, b) => b.w - a.w);
     const W = lods[0].w, H = lods[0].h;
     const curve = desc.curve ? new Float32Array(desc.curve.length * 2) : null;
@@ -242,10 +242,10 @@
   };
   Overlay.prototype.loadSliced = function (name, url, opts) {
     this._assetIndex(name);   // экземпляры могут ссылаться по имени до загрузки — невидимы, пока ассет не готов
-    url = R26.assetUrl(this.cfg, url);
+    url = Graph.assetUrl(this.cfg, url);
     return fetch(url).then((r) => { if (!r.ok) throw new Error(url + ': ' + r.status); return r.json(); })
       .then((json) => this.defineSliced(name, json, opts))
-      .catch((e) => { console.error('[R26] оверлей: ассет «' + name + '» не загружен:', e); throw e; });
+      .catch((e) => { console.error('[Intergentum] оверлей: ассет «' + name + '» не загружен:', e); throw e; });
   };
 
   // ── ЭКЗЕМПЛЯРЫ ──
@@ -260,7 +260,7 @@
     return bodyMatches(this.e.universe, i, g, this._linkBodyFlags);
   };
   // ссылка на ноду: индекс тела (берётся текущее поколение) или id ноды контракта «i.gen»
-  Overlay.prototype._ref = function (ref, out2, flags = R26.Universe.F_ALIVE) {
+  Overlay.prototype._ref = function (ref, out2, flags = Graph.Universe.F_ALIVE) {
     const u = this.e.universe;
     let i = -1, g = -1;
     if (typeof ref === 'number') { i = ref | 0; g = i >= 0 && i < u.count ? u.gen[i] | 0 : -1; }
@@ -301,14 +301,14 @@
   // ЛИНИЯ между двумя нодами (план §5/§6): концы — ближайшие точки контуров нод
   Overlay.prototype.addLink = function (o) {
     const ra = this._s2, rb = this._s2b;
-    if (!this._ref(o.from, ra)) { console.warn('[R26] оверлей.addLink: нет ноды from', o.from); return -1; }
+    if (!this._ref(o.from, ra)) { console.warn('[Intergentum] оверлей.addLink: нет ноды from', o.from); return -1; }
     const ia = ra[0], ga = ra[1];
     if (!this._linkEndAlive(ia, ga)) return -1;
     // to: { at: [x, y] } — КОНЕЦ-ТОЧКА в мире (режим рисования стрелок: хвост за курсором); перецепить — setLinkTo
     // конец-точка — только объект { at } (у СТРОКИ id «i.gen» тоже есть .at — метод String.prototype.at: строка принималась
     // за точку, линия к ноде по id-строке становилась линией в мировой ноль; найдено 10.11.2026 на стенде Д-43)
     const toPt = o.to && typeof o.to === 'object' && o.to.at;
-    if (!toPt && !this._ref(o.to, rb)) { console.warn('[R26] оверлей.addLink: нет ноды to', o.to); return -1; }
+    if (!toPt && !this._ref(o.to, rb)) { console.warn('[Intergentum] оверлей.addLink: нет ноды to', o.to); return -1; }
     if (!toPt && !this._linkEndAlive(rb[0], rb[1])) return -1;
     const s = this._alloc();
     this.kind[s] = KIND.LINK;
@@ -389,7 +389,7 @@
     return out;
   };
   // масштаб вложенности конца B: у конца-точки — как у A (линия в мире ноды-источника)
-  Overlay.prototype._wsB = function (u, s) { return R26.math.getWorldScale(u, this.bB[s] >= 0 ? this.bB[s] : this.bA[s]); };
+  Overlay.prototype._wsB = function (u, s) { return Graph.math.getWorldScale(u, this.bB[s] >= 0 ? this.bB[s] : this.bA[s]); };
   // ОБЪЕКТ (план §10.1): привязка к точке ноды (доли её прямоугольника) или к мировой точке; worldK 0 — экранные px, 1 — мировые
   Overlay.prototype.addSprite = function (o) {
     const r = this._s2;
@@ -570,7 +570,7 @@
     if (lineage) this._lineageBegin(u, dom);
     else if (this._lgWasOn && this._lineageOff) this._lineageOff(dom);
     const lineageVisible = lineage && !(this.cfg.edgeThick * cam.scale < this.cfg.edgeMinThick);
-    const liveActivityLinks = (this._linkBodyFlags & R26.Universe.F_ACT_LIVE) !== 0;
+    const liveActivityLinks = (this._linkBodyFlags & Graph.Universe.F_ACT_LIVE) !== 0;
     for (let n = this.liveN - 1; n >= 0; n--) {
       const s = this.live[n];
       if (liveActivityLinks && this.kind[s] === KIND.LINK) {
@@ -611,7 +611,7 @@
         if (!(this.flags[s] & F.ORPHAN)) {
           this.flags[s] |= F.ORPHAN; this.stats.сирот++;
           const h = this._handle(s);
-          if (this.e.onOverlayOrphan) { try { this.e.onOverlayOrphan(h); } catch (e) { console.error('[R26] onOverlayOrphan:', e); } }
+          if (this.e.onOverlayOrphan) { try { this.e.onOverlayOrphan(h); } catch (e) { console.error('[Intergentum] onOverlayOrphan:', e); } }
           else { this._free(s); continue; }
         }
         this._hide(s); continue;
@@ -706,18 +706,18 @@
     return true;
   };
   Overlay.prototype._culledBySize = function (u, i, r) {
-    if (u.cls[i] === R26.Universe.CLS.ROOM) return false;
+    if (u.cls[i] === Graph.Universe.CLS.ROOM) return false;
     const C = this.cfg, sw = r[2] - r[0];
     return u.get_fact_morph(i) < C.beadViewUntil ? sw < (+C.beadCullPx || 0) : sw < (+C.lodCullPx || 0);
   };
-  Overlay.prototype._bodyOp = function (u, i) { return u.cls[i] === R26.Universe.CLS.ROOM ? 1 : u.get_fact_opacity(i); };
+  Overlay.prototype._bodyOp = function (u, i) { return u.cls[i] === Graph.Universe.CLS.ROOM ? 1 : u.get_fact_opacity(i); };
   // ЛИНИЯ: точки → внешний параллелограмм → стыки + параллакс → матрицы частей. 1 — ок, 0 — не рисовать, −1 — сирота.
   // КОНЦЫ ЛИНИИ (общие для линий-спрайтов и штриховых): ближайшие точки контуров нод со скруглениями, заглублением,
   // минимальной длиной и гистерезисом → this._E: cp — точки концов, ra/rb и qa/qb — прямоугольники и радиусы (экранные,
   // после заглубления), nodeOp — прозрачность нод. Возвращает экранную толщину T > 0; 0 — не рисовать; −1 — сирота.
   Overlay.prototype._ends = function (s, A, ctx) {
     const u = ctx.u, cam = ctx.cam, dom = ctx.dom;
-    const G = R26.OverlayGeom, E = this._E, ra = E.ra, rb = E.rb, cp = E.cp;
+    const G = Graph.OverlayGeom, E = this._E, ra = E.ra, rb = E.rb, cp = E.cp;
     const ptB = this.bB[s] < 0;   // конец B — мировая точка (вырожденный прямоугольник, без скруглений и отсева по размеру)
     if (!this._bodyScreenRect(u, cam, dom, this.bA[s], this.gA[s], ra)) return -1;
     if (ptB) { rb[0] = rb[2] = (this.wx[s] - cam.x) * cam.scale; rb[1] = rb[3] = (this.wy[s] - cam.y) * cam.scale; }
@@ -728,7 +728,7 @@
     if (this._culledBySize(u, this.bA[s], ra) || (!ptB && this._culledBySize(u, this.bB[s], rb))) return 0;
     // КЛЮЧ КЭША КОНЦОВ (12.10.2026): мировые коробки обеих нод — до заглубления; сдвиг ≥ 1 px в масштабе своей комнаты
     // (мировой масштаб тела) — пересчитать. Пан и зум ключ не меняют: выбор пары концов от камеры не зависит.
-    const wsA = R26.math.getWorldScale(u, this.bA[s]), wsB = ptB ? 1 : R26.math.getWorldScale(u, this.bB[s]);
+    const wsA = Graph.math.getWorldScale(u, this.bA[s]), wsB = ptB ? 1 : Graph.math.getWorldScale(u, this.bB[s]);
     const kk = this._kk || (this._kk = new Float64Array(10)), ik = 1 / cam.scale;
     kk[0] = ra[0] * ik + cam.x; kk[1] = ra[1] * ik + cam.y; kk[2] = ra[2] * ik + cam.x; kk[3] = ra[3] * ik + cam.y;
     kk[4] = rb[0] * ik + cam.x; kk[5] = rb[1] * ik + cam.y; kk[6] = rb[2] * ik + cam.x; kk[7] = rb[3] * ik + cam.y;
@@ -806,7 +806,7 @@
     return T;
   };
   Overlay.prototype._linkGeom = function (s, A, ctx) {
-    const cam = ctx.cam, G = R26.OverlayGeom, cp = this._E.cp;
+    const cam = ctx.cam, G = Graph.OverlayGeom, cp = this._E.cp;
     const T = this._ends(s, A, ctx);
     if (!(T > 0)) return T;
     SG.nodeOp = this._E.nodeOp;
@@ -875,7 +875,7 @@
       const r = SG.r;
       if (!this._bodyScreenRect(u, cam, dom, this.bA[s], this.gA[s], r)) return -1;
       x = r[0] + (r[2] - r[0]) * this.ancU[s]; y = r[1] + (r[3] - r[1]) * this.ancV[s];
-      sc = this.flags[s] & F.NODE_WIDTH ? r[2] - r[0] : cam.scale * R26.math.getWorldScale(u, this.bA[s]);
+      sc = this.flags[s] & F.NODE_WIDTH ? r[2] - r[0] : cam.scale * Graph.math.getWorldScale(u, this.bA[s]);
       SG.nodeOp = this._bodyOp(u, this.bA[s]);
     } else { x = (this.wx[s] - cam.x) * cam.scale; y = (this.wy[s] - cam.y) * cam.scale; }
     x += this.offX[s]; y += this.offY[s];
@@ -904,7 +904,7 @@
       if (A.parts[pi].backdrop) continue;     // фон повторяет линию — отсев по сегментам
       if (!A.parts[pi].curveN) return true;   // формы нет — честно не знаем, рисуем
       const n = this._curveScreen(s, A, pi);
-      if (R26.OverlayGeom.polylineHitsRect(this._pt, n, x0, y0, x1, y1)) return true;
+      if (Graph.OverlayGeom.polylineHitsRect(this._pt, n, x0, y0, x1, y1)) return true;
     }
     return false;
   };
@@ -961,13 +961,13 @@
     if (this.kind[s] === KIND.LINK) {
       for (let pi = 0; pi < A.parts.length; pi++) {
         if (!A.parts[pi].curveN) continue;
-        const cnt = this._curveScreen(s, A, pi), d = R26.OverlayGeom.distToPolyline(sx, sy, this._pt, cnt);
+        const cnt = this._curveScreen(s, A, pi), d = Graph.OverlayGeom.distToPolyline(sx, sy, this._pt, cnt);
         if (d <= m && (!best || d < best.dist)) best = { h: this._handle(s), part: pi, dist: d };
       }
     } else {
       const mt = this.mat, o = s * MAXP * 6;
       const uu = (sx - mt[o + 4]) / (mt[o] * A.size[0]), vv = (sy - mt[o + 5]) / (mt[o + 3] * A.size[1]);
-      const inside = A.hull ? R26.OverlayGeom.pointInPoly(uu, vv, A.hull, A.hull.length / 2) : (uu >= 0 && uu <= 1 && vv >= 0 && vv <= 1);
+      const inside = A.hull ? Graph.OverlayGeom.pointInPoly(uu, vv, A.hull, A.hull.length / 2) : (uu >= 0 && uu <= 1 && vv >= 0 && vv <= 1);
       if (inside) best = { h: this._handle(s), part: 0, dist: 0 };
     }
     return best;
@@ -979,7 +979,7 @@
     this._linkTipSync(h, p);
     if (h === (this._hoverH === undefined ? -1 : this._hoverH)) return;
     this._hoverH = h;
-    if (this.e.onOverlayHover) { try { this.e.onOverlayHover(h, { data: h >= 0 ? this.data.get(h) : undefined, sx: p ? p.sx : 0, sy: p ? p.sy : 0 }); } catch (e) { console.error('[R26] onOverlayHover:', e); } }
+    if (this.e.onOverlayHover) { try { this.e.onOverlayHover(h, { data: h >= 0 ? this.data.get(h) : undefined, sx: p ? p.sx : 0, sy: p ? p.sy : 0 }); } catch (e) { console.error('[Intergentum] onOverlayHover:', e); } }
   };
   // ── ПОДСКАЗКА ЛИНИИ (Д-23, 12.10.2026): addLink / set({ tooltip: 'текст' | null }) — линия ловит наведение и без
   // clickable (F.HOVER, как маркер с tooltip 'hover'); у курсора — общий тултип (вид режима рисования). Курсор не
@@ -1002,8 +1002,8 @@
   };
   Overlay.prototype.click = function (hit, p) {
     const s = this._slot(hit.h);
-    if (s >= 0 && (this.flags[s] & F.CLICK)) { const A = this.assets[this.asset[s]], T = A && TYPES[A.type]; if (T && T.click) { try { T.click(this, s, A, hit); } catch (e) { console.error('[R26] оверлей, клик типа:', e); } } }
-    if (this.e.onOverlayClick) { try { this.e.onOverlayClick(hit.h, { data: this.data.get(hit.h), part: hit.part, sx: p.sx, sy: p.sy }); } catch (e) { console.error('[R26] onOverlayClick:', e); } }
+    if (s >= 0 && (this.flags[s] & F.CLICK)) { const A = this.assets[this.asset[s]], T = A && TYPES[A.type]; if (T && T.click) { try { T.click(this, s, A, hit); } catch (e) { console.error('[Intergentum] оверлей, клик типа:', e); } } }
+    if (this.e.onOverlayClick) { try { this.e.onOverlayClick(hit.h, { data: this.data.get(hit.h), part: hit.part, sx: p.sx, sy: p.sy }); } catch (e) { console.error('[Intergentum] onOverlayClick:', e); } }
   };
 
   // ── ПОТОЛОК ПРОЗРАЧНОСТИ НАД НОДАМИ (сервис ядра; решение автора 08.10.2026: штрихи поверх текста мешают) ──
@@ -1091,7 +1091,7 @@
     if (trimA) while (a <= b && inR(a)) a++;
     if (trimB) while (b >= a && inR(b)) b--;
     if (b - a < 1) return false;
-    for (let k = a; k < b; k++) if (R26.OverlayGeom.segHitsRect(pts[2 * k], pts[2 * k + 1], pts[2 * k + 2], pts[2 * k + 3], r[0], r[1], r[2], r[3])) return true;
+    for (let k = a; k < b; k++) if (Graph.OverlayGeom.segHitsRect(pts[2 * k], pts[2 * k + 1], pts[2 * k + 2], pts[2 * k + 3], r[0], r[1], r[2], r[3])) return true;
     return false;
   };
 
@@ -1178,5 +1178,5 @@
 
   Overlay.KIND = KIND;
   Overlay.F = F;
-  R26.Overlay = Overlay;
+  Graph.Overlay = Overlay;
 })();

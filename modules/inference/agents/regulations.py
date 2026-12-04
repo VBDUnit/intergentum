@@ -346,7 +346,7 @@ def provider_economy(provider):
 
 
 def default_provider():
-    return state.PROVIDERS.get(state.PROVIDERS.default) if state.PROVIDERS.default else None
+    return state.PROVIDERS.get(state.PROVIDERS.default)
 
 
 def defaults(provider):

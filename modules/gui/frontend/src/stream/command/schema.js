@@ -170,6 +170,7 @@ export const INTENT = Object.freeze({
   //     flags, role: { kind: 'settings', of: 'kernel' | 'module', name }, title: { ru, en }, path, pending, access }] }
   //   pending — файл изменён после старта системы (вступит после перезапуска); access — есть ли право на чтение
   SETTINGS_LIST: 'settings_list',
+  DEFAULT_PROVIDER_STATUS: 'default_provider_status',
   READ_SETTINGS: 'read_settings',
   WRITE_SETTINGS: 'write_settings',
   WRITE_SECRET_SETTING: 'write_secret_setting',

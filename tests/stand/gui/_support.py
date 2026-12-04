@@ -43,11 +43,12 @@ GRAPHS = 'graphs'
 _SET = {}
 
 
-def module_set(with_files=False, with_graphs=False, recorder_http=False, with_position_reader=False, with_inference=False):
+def module_set(with_files=False, with_graphs=False, recorder_http=False, with_position_reader=False,
+               with_inference=False, with_universal_access=False):
     """Папка набора: копия модуля gui (с фронтендом стенда) и подставной `net` — одна на процесс тестов; `with_files` —
     отдельный набор ещё и с настоящим модулем файлов (рабочая папка — свой временный каталог `workspace` набора);
     `with_graphs` — с модулем графов; `recorder_http` — с настоящим `net`, рекордером и архивами."""
-    key = (with_files, with_graphs, recorder_http, with_position_reader, with_inference)
+    key = (with_files, with_graphs, recorder_http, with_position_reader, with_inference, with_universal_access)
     if key not in _SET:
         import atexit
         folder = tempfile.mkdtemp(prefix='gui-stand-')
@@ -64,6 +65,9 @@ def module_set(with_files=False, with_graphs=False, recorder_http=False, with_po
         shutil.copytree(PROBE_DIR, os.path.join(folder, PROBE), ignore=ignore)
         for name in REAL + ((FILES,) if with_files else ()) + ((GRAPHS,) if with_graphs else ()):
             shutil.copytree(os.path.join(ROOT, 'modules', name), os.path.join(folder, name), ignore=ignore)
+        if with_universal_access:
+            shutil.copytree(os.path.join(ROOT, 'modules', 'universal_access'),
+                            os.path.join(folder, 'universal_access'), ignore=ignore)
         if with_inference:
             from tests.stand.inference._support import settings_text
             inference = os.path.join(folder, 'inference')
@@ -112,6 +116,7 @@ class GuiStandCase(SnapshotsAsyncContractCase):
     #: Набор с настоящим модулем файлов (окно файлов: просмотр, правка, папка).
     WITH_FILES = False
     WITH_INFERENCE = False
+    WITH_UNIVERSAL_ACCESS = False
     #: Набор с модулем графов (тулы связей окна).
     WITH_GRAPHS = False
     WITH_POSITION_READER = False
@@ -128,7 +133,7 @@ class GuiStandCase(SnapshotsAsyncContractCase):
         self.kernel = self.make_snapshot_kernel(kernel_clock_period_ms=CLOCK_PERIOD_MS,
                                                 launch=LaunchConfiguration(settings_dir=self.settings_dir))
         folder = module_set(self.WITH_FILES, self.WITH_GRAPHS, with_position_reader=self.WITH_POSITION_READER,
-                            with_inference=self.WITH_INFERENCE)
+                            with_inference=self.WITH_INFERENCE, with_universal_access=self.WITH_UNIVERSAL_ACCESS)
         self.report = load_modules(self.kernel, folder, self.TABLE)
         self.wire = importlib.import_module('modules.net.wire')
         self.state = importlib.import_module('modules.gui.state')

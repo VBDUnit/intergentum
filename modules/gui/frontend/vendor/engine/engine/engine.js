@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* R26 · engine.js — сборка слоёв + ТИК. Реформа кадрового цикла.
+/* Intergentum · engine.js — сборка слоёв + ТИК. Реформа кадрового цикла.
 
    ДИСЦИПЛИНА ДВУХ СКОУПОВ. Порядок тика фиксирован и нарушаться не имеет права:
 
@@ -25,27 +25,26 @@
 
    ДРОССЕЛЬ: цели достигнуты → минимальный интервал между тиками растёт шагами до CFG.idleMaxSec;
    что-то не достигнуто ИЛИ пришла команда ИЛИ был ввод → wakeUpDude() сбрасывает в ноль. */
-(function (R26) {
+(function (Graph) {
   // 2F · П-1: dc-хост может пере-исполнить модуль (стрим-обновление). Повтор запрещён:
   // перезапись прототипов под живыми экземплярами = химера старых и новых методов.
-  var __R = (typeof R26 !== 'undefined' ? R26 : (window.R26 || (window.R26 = {})));
-  if (__R.__loaded_engine) { console.warn('[R26] модуль engine: повторное исполнение подавлено (П-1)'); return; }
-  __R.__loaded_engine = 1;
+  if (Graph.__loaded_engine) { console.warn('[Intergentum] модуль engine: повторное исполнение подавлено (П-1)'); return; }
+  Graph.__loaded_engine = 1;
 
   // ДВИЖОК — КОМПОНЕНТ. Каждый экземпляр — самостоятельный мир:
   // свой конфиг (this.cfg), свои счётчики скоупов (this.scope), свои приборы (this.stats = universe.stats),
   // свои слушатели и rAF; detach() снимает всё. Модульного CFG нет — на странице может жить сколько угодно движков.
-  //   options.config   — переопределения настроек поверх умолчаний (R26.makeConfig): { enableAnimations: false, … }
+  //   options.config   — переопределения настроек поверх умолчаний (Graph.makeConfig): { enableAnimations: false, … }
   //   options.capacity — начальная ёмкость Вселенной (растёт сама)
   //   options.autoRun  — false: attach не запускает свой rAF-цикл, такт двигает хозяин вызовом engine.step(dtSec)
   //                      (стенды, офскрин-рендер, синхронизация нескольких движков). По умолчанию true.
   function Engine(options) {
     options = options || {};
-    this.cfg = R26.makeConfig(options.config);
-    this.scope = R26.makeScope();
-    this.telemetry = new R26.Telemetry(this.cfg);
-    this.camera = new R26.Camera(this.cfg);
-    this.universe = new R26.Universe(options.capacity || 1024, { cfg: this.cfg, scope: this.scope });
+    this.cfg = Graph.makeConfig(options.config);
+    this.scope = Graph.makeScope();
+    this.telemetry = new Graph.Telemetry(this.cfg);
+    this.camera = new Graph.Camera(this.cfg);
+    this.universe = new Graph.Universe(options.capacity || 1024, { cfg: this.cfg, scope: this.scope });
     this.debug = new Debug(this);         // отладка (Д-15): describe / find / check / show — только консоль и тесты
     this.stats = this.universe.stats;     // приборы экземпляра: relax, stab, stab2, director, input, poolAudit, lastError, …
     this.hostRenders = 0;                 // счётчик рендеров оболочки-хозяина (пишет хозяин; HUD показывает)
@@ -55,9 +54,9 @@
     // не возвращает демо-сцену (запрос фронтенда Д-2). По умолчанию true.
     this._startScenario = options.startScenario !== false;
     // ТЕМА НАРУЖУ (запрос фронтенда Д-4): onThemeApplied(name, palette) — после каждого применения темы; palette —
-    // R26.THEMES[name] (только чтение). Текущая — engine.getTheme().
+    // Graph.THEMES[name] (только чтение). Текущая — engine.getTheme().
     this.onThemeApplied = null;
-    this.demiurge = new R26.Demiurge(this.universe);
+    this.demiurge = new Graph.Demiurge(this.universe);
     // options.hostLifecycle — true: жизнью тел управляет хозяин (патч 3): движок не растворяет бусины сам, не каскадит
     // смерти комнат, не судит комнату; растворение — demiurge.dissolve. По умолчанию false (стенды движка).
     this.demiurge.hostLifecycle = options.hostLifecycle === true;
@@ -66,28 +65,28 @@
     //   onPriorityChanged(id | null, info) — info = { i, activityId, reason: 'pointer'|'resize'|'wheel'|'fly'|'host'|'death' }
     //   onNodeResized(id, info)            — info = { i, activityId, w, h } (логические), по отпусканию ресайза
     this.onPriorityChanged = null; this.onNodeResized = null;
-    this.dom = new R26.DomBackend(this.cfg);
-    this.dom.onThemeApplied = (n, pal) => { const f = this.onThemeApplied; if (typeof f === 'function') { try { f(n, pal); } catch (e) { console.error('[R26] onThemeApplied:', e); } } };
+    this.dom = new Graph.DomBackend(this.cfg);
+    this.dom.onThemeApplied = (n, pal) => { const f = this.onThemeApplied; if (typeof f === 'function') { try { f(n, pal); } catch (e) { console.error('[Intergentum] onThemeApplied:', e); } } };
     // СОДЕРЖИМОЕ НОД (контракт §7ж): события контролов наружу — (nodeId, type, payload) => …; задаёт хозяин
     this.onNodeEvent = null;
     // ПРАВИЛО КОЛЕСА НАД СОДЕРЖИМЫМ (решение автора): (ctx) => 'content' | 'camera'; ctx = { nodeId, lod, control, event }.
     // null — колесо всегда камера. Частный случай: (c) => c.lod === 2 && c.control && c.control.canScroll(c.event) ? 'content' : 'camera'.
     this.wheelPolicy = null;
     // отладочный поставщик сцены (testfeed.js) — из набора отладки движка (debug-flag.js); выключен — null
-    this.testfeed = R26.TestFeed ? new R26.TestFeed(this.demiurge) : null;
+    this.testfeed = Graph.TestFeed ? new Graph.TestFeed(this.demiurge) : null;
     // СЛОЙ ОВЕРЛЕЯ: линии и объекты поверх нод. Нет overlay.js — движок работает без слоя.
     // События наружу (задаёт хозяин): onOverlayClick(h, info), onOverlayHover(h | −1, info), onOverlayOrphan(h) —
     // тело конца умерло; без обработчика экземпляр удаляется сам.
-    this.overlay = R26.Overlay ? new R26.Overlay(this) : null;
+    this.overlay = Graph.Overlay ? new Graph.Overlay(this) : null;
     // ЭФФЕКТЫ ТЕЛ (node-fx.js, 10.10.2026): вспышки фона и др.; ручки — addNodeEffect / removeNodeEffect / flashNode / stopFlash
-    this.nodeFx = R26.NodeFx ? new R26.NodeFx(this) : null;
+    this.nodeFx = Graph.NodeFx ? new Graph.NodeFx(this) : null;
     // ЗВУК (audio.js, Д-40): выключен и ленив — до engine.audio.enable(true) контекста звука нет, работы ноль
-    this.audio = R26.Audio ? new R26.Audio(this) : null;
+    this.audio = Graph.Audio ? new Graph.Audio(this) : null;
     // РЕЖИМ РИСОВАНИЯ СТРЕЛОК (draw-links.js, 12.10.2026): ручки — startDrawLinks / stopDrawLinks; события — onLinkDrawn,
     // onLinkDrawCancelled. Нет файла на странице — ручки молча false.
-    this.draw = R26.DrawLinks ? new R26.DrawLinks(this) : null;
+    this.draw = Graph.DrawLinks ? new Graph.DrawLinks(this) : null;
     // ЦЕЛИ ПЕРЕТАСКИВАНИЯ (drag-targets.js, Д-34): nodeAt / setDropTargets / addDropTargets / dragPointer. Нет файла — ручки молча no-op.
-    this.dragT = R26.DragTargets ? new R26.DragTargets(this) : null;
+    this.dragT = Graph.DragTargets ? new Graph.DragTargets(this) : null;
     this.onLinkDrawn = null; this.onLinkDrawCancelled = null;
     // наведение на допустимую цель во время протяжки (fromId, toId, info = { from, to, h, setTooltip(text), tooltip })
     this.onLinkDrawSnapEnter = null; this.onLinkDrawSnapLeave = null;
@@ -103,7 +102,7 @@
     this.onNodeIconClick = null;
     this._hoverBody = -1; this._hoverGen = -1; this._hoverP = null;
     // DIRECTOR: жесты над нодами; tick — первым шагом такта (Р3).
-    this.director = R26.Director ? new R26.Director(this.universe, this.demiurge, this.camera) : null;
+    this.director = Graph.Director ? new Graph.Director(this.universe, this.demiurge, this.camera) : null;
     this._raf = 0;
     this._prevTick = 0;      // время последнего ИСПОЛНЕННОГО тика
     this._minInterval = 0;   // дроссель покоя (сек)
@@ -167,7 +166,7 @@
       // выглядит как «зависло», улик ноль). Стек сохранён, смерть громкая, цикл СТОП.
       try { this.frame(now); } catch (e) {
         this.stats.lastError = { stack: String(e && e.stack || e), tick: this.universe._tickNo, when: Date.now() };
-        console.error('[R26] КАДРОВЫЙ ЦИКЛ МЁРТВ на тике ' + this.universe._tickNo + ':\n' + (e && e.stack || e));
+        console.error('[Intergentum] КАДРОВЫЙ ЦИКЛ МЁРТВ на тике ' + this.universe._tickNo + ':\n' + (e && e.stack || e));
         this._running = false;
         return;
       }
@@ -353,11 +352,11 @@
       B.em[i] = n; B.emGen[i] = B.gen[i];
     }
     if (!ent.length && !lft.length) return;
-    try { this.onInViewChanged(ent, lft, { enteredIdx: entI, leftIdx: lftI, total }); } catch (err) { console.error('[R26] onInViewChanged:', err); }
+    try { this.onInViewChanged(ent, lft, { enteredIdx: entI, leftIdx: lftI, total }); } catch (err) { console.error('[Intergentum] onInViewChanged:', err); }
   };
   // кто в кадре сейчас (по запросу): id «i.gen» нод и узелков, чей экранный прямоугольник пересекает экран
   Engine.prototype.inViewBodies = function () {
-    const u = this.universe, CL = R26.Universe.CLS, out = [];
+    const u = this.universe, CL = Graph.Universe.CLS, out = [];
     for (let i = 0; i < u.count; i++) if ((u.flags[i] & 1) && u.cls[i] !== CL.ROOM && this.isOnScreen(i)) out.push(i + '.' + (u.gen[i] | 0));
     return out;
   };
@@ -369,8 +368,8 @@
   // dtFade (необязательно) — шаг линейных каналов (ореол, растворение) по настенному времени; без него — dt (Д-9)
   Engine.prototype.animate_fact_to_targets_calculation = function (dt, dtFade) {
     const S = this.scope;
-    if (S.targets !== 0) throw new Error('[R26] ДИСЦИПЛИНА: идёт установка целевых значений');
-    if (S.fact !== 0) throw new Error('[R26] ДИСЦИПЛИНА: установка фактических значений уже начата');
+    if (S.targets !== 0) throw new Error('[Intergentum] ДИСЦИПЛИНА: идёт установка целевых значений');
+    if (S.fact !== 0) throw new Error('[Intergentum] ДИСЦИПЛИНА: установка фактических значений уже начата');
     S.fact = 1;
     try {
       const bodiesCalm = this.universe.animate_fact_to_targets_calculation(dt, dtFade);
@@ -397,7 +396,7 @@
   // Такт 2 — если длина вектора больше порога, ОДИН РАЗ сдвинуть мир вместе с камерой.
   Engine.prototype.rebase_if_need = function () {
     const CFG = this.cfg;
-    const u = this.universe, CLSR = R26.Universe.CLS.ROOM;
+    const u = this.universe, CLSR = Graph.Universe.CLS.ROOM;
     let sx = 0, sy = 0, m = 0;
     for (let r = 0; r < u.count; r++) {
       if (!(u.flags[r] & 1) || u.cls[r] !== CLSR || u.roomIdx[r] >= 0) continue;
@@ -412,8 +411,8 @@
     if (CFG.debugMode) window.alert('ВЫРАВНИВАНИЕ!!!!');
 
     const S = this.scope;
-    if (S.targets !== 0) throw new Error('[R26] ДИСЦИПЛИНА: идёт установка целевых значений');
-    if (S.fact !== 0) throw new Error('[R26] ДИСЦИПЛИНА: идёт установка фактических значений');
+    if (S.targets !== 0) throw new Error('[Intergentum] ДИСЦИПЛИНА: идёт установка целевых значений');
+    if (S.fact !== 0) throw new Error('[Intergentum] ДИСЦИПЛИНА: идёт установка фактических значений');
     // СКОУП REBASE снимает взаимное исключение целей и факта (решение автора); сами скоупы открываются как обычно.
     S.rebase = 1; S.targets = 1; S.fact = 1; S.layoutWrite = 1; S.layoutRead = 1;
     try {
@@ -431,7 +430,7 @@
   // комнаты (и цель, и факт) плюс тела вне комнат плюс камеру — всё вложенное едет само.
   // В такой форме нет ни одного перехода между метриками, значит ошибиться негде.
   Engine.prototype.global_move_world = function (dx, dy) {
-    const u = this.universe, CLSR = R26.Universe.CLS.ROOM;
+    const u = this.universe, CLSR = Graph.Universe.CLS.ROOM;
     for (let i = 0; i < u.count; i++) {
       if (!(u.flags[i] & 1)) continue;
       if (u.roomIdx[i] >= 0) continue;            // член какой-то комнаты — едет со своей комнатой
@@ -454,7 +453,7 @@
   // камерой двигает сам облёт — это не «навигация пользователя», флаг облёта не снимать
   Engine.prototype._autoCam = function (fn) { this._autoFit = true; try { return fn(); } finally { this._autoFit = false; } };
   Engine.prototype._guiBody = function () {
-    const u = this.universe, G = R26.Universe.CLS.GUI;
+    const u = this.universe, G = Graph.Universe.CLS.GUI;
     for (let i = 0; i < u.count; i++) if ((u.flags[i] & 1) && u.cls[i] === G) return i;
     return -1;
   };
@@ -539,7 +538,7 @@
     }
     const L = Array.from(m.values()); L.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0)));
     this._links = L;
-    if (R26.LinkForce) R26.LinkForce.setKeys(this.universe, L);
+    if (Graph.LinkForce) Graph.LinkForce.setKeys(this.universe, L);
     if (CFG.linkLayoutEnabled) { this.demiurge.aligner.invalidateAll(); this.wakeUpDude(); }
     return L.length;
   };
@@ -574,7 +573,7 @@
   // формы (столбец вместо ряда), и план выходил вдвое дальше (замер стенда В-9: зум 0.151 против 0.295). Здесь — корневые
   // комнаты по ЦЕЛИ (якорь + начало рамки + целевой размер) и тела вне комнат по цели. Тот же _flyToRect.
   Engine.prototype._overviewByTargets = function (durSec) {
-    const u = this.universe, M = R26.math, CLSR = R26.Universe.CLS.ROOM, a = [0, 0], sz = [0, 0];
+    const u = this.universe, M = Graph.math, CLSR = Graph.Universe.CLS.ROOM, a = [0, 0], sz = [0, 0];
     let x0 = 1e18, y0 = 1e18, x1 = -1e18, y1 = -1e18, has = false;
     for (let i = 0; i < u.count; i++) {
       // корневые комнаты — целевой рамкой; тела (любой вложенности, кроме парящих) — своей целью: оторванная стоит вне
@@ -592,7 +591,7 @@
   // Д-43 · связь вдоль родословной: наконечники на линии родословной вместо 3D-дуги (TZ_D43_nakonechniki_na_rodoslovnoy.md)
   Engine.prototype.setLineageHeads = function (on) {
     on = !!on;
-    if (on !== this.cfg.lineageHeads && R26.LinkForce?.hasLinks(this.universe)) this.demiurge.aligner.invalidateAll();
+    if (on !== this.cfg.lineageHeads && Graph.LinkForce?.hasLinks(this.universe)) this.demiurge.aligner.invalidateAll();
     this.cfg.lineageHeads = on;
     this.wakeUpDude();
     return on;
@@ -617,7 +616,7 @@
   Engine.prototype.arrange = function (visibleOnly, opts) { this._arrangeOnce = { visible: !!visibleOnly, detached: !(opts && opts.detached === false) }; this.wakeUpDude(); };
   Engine.prototype._applyArrange = function () {
     const CFG = this.cfg;
-    const u = this.universe, req = this._arrangeOnce, CLSR = R26.Universe.CLS.ROOM;
+    const u = this.universe, req = this._arrangeOnce, CLSR = Graph.Universe.CLS.ROOM;
     this._arrangeOnce = null;
     if (this.director && this.director.session) this.director._finish();
     // УПОРЯДОЧИТЬ ВСЁ = полная перекладка леса при выключенной стабилизации: цели = чистая укладка, рамки по свежим членам,
@@ -669,7 +668,7 @@
   // opts.noPriority — не делать ноду приоритетной (облёт сцены при запуске)
   Engine.prototype.flyTo = function (ids, durSec, opts) {
     const CFG = this.cfg;
-    const u = this.universe, M = R26.math, cam = this.camera, CLSR = R26.Universe.CLS.ROOM;
+    const u = this.universe, M = Graph.math, cam = this.camera, CLSR = Graph.Universe.CLS.ROOM;
     // ПЕРЕЛЁТ БЕЗ СМЕНЫ МАСШТАБА (Д-30, 15.10.2026; решение автора): opts.keepScale — центр на ноду, масштаб
     // текущий; нода другого уровня вложенности — масштаб × (масштаб её уровня ÷ масштаб уровня ОТСЧЁТА). Отсчёт — приоритетная
     // нода ДО перелёта (её настройки были открыты); приоритетной нет — масштаб не меняется. «Текущий» — финиш идущего перелёта,
@@ -728,7 +727,7 @@
         const ref = (+CFG.cameraFitMinRefW || 240) * (+CFG.cameraFitMinMul || 0) * (M.getWorldScale(u, i) || 1);
         // GUI-НОДА — ОСОБЫЙ СТАТУС ПЕРЕЛЁТА (решение автора 10.10.2026): камера встаёт в cameraGuiFitK раз дальше —
         // плашка в центре с воздухом, а не во весь экран. Только при перелёте к заданным id (общий план — как есть).
-        const gk = ids && ids.length && u.cls[i] === R26.Universe.CLS.GUI ? Math.max(1, +CFG.cameraGuiFitK || 2) : 1;
+        const gk = ids && ids.length && u.cls[i] === Graph.Universe.CLS.GUI ? Math.max(1, +CFG.cameraGuiFitK || 2) : 1;
         const hw = Math.max(s[0], ref) / 2 * gk, hh = Math.max(s[1], ref) / 2 * gk;
         minX = Math.min(minX, a[0] - hw); minY = Math.min(minY, a[1] - hh); maxX = Math.max(maxX, a[0] + hw); maxY = Math.max(maxY, a[1] + hh);
       }
@@ -794,7 +793,7 @@
   // нода под точкой хоста: только НАРИСОВАННЫЕ карточки (ноды, тулы, GUI), без узелков и комнат; зона — как нарисовано (П-3);
   // перекрытие — выше нарисованная позже. Нет ноды — null (решение автора 19.10.2026: как у остальных ручек с id; фронт просил −1).
   Engine.prototype.nodeAt = function (x, y) {
-    const d = this.dom, u = this.universe, cam = this.camera, CLSR = R26.Universe.CLS.ROOM, RH = R26.ResizeHit;
+    const d = this.dom, u = this.universe, cam = this.camera, CLSR = Graph.Universe.CLS.ROOM, RH = Graph.ResizeHit;
     if (!d || !d.cards || !RH) return null;
     x = +x; y = +y; let best = -1;
     for (const [i, el] of d.cards) {
@@ -861,7 +860,7 @@
   };
   Engine.prototype._camEmit = function (G, phase) {
     const f = this.onCameraUser; if (typeof f !== 'function') return;
-    try { f(this._camInfo(G, phase)); } catch (e) { console.error('[R26] onCameraUser:', e); }
+    try { f(this._camInfo(G, phase)); } catch (e) { console.error('[Intergentum] onCameraUser:', e); }
   };
   Engine.prototype._camGesture = function (kind, pointerType, key) {
     let G = this._camG;
@@ -965,7 +964,7 @@
     while (hi - lo > 1) { const m = (lo + hi) >> 1; if (P.S[m] <= s) lo = m; else hi = m; }
     const seg = P.S[hi] - P.S[lo], f = seg > 0 ? (s - P.S[lo]) / seg : 0;
     this._setCam(P.X[lo] + (P.X[hi] - P.X[lo]) * f, P.Y[lo] + (P.Y[hi] - P.Y[lo]) * f, Math.exp(P.Lk[lo] + (P.Lk[hi] - P.Lk[lo]) * f));
-    if (tau >= T) { this._fly = null; if (F.onDone) { try { F.onDone(); } catch (err) { console.error('[R26] flyPath.onDone', err); } } }
+    if (tau >= T) { this._fly = null; if (F.onDone) { try { F.onDone(); } catch (err) { console.error('[Intergentum] flyPath.onDone', err); } } }
     this.wakeUpDude();
   };
   // совместимость: перелёт по щелчку человека (маркер) — жест fly
@@ -1046,7 +1045,7 @@
       const p = String(ref).split('.'), i = +p[0] | 0; return i >= 0 && i < u.count && (u.flags[i] & 1) && (u.gen[i] | 0) === (+p[1] | 0) ? i : -1; };
     const ia = res(refA), ib = res(refB);
     if (ia < 0 || ib < 0 || !this.dom.bodyWorldRect(u, ia, a) || !this.dom.bodyWorldRect(u, ib, b)) return false;
-    R26.math.closestRectPoints(a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3], out4);
+    Graph.math.closestRectPoints(a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3], out4);
     return true;
   };
   // ── НАВЕДЕНИЕ И КЛИКИ ПО ТЕЛАМ (зовёт слой ввода; наружу — onNodeHover / onNodeClick / onNodeDblClick) ──
@@ -1060,7 +1059,7 @@
   // комната не задевает прямоугольник — её члены не проверяются. Синхронно, O(комнат + тел в задетых комнатах).
   // Аллоцирует результат — звать по событию, не в каждом кадре.
   Engine.prototype.bodiesInScreenRect = function (x, y, w, h) {
-    const u = this.universe, cam = this.camera, dom = this.dom, k = cam.scale, CLSR = R26.Universe.CLS.ROOM, out = [];
+    const u = this.universe, cam = this.camera, dom = this.dom, k = cam.scale, CLSR = Graph.Universe.CLS.ROOM, out = [];
     if (!dom || !(w > 0 && h > 0)) return out;
     const x0 = cam.x + x / k, y0 = cam.y + y / k, x1 = cam.x + (x + w) / k, y1 = cam.y + (y + h) / k, r = this._bisR || (this._bisR = [0, 0, 0, 0]);
     const N = u.count, hit = this._bisH && this._bisH.length >= N ? this._bisH : (this._bisH = new Uint8Array(Math.max(N, 1024)));
@@ -1088,7 +1087,7 @@
   // МИРОВАЯ РАМКА КОМНАТЫ ПО ФАКТУ [x0,y0,x1,y1]: нарисованная (dom.bodyWorldRect — та же, что у оверлея и маркеров), не нарисована —
   // расчётом из факт-рамки через матрицу комнаты (тот же путь, что у flyTo). false — рамки нет.
   Engine.prototype._roomWorldRect = function (i, o4) {
-    const u = this.universe, M = R26.math;
+    const u = this.universe, M = Graph.math;
     if (this.dom && this.dom.bodyWorldRect(u, i, o4)) return true;
     const m = M.getRoomMatrix(u, i, { sx: 1, tx: 0, ty: 0 });
     const x0 = m.sx * u.get_fact_frame_lx(i) + m.tx, y0 = m.sx * u.get_fact_frame_ly(i) + m.ty;
@@ -1099,7 +1098,7 @@
   // ОБЩИЙ ПЛАН ЛИ СЕЙЧАС (Д-30): все корневые комнаты ЦЕЛИКОМ в видимой части холста (с учётом setViewInsets), по факту —
   // то, что видит глаз. Корневых нет — true (смотреть не на что, лететь незачем; решение автора). Не для каждого кадра.
   Engine.prototype.isOverview = function () {
-    const u = this.universe, cam = this.camera, V = this._view(), CLSR = R26.Universe.CLS.ROOM, R4 = [0, 0, 0, 0], eps = 0.5;
+    const u = this.universe, cam = this.camera, V = this._view(), CLSR = Graph.Universe.CLS.ROOM, R4 = [0, 0, 0, 0], eps = 0.5;
     const ord = u.get_root_order ? u.get_root_order() : [];
     for (let k = 0; k < ord.length; k++) {
       const r = ord[k];
@@ -1113,13 +1112,13 @@
   Engine.prototype.screenRectOf = function (ref) {
     const i = this._resolve(ref); if (i < 0) return null;
     const u = this.universe;
-    if ((u.flags[i] & 1) && u.cls[i] === R26.Universe.CLS.ROOM) {
+    if ((u.flags[i] & 1) && u.cls[i] === Graph.Universe.CLS.ROOM) {
       const R4 = this._srR4 || (this._srR4 = [0, 0, 0, 0]), cam = this.camera;
       if (!this._roomWorldRect(i, R4)) return null;
       return { x: (R4[0] - cam.x) * cam.scale, y: (R4[1] - cam.y) * cam.scale, w: (R4[2] - R4[0]) * cam.scale, h: (R4[3] - R4[1]) * cam.scale };
     }
-    if (!R26.ResizeHit) return null;
-    const r = R26.ResizeHit.hitTest(this.universe, i, this.camera, -1e9, -1e9).screen;
+    if (!Graph.ResizeHit) return null;
+    const r = Graph.ResizeHit.hitTest(this.universe, i, this.camera, -1e9, -1e9).screen;
     return r ? { x: r.cx - r.w / 2, y: r.cy - r.h / 2, w: r.w, h: r.h } : null;
   };
   // видно ли тело: экранный прямоугольник пересекает экран или лежит внутри (прозрачность и LOD не учитываются)
@@ -1135,7 +1134,7 @@
   };
   // Карточка сменила вид узелка по тому же порогу, что использует рендер, в том числе за пределами экрана.
   Engine.prototype.isNodeExpanded = function (ref) {
-    const i = this._resolve(ref), u = this.universe, U = R26.Universe;
+    const i = this._resolve(ref), u = this.universe, U = Graph.Universe;
     return i >= 0 && !!(u.flags[i] & U.F_ACT_LIVE) && u.cls[i] !== U.CLS.ROOM &&
       u.get_fact_morph(i) >= this.cfg.beadViewUntil;
   };
@@ -1145,7 +1144,7 @@
   // Только ноды (не комнаты), только живые. Исполняется командой такта; true — команда принята.
   Engine.prototype.setDetached = function (ref, on) {
     const i = this._resolve(ref), u = this.universe;
-    if (i < 0 || !(u.flags[i] & 1) || u.cls[i] === R26.Universe.CLS.ROOM) return false;
+    if (i < 0 || !(u.flags[i] & 1) || u.cls[i] === Graph.Universe.CLS.ROOM) return false;
     const d = this.demiurge, g = u.gen[i] | 0, v = on !== false;
     d.enqueue({ op: 'exec', run: () => { if ((u.gen[i] | 0) === g) d.setDetached(i, v); } });
     this.wakeUpDude();
@@ -1174,7 +1173,7 @@
   // решает хозяин по событиям onFramelessLod / onFramelessFx. Тот же путь, что вид на лету (setNodeLook → lookV).
   // РЕСАЙЗ С ПРОПОРЦИЕЙ (12.10.2026): true — та, что при хвате; число — своя (ширина / высота, логические); false — свободно
   Engine.prototype.setResizeAspect = function (ref, a) {
-    const i = this._resolve(ref); if (i < 0 || this.universe.cls[i] === R26.Universe.CLS.ROOM) return false;
+    const i = this._resolve(ref); if (i < 0 || this.universe.cls[i] === Graph.Universe.CLS.ROOM) return false;
     this.universe.set_resize_aspect(i, a === true ? -1 : a === false || a == null ? 0 : a);
     return true;
   };
@@ -1183,14 +1182,14 @@
   Engine.prototype._emitFrameless = function (fn, i, value, extra) {
     const f = this[fn]; if (typeof f !== 'function') return;
     const info = this._bodyInfo(i, null); if (extra) Object.assign(info, extra);
-    try { f(this.nodeIdOf(i), value, info); } catch (err) { console.error('[R26] ' + fn + ':', err); }
+    try { f(this.nodeIdOf(i), value, info); } catch (err) { console.error('[Intergentum] ' + fn + ':', err); }
   };
   Engine.prototype.setNodeLook = function (ref, look) {
-    const i = this._resolve(ref); if (i < 0 || this.universe.cls[i] === R26.Universe.CLS.ROOM) return false;
+    const i = this._resolve(ref); if (i < 0 || this.universe.cls[i] === Graph.Universe.CLS.ROOM) return false;
     const ok = this.demiurge.setLook(i, look); if (ok) this.wakeUpDude(); return ok;
   };
   Engine.prototype.setRoomLook = function (ref, look) {
-    const i = this._resolve(ref); if (i < 0 || this.universe.cls[i] !== R26.Universe.CLS.ROOM) return false;
+    const i = this._resolve(ref); if (i < 0 || this.universe.cls[i] !== Graph.Universe.CLS.ROOM) return false;
     const ok = this.demiurge.setLook(i, look); if (ok) this.wakeUpDude(); return ok;
   };
   // РАЗМЕР НОДЫ СНАРУЖИ (логические единицы, лимиты ресайза). opts.animate (по умолчанию true) — доехать пружиной.
@@ -1206,7 +1205,7 @@
   // Из обработчика события или команды такта — откладывается до конца такта.
   Engine.prototype.clearWorld = function () {
     if (this._inTick) { this._clearReq = true; return; }
-    if (R26.LinkForce && R26.LinkForce._regOf) { const s = R26.LinkForce._regOf(this.universe); s.gEp = (s.gEp | 0) + 1; }   // Д-42 шаг 4: прошлое — недействительно
+    if (Graph.LinkForce && Graph.LinkForce._regOf) { const s = Graph.LinkForce._regOf(this.universe); s.gEp = (s.gEp | 0) + 1; }   // Д-42 шаг 4: прошлое — недействительно
     if (this.cancelFly) this.cancelFly();
     this.dom.reset();
     if (this.overlay) this.overlay.clear();
@@ -1216,7 +1215,7 @@
     this._prioHint = 'host';
     this._flushEvents();
     // Д-26: снос — одно событие на весь мир (по телам onNodeFreed не приходит)
-    if (typeof this.onWorldCleared === 'function') { try { this.onWorldCleared(); } catch (e) { console.error('[R26] onWorldCleared:', e); } }
+    if (typeof this.onWorldCleared === 'function') { try { this.onWorldCleared(); } catch (e) { console.error('[Intergentum] onWorldCleared:', e); } }
     this.wakeUpDude();
   };
   Engine.prototype._queueResized = function (i, w0, h0) { this._evq.push({ t: 'rsz', i, g: this.universe.gen[i] | 0, w0, h0 }); };
@@ -1230,7 +1229,7 @@
       if (!why) why = cur < 0 ? 'death' : (S && S.i === cur && S.kind === 'gesture' ? 'resize' : 'pointer');
       this._prioLast = cur; this._prioLastGen = cg; this._prioHint = null;
       const f = this.onPriorityChanged;
-      if (typeof f === 'function') { try { f(cur >= 0 ? this.nodeIdOf(cur) : null, { i: cur, activityId: this._actOf(cur), reason: why, prev }); } catch (e) { console.error('[R26] onPriorityChanged:', e); } }
+      if (typeof f === 'function') { try { f(cur >= 0 ? this.nodeIdOf(cur) : null, { i: cur, activityId: this._actOf(cur), reason: why, prev }); } catch (e) { console.error('[Intergentum] onPriorityChanged:', e); } }
     } else this._prioHint = null;
     if (!this._evq.length) return;
     const q = this._evq; this._evq = [];
@@ -1238,13 +1237,13 @@
       // Д-26: тело освобождено (гашение кончилось, индекс свободен) — ровно один раз на тело
       if (ev.t === 'free') {
         const f = this.onNodeFreed;
-        if (typeof f === 'function') { try { f(ev.id, { i: ev.i, activityId: ev.act, bead: ev.bead, reason: ev.reason }); } catch (e) { console.error('[R26] onNodeFreed:', e); } }
+        if (typeof f === 'function') { try { f(ev.id, { i: ev.i, activityId: ev.act, bead: ev.bead, reason: ev.reason }); } catch (e) { console.error('[Intergentum] onNodeFreed:', e); } }
         continue;
       }
       if (ev.t === 'unfold') {   // Д-40: разворот новорождённого узелка в ноду (тело живо и того же поколения)
         if (!(u.flags[ev.i] & 1) || (u.gen[ev.i] | 0) !== ev.g) continue;
         const f = this.onNodeUnfold;
-        if (typeof f === 'function') { try { f(this.nodeIdOf(ev.i), { i: ev.i, activityId: this._actOf(ev.i) }); } catch (e) { console.error('[R26] onNodeUnfold:', e); } }
+        if (typeof f === 'function') { try { f(this.nodeIdOf(ev.i), { i: ev.i, activityId: this._actOf(ev.i) }); } catch (e) { console.error('[Intergentum] onNodeUnfold:', e); } }
         continue;
       }
       if (ev.t !== 'rsz') continue;
@@ -1253,7 +1252,7 @@
       const w = u.get_target_size_w(i), h = u.get_target_size_h(i);
       if (Math.abs(w - ev.w0) < 0.5 && Math.abs(h - ev.h0) < 0.5) continue;   // жест без изменения размера (перенос)
       const f = this.onNodeResized;
-      if (typeof f === 'function') { try { f(this.nodeIdOf(i), { i, activityId: this._actOf(i), w, h }); } catch (e) { console.error('[R26] onNodeResized:', e); } }
+      if (typeof f === 'function') { try { f(this.nodeIdOf(i), { i, activityId: this._actOf(i), w, h }); } catch (e) { console.error('[Intergentum] onNodeResized:', e); } }
     }
   };
   // extra — доп. поля в info (onNodeIconClick: x, y, event)
@@ -1261,7 +1260,7 @@
     const f = this[fn]; if (typeof f !== 'function') return undefined;
     let info = i >= 0 ? this._bodyInfo(i, p) : null;
     if (info && extra) Object.assign(info, extra);
-    try { return f(i >= 0 ? this.nodeIdOf(i) : null, info); } catch (err) { console.error('[R26] ' + fn + ':', err); }
+    try { return f(i >= 0 ? this.nodeIdOf(i) : null, info); } catch (err) { console.error('[Intergentum] ' + fn + ':', err); }
     return undefined;
   };
   Engine.prototype._setHover = function (i, p) {
@@ -1278,8 +1277,8 @@
   // его найдёт следующий pointermove
   Engine.prototype._hoverRecheck = function () {
     const i = this._hoverBody, u = this.universe, p = this._hoverP;
-    if (!(u.flags[i] & 1) || (u.gen[i] | 0) !== this._hoverGen || !p || !R26.ResizeHit ||
-        R26.ResizeHit.hitTest(u, i, this.camera, p.sx, p.sy).zone === null) this._setHover(-1, null);
+    if (!(u.flags[i] & 1) || (u.gen[i] | 0) !== this._hoverGen || !p || !Graph.ResizeHit ||
+        Graph.ResizeHit.hitTest(u, i, this.camera, p.sx, p.sy).zone === null) this._setHover(-1, null);
   };
 
   // ЭФФЕКТЫ ТЕЛ (node-fx.js). ref — индекс тела или id «i.gen» (нода, узелок, комната). → хэндл | −1
@@ -1302,12 +1301,12 @@
   Engine.prototype.setDrawTooltip = function (txt) { if (this.draw) this.draw.setTooltip(txt); };
   // текст тултипа, пока режим включён, а протяжки нет (Д-17); null — без тултипа ожидания
   Engine.prototype.setDrawIdleTooltip = function (txt) { if (this.draw) this.draw.setIdleTooltip(txt); };
-  // ТЕМА: 'dark' | 'light'. Палитра — R26.THEMES (только чтение); событие — onThemeApplied.
+  // ТЕМА: 'dark' | 'light'. Палитра — Graph.THEMES (только чтение); событие — onThemeApplied.
   Engine.prototype.setTheme = function (name) {
-    if (name !== 'dark' && name !== 'light') { console.warn('[R26] setTheme: тема', name); return false; }
+    if (name !== 'dark' && name !== 'light') { console.warn('[Intergentum] setTheme: тема', name); return false; }
     this.dom._applyTheme(name); this.wakeUpDude(); return true;
   };
-  Engine.prototype.getTheme = function () { const n = this.dom.theme; return { name: n, palette: R26.THEMES[n] }; };
+  Engine.prototype.getTheme = function () { const n = this.dom.theme; return { name: n, palette: Graph.THEMES[n] }; };
   // ПОДСВЕТКА ИЗВНЕ БЕЗ ПЕРЕЛЁТА (10.10.2026): одна на мир — например, мышь над строкой дерева. ref | null — снять.
   // Эффект тел 'highlight' (node-fx.js): ровное усиление фона с плавным входом и выходом. → хэндл | −1
   Engine.prototype.setHighlight = function (ref, opts) {
@@ -1366,7 +1365,7 @@
     const P = this._elPick; if (!P) return -1;
     const i = this.emitterLinkAt(p.sx, p.sy, { tolPx: P.tolPx != null ? P.tolPx : undefined, index: true });
     if (i < 0) return -1;
-    if (P.canPick) { let ok = false; try { ok = !!P.canPick(this.nodeIdOf(i), this._elInfo(i, p)); } catch (e) { console.error('[R26] canPick:', e); } if (!ok) return -1; }
+    if (P.canPick) { let ok = false; try { ok = !!P.canPick(this.nodeIdOf(i), this._elInfo(i, p)); } catch (e) { console.error('[Intergentum] canPick:', e); } if (!ok) return -1; }
     return i;
   };
   Engine.prototype._elPickHover = function (i, p) {
@@ -1375,12 +1374,12 @@
     this._elHov = i; this._elHovG = i >= 0 ? (this.universe.gen[i] | 0) : -1;
     this.setEmitterLinkHot(i >= 0 ? i : null);
     const f = this.onEmitterLinkHover;
-    if (typeof f === 'function') { try { f(i >= 0 ? this.nodeIdOf(i) : null, i >= 0 ? this._elInfo(i, p) : null); } catch (e) { console.error('[R26] onEmitterLinkHover:', e); } }
+    if (typeof f === 'function') { try { f(i >= 0 ? this.nodeIdOf(i) : null, i >= 0 ? this._elInfo(i, p) : null); } catch (e) { console.error('[Intergentum] onEmitterLinkHover:', e); } }
   };
   Engine.prototype._elPickClick = function (i, p) {
     const u = this.universe; if (!(i >= 0 && (u.flags[i] & 1))) return;
     const f = this.onEmitterLinkClick;
-    if (typeof f === 'function') { try { f(this.nodeIdOf(i), this._elInfo(i, p)); } catch (e) { console.error('[R26] onEmitterLinkClick:', e); } }
+    if (typeof f === 'function') { try { f(this.nodeIdOf(i), this._elInfo(i, p)); } catch (e) { console.error('[Intergentum] onEmitterLinkClick:', e); } }
   };
   // рендер снял горячее ребро сам (нода умерла / ребро исчезло) — у ловли наведение тоже кончилось
   Engine.prototype._emitterHotLost = function (b) { if (this._elHov === b) this._elPickHover(-1, null); };
@@ -1391,7 +1390,7 @@
     const r = this.nodeFx ? this.nodeFx._ref(ref) : (typeof ref === 'number' ? [ref, this.universe.gen[ref] | 0] : null);
     if (!r) return false;
     const u = this.universe;
-    if (u.setEmitterMode(r[0], mode) && this.cfg.lineageHeads && R26.LinkForce?.hasLinks(u) && u.roomIdx[r[0]] >= 0) {
+    if (u.setEmitterMode(r[0], mode) && this.cfg.lineageHeads && Graph.LinkForce?.hasLinks(u) && u.roomIdx[r[0]] >= 0) {
       this.demiurge.aligner.markIsland(u.roomIdx[r[0]]);
     }
     this.wakeUpDude();
@@ -1403,7 +1402,7 @@
   // Читает только двери и ленты, ничего не пишет (кроме show: подсветка + перелёт — обычные ручки).
   function Debug(e) { this.e = e; }
   // traceDetached(true [, max = 200]) — хук записи цели оторванных: каждая запись (кроме «восстановить место») в консоль
-  // со стеком (предупреждение «[R26 ОТОРВАННАЯ]»). false — выключить. Возвращает число пойманных записей.
+  // со стеком (предупреждение «[Graph ОТОРВАННАЯ]»). false — выключить. Возвращает число пойманных записей.
   Debug.prototype.traceDetached = function (on, max) {
     const u = this.e.universe;
     if (on === false) { const n = u._detTrace ? u._detTrace.n : 0; u._detTrace = null; return n; }
@@ -1411,7 +1410,7 @@
     return 0;
   };
   Debug.prototype.describe = function (i) {
-    const e = this.e, u = e.universe, d = e.demiurge, CL = R26.Universe.CLS;
+    const e = this.e, u = e.universe, d = e.demiurge, CL = Graph.Universe.CLS;
     if (!(i >= 0 && i < u.count) || !(u.flags[i] & 1)) return null;
     const m = d.meta[i] || null, room = u.cls[i] === CL.ROOM, inE = [], outE = [];
     for (let k = 0; k < u.edgeCount; k++) { if (u.edgeDst[k] === i) inE.push(u.edgeSrc[k]); if (u.edgeSrc[k] === i) outE.push(u.edgeDst[k]); }
@@ -1459,7 +1458,7 @@
     e.setHighlight(i);
     return e.flyTo([i], undefined, { noPriority: true });
   };
-  R26.EngineDebug = Debug;
+  Graph.EngineDebug = Debug;
 
   // id ноды контракта («i.gen») по индексу тела
   Engine.prototype.nodeIdOf = function (i) { return this.dom._nodeId(this.universe, i);
@@ -1471,17 +1470,17 @@
     this._hostRect = h.getBoundingClientRect();   // чтение геометрии только на resize, не в тике
   };
 
-  // ВВОД — в engine/input.js (R26.Input): Pointer Events → Director.down/move/up + камера.
+  // ВВОД — в engine/input.js (Graph.Input): Pointer Events → Director.down/move/up + камера.
   // Здесь только создание слоя; без input.js остаётся минимальный пан (лаборатория/стенды без мыши его не зовут).
   Engine.prototype._bindInput = function (host) {
-    if (R26.Input) { this.input = new R26.Input(this, host); return; }
+    if (Graph.Input) { this.input = new Graph.Input(this, host); return; }
     let dragging = false, lx = 0, ly = 0;
     this._on(host, 'pointerdown', (e) => { dragging = true; lx = e.clientX; ly = e.clientY; host.setPointerCapture(e.pointerId); this.wakeUpDude(); });
     this._on(host, 'pointermove', (e) => { if (!dragging) return; this.camera.pan(e.clientX - lx, e.clientY - ly); lx = e.clientX; ly = e.clientY; this.wakeUpDude(); });
     const up = (e) => { dragging = false; try { host.releasePointerCapture(e.pointerId); } catch (_) {} };
     this._on(host, 'pointerup', up); this._on(host, 'pointercancel', up);
   };
-  R26.Engine = Engine;
-  // фабрика компонента: R26.createEngine({ config: {…}, capacity }) — каждый вызов даёт независимый экземпляр
-  R26.createEngine = function (options) { return new R26.Engine(options); };
-})(window.R26 || (window.R26 = {}));
+  Graph.Engine = Engine;
+  // фабрика компонента: Graph.createEngine({ config: {…}, capacity }) — каждый вызов даёт независимый экземпляр
+  Graph.createEngine = function (options) { return new Graph.Engine(options); };
+})(window.Intergentum.graph);

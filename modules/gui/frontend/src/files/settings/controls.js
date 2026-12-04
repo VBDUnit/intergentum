@@ -8,7 +8,7 @@
    api: set(value) — записать значение (правка текста файла); setRaw(text) — заменить значение фрагментом TOML как есть;
    setVariant(value) — сменить вариант вместе с его полями;
    invalid(ref | null, params) — ошибка значения у поля; disabled — только чтение; lang — язык интерфейса;
-   label(title, fallback) — подпись; refOptions(ref) → Promise<[{ value, label }]>.
+   label(title, fallback) — подпись; refOptions(ref) → варианты текущей формы или Promise с вариантами владельца.
 
    Текстовые поля пишут значение при уходе из поля и по Enter (а не на каждую букву): одна правка — один шаг отмены. */
 
@@ -301,47 +301,123 @@ registerType('activity', (host, field, api) => {
 
 // --- секрет: значение не показывается никогда ---
 registerType('secret', (host, field, api) => {
-  const all = [];
   const wrap = box(host, 'sform-secret');
   const state = document.createElement('span');
   state.className = 'sform-secret__state';
   wrap.append(state);
-  let cur = field, editing = null;
-  const btns = [];
-  function paint() {
-    free(btns);
-    if (editing) { editing.c.update({ disabled: api.disabled }); return; }
-    state.textContent = cur.value ? t(ST.secretSet) + ' •••' : t(ST.secretEmpty);
+  const actions = box(wrap, 'sform-secret__actions');
+  let cur = field, editor = null, submitButton = null, busy = false, disposed = false;
+  const buttons = [];
+  function button(label, onClick, variant = 'ghost') {
+    const b = leased('button', Button, actions, { label, variant, onClick });
+    buttons.push(b);
+    return b.c;
+  }
+  function stopEdit() {
+    if (!editor) return;
+    editor.c.input.removeEventListener('keydown', onKey);
+    editor.c.input.value = '';
+    editor.c.input.removeAttribute('autocomplete');
+    editor.c.input.removeAttribute('aria-label');
+    editor.c.input.type = 'text';
+    free([editor]);
+    editor = submitButton = null;
+    wrap.removeAttribute('data-editing');
+    api.secretEditing(false);
+  }
+  function idle(message) {
+    free(buttons);
+    state.textContent = message || (cur.value ? t(ST.secretSet) + ' •••' : t(ST.secretEmpty));
     state.title = t(ST.secretNote);
-    if (api.disabled) return;
-    btns.push(leased('button', Button, wrap, { label: t(ST.secretReplace), variant: 'ghost', onClick: () => startEdit() }));
-    if (cur.value) btns.push(leased('button', Button, wrap, { label: t(ST.secretClear), variant: 'ghost', onClick: () => api.set('') }));
+    if (busy || api.disabled) return;
+    button(t(ST.secretOpen), startEdit);
+    if (cur.value) button(t(ST.secretClear), () => send(''));
+  }
+  async function send(value) {
+    if (busy || api.disabled) return;
+    const owner = cur.binding, creating = !!cur.newOwner;
+    busy = true;
+    stopEdit();
+    idle(t(ST.secretWriting));
+    let ok = false, problem = '';
+    try { ok = (await api.set(value, text => { problem = text; })) !== false; }
+    finally {
+      busy = false;
+      if (!disposed) idle(!creating && owner !== cur.binding ? t(ST.secretOwnerChanged) : ok ? null : problem || t(ST.secretRetry));
+    }
+  }
+  function submit() {
+    if (editor?.c.input.value) send(editor.c.input.value);
+  }
+  function cancel() { stopEdit(); idle(); }
+  function onKey(e) {
+    if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); cancel(); }
   }
   function startEdit() {
-    free(btns);
-    state.textContent = '';
-    editing = leased('textfield', TextField, wrap, { value: '', disabled: api.disabled,
-      onEnter: (s) => { endEdit(); if (s) api.set(s); },
-      onChange: () => { endEdit(); } });
-    editing.c.input.type = 'password';
-    editing.c.input.focus();
+    free(buttons);
+    const label = api.label(cur.mk?.submit_title, t(ST.secretWrite));
+    state.textContent = t(cur.newOwner ? ST.secretWithCardHint : ST.secretHint, { button: label });
+    state.removeAttribute('title');
+    wrap.setAttribute('data-editing', '');
+    editor = leased('textfield', TextField, wrap, { value: '', onEnter: submit,
+      onInput: (s) => submitButton?.update({ disabled: !s }) });
+    editor.c.input.type = 'password';
+    editor.c.input.autocomplete = 'new-password';
+    editor.c.input.setAttribute('aria-label', api.label(cur.title, label));
+    editor.c.input.addEventListener('keydown', onKey);
+    wrap.append(actions);
+    submitButton = button(label, submit, 'primary');
+    submitButton.update({ disabled: true });
+    button(t(ST.secretCancel), cancel);
+    api.secretEditing(true);
+    editor.c.input.focus();
   }
-  function endEdit() { if (!editing) return; const e = editing; editing = null; e.c.input.type = 'text'; free([e]); paint(); }
-  paint();
-  return { update(f) { cur = f; if (!editing) paint(); }, destroy() { if (editing) { editing.c.input.type = 'text'; free([editing]); } free(btns); free(all); } };
+  function update(f) {
+    const invalidated = editor && (f.binding !== cur.binding || f.newOwner !== cur.newOwner ||
+      f.destination !== cur.destination || api.disabled);
+    cur = f;
+    if (invalidated) stopEdit();
+    if (!editor && !busy) idle(invalidated ? t(ST.secretOwnerChanged) : null);
+  }
+  idle();
+  return { update, get keepEditor() { return !!editor || busy; },
+    attach(nextHost, f, nextApi) { api = nextApi; nextHost.append(wrap); update(f); },
+    destroy() { disposed = true; stopEdit(); free(buttons); wrap.remove(); } };
 });
 
-// --- ссылка на чужую сущность: варианты — из файла настроек модуля-владельца ---
+// --- ссылка на именованную сущность ---
 registerType('ref', (host, field, api) => {
-  const all = [];
-  const mk = mkOf(field);
-  let cur = field, opts = [];
-  const sel = leased('select', Select, host, { options: [{ value: field.value, label: String(field.value ?? '') }], value: field.value, disabled: api.disabled,
-    onChange: (v) => { if (!sameValue(v, cur.value) || !cur.node) api.set(v); } });
-  all.push(sel);
-  const withCur = (list) => (list.some((o) => o.value === cur.value) || cur.value == null ? list : [{ value: cur.value, label: String(cur.value) }, ...list]);
-  api.refOptions(mk.ref).then((list) => { if (list) { opts = list; sel.c.update({ options: withCur(opts) }); } }).catch(() => {});
-  return { update(f) { cur = f; sel.c.update({ options: withCur(opts.length ? opts : []), value: f.value, disabled: api.disabled }); }, destroy() { free(all); } };
+  let cur = field, pending = null, options = null, alive = true;
+  const sel = leased('select', Select, host, { onChange: v => api.set(v) });
+  const clearBox = document.createElement('span');
+  host.append(clearBox);
+  const clear = leased('button', Button, clearBox, { variant: 'ghost', onClick: () => api.set('') });
+  function paint(list) {
+    const known = Array.isArray(list);
+    const options = list || [];
+    const key = cur.value ?? '';
+    const match = options.find(o => o.value === key)
+      || (cur.mk.ref_casefold && options.find(o => o.value.toLowerCase() === String(key).toLowerCase()));
+    const placeholder = key && known ? t(ST.refMissing, { name: key }) : String(key || t(ST.refNone));
+    sel.c.update({ options, value: match?.value ?? null, placeholder, disabled: api.disabled || !options.length });
+    clearBox.hidden = !key || api.disabled || !(cur.mk.allow_empty ?? (cur.def === ''));
+    clear.c.update({ label: t(ST.refClear) });
+  }
+  function update(f) {
+    cur = f;
+    const result = api.refOptions(mkOf(f).ref);
+    if (Array.isArray(result)) { pending = null; paint(result); return; }
+    if (pending !== result) {
+      pending = result;
+      options = null;
+      result.then(list => {
+        if (alive && pending === result) { options = list; paint(list); }
+      });
+    }
+    paint(options);
+  }
+  update(field);
+  return { update, destroy() { alive = false; free([sel, clear]); clearBox.remove(); } };
 });
 
 // --- сырой фрагмент TOML (правила, кривые, всё, что форма ещё не умеет) ---

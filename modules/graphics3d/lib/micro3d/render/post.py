@@ -203,12 +203,13 @@ class Display(PostProcessor):
             return [Element("color", "f", 4, MEAN, c.clear, "display", None)]
         return [_out(self.outputs()[0], els[self.source].comps, "display")]
 
-    def _recompose(self, bufs, rect, h):
+    def _recompose(self, bufs, rect, h, gain=1.0, display=None):
         src = bufs.read(self.source); bd = bufs.read("backdrop"); fc = bufs.read("coverage.surface")
         col = bufs.read("color"); dst = bufs.write("color")
         c = bufs.element(self.source).comps
-        disp = getattr(bufs.element("color").source, "display", None) or (1.0, "neutral", False)
+        disp = display or getattr(bufs.element("color").source, "display", None) or (1.0, "neutral", False)
         ex, mode, luma = disp
+        ex *= gain
         h.stress()
         h.stress_amount((rect[2] - rect[0]) * (rect[3] - rect[1]) / 1024.0)
         for _y, a, b in _rows(rect, bufs.width):
@@ -773,14 +774,7 @@ class PostMacro:
         raise AbstractMethodError()
 
     def inputs(self):
-        seen = []
-        made = set()
-        for pp in self.expand():
-            for n in pp.inputs():
-                if n not in made and n not in seen:
-                    seen.append(n)
-            made.update(pp.outputs())
-        return tuple(seen)
+        return chain_inputs(self.expand())
 
     def outputs(self):
         out = []
@@ -798,6 +792,19 @@ def expand_chain(pps):
         else:
             out.append(pp)
     return out
+
+
+@armed(size_of=len, bytes_per=256)
+def chain_inputs(steps):
+    """External inputs of a chain; intermediate planes are produced at composition time."""
+    required = {}
+    produced = set()
+    for step in expand_chain(steps):
+        for name in step.inputs():
+            if name not in produced:
+                required[name] = None
+        produced.update(step.outputs())
+    return tuple(required)
 
 
 @armed(size_of=lambda pps, *a, **k: len(pps), bytes_per=256)
@@ -888,7 +895,12 @@ def post_tile(job, fb, phase, rect, h):
     for st in job.steps:
         st.pp.run(st.buffers(fb), rect, job.params.get(st.id), h)
     if job.gathers:
-        return {st.id: st.pp.gather(st.buffers(fb), rect) for st in job.gathers}
+        reports = {}
+        for st in job.gathers:
+            h.stress()
+            h.stress_amount((rect[2] - rect[0]) * (rect[3] - rect[1]) / 256.0)
+            reports[st.id] = st.pp.gather(st.buffers(fb), rect)
+        return reports
     return None
 
 
@@ -896,6 +908,16 @@ def run_chain(runner, h, fb, plan, tiles):
     """Исполнить план цепочки: тайловые фазы — раннером (пул или главный), GLOBAL — в главном;
     свёртки сливаются в главном между фазами. Возвращает кадр (раннер мог откатить его в память
     процесса) с итоговыми именами выходов."""
+    partial_bytes = max((sum(getattr(st.pp, "partial_bytes", 0) for st in ph.gathers)
+                         * (len(tiles) if ph.tiled else 1) for ph in plan.phases), default=0)
+    h.charge(partial_bytes)
+    try:
+        return _run_phases(runner, h, fb, plan, tiles)
+    finally:
+        h.release(partial_bytes)
+
+
+def _run_phases(runner, h, fb, plan, tiles):
     params = {}
     for ph in plan.phases:
         job = PostJob()
@@ -912,6 +934,7 @@ def run_chain(runner, h, fb, plan, tiles):
         params = dict(params)
         for st in ph.gathers:
             params[st.id] = st.pp.merge(parts.get(st.id, []))
+        del reports, parts
     return fb
 # ⛔ ПАРАЛЛЕЛЬ-СТРАЖ: post-chain }
 

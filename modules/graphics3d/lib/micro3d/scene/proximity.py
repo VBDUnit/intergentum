@@ -65,7 +65,7 @@ class Digest:
 def digest(positions, indices, tri_face, nfaces, h, per_face=True):
     """Обход треугольников (плоские массивы xyz и тройки индексов; `tri_face` — грань треугольника или
     None — грань = треугольник). Рёбра — по ПОЗИЦИЯМ (вершины расщеплены по нормалям и швам: по
-    индексам замкнутый куб выглядел бы дырявым), квантование 1e-7 габарита."""
+    индексам замкнутый куб выглядел бы дырявым). Непарные швы сверяются на сетке 1e-7 габарита."""
     h.stress()
     n = len(indices) // 3
     h.stress_amount(n / 32.0)
@@ -89,10 +89,7 @@ def digest(positions, indices, tri_face, nfaces, h, per_face=True):
     for t in range(n):
         ia = indices[3 * t] * 3; ib = indices[3 * t + 1] * 3; ic = indices[3 * t + 2] * 3
         a = (P[ia], P[ia + 1], P[ia + 2]); b = (P[ib], P[ib + 1], P[ib + 2]); c = (P[ic], P[ic + 1], P[ic + 2])
-        ka = (round(a[0] * q), round(a[1] * q), round(a[2] * q))
-        kb = (round(b[0] * q), round(b[1] * q), round(b[2] * q))
-        kc = (round(c[0] * q), round(c[1] * q), round(c[2] * q))
-        for u, v in ((ka, kb), (kb, kc), (kc, ka)):
+        for u, v in ((a, b), (b, c), (c, a)):
             if u != v:
                 k = (u, v) if u < v else (v, u)
                 cnt[k] = cnt.get(k, 0) + 1
@@ -109,6 +106,22 @@ def digest(positions, indices, tri_face, nfaces, h, per_face=True):
             s[4] += ar * (a[1] + b[1] + c[1]) / 3.0
             s[5] += ar * (a[2] + b[2] + c[2]) / 3.0
             s[6] += ar
+    # Exact position pairs already join UV/normal splits. Only fall back to
+    # the tolerance grid when the boundaries actually need seam matching.
+    if any(v & 1 for v in cnt.values()):
+        h.stress_amount(len(cnt) / 32.0)
+        temporary = h.charge(len(cnt) * 256)
+        try:
+            rounded = {}
+            for (u, v), count in cnt.items():
+                a = tuple(round(x * q) for x in u)
+                b = tuple(round(x * q) for x in v)
+                if a != b:
+                    edge = (a, b) if a < b else (b, a)
+                    rounded[edge] = rounded.get(edge, 0) + count
+            cnt = rounded
+        finally:
+            h.release(temporary)
     d.edges = len(cnt)
     # нечётное число треугольников у ребра — один «лишний» край (1 — свободное, 3 — два своих + край Т-стыка)
     free = [k for k, v in cnt.items() if v & 1]

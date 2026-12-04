@@ -74,7 +74,8 @@ function factory() {
 
       const onDown = (e) => {
         const cur = this.opts;
-        if (!cur || cur.disabled) return;
+        if (!cur || cur.disabled || this._dragging || e.isPrimary === false) return;
+        this._pointerId = e.pointerId;
         this._dragging = true;
         // Признак для CSS: плитка держит плотность всё время перетаскивания,
         // как тумб скроллбара (:active гаснет, если курсор ушёл с узла).
@@ -87,19 +88,19 @@ function factory() {
         this._emitInput(t);
       };
       const onMove = (e) => {
-        if (!this._dragging) return;
+        if (!this._dragging || this._pointerId !== e.pointerId) return;
         const t = clientToT(e.clientX);
         Relax.jump(relaxIdx, t);
         Ticker.request();
         this._emitInput(t);
       };
       const onUp = (e) => {
-        if (!this._dragging) return;
+        if (!this._dragging || this._pointerId !== e.pointerId) return;
         this._dragging = false;
         node.removeAttribute('data-drag');
         Capture.release(node);
         try { node.releasePointerCapture(e.pointerId); } catch (_) {}
-        this._emitChange(Relax.get(relaxIdx));
+        if (e.type === 'pointerup') this._emitChange(Relax.get(relaxIdx));
       };
       const onKey = (e) => {
         const cur = this.opts;
@@ -127,6 +128,7 @@ function factory() {
       node.addEventListener('pointermove',   onMove);
       node.addEventListener('pointerup',     onUp);
       node.addEventListener('pointercancel', onUp);
+      node.addEventListener('lostpointercapture', onUp);
       node.addEventListener('keydown',       onKey);
       this._handlers = {onDown, onMove, onUp, onKey};
 
@@ -158,9 +160,11 @@ function factory() {
         node.removeEventListener('pointermove',   h.onMove);
         node.removeEventListener('pointerup',     h.onUp);
         node.removeEventListener('pointercancel', h.onUp);
+        node.removeEventListener('lostpointercapture', h.onUp);
         node.removeEventListener('keydown',       h.onKey);
       }
       this._handlers = {};
+      if (this._dragging) Capture.release(node);
       this._dragging = false;
       node.removeAttribute('data-drag');
     },

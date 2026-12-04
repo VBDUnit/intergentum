@@ -32,7 +32,8 @@ function factory() {
 
       const onDown = (e) => {
         const cur = this.opts;
-        if (!cur || cur.disabled) return;
+        if (!cur || cur.disabled || this._dragging || e.isPrimary === false) return;
+        this._pointerId = e.pointerId;
         this._dragging = true;
         this._startX = e.clientX;
         this._startY = e.clientY;
@@ -42,12 +43,12 @@ function factory() {
         if (cur.onDragStart) cur.onDragStart();
       };
       const onMove = (e) => {
-        if (!this._dragging) return;
+        if (!this._dragging || this._pointerId !== e.pointerId) return;
         const cur = this.opts;
         if (cur && cur.onDrag) cur.onDrag(e.clientX - this._startX, e.clientY - this._startY);
       };
       const onUp = (e) => {
-        if (!this._dragging) return;
+        if (!this._dragging || this._pointerId !== e.pointerId) return;
         this._dragging = false;
         node.removeAttribute('data-dragging');
         Capture.release(node);
@@ -60,6 +61,7 @@ function factory() {
       node.addEventListener('pointermove',   onMove);
       node.addEventListener('pointerup',     onUp);
       node.addEventListener('pointercancel', onUp);
+      node.addEventListener('lostpointercapture', onUp);
       this._handlers = {onDown, onMove, onUp};
 
       this.update(opts);
@@ -80,8 +82,10 @@ function factory() {
         node.removeEventListener('pointermove',   h.onMove);
         node.removeEventListener('pointerup',     h.onUp);
         node.removeEventListener('pointercancel', h.onUp);
+        node.removeEventListener('lostpointercapture', h.onUp);
       }
       this._handlers = {};
+      if (this._dragging) Capture.release(node);
       this._dragging = false;
       node.removeAttribute('data-dragging');
     },

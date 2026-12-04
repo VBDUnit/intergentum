@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Стенд модуля записи: загрузка и выгрузка, модель вкладки в кадрах, запись (ТЗ `TZ_module_recorder` §13, п. 1–4)."""
+import asyncio
 import os
+from pathlib import Path
+from unittest.mock import patch
 import tomllib
 
 from kernel.entities.message import Message
@@ -126,6 +129,47 @@ class RecordingTest(RecorderStandCase):
         listed = await self.call('recorder_list_recordings')
         self.assertEqual([item['id'] for item in listed['items']], [recording])
         self.assertEqual(listed['items'][0]['frames'], len(self.files(recording)))
+
+    async def test_cold_catalog_exposes_first_recording_and_pages_from_memory(self):
+        storage = self.module('storage')
+        lifecycle = self.module('handlers.lifecycle')
+        root = Path(self.root_dir)
+        root.mkdir()
+        names = [f'test_20261204_{n // 60:04d}{n % 60:02d}' for n in range(213)]
+        for name in names:
+            folder = root / name
+            folder.mkdir()
+            (folder / '20261204_120000_000_0_I.frame').touch()
+        (root / (names[-1] + '.tar.xz')).touch()
+        entered, release = asyncio.Event(), asyncio.Event()
+        load = storage.load_index
+
+        async def hold_second(index):
+            if index.name == names[-2]:
+                entered.set()
+                await release.wait()
+            await load(index)
+
+        with patch.object(storage, 'load_index', hold_second), as_module(MODULE):
+            scan = asyncio.create_task(lifecycle.scan_catalog())
+            try:
+                await asyncio.wait_for(entered.wait(), 10)
+                page = await self.tab('recordings', {'from': 0, 'count': 32})
+                self.assertEqual(page['scan']['phase'], 'scanning')
+                self.assertEqual([row['id'] for row in page['items']], names[-1:])
+                self.assertTrue(page['items'][0]['packed'])
+                await self.tab('play_open', {'recording': names[-1]})
+            finally:
+                release.set()
+                await scan
+        with patch.object(storage, 'run_act', wraps=storage.run_act) as run, as_module(MODULE):
+            rows = []
+            for offset in range(0, len(names), 32):
+                page = await self.tab('recordings', {'from': offset, 'count': 32})
+                self.assertEqual(page['total'], len(names))
+                rows.extend(page['items'])
+            self.assertEqual([row['id'] for row in rows], names[::-1])
+            run.assert_awaited_once_with(storage.LIST_ACT, self.root_dir)
 
 
 class AutostartTest(RecorderStandCase):

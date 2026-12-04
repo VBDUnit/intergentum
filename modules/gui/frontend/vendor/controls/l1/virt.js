@@ -226,6 +226,12 @@ export class Virt {
     this._barY = y;
     Ticker.request();
   }
+  scrollBy(delta) {
+    const before = this.barY;
+    this.setBarY(before + delta);
+    this.setVisualY(this.barY);
+    return this.barY !== before;
+  }
   get visualY() { return this._visualY; }
   get barY()    { return this._barY; }
   // Высота окна — из кэша (_pump/_flushMeasures): getMaxY зовут из relax и

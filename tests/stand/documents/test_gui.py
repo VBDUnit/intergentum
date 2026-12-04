@@ -105,13 +105,13 @@ class ViewerTest(DocumentsGuiStandCase):
         kind, strip = await public.render_document_view(str(doc.id), 'thumbs', {'from': 0, 'count': 3}, api_class(doc))
         self.assertEqual(len(strip['pages']), 1)
         self.assertEqual(await public.render_document_view(str(doc.id), 'page', {'page': 7}, api_class(doc)),
-                         ('application/x-fmaos-record', {'error': 'no_page'}))
+                         ('application/vbdunit-intergentum-record', {'error': 'no_page'}))
         last = await public.render_document_view(str(doc.id), 'page', {'page': info['page_count'] - 1}, api_class(doc))
         self.assertEqual(last[0], 'image/svg+xml',
                          'последняя страница из «info» рисуется: число страниц и рисунок — одна раскладка')
         text = self.chunk(b'just text', None, 'bin')
         self.assertEqual(await public.render_document_view(str(text.id), 'info', {}, api_class(text)),
-                         ('application/x-fmaos-record', {'error': 'not_document'}))
+                         ('application/vbdunit-intergentum-record', {'error': 'not_document'}))
 
 
 class LayoutFontsTest(DocumentsGuiStandCase):

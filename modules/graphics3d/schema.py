@@ -48,6 +48,7 @@ class CadSettings:
 
 @dataclasses.dataclass
 class ViewportSettings:
+    reject_empty_frame: bool = True
     max_size: int = 800
     views: list[str] = dataclasses.field(default_factory=lambda: ['front', 'right', 'top', 'iso'])
     hardware: bool = True
@@ -60,6 +61,7 @@ class ViewportSettings:
 
 @dataclasses.dataclass
 class FrameWarningSettings:
+    exposure_warning_stops: float = 16.0
     dark_luma: int = 8
     bright_luma: int = 247
     extreme_percent: float = 99.0
@@ -70,6 +72,8 @@ class FrameWarningSettings:
     min_visible_samples: int = 32
 
     def __post_init__(self):
+        if not 0 < self.exposure_warning_stops <= 64:
+            raise ValueError("frame_warnings.exposure_warning_stops must be in (0, 64]")
         if not 0 <= self.dark_luma < self.bright_luma <= 255:
             raise ValueError('frame_warnings: expected 0 <= dark_luma < bright_luma <= 255')
         if not (0 <= self.uniform_span <= 255 and 0 <= self.contrast_span <= 255):

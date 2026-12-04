@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* R26 · stabilizer2.js — ВТОРОЙ ТАКТ СТАБИЛИЗАЦИИ (расталкивание). ПОДЭТАП «а»: СБОРКА/РАЗБОРКА.
+/* Intergentum · stabilizer2.js — ВТОРОЙ ТАКТ СТАБИЛИЗАЦИИ (расталкивание). ПОДЭТАП «а»: СБОРКА/РАЗБОРКА.
 
    ЧТО ЭТО. Первый такт двигает ЯКОРЬ корневой комнаты, чтобы центр тяжести её запиненных нод
    остался на месте в мировых. При одном пине это идеально; при двух и больше пины разъезжаются
@@ -30,10 +30,10 @@
    СКОУПЫ. Пишу ТОЛЬКО цели и только обёртками (set_target_slot / set_target_anchor). Факт —
    исключительно ЧТЕНИЕ: он в скоупе целей прибит гвоздями, поэтому снимок факта не нужен
    (лишняя копия величины — лишний источник расхождения). Ни одной записи факта здесь нет. */
-(function (R26) {
+(function (Graph) {
   'use strict';
   // конфиг — у мира (u.cfg), модульного нет (06.10.2026, движок-компонент)
-  const M = R26.math;
+  const M = Graph.math;
 
   const W = {                       // единственный рабочий буфер: аллокаций в такте ноль
     n: 0, cap: 0,
@@ -110,7 +110,7 @@
   function gather(u) {
     const CFG = u.cfg;
     grow(u.count);
-    const CLSR = R26.Universe.CLS.ROOM;
+    const CLSR = Graph.Universe.CLS.ROOM;
     let n = 0;
     for (let i = 0; i < u.count; i++) {
       if (!(u.flags[i] & 1)) continue;
@@ -126,7 +126,7 @@
         // Б-2 · пады в масштабе СОДЕРЖИМОГО комнаты — та же формула, что в _updateRoomFrameFor
         // и в roomFrameWorld, иначе у габарита комнаты появится третий источник.
         const ms = u.roomIdx[i] >= 0 ? (u.rscale[i] > 0 ? u.rscale[i] : 1) * 0.5 : 1;
-        const FP = R26.framePads(CFG);   // ориентация укладки: отступы активной ориентации
+        const FP = Graph.framePads(CFG);   // ориентация укладки: отступы активной ориентации
         W.framePadW[k] = (FP.L + FP.R) * ms;
         W.framePadH[k] = (FP.T + FP.B) * ms;
       } else { W.framePadW[k] = 0; W.framePadH[k] = 0; }
@@ -657,7 +657,7 @@
     // поиска: на выходе отдаём ЛУЧШЕЕ виденное состояние, а не то, где остановились.
     for (let k0 = 0; k0 < W.n; k0++) { W.origX[k0] = W.cx[k0]; W.origY[k0] = W.cy[k0]; }
 
-    const BP = window.R26Boxes;
+    const BP = window.Intergentum.graph.Boxes;
     // Б-8 · ДЕФЕКТ 2 · МЕТКИ «ВЛИП» СНИМАЮТСЯ НА ВХОДЕ В КАЖДЫЙ ТАКТ.
     //
     // БЫЛО: не снимались вообще. `W` — постоянный буфер модуля, `W.stuck` создаётся один раз в
@@ -812,10 +812,10 @@
   // красный, и это не «допуск подкрутить», а признак того, что я считаю не то.
   function roomFrameWorld(u, r, out4) {
     const CFG = u.cfg;
-    const CLSR = R26.Universe.CLS.ROOM;
+    const CLSR = Graph.Universe.CLS.ROOM;
     if (u.cls[r] !== CLSR) return null;
     const ms = u.roomIdx[r] >= 0 ? u.rscale[r] * 0.5 : 1;
-    const FP = R26.framePads(CFG);   // ориентация укладки (П-2)
+    const FP = Graph.framePads(CFG);   // ориентация укладки (П-2)
     const FL = FP.L * ms, FT = FP.T * ms, FR = FP.R * ms, FB = FP.B * ms;
     let minX = 0, minY = 0, maxX = 0, maxY = 0, has = 0;
     const stack = roomFrameWorld._st || (roomFrameWorld._st = new Int32Array(4096));
@@ -852,6 +852,6 @@
     return out4;
   }
 
-  R26.PhysStab2 = { gather: gather, scatter: scatter, tick: tick, statsOf: statsOf, world: W,
+  Graph.PhysStab2 = { gather: gather, scatter: scatter, tick: tick, statsOf: statsOf, world: W,
                     roomFrameWorld: roomFrameWorld, measure: measure };
-})(window.R26 || (window.R26 = {}));
+})(window.Intergentum.graph);

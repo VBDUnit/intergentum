@@ -41,7 +41,7 @@ export function activity(a) {
     a.feed === undefined ? feed(0, []) : a.feed, a.rootId ?? null, a.isolation ?? null, a.shellState ?? null);
 }
 
-export function header({ kind, number, base = null, timeUs, pid = 1, world = ['fmaos-mock', 1, 1], epoch = 'mock',
+export function header({ kind, number, base = null, timeUs, pid = 1, world = ['intergentum-mock', 1, 1], epoch = 'mock',
   kernelHash = '0'.repeat(32), environment = ['mock', '0', 'js', '0'], moduleHashes = [], contextId = 'mock_ctx',
   selection = null, bodiesPolicy = 'skip', processes = 'none', passportHash = null, mainRoom = null }) {
   return r(REC.FRAME_HEADER, FRAME_FORMAT_VERSION, kind, number, base, time(timeUs), pid, world, epoch, kernelHash, environment,

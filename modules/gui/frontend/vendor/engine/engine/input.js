@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* R26 · input.js — СЛОЙ ВВОДА: DOM-события → Director.down/move/up и камера. Про ноды не знает.
+/* Intergentum · input.js — СЛОЙ ВВОДА: DOM-события → Director.down/move/up и камера. Про ноды не знает.
 
    ЧТО ЭТО. Единственное место, где живут DOM-события указателей,
    колеса и клавиш. Переводит их в: (а) вызовы Director'а с точкой В КООРДИНАТАХ ХОЛСТА (0,0 — левый
@@ -27,9 +27,9 @@
 
    ДРОССЕЛЬ — в Director.move (Р18); здесь каждое событие → engine.wakeUpDude() (дроссель кадра).  */
 (function () {
-  const R26 = (window.R26 = window.R26 || {});
-  if (R26.__loaded_input) { console.warn('[R26] модуль input: повторное исполнение подавлено (П-1)'); return; }
-  R26.__loaded_input = 1;
+  const Graph = window.Intergentum.graph;
+  if (Graph.__loaded_input) { console.warn('[Intergentum] модуль input: повторное исполнение подавлено (П-1)'); return; }
+  Graph.__loaded_input = 1;
   // конфиг — у экземпляра (this.cfg = engine.cfg), модульного нет (06.10.2026, движок-компонент)
 
   function Input(engine, host) {
@@ -62,14 +62,14 @@
     const E = this.e;
     if (E.draw && E.draw.ses) return;
     const R = this._rDrag; if (R && R.moved && performance.now() - R.t < 600) return;
-    const p = this._pt(e), u = E.universe, CL = R26.Universe.CLS;
-    const pk = R26.ResizeHit && R26.ResizeHit.pick(u, this.camera, p.sx, p.sy);
+    const p = this._pt(e), u = E.universe, CL = Graph.Universe.CLS;
+    const pk = Graph.ResizeHit && Graph.ResizeHit.pick(u, this.camera, p.sx, p.sy);
     const extra = { event: e, clientX: e.clientX, clientY: e.clientY };
     if (pk && u.cls[pk.body] !== CL.ROOM) { E._emitBody('onNodeContextMenu', pk.body, p, extra); return; }
     const f = E.onBackgroundContextMenu; if (typeof f !== 'function') return;
     const w = this.camera.screenToWorld(p.sx, p.sy, { x: 0, y: 0 }), room = pk ? pk.body : (E.draw && E.draw._roomAt ? E.draw._roomAt([w.x, w.y]) : -1);
     try { f({ x: w.x, y: w.y, sx: p.sx, sy: p.sy, room: room >= 0 ? E.nodeIdOf(room) : null, roomActivityId: room >= 0 ? E._actOf(room) : null, event: e, clientX: e.clientX, clientY: e.clientY }); }
-    catch (err) { console.error('[R26] onBackgroundContextMenu:', err); }
+    catch (err) { console.error('[Intergentum] onBackgroundContextMenu:', err); }
   };
   Input.prototype._isHud = function (t) { const d = this.e.dom; return d && d.debug && d.debug.contains(t); };
 
@@ -125,8 +125,8 @@
     // потом шапки комнат — от самой вложенной к корневой. Пустое место — ничего.
     this._on(host, 'dblclick', (e) => {
       if (self._isHud(e.target) || !self.e.flyTo) return;
-      const p = self._pt(e), u = self.e.universe, cam = self.camera, M = R26.math, CLSR = R26.Universe.CLS.ROOM;
-      const pk = R26.ResizeHit && R26.ResizeHit.pick(u, cam, p.sx, p.sy);
+      const p = self._pt(e), u = self.e.universe, cam = self.camera, M = Graph.math, CLSR = Graph.Universe.CLS.ROOM;
+      const pk = Graph.ResizeHit && Graph.ResizeHit.pick(u, cam, p.sx, p.sy);
       // наружу — onNodeDblClick (вкладка управления и т.п.); вернул false — перелёт по умолчанию отменён
       if (pk) { e.preventDefault(); if (self.e._emitBody('onNodeDblClick', pk.body, p) !== false) { self._userCam('fly', 'mouse'); self.e.flyTo([pk.body]); } return; }
       const w = cam.screenToWorld(p.sx, p.sy, { x: 0, y: 0 });
@@ -157,7 +157,7 @@
         if (i >= 0 && !self._wheelCameraLatched(i, e)) {
           let r = 'camera';
           if (typeof self.e.wheelPolicy === 'function') {
-            try { r = self.e.wheelPolicy(self.e.dom.contentContext(i, e)); } catch (err) { console.error('[R26] wheelPolicy:', err); }
+            try { r = self.e.wheelPolicy(self.e.dom.contentContext(i, e)); } catch (err) { console.error('[Intergentum] wheelPolicy:', err); }
           }
           // прокрутка содержимого — работа с нодой: она приоритетная (решение автора 06.10.2026), фокус ввода не нужен
           if (r === 'content') { self._touchPriority(i); return; }
@@ -173,7 +173,7 @@
       if (!self._keysMine(e)) return;
       // фокус внутри слота ноды — клавиши принадлежат контролу, движок их не трогает вообще (контракт §7ж)
       const ae = document.activeElement;
-      if (ae && ae.closest && self.host.contains(ae) && ae.closest('[data-r26-slot]')) return;
+      if (ae && ae.closest && self.host.contains(ae) && ae.closest('[data-intergentum-slot]')) return;
       if (e.code === 'Space' && !self._typing(e.target)) { if (!self.space) { self.space = true; self._cursor(); } e.preventDefault(); }
       if ((e.key === 't' || e.key === 'е') && !self._typing(e.target)) { self.e.dom.toggleTheme(); self.e.wakeUpDude(); }
     });
@@ -181,7 +181,7 @@
   };
   // тело ноды, в слоте которой лежит элемент (или -1). Карточка — родитель слота, её тело — el._body.
   Input.prototype._slotBody = function (t) {
-    const s = t && t.closest ? t.closest('[data-r26-slot]') : null;
+    const s = t && t.closest ? t.closest('[data-intergentum-slot]') : null;
     if (!s || !this.host.contains(s)) return -1;
     const card = s.parentNode, d = this.e.dom;
     return (card && card._body !== undefined && d.cards.get(card._body) === card) ? card._body : -1;
@@ -193,8 +193,8 @@
   Input.prototype._wheelCameraLatched = function (i, e) {
     const C = this.cfg, now = e.timeStamp || performance.now();
     let on = now < (this._wheelCamUntil || 0);
-    if (!on && R26.ResizeHit) {
-      const s = R26.ResizeHit.hitTest(this.e.universe, i, this.camera, -1e9, -1e9).screen;
+    if (!on && Graph.ResizeHit) {
+      const s = Graph.ResizeHit.hitTest(this.e.universe, i, this.camera, -1e9, -1e9).screen;
       const m = +C.wheelCoverMarginPx || 0, vw = this.camera.vw, vh = this.camera.vh;
       if (s) on = s.cx - s.w / 2 <= m && s.cy - s.h / 2 <= m && s.cx + s.w / 2 >= vw - m && s.cy + s.h / 2 >= vh - m;
     }
@@ -232,7 +232,7 @@
     try {
       if (typeof pol === 'function') { info.nodeId = E.nodeIdOf(i); info.i = i; info.activityId = E._actOf(i); info.control = control; return pol(info) === 'content'; }
       return !!control.claimsPoint(info);
-    } catch (err) { console.error('[R26] ' + (typeof pol === 'function' ? 'edgePolicy' : 'claimsPoint') + ':', err); return false; }
+    } catch (err) { console.error('[Intergentum] ' + (typeof pol === 'function' ? 'edgePolicy' : 'claimsPoint') + ':', err); return false; }
   };
   Input.prototype._setFocusBody = function (i) {
     const u = this.e.universe, d = this.e.dom, dir = this.director;
@@ -294,6 +294,13 @@
     const rec = { sx: p.sx, sy: p.sy, x0: p.sx, y0: p.sy, btn: e.button, buttons: e.buttons, type: e.pointerType, role: null };
     this.pointers.set(e.pointerId, rec);
 
+    const primary = this.pointers.get(this.primaryId);
+    if (primary?.type === 'touch' && rec.type === 'touch' &&
+        (primary.role === 'content' || primary.role === 'claim')) {
+      primary.multiTouch = true;
+      rec.role = 'orphan';
+      return;
+    }
     // второй палец/указатель при живом первом → камерный жест
     if (this.primaryId >= 0 && this.primaryId !== e.pointerId) {
       rec.role = 'cam'; rec.t0 = performance.now(); this.camIds.push(e.pointerId); this._camPrev = null; this.stats.камерныхЖестов++;
@@ -320,8 +327,8 @@
     }
     // Д-27: нажатие в зону ресайза, которую взяло содержимое — жест содержимого: ни ресайза, ни переноса, ни пана, без
     // захвата и без preventDefault (у тумба свой захват); до отпускания движок в этот указатель не вмешивается
-    if (R26.ResizeHit && e.button === 0) {
-      const pk = R26.ResizeHit.pick(this.e.universe, this.camera, p.sx, p.sy);
+    if (Graph.ResizeHit && e.button === 0) {
+      const pk = Graph.ResizeHit.pick(this.e.universe, this.camera, p.sx, p.sy);
       if (pk && pk.hit && pk.hit.zone !== 'center' && this.e.universe.get_target_morph(pk.body) >= 0.5 && this._edgeClaim(pk.body, pk.hit.zone, p, e, 'down')) {
         rec.role = 'claim'; this.primaryRole = 'claim'; this._touchPriority(pk.body);
         this.stats.краюСодержимого = (this.stats.краюСодержимого | 0) + 1;
@@ -354,6 +361,7 @@
     if (e.buttons === 0 && e.pointerType === 'mouse') { this.stats.потерянныхUp++; this._up(e, 'buttons0'); return; }
     this.e.wakeUpDude();
     const dx = p.sx - rec.sx, dy = p.sy - rec.sy;
+    if (rec.type === 'touch' && Math.hypot(p.sx - rec.x0, p.sy - rec.y0) > 4) rec.moved = true;
     rec.sx = p.sx; rec.sy = p.sy; rec.buttons = e.buttons;
     // тултип ожидания режима рисования едет за курсором и при пане (ЛКМ / тач / стилус / средняя кнопка / пробел)
     if (this.e.draw && this.e.draw.on && e.pointerId === this.primaryId) this.e.draw.pointer(p.sx, p.sy);
@@ -456,16 +464,16 @@
     // КЛИК ПО НОДЕ НАРУЖУ (onNodeClick): нажали и отпустили на той же ноде без увода (≤ 4 px). Узелок — тем же событием
     // с info.bead (патч 3; прежний director.onBeadClick тоже зовётся). Решается ДО director.up — тот может начать перекладку.
     let clickBody = -1;
-    if (why === 'up' && rec.role === 'click' && rec.btn === 0 && Math.hypot(p.sx - rec.x0, p.sy - rec.y0) <= 4 && R26.ResizeHit) {
-      const pk = R26.ResizeHit.pick(this.e.universe, this.camera, p.sx, p.sy), S = this.director && this.director.session;
+    if (why === 'up' && rec.role === 'click' && rec.btn === 0 && Math.hypot(p.sx - rec.x0, p.sy - rec.y0) <= 4 && Graph.ResizeHit) {
+      const pk = Graph.ResizeHit.pick(this.e.universe, this.camera, p.sx, p.sy), S = this.director && this.director.session;
       if (pk && S && S.i === pk.body) clickBody = pk.body;
     }
     // Быстрый подход к краю отдаёт down пану ('pan') — клик без увода по ноде всё равно клик.
-    if (why === 'up' && rec.btn === 0 && !this.space && Math.hypot(p.sx - rec.x0, p.sy - rec.y0) <= 4 && R26.ResizeHit &&
+    if (why === 'up' && !rec.multiTouch && !rec.moved && rec.btn === 0 && !this.space && Math.hypot(p.sx - rec.x0, p.sy - rec.y0) <= 4 && Graph.ResizeHit &&
         (rec.role === 'gesture' || rec.role === 'content' || rec.role === 'pan')) {
-      const pk = R26.ResizeHit.pick(this.e.universe, this.camera, p.sx, p.sy), S = this.director && this.director.session;
+      const pk = Graph.ResizeHit.pick(this.e.universe, this.camera, p.sx, p.sy), S = this.director && this.director.session;
       if (pk && this.e.universe.get_target_morph(pk.body) >= 0.5) {
-        const pk0 = rec.role === 'pan' ? R26.ResizeHit.pick(this.e.universe, this.camera, rec.x0, rec.y0) : null;
+        const pk0 = rec.role === 'pan' ? Graph.ResizeHit.pick(this.e.universe, this.camera, rec.x0, rec.y0) : null;
         if (rec.role === 'pan' ? (pk0 && pk0.body === pk.body) : (S && S.i === pk.body)) clickBody = pk.body;
       }
     }
@@ -524,7 +532,7 @@
       if (hit && hit.click) {
         if (this.e.draw && this.e.draw.on) this.e.draw.hover(-1e9, -1e9);   // над оверлеем — не источник
         this.e._setHover(-1, p);   // кликабельный оверлей поверх — тело под ним не наведено
-        const pk = R26.ResizeHit && this.e._hostRect ? R26.ResizeHit.pick(this.e.universe, this.camera, p.sx, p.sy) : null;
+        const pk = Graph.ResizeHit && this.e._hostRect ? Graph.ResizeHit.pick(this.e.universe, this.camera, p.sx, p.sy) : null;
         this._edgeSlot(pk ? pk.body : -1);
         // Д-21: в режиме рисования — курсор режима (cursorOverLink), не «палец»: в стёрке тыкать надо именно в линию
         this._cursor(this.e.draw && this.e.draw.on ? this.e.draw.cursorOverLink() : 'pointer');
@@ -549,14 +557,14 @@
     if (this.e.draw && this.e.draw.on) {
       this._edgeSlot(-1);
       if (!this.space) this.e.draw.hover(p.sx, p.sy);
-      const pk = R26.ResizeHit && this.e._hostRect ? R26.ResizeHit.pick(this.e.universe, this.camera, p.sx, p.sy) : null;
+      const pk = Graph.ResizeHit && this.e._hostRect ? Graph.ResizeHit.pick(this.e.universe, this.camera, p.sx, p.sy) : null;
       this._cursor(this.space ? 'grab' : this.e.draw.cursor());
       if (!this.space) this.e._setHover(pk ? pk.body : -1, p);
       return;
     }
     if (this.space) cur = 'grab';
-    else if (R26.ResizeHit && this.e._hostRect) {
-      const pk = R26.ResizeHit.pick(this.e.universe, this.camera, p.sx, p.sy);
+    else if (Graph.ResizeHit && this.e._hostRect) {
+      const pk = Graph.ResizeHit.pick(this.e.universe, this.camera, p.sx, p.sy);
       if (pk) {
         hov = pk.body;
         const bead = this.e.universe.get_target_morph(pk.body) < 0.5;
@@ -578,7 +586,7 @@
   Input.prototype._cursor = function (cur, body) {
     if (cur == null) {
       const rec = this.pointers.get(this.primaryId);
-      cur = this.space || (rec && rec.role === 'draw' && this._midPan) ? 'grabbing' : rec && rec.role === 'draw' ? this.e.draw.cursor() : (rec && rec.role === 'gesture' && this.director.session ? (R26.ResizeHit.CURSOR && R26.ResizeHit.CURSOR[this.director.session.zone]) || this._lastCursor : (rec && rec.role === 'pan' ? 'grabbing' : 'grab'));
+      cur = this.space || (rec && rec.role === 'draw' && this._midPan) ? 'grabbing' : rec && rec.role === 'draw' ? this.e.draw.cursor() : (rec && rec.role === 'gesture' && this.director.session ? (Graph.ResizeHit.CURSOR && Graph.ResizeHit.CURSOR[this.director.session.zone]) || this._lastCursor : (rec && rec.role === 'pan' ? 'grabbing' : 'grab'));
     }
     if (this._lastCursor !== cur) { this._curEl().style.cursor = cur; this._lastCursor = cur; }
     this._cardCursor(body >= 0 && this.primaryId < 0 ? body : -1, cur);
@@ -596,5 +604,5 @@
   // События с неё всплывают в host — слушатели ввода на host их получают (в том числе lostpointercapture).
   Input.prototype._curEl = function () { const d = this.e.dom, c = d && d.cursorEl; return c && c.parentNode === this.host ? c : this.host; };
 
-  R26.Input = Input;
+  Graph.Input = Input;
 })();

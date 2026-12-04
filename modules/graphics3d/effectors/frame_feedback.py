@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Bounded observations of the final display-referred pixels, in the render worker."""
-from math import isqrt
+from math import isfinite, isqrt, log2
 from modules.graphics3d.lib.micro3d.scene.lights import hash32, r2_shift
 
 from kernel.entities.meta import AREA_SEMILOCAL
+from modules.graphics3d.lib.micro3d.render.display import luminance, resolve_exposure
+from modules.graphics3d.effectors.camera_report import geometry_boxes, lamp_description
+from modules.graphics3d.effectors.views import lib_axes
 from modules.graphics3d.schema import FrameWarningSettings
 from modules.graphics3d.lib import micro3d_masks as masks
 
@@ -109,7 +112,44 @@ def swatches(pixel, width, height):
     return rows
 
 
-def frame_feedback(chunk, data, picture, frames, shots, parameters, *, budget, bgra=False, series=False):
+def exposure_warning(frame, shot, settings):
+    surface = frame.get('beauty.surface')
+    if surface is None or 'coverage.surface' not in frame:
+        return ''
+    coverage = frame['coverage.surface'].data
+    rgb = surface.data
+    positive = hits = invalid = 0
+    log_sum = 0.0
+    for x, y in positions(surface.width, surface.height):
+        i = y * surface.width + x
+        if coverage[i] > 0:
+            hits += 1
+            j = i * 3
+            lum = luminance(rgb[j], rgb[j+1], rgb[j+2]) / coverage[i]
+            if not isfinite(lum):
+                invalid += 1
+            elif lum > 0:
+                log_sum += log2(lum)
+                positive += 1
+    minimum = max(2, min(settings.min_visible_samples, surface.width * surface.height))
+    if not positive and hits >= minimum and not invalid:
+        return 'Warning: scene is too dark. No measurable HDR light on sampled surfaces.'
+    if positive < minimum:
+        return ''
+    kind, node = shot
+    gain = resolve_exposure(ev100=node.payload.ev100()) if kind == 'camera' else 1.0
+    if not (gain > 0 and isfinite(gain)):
+        return ''
+    required = log2(0.18) - log_sum / positive - log2(gain)
+    if abs(required) + 1e-7 < settings.exposure_warning_stops:
+        return ''
+    severity = 'dark' if required > 0 else 'bright'
+    return (f'Warning: scene lighting is too {severity} for this view. '
+            f'HDR exposure correction required: {required:+.2f} stops '
+            f'({positive} positive samples from {hits} surface samples).')
+
+
+def frame_feedback(chunk, data, picture, frames, shots, parameters, *, budget, bgra=False, series=False, scene=None):
     mode = parameters.get('color_samples', 'auto')
     markup = parameters['markup']
     technical = markup or parameters['engine'] == 'WORKBENCH'
@@ -131,19 +171,42 @@ def frame_feedback(chunk, data, picture, frames, shots, parameters, *, budget, b
             r, g, b, a = data[pos:pos+4]
             return (b, g, r, a) if bgra else (r, g, b, a)
 
-        note = ''
+        note = hdr = ''
         if not technical:
             with budget.scope():
+                thresholds = FrameWarningSettings(**parameters.get('frame_warnings', {}))
+                if 'beauty.surface' in frame and 'coverage.surface' in frame:
+                    budget.stress()
+                    budget.stress_amount(min(width * height, SAMPLE_LIMIT) / 256)
+                    budget.charge(1024)  # Fixed HDR accumulators.
+                    hdr = exposure_warning(frame, shot, thresholds)
                 budget.stress()
                 budget.stress_amount(min(width * height, SAMPLE_LIMIT) / 256)
                 budget.charge(48 * 1024)  # Four fixed-size histograms, integer bins and references.
-                thresholds = FrameWarningSettings(**parameters.get('frame_warnings', {}))
                 note = observation(pixel, width, height, thresholds)
         grid = mode == 'always' or (mode == 'auto' and not technical and (note or not (series or len(frames) > 1)))
-        if not note and not grid:
+        if not hdr and not note and not grid:
             continue
         label = masks.shot_label(shot) or 'auto'
         lines.append(str(label) + (' (markup)' if markup else ' (standard lighting)' if technical else ''))
+        if hdr:
+            lines.append(hdr)
+            if scene is not None:
+                with lib_axes(scene), scene._process(shared=budget), budget.scope():
+                    boxes = geometry_boxes(scene)
+                    target = None
+                    if len(boxes) == 1 and boxes[0][1] is not None:
+                        target = tuple((a+b)/2 for a, b in zip(*boxes[0][1]))
+                        lines.append(f'Lighting reference: {boxes[0][0].name} bounds centre.')
+                    lights = scene.lights()
+                    enabled = [node for node in lights if node.payload.enabled]
+                    lines.extend(lamp_description(node, scene.unit, target) for node in enabled[:5])
+                    if len(enabled) > 5:
+                        lines.append(f'{len(enabled)-5} more enabled lamps; inspect analyze_model.')
+                    if not lights:
+                        lines.append('Renderer default lamps.')
+                    if scene.environment is not None:
+                        lines.append(f'World strength {scene.environment.strength:g}.')
         if note:
             lines.append(note + ' Check subject coverage and lighting against the intended shot.')
             if frame.render_engine == 'native':
@@ -151,8 +214,10 @@ def frame_feedback(chunk, data, picture, frames, shots, parameters, *, budget, b
                              '(markup=false, hardware=false, max_size=320). If the symptom persists on scanline, '
                              'keep using GPU and inspect the scene. Otherwise check the GPU warnings and material support.')
         if grid:
-            budget.stress()
-            budget.stress_amount(9 * min(5, width) * min(5, height) / 256)
-            lines.extend(['Color samples (5×5 mean sRGB, top to bottom):', *swatches(pixel, width, height)])
+            with budget.scope():
+                budget.stress()
+                budget.stress_amount(9 * min(5, width) * min(5, height) / 256)
+                budget.charge(2048)  # Nine formatted entries and temporary RGB accumulators.
+                lines.extend(['Color samples (5×5 mean sRGB, top to bottom):', *swatches(pixel, width, height)])
     if lines:
         chunk.meta.set(AREA_SEMILOCAL, FEEDBACK_KEY, lines)

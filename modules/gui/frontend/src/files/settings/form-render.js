@@ -25,7 +25,9 @@
 
 import { Tabs } from '../../../vendor/controls/l4/tabs.js';
 import { Button } from '../../../vendor/controls/l4/button.js';
-import { TextField } from '../../../vendor/controls/l4/textfield.js';
+import { Select } from '../../../vendor/controls/l4/select.js';
+import { entityNameEditor } from './entity-name.js';
+import { matchingPreset } from './object-model.js';
 import { t, Lang } from '../../core/lang/index.js';
 import { settingsTexts as ST, tomlMessage } from './texts.js';
 import { pickTitle } from './model.js';
@@ -48,6 +50,8 @@ export function createFormRender({ host, source }) {
   root.tabIndex = -1;
   let model = null, sig = null;
   const rows = new Map();                 // ключ поля → { field, ctrl, row, err }
+  const keptEditors = new Map();
+  let nameEditor = null;
   const cards = new Map();                // ключ сущности → карточка
   const collapsed = new Set();            // свёрнутые свитки и сущности — переживают пересборку
   const expandedAdv = new Set();          // свитки с открытым «Ещё»
@@ -103,7 +107,8 @@ export function createFormRender({ host, source }) {
       switchLabel,
       refOptions: (ref) => (source.refOptions ? source.refOptions(ref) : Promise.resolve(null)),
       pickPath: source.pickPath || null,
-      set(v, step) { source.set(rec.field, v, step); },
+      set(v, step) { return source.set(rec.field, v, step); },
+      secretEditing(editing) { source.secretEditing?.(k, editing); },
       setVariant(v) { source.setVariant(rec.field, v); },
       setRaw(s) { source.setRaw(rec.field, s); },
       // контрол сам в работе вне своей строки (открыта всплывающая панель)
@@ -133,6 +138,13 @@ export function createFormRender({ host, source }) {
         if (readonly) rec.ctrl.update(field);
       } else if (update) rec.ctrl.update(field);
     };
+    const kept = keptEditors.get(k);
+    if (kept && f.type === 'secret') {
+      keptEditors.delete(k);
+      rec.ctrl = kept;
+      rec.plain = false;
+      kept.attach(ctlBox, f, api);
+    }
     rec.syncControl(f);
     rec.extra = source.decorate?.(f, row);
     if (source.engage) watchEngage(rec);
@@ -224,7 +236,7 @@ export function createFormRender({ host, source }) {
     if (set.status) {
       const text = set.status.ref === 'catalogUnavailable' ? t(ST.catalogUnavailable) : label(set.status, '');
       el('div', 'sform-ents__empty', list).textContent = text;
-    } else if (!set.entities.length) el('div', 'sform-ents__empty', list).textContent = t(ST.empty);
+    } else if (!set.entities.length && !set.mk?.presets) el('div', 'sform-ents__empty', list).textContent = t(ST.empty);
     const itemName = set.item ? label(set.item, '') : '';
     for (const e of set.entities) entityCard(set, e, list);
     const o = set.managed || set.writable === false ? null : ops();
@@ -232,13 +244,17 @@ export function createFormRender({ host, source }) {
       const bar = el('div', 'sform-ents__bar', box);
       cards.set(setKey(set), bar);
       const add = Button.lease();
-      add.mount(bar, { label: itemName ? t(ST.add, { item: itemName }) : t(ST.addPlain), variant: 'ghost', onClick: () => {
+      add.mount(bar, { label: label(set.mk?.add_title, itemName ? t(ST.add, { item: itemName }) : t(ST.addPlain)), variant: 'ghost', onClick: () => {
         const cs = freshSet(set);
         if (!cs) return;
         if (cs.aot) { o.add(cs); return; }
-        askName(bar, '', (name) => { const s2 = freshSet(set); if (s2) o.add(s2, name); }, cs);
+        askName(bar, setKey(set), cs, null, (name, preset, useDefault) => {
+          const s2 = freshSet(set);
+          if (s2) o.add(s2, name, preset, useDefault);
+        });
       } });
       leasedAll.push({ c: add, Ctor: Button });
+      if (nameEditor?.key === setKey(set)) bar.append(nameEditor.node);
     }
   }
   function entityCard(set, e, hostEl) {
@@ -255,7 +271,7 @@ export function createFormRender({ host, source }) {
     const lf = lk && e.fields.find((f) => f.key.join('.') === lk);
     const fallback = set.aot ? (lf && lf.value ? String(lf.value) : '#' + (e.index + 1)) : e.name;
     const title = label(e.record?.title, fallback);
-    el('span', 'sform-ent__name', toggle).textContent = title;
+    el('span', 'sform-ent__name', toggle).textContent = set.mk?.numbered ? (e.index + 1) + '. ' + title : title;
     if (!set.aot && lf && lf.value) el('span', 'sform-ent__label', toggle).textContent = String(lf.value);
     const toolsEl = el('div', 'sform-ent__tools', hdr);
     const fields = e.fields.filter((f) => visible(f));
@@ -264,13 +280,21 @@ export function createFormRender({ host, source }) {
       { inHeader: true, switchLabel: f === first ? switchName(f, title) : '' });
     const o = set.managed || set.writable === false ? null : ops();
     if (o) {
-      const mk = (lbl, fn) => { const b = Button.lease(); b.mount(toolsEl, { label: t(lbl), variant: 'ghost', onClick: fn }); leasedAll.push({ c: b, Ctor: Button }); };
+      let actions = toolsEl;
+      if (set.mk?.presets) {
+        const menu = el('details', 'sform-ent__menu', toolsEl);
+        const summary = el('summary', '', menu);
+        summary.textContent = '⋯';
+        summary.setAttribute('aria-label', t(ST.entryActions));
+        actions = el('div', 'sform-ent__actions', menu);
+      }
+      const mk = (lbl, fn) => { const b = Button.lease(); b.mount(actions, { label: t(lbl), variant: 'ghost', onClick: fn }); leasedAll.push({ c: b, Ctor: Button }); };
       // действия — над сущностью из ТЕКУЩЕЙ модели: карточка могла пережить правки значений без пересборки
       const act = (fn) => () => { const [cs, ce] = freshEntity(set, e); if (cs && ce) fn(cs, ce); };
-      if (!set.aot && e.canCopy !== false && o.rename) mk(ST.rename, act((cs, ce) => askName(toolsEl, ce.name, (n) => {
+      if (!set.aot && e.canCopy !== false && o.rename) mk(ST.rename, act((cs, ce) => askName(toolsEl, k, cs, ce.name, (n) => {
         const [s2, e2] = freshEntity(set, e);
         if (e2 && e2.canCopy !== false) o.rename(s2, e2, n);
-      }, cs, ce.name)));
+      })));
       if (e.canCopy !== false && o.duplicate) mk(ST.duplicate, act((cs, ce) => {
         if (cs.aot) { o.duplicate(cs, ce); return; }
         let n = ce.name + '_2', i = 2;
@@ -279,11 +303,42 @@ export function createFormRender({ host, source }) {
       }));
       if (o.remove) mk(ST.remove, act((cs, ce) => o.remove(cs, ce)));
     }
+    if (nameEditor?.key === k) toolsEl.append(nameEditor.node);
     const body = el('div', 'sform-ent__body', card);
     if (e.record?.description) el('div', 'sform-ent__summary', body).textContent = label(e.record.description, '');
     if (e.record?.note) el('div', 'sform-ent__summary', body).textContent = label(e.record.note, '');
     if (e.record?.status) el('div', 'sform-ent__summary sform-note--err', body).textContent = label(e.record.status, '');
-    for (const f of fields) if (!inHeader(f)) fieldRow(f, body);
+    const presets = set.mk?.presets;
+    const type = presets && matchingPreset(set, e);
+    if (presets) {
+      const row = el('div', 'sform-field', body);
+      el('span', 'sform-field__label', el('div', 'sform-field__head', row)).textContent = label(set.mk.preset_title, '');
+      const select = Select.lease();
+      select.mount(el('div', 'sform-field__ctl', row), { options: Object.entries(presets).map(([id, p]) =>
+        ({ value: id, label: label(p.title, id) })), value: type, placeholder: t(ST.customType),
+        disabled: !o?.preset || e.canCopy === false, onChange(id) {
+          const [current, entity] = freshEntity(set, e);
+          if (entity && id !== matchingPreset(current, entity)) o.preset(current, entity, presets[id]);
+        } });
+      leasedAll.push({ c: select, Ctor: Select });
+    }
+    const primary = (type && presets[type].primary) || set.mk?.primary;
+    const advanced = [];
+    for (const f of fields) {
+      if (inHeader(f)) continue;
+      if (primary ? !primary.includes(f.fieldName) : f.mk?.advanced) advanced.push(f);
+      else fieldRow(f, body);
+    }
+    if (advanced.length) {
+      const more = el('details', 'sform-ent__advanced', body);
+      more.open = expandedAdv.has(k);
+      more.addEventListener('toggle', () => {
+        if (!more.isConnected) return;
+        if (more.open) expandedAdv.add(k); else expandedAdv.delete(k);
+      });
+      el('summary', '', more).textContent = t(ST.advancedFields);
+      for (const f of advanced) fieldRow(f, more);
+    }
     for (const child of e.children || []) if (visible(child)) entitiesBox(child, body, 1);
     if (!collapsed.has(k) && !collapsed.has('open:' + k) && set.mk?.collapsed_items) collapsed.add(k);
     const sync = () => {
@@ -303,24 +358,19 @@ export function createFormRender({ host, source }) {
     if (!cs) return [null, null];
     return [cs, cs.aot ? cs.entities[e.index] || null : cs.entities.find((x) => x.name === e.name) || null];
   }
-  // имя сущности: поле ввода на месте, Enter — принять, Esc / уход — отмена
-  function askName(hostEl, initial, done, set, self) {
-    const tf = TextField.lease();
-    const finish = (ok, v) => {
-      if (!tf.node.isConnected) return;
-      const name = String(v || '').trim();
-      if (ok) {
-        const taken = set.entities.some((x) => x.name === name && x.name !== self);
-        if (!name || taken) { tf.update({ invalid: true }); return; }
-      }
-      TextField.release(tf);
-      if (ok && name !== self) done(name);
-    };
-    tf.mount(hostEl, { value: initial, placeholder: t(ST.newName), onEnter: (v) => finish(true, v), onChange: (v) => finish(false, v) });
-    tf.node.classList.add('sform-name');
-    tf.input.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') { ev.stopPropagation(); finish(false); } });
-    tf.input.focus();
-    tf.input.select();
+  function closeName() {
+    nameEditor?.destroy();
+    nameEditor = null;
+  }
+  function askName(host, key, set, initial, submit) {
+    if (nameEditor?.key !== key) {
+      closeName();
+      const canSelectDefault = set.mk?.default_ref && !set.entities.length && !model.data[set.mk.default_ref];
+      nameEditor = { key, ...entityNameEditor({ initial, getSet: () => freshSet(set), label,
+        canSelectDefault, submit, close: closeName }) };
+      host.append(nameEditor.node);
+    }
+    nameEditor.focus();
   }
 
   // поле видно: when
@@ -372,7 +422,7 @@ export function createFormRender({ host, source }) {
     }
     if (!target) return null;
     let p2 = target.parentElement;
-    while (p2 && p2 !== root) { if (p2.hasAttribute && p2.hasAttribute('data-collapsed')) p2.removeAttribute('data-collapsed'); p2 = p2.parentElement; }
+    while (p2 && p2 !== root) { if (p2.tagName === 'DETAILS') p2.open = true; if (p2.hasAttribute && p2.hasAttribute('data-collapsed')) p2.removeAttribute('data-collapsed'); p2 = p2.parentElement; }
     return target;
   }
   // прокрутить к полю, мигнуть, фокус (поиск, ошибка)
@@ -397,9 +447,13 @@ export function createFormRender({ host, source }) {
   }
 
   // --- страница ---
-  function clear() {
+  function clear(keep = false) {
     localized.length = 0;
-    for (const r of rows.values()) { if (r.disengage) r.disengage(); r.extra?.destroy(); r.ctrl.destroy(); }
+    for (const [k, r] of rows) {
+      r.disengage?.(); r.extra?.destroy();
+      if (keep && r.ctrl.keepEditor) keptEditors.set(k, r.ctrl);
+      else r.ctrl.destroy();
+    }
     rows.clear(); cards.clear();
     for (const x of leasedAll.splice(0)) x.Ctor.release(x.c);
     if (tabs) { Tabs.release(tabs); tabs = null; }
@@ -409,8 +463,9 @@ export function createFormRender({ host, source }) {
   function render() {
     const top = root.scrollTop;
     // фокус был в форме (кнопка «Добавить», поле) — после пересборки остаётся в ней: Ctrl+S, Ctrl+/ и Ctrl+Z работают
-    const hadFocus = root.contains(document.activeElement);
-    clear();
+    const focused = document.activeElement;
+    const hadFocus = root.contains(focused);
+    clear(model?.ok);
     if (!model || !model.ok) {
       const box = el('div', 'sform-error', root);
       root.scrollTop = 0;
@@ -441,8 +496,16 @@ export function createFormRender({ host, source }) {
     } else {
       renderChildren(tops, el('div', 'sform-body', root), 0, '');
     }
+    for (const editor of keptEditors.values()) {
+      if (editor.keepEditor) source.secretInvalidated?.();
+      editor.destroy();
+    }
+    keptEditors.clear();
+    if (nameEditor && !nameEditor.node.isConnected) closeName();
     root.scrollTop = top;
-    if (hadFocus && !root.contains(document.activeElement)) root.focus({ preventScroll: true });
+    if (hadFocus && !root.contains(document.activeElement)) {
+      (root.contains(focused) ? focused : root).focus({ preventScroll: true });
+    }
   }
   // вкладки: из шапки; секции без вкладки — во вкладку «Общее» первой; секции ядра — под вкладками
   const GENERAL = '\u0000general';
@@ -472,7 +535,7 @@ export function createFormRender({ host, source }) {
           for (const e of c.entities) {
             const record = e.record;
             parts.push(valueKey([e.name ?? e.index, e.canCopy, record?.title, record?.description, record?.note, record?.status, headerKey(e.fields),
-              c.label ? e.fields.find((f) => f.key.join('.') === c.label)?.value : null]));
+              c.mk?.presets ? matchingPreset(c, e) : null, c.label ? e.fields.find((f) => f.key.join('.') === c.label)?.value : null]));
             for (const f of e.fields) parts.push('f' + f.key.join('.') + (f.node ? '' : '-') + (visible(f) ? '' : 'h'));
             walk(e.children || []);
           }
@@ -512,6 +575,6 @@ export function createFormRender({ host, source }) {
     setModel, updateField, focusField, highlight,
     rerender() { if (model) setModel(model, true); },
     paintInvalid(key) { const r = rows.get(key); if (r) paintErr(r); },
-    destroy() { offLang(); clear(); root.remove(); },
+    destroy() { closeName(); offLang(); clear(); root.remove(); },
   };
 }

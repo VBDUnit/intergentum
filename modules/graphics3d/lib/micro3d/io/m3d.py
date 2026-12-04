@@ -242,6 +242,8 @@ def _encode_scene(w, scene, node):
            "names": _names_state(w, scene, nodes),
            "check": scene.check.as_dict(),                 # настройки проверки сцены (ТЗ_MVP М2)
            "surfaces": scene.surfaces.as_dict()}           # настройки поверхностей (ТЗ_MVP М3)
+    if not scene.auto_exposure or scene.exposure_compensation:
+        doc["view_exposure"] = [scene.auto_exposure, scene.exposure_compensation]
     if not scene.axes.identity:
         doc["up"] = scene.up                                # оси сцены (АРХ_ОСИ §2): только не-Y — Y-файл прежний
     w.report.note("nodes", len(rows))
@@ -553,6 +555,11 @@ def decode_m3d(data, scene=None, name="m3d", limits=None, parent=None, *, scene_
             u = doc.get("unit", 1.0)
             if type(u) not in (int, float) or not (u > 0 and math.isfinite(u)):
                 raise DecodeError("m3d: unit")
+            exposure = doc.get("view_exposure", [True, 0.0])
+            if (not isinstance(exposure, list) or len(exposure) != 2 or type(exposure[0]) is not bool
+                    or type(exposure[1]) not in (int, float) or not -64 <= exposure[1] <= 64):
+                raise DecodeError("m3d: view_exposure")
+            scene.auto_exposure, scene.exposure_compensation = exposure
             scene.unit = float(u)
             up = doc.get("up", "Y")
             if up not in ("Y", "Z"):

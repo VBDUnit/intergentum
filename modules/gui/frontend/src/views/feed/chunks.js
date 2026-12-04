@@ -83,8 +83,8 @@ function messageFold(m) {
 // (незарегистрированный тип у либы).
 export const IMAGE_TYPE = 'body-image';
 // вложение с просмотрщиком модуля, которое модуль не показывает прямо в ленте: карточка «Открыть» / «Скачать»
-export const VIEWER_CARD = 'fmaos-viewer-card';
-export const CONTENT_TYPE = 'fmaos-content';
+export const VIEWER_CARD = 'intergentum-viewer-card';
+export const CONTENT_TYPE = 'intergentum-content';
 const isImage = (hint) => typeof hint === 'string' && /^image\/(png|jpe?g|gif|webp|avif|bmp)$/i.test(hint);
 
 export function messageKey(m) { return m.id || `${m.slot}:${m.sgen}`; }

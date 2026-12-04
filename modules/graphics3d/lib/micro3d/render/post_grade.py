@@ -139,8 +139,9 @@ class AutoExposureStep(PostProcessor):
     главном (`merge`)."""
     locality = PIXEL
     needs_gather = True
+    partial_bytes = 512  # Four integer accumulators, report tuple, mapping and merge references.
 
-    def __init__(self, source="beauty.surface", key=0.18, ev_min=-16.0, ev_max=16.0, output=None):
+    def __init__(self, source="beauty.surface", key=0.18, ev_min=-32.0, ev_max=32.0, output=None):
         self.key = _num("AutoExposure.key", key, 0.0, lo_open=True)
         self.ev_min = _num("AutoExposure.ev_min", ev_min, -64.0, 64.0)
         self.ev_max = _num("AutoExposure.ev_max", ev_max, -64.0, 64.0)
@@ -163,26 +164,45 @@ class AutoExposureStep(PostProcessor):
 
     def gather(self, bufs, rect):
         s = bufs.read(self.source); fc = bufs.read("coverage.surface"); c = bufs.element(self.source).comps
-        acc = 0; n = 0
+        acc = valid = covered = invalid = 0
         for _y, x0, x1 in _rows(rect, bufs.width):
             for i in range(x0, x1):
                 f = fc[i]
                 if f > 0.0:
+                    covered += 1
                     j = i * c
-                    L = (_KR * s[j] + _KG * s[j + 1] + _KB * s[j + 2]) / f
-                    acc += int(round(math.log(L if L > 1e-9 else 1e-9) * _FIX))
-                    n += 1
-        return (acc, n)
+                    lum = (_KR * s[j] + _KG * s[j + 1] + _KB * s[j + 2]) / f
+                    if not math.isfinite(lum):
+                        invalid += 1
+                    elif lum > 0.0:
+                        acc += round(math.log2(lum) * _FIX)
+                        valid += 1
+        return acc, valid, covered, invalid
 
     def merge(self, partials):
-        acc = sum(p[0] for p in partials); n = sum(p[1] for p in partials)
-        if n:
-            lavg = math.exp(acc / _FIX / n)
-            ev = math.log2(self.key / lavg)
+        acc = valid = covered = invalid = 0
+        for subtotal, count, hits, bad in partials:
+            acc += subtotal
+            valid += count
+            covered += hits
+            invalid += bad
+        lavg = required = None
+        ev = 0.0
+        if valid:
+            log_mean = acc / _FIX / valid
+            lavg = 2.0 ** log_mean
+            required = math.log2(self.key) - log_mean
+            ev = min(self.ev_max, max(self.ev_min, required))
+            status = "limited" if ev != required else "ok"
+        elif not covered:
+            status = "no_surface"
+        elif invalid:
+            status = "invalid_signal"
         else:
-            lavg = None; ev = 0.0
-        ev = min(self.ev_max, max(self.ev_min, ev))
-        self.note = {"stage": "AutoExposure", "ev": float(ev), "log_average": lavg, "pixels": n, "key": self.key}
+            status = "no_signal"
+        self.note = {"stage": "AutoExposure", "ev": ev, "required_ev": required,
+                     "log_average": lavg, "pixels": covered, "valid_pixels": valid,
+                     "invalid_pixels": invalid, "key": self.key, "status": status}
         return 2.0 ** ev
 
     def run(self, bufs, rect, params, h):
@@ -190,10 +210,41 @@ class AutoExposureStep(PostProcessor):
         _gain_rect(bufs, self.source, self.output, rect, (k, k, k), h)
 
 
+class SceneExposureDisplay(Display):
+    """Meter the linear surface and recompose color without changing HDR elements."""
+    needs_gather = True
+    partial_bytes = AutoExposureStep.partial_bytes
+
+    def __init__(self, base_gain, display):
+        super().__init__("beauty.surface", output="color")
+        self.meter = AutoExposureStep()
+        self.display = display
+        self.base_gain = base_gain
+        self.note = None
+
+    def gather(self, bufs, rect):
+        return self.meter.gather(bufs, rect)
+
+    def merge(self, partials):
+        self.meter.merge(partials)
+        self.note = dict(self.meter.note)
+        required = self.note["required_ev"]
+        if required is None or not (0 < self.base_gain < math.inf):
+            self.note["ev"] = 0.0
+            return 1.0
+        required -= math.log2(self.base_gain)
+        ev = min(self.meter.ev_max, max(self.meter.ev_min, required))
+        self.note.update(required_ev=required, ev=ev, display_gain=self.display[0] * 2.0 ** ev, status="ok" if ev == required else "limited")
+        return 2.0 ** ev
+
+    def run(self, bufs, rect, params, h):
+        self._recompose(bufs, rect, h, params, self.display)
+
+
 class AutoExposure(PostMacro):
     """Автоэкспозиция (сборка): `AutoExposureStep` + пересвод в `color`."""
 
-    def __init__(self, key=0.18, ev_min=-16.0, ev_max=16.0, source="beauty.surface", display=True):
+    def __init__(self, key=0.18, ev_min=-32.0, ev_max=32.0, source="beauty.surface", display=True):
         AutoExposureStep(source, key, ev_min, ev_max)           # проверка параметров — сразу
         self.key = key; self.ev_min = ev_min; self.ev_max = ev_max
         self.source = source; self.display = bool(display)

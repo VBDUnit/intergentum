@@ -27,6 +27,7 @@
 // пока она не встанет на прежнюю высоту. Ничего не поменялось — попадаем
 // ровно туда же; поменялось — пользователь видит то, что читал.
 
+import { attachTouchScroll } from '../l1/touch_scroll.js';
 import {Ticker}       from '../l1/ticker.js';
 import {DragSource}   from '../l1/drag_source.js';
 import {Reel} from '../l1/reel.js';
@@ -201,7 +202,7 @@ export class Feed {
     // Л-35. Берётся строка-сообщение целиком (не служебная плашка, не правка), но
     // не с её кнопок, ссылок, полей и интерактивных чанков — их щелчок свой.
     this._drag = new DragSource({
-      root: this.node, layer: this.opts.dragLayer, enabled: this.opts.draggable,
+      root: this.node, surfaceOwnsTouch: true, layer: this.opts.dragLayer, enabled: this.opts.draggable,
       pick: (e) => {
         if (this.lod < 2 || this._hidden) return null;
         const t = e.target;
@@ -225,6 +226,13 @@ export class Feed {
         if (this.opts.onDragStart) this.opts.onDragStart(info);
       },
       onEnd: () => { this._dragId = null; this._paintDragSource(); },
+    });
+
+    this.touch = attachTouchScroll(this.node, {
+      accepts: e => !this._hidden && this.lod === 2 && this.reel.claims('pointer', e) &&
+        !e.target.closest('.ctrl-scrollbar, input, textarea, select, [contenteditable="true"]'),
+      hold: e => this._drag.touchHold(e),
+      scroll: dy => this.reel.scrollTouch(dy),
     });
 
     // Ширина сменилась → переносы другие → все измеренные высоты ложь.
@@ -902,6 +910,7 @@ export class Feed {
   }
 
   onHide() {
+    this.touch.cancel();
     this._sb.cancelDrag();
     this._dragInput = null;
     const s = this.captureView();
@@ -915,7 +924,7 @@ export class Feed {
 
   _setLod(lod) {
     const was = this.lod;
-    if (was === 2 && lod !== 2) this._sb.cancelDrag();
+    if (was === 2 && lod !== 2) { this.touch.cancel(); this._sb.cancelDrag(); }
     this.lod = lod;
     this.node.dataset.lod = String(lod);
     // LOD 0 — прямоугольник без жителей. Выше — жители есть, высоты другие.
@@ -1015,6 +1024,7 @@ export class Feed {
   }
 
   destroy() {
+    this.touch.destroy();
     if (this._offRelax) { this._offRelax(); this._offRelax = null; }
     if (this._offTexts) { this._offTexts(); this._offTexts = null; }
     if (this._ro) { this._ro.disconnect(); this._ro = null; }

@@ -801,6 +801,13 @@ export class Reel {
     return active;
   }
 
+  scrollTouch(dy) {
+    if (dy < 0 && this.first === 0 && this.winY <= 0) return false;
+    if (dy > 0 && this.last >= this.count - 1 && this.winY >= this.winH - this.visibleHeight) return false;
+    this.scrollBy(dy);
+    return true;
+  }
+
   scrollBy(dy) {
     this._cancelGlide();
     const y0 = this.winY;

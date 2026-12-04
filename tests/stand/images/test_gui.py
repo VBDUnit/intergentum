@@ -157,16 +157,16 @@ class ViewerTest(ImagesGuiStandCase):
         text = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(b'just text', type_hint=None,
                                                                                  extension='bin')
         self.assertEqual(await public.render_image_view(str(text.id), 'png', {}, viewer_api(text)),
-                         ('application/x-fmaos-record', {'error': 'not_image'}))
+                         ('application/vbdunit-intergentum-record', {'error': 'not_image'}))
         tga = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
             self.tga(6, 4, (1, 2, 3)), type_hint='image/tga', extension='tga')
         self.assertEqual(await public.render_image_view(str(tga.id), 'frame', {'index': 5}, viewer_api(tga)),
-                         ('application/x-fmaos-record', {'error': 'no_frame'}))
+                         ('application/vbdunit-intergentum-record', {'error': 'no_frame'}))
         self.assertNotIn('body', public.OPS)
         raw = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(bytes(4 * 6), type_hint='image/bgra8',
                                                                                 extension='bin')
         self.assertEqual(await public.render_image_view(str(raw.id), 'png', {}, viewer_api(raw)),
-                         ('application/x-fmaos-record', {'error': 'raw_needs_meta'}),
+                         ('application/vbdunit-intergentum-record', {'error': 'raw_needs_meta'}),
                          'сырьё без меты images.raw — показать нечем: ожидаемый отказ')
 
     async def test_raw_pixels_are_shown_by_the_meta_from_the_gui_api(self):
@@ -196,7 +196,7 @@ class ViewerTest(ImagesGuiStandCase):
         with as_module(IMAGES):
             chunk.meta.set(AREA_SEMILOCAL, 'images.raw', {'width_px': 7, 'height_px': 4, 'pixel_format': 'bgra8'})
         self.assertEqual(await public.render_image_view(str(chunk.id), 'png', {}, viewer_api(chunk)),
-                         ('application/x-fmaos-record', {'error': 'raw_needs_meta'}), 'мета расходится с телом')
+                         ('application/vbdunit-intergentum-record', {'error': 'raw_needs_meta'}), 'мета расходится с телом')
 
     async def test_float_raw_is_shown_after_normalize_to_8_bit(self):
         """Канон v26.170: float-сырьё (`image/gray32f`, `image/bgra32f`) — в манифесте просмотрщика и показывается после

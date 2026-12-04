@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* R26 · phys-probes.js — ТРИ ПРИБОРА ФИЗИЧЕСКОГО СТАБИЛИЗАТОРА.
+/* Intergentum · phys-probes.js — ТРИ ПРИБОРА ФИЗИЧЕСКОГО СТАБИЛИЗАТОРА.
 
    Ставятся ДО кода алгоритма — это механическая форма урока «прибор до кода», который был
    записан и нарушён повторно: физстабилизатор написали без прибора пересечений, и он провалился.
@@ -26,10 +26,10 @@
    Все прямоугольники — в МИРОВЫХ. Читает только через обёртки, ничего не пишет.  */
 
 (function () {
-  if (!(window.R26 && window.R26.debugTools)) return;   // набор отладки выключен (debug-flag.js)
-  const R26 = (window.R26 = window.R26 || {});
-  if (R26.__loaded_phys_probes) { console.warn('[R26] модуль phys-probes: повторное исполнение подавлено (П-1)'); return; }
-  R26.__loaded_phys_probes = 1;
+  if (!(window.Intergentum.graph && window.Intergentum.graph.debugTools)) return;   // набор отладки выключен (debug-flag.js)
+  const Graph = window.Intergentum.graph;
+  if (Graph.__loaded_phys_probes) { console.warn('[Intergentum] модуль phys-probes: повторное исполнение подавлено (П-1)'); return; }
+  Graph.__loaded_phys_probes = 1;
 
   const F_ALIVE = 1;
 
@@ -37,7 +37,7 @@
   // ЛЮБОЙ рапорт начинается со счётчиков сцены. Прибор без преамбулы считается неисправным:
   // уже было три замера «дефекта нет» на ПУСТОЙ сцене, принятых за успех.
   function scene(u, eng) {
-    const CLSR = R26.Universe.CLS.ROOM;
+    const CLSR = Graph.Universe.CLS.ROOM;
     let bodies = 0, nodes = 0, knots = 0, rooms = 0, pins = 0;
     for (let i = 0; i < u.count; i++) {
       if (!(u.flags[i] & F_ALIVE)) continue;
@@ -55,9 +55,9 @@
   // out4 = [left, top, right, bottom]. Возвращает false, если тело не имеет геометрии.
   function targetRect(u, i, out4) {
     if (!(u.flags[i] & F_ALIVE)) return false;
-    const CLSR = R26.Universe.CLS.ROOM;
+    const CLSR = Graph.Universe.CLS.ROOM;
     const t2 = u._prRect || (u._prRect = [0, 0]);
-    R26.math.localTargetToWorld(u, i, t2);
+    Graph.math.localTargetToWorld(u, i, t2);
     if (u.cls[i] === CLSR) {
       // КОМНАТА: позиция + frameL, размер как есть (коробка плоская)
       const lx = t2[0] + u.get_target_frame_lx(i), ly = t2[1] + u.get_target_frame_ly(i);
@@ -150,7 +150,7 @@
       let n = 0;
       for (let i = 0; i < u.count; i++) {
         if (!(u.flags[i] & F_ALIVE)) continue;
-        R26.math.localTargetToWorld(u, i, t2);
+        Graph.math.localTargetToWorld(u, i, t2);
         this._idx[n] = i; this._x[n] = t2[0]; this._y[n] = t2[1]; n++;
       }
       this._n = n;
@@ -165,13 +165,13 @@
       for (let k = 0; k < this._n; k++) {
         const i = this._idx[k];
         if (!(u.flags[i] & F_ALIVE)) continue;
-        R26.math.localTargetToWorld(u, i, t2);
+        Graph.math.localTargetToWorld(u, i, t2);
         const dx = t2[0] - this._x[k], dy = t2[1] - this._y[k];
         const d = Math.max(Math.abs(dx), Math.abs(dy));
         if (d > 0.01) moved++;
         if (d > worst) { worst = d; wi = i; wdx = dx; wdy = dy; }
         if (d > ceiling && over.length < 12) {
-          over.push({ тело: i, кл: u.cls[i] === R26.Universe.CLS.ROOM ? 'КОМНАТА' : 'нода',
+          over.push({ тело: i, кл: u.cls[i] === Graph.Universe.CLS.ROOM ? 'КОМНАТА' : 'нода',
             пин: u.get_pin_weight(i) > 0, dx: +dx.toFixed(1), dy: +dy.toFixed(1) });
         }
       }
@@ -181,7 +181,7 @@
       this.last = rep;
       this.tripped = over.length > 0;
       if (this.tripped) {
-        console.error('[R26] ПРИБОР ШАГА: ПОТОЛОК ПРОБИТ — СТОП. ' + JSON.stringify(rep));
+        console.error('[Intergentum] ПРИБОР ШАГА: ПОТОЛОК ПРОБИТ — СТОП. ' + JSON.stringify(rep));
       }
       return rep;
     }
@@ -270,5 +270,5 @@
     }
   };
 
-  R26.PhysProbes = { scene, targetRect, overlaps, overlapsReport, stepProbe, pushLog };
+  Graph.PhysProbes = { scene, targetRect, overlaps, overlapsReport, stepProbe, pushLog };
 })();

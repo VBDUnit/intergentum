@@ -1,25 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* R26 · dom-backend.js — DOM-БЭКЕНД (слой C). Строит полотно, worldLayer, дебаг-панель.
+/* Intergentum · dom-backend.js — DOM-БЭКЕНД (слой C). Строит полотно, worldLayer, дебаг-панель.
    ОДНА точка записи в кадр (writeFrame). DOM строго write-only. Спрайт-реестр/пулы — каркас.
    M1: рендер тел (стаб-карточки: агент тёплый/скруглён, тул холодный/угол), рамки комнат
    с сетками (0°/45°), рёбра-полоски, мёртвые хвосты-бусины. Кэш последних значений — пропуск
    лишних записей. Температуры/пулы/фрустум — M3. */
-(function (R26) {
+(function (Graph) {
   // 2F · П-1: dc-хост может пере-исполнить модуль (стрим-обновление). Повтор запрещён:
   // перезапись прототипов под живыми экземплярами = химера старых и новых методов.
-  var __R = (typeof R26 !== 'undefined' ? R26 : (window.R26 || (window.R26 = {})));
-  if (__R.__loaded_dom_backend) { console.warn('[R26] модуль dom_backend: повторное исполнение подавлено (П-1)'); return; }
-  __R.__loaded_dom_backend = 1;
+  if (Graph.__loaded_dom_backend) { console.warn('[Intergentum] модуль dom_backend: повторное исполнение подавлено (П-1)'); return; }
+  Graph.__loaded_dom_backend = 1;
 
   // конфиг — у экземпляра (this.cfg, отдаёт движок), модульного нет (06.10.2026, движок-компонент)
-  const CLS = R26.Universe.CLS;
+  const CLS = Graph.Universe.CLS;
 
   // палитра материалов (M1): тёплый агент, холодный тул, золото портала
   const C_AGENT = '#e0794a', C_TOOL = '#49b6c4', C_GOLD = '#e6a763';
 
   function DomBackend(cfg) {
-    this.cfg = cfg || R26.CONFIG;
+    this.cfg = cfg || Graph.CONFIG;
     this.host = null; this.world = null; this.debug = null;
     this._wp = new Float32Array(2);   // 2D₁: скрэтч для getWorldPos
     this.roomsLayer = null; this.edgesLayer = null; this.cardsLayer = null;
@@ -59,7 +58,7 @@
     // рамки, оверлей), пропускает его к ней, и курсор берётся с неё; захват указателя — тоже на ней. Курсор
     // корня — постоянный 'grab'. Над кромкой ноды слот уже глушится (Input._edgeSlot) — указатель попадает в плоскость.
     { const cel = document.createElement('div');
-      cel.setAttribute('data-r26-cursor', '');
+      cel.setAttribute('data-intergentum-cursor', '');
       cel.style.cssText = 'position:absolute;left:0;top:0;right:0;bottom:0;cursor:grab;';
       host.insertBefore(cel, host.firstChild); this.cursorEl = cel; }
     this.theme = 'dark';
@@ -177,9 +176,9 @@
              cardWarm: 'oklch(0.255 0.024 60)', cardCold: 'oklch(0.255 0.024 235)', grid: 'rgba(255,255,255,0.05)', ehi: 'rgba(255,255,255,1)', elo: 'rgba(255,255,255,1)', edgeOp: 0.18, bead: '#ffffff', ink: '#ffffff', inkRgb: '235,225,205', mixK: 1, gridA: 0.10 },
     light: { cardWarm: 'oklch(0.965 0.02 70)', cardCold: 'oklch(0.965 0.02 230)', bg: '#f1ece2', text: '#1f190f', textdim: '#4a4133', grid: 'rgba(40,30,10,0.07)', ehi: 'rgba(40,30,12,1)', elo: 'rgba(40,30,12,1)', edgeOp: 0.42, bead: 'rgba(40,30,12,.6)', ink: '#241a0c', inkRgb: '40,30,12', mixK: 1.6, gridA: 0.16 },
   };
-  // ПАЛИТРА ТЕМ НАРУЖУ (10.10.2026, запрос фронтенда Д-4) — только чтение: R26.THEMES.dark.bg и т.п.
+  // ПАЛИТРА ТЕМ НАРУЖУ (10.10.2026, запрос фронтенда Д-4) — только чтение: Graph.THEMES.dark.bg и т.п.
   // Смену темы хозяин ловит событием engine.onThemeApplied(name, palette).
-  R26.THEMES = Object.freeze({ dark: Object.freeze(Object.assign({}, THEMES.dark)), light: Object.freeze(Object.assign({}, THEMES.light)) });
+  Graph.THEMES = Object.freeze({ dark: Object.freeze(Object.assign({}, THEMES.dark)), light: Object.freeze(Object.assign({}, THEMES.light)) });
   // ШРИФТЫ (10.10.2026, запрос фронтенда Д-1): семейства — из CSS-переменных хоста с запасным значением, как цвета темы:
   // --eng-font-ui (подписи, текст, GUI) и --eng-font-mono (шапки карточек, подписи комнат, служебное, HUD). Наследуются
   // каскадом в оверлей и контролы. Размеры и начертания — свои у каждого места.
@@ -197,7 +196,7 @@
     s.setProperty('--eng-prog-dl', name === 'light' ? '-0.09' : '0.10');
     s.setProperty('--eng-prog-fb', name === 'light' ? 'rgba(0,0,0,0.12)' : 'rgba(255,255,255,0.16)');
     { const G = this.cfg.guiStackSrc || {}, gs = (name === 'light' ? G.light : G.dark) || (name === 'light' ? 'assets/gui/gui_edge_light.png' : 'assets/gui/gui_edge_dark.png');
-      s.setProperty('--eng-gui-stack', 'url("' + R26.assetUrl(this.cfg, gs) + '")');
+      s.setProperty('--eng-gui-stack', 'url("' + Graph.assetUrl(this.cfg, gs) + '")');
       // середина плашки — диагональный градиент двух цветов (решение автора 10.10.2026: 310 КБ спрайта — не вариант)
       const F = this.cfg.guiFace || {}, fc = (name === 'light' ? F.light : F.dark) || (name === 'light' ? ['#f1e6cb', '#dac296'] : ['#7a592a', '#3a2915']);
       s.setProperty('--eng-gui-face', 'linear-gradient(to bottom right, ' + fc[0] + ', ' + fc[1] + ')'); }
@@ -209,7 +208,7 @@
     if (this.beads) this.beads.forEach(function (el) { el.firstChild.style.display = gd; });
     if (this._beadPool) this._beadPool.forEach(function (el) { el.firstChild.style.display = gd; });
     if (this.gridEl) { this._lastScale = -1; this._gridDirty = true; }   // пересчёт сеток под новый ink
-    if (this.onThemeApplied) this.onThemeApplied(this.theme, R26.THEMES[this.theme]);
+    if (this.onThemeApplied) this.onThemeApplied(this.theme, Graph.THEMES[this.theme]);
   };
   DomBackend.prototype.toggleTheme = function () { this._applyTheme(this.theme === 'dark' ? 'light' : 'dark'); };
   // Z-ПОРЯДОК ПРИОРИТЕТНОЙ НОДЫ (решение автора 05.10.2026): то, с чем работает пользователь (последняя тронутая,
@@ -243,7 +242,7 @@
     p.style.cssText = 'position:absolute;left:12px;top:12px;z-index:10;font:11px/1.5 var(--eng-font-mono, ui-monospace, monospace);' +
       'color:#cdbfa6;background:rgba(20,17,11,0.82);border:1px solid rgba(255,255,255,0.12);' +
       'border-radius:8px;padding:8px 10px;min-width:210px;pointer-events:none;';
-    p.innerHTML = '<div style="letter-spacing:.14em;color:#e6a763;text-transform:uppercase;margin-bottom:6px;padding-right:24px;">R26 · engine M3</div>';
+    p.innerHTML = '<div style="letter-spacing:.14em;color:#e6a763;text-transform:uppercase;margin-bottom:6px;padding-right:24px;">Graph · engine M3</div>';
     // СКРЫТЬ/ПОКАЗАТЬ HUD (запрос автора 08.10.2026): мини-кнопка в углу; свёрнутый HUD — только кнопка
     { const tg = document.createElement('button');
       tg.style.cssText = 'position:absolute;top:6px;right:6px;width:20px;height:18px;padding:0;pointer-events:auto;cursor:pointer;' +
@@ -323,7 +322,7 @@
       if (spec[1] === -2 && self._churnOn) { b.style.color = '#e0574a'; }
       if (spec[1] === -3 && self._diagOn) { b.style.color = '#e0574a'; }
       b.addEventListener('click', () => {
-        if (spec[1] === -1) { const s = self.tel ? self.tel.snapshot('dom=' + (self._liveDom | 0)) : ''; console.log('[R26]', s); }
+        if (spec[1] === -1) { const s = self.tel ? self.tel.snapshot('dom=' + (self._liveDom | 0)) : ''; console.log('[Intergentum]', s); }
         else if (spec[1] === -2) { self._churnOn = !self._churnOn; b.style.color = self._churnOn ? '#e0574a' : '#cdbfa6'; if (self.onChurn) self.onChurn(self._churnOn); }
         else if (spec[1] === -3) {
           self._diagOn = !self._diagOn;
@@ -381,7 +380,7 @@
     bAvg.style.cssText = bstyle;
     const syncAvg = () => { bAvg.textContent = 'ср: ' + CFG.stabAvg; };
     bAvg.addEventListener('click', () => {
-      const ns = R26.Stabilizer ? R26.Stabilizer.avgNames() : [CFG.stabAvg];
+      const ns = Graph.Stabilizer ? Graph.Stabilizer.avgNames() : [CFG.stabAvg];
       const k = ns.indexOf(CFG.stabAvg);
       CFG.stabAvg = ns[(k + 1) % ns.length];
       syncAvg(); kick();
@@ -457,10 +456,10 @@
     const bRM = document.createElement('button'); bRM.style.cssText = bstyle; bRM.textContent = 'замер';
     bRM.title = 'посчитать напряжение всего мира (один раз, под скоупом чтения укладочных)';
     bRM.addEventListener('click', () => {
-      if (!self.engine || !R26.Relax) return;
+      if (!self.engine || !Graph.Relax) return;
       const S = self.engine.universe.scope; S.layoutRead++;
       let m;
-      try { m = R26.Relax.measure(self.engine.universe, CFG.relaxTensionEps); } finally { S.layoutRead--; }
+      try { m = Graph.Relax.measure(self.engine.universe, CFG.relaxTensionEps); } finally { S.layoutRead--; }
       self._relaxMeasure = m;
       if (self._txt.relaxM) self._txt.relaxM.textContent = m.сумма.toFixed(1) + ' / ' + m.макс.toFixed(1) + ' · тел ' + m.вНапряжении + '/' + m.тел + ' · худшее ' + m.кто;
     });
@@ -476,20 +475,20 @@
     // РУЧКИ КОМПОНЕНТА для проверки руками (06.10.2026): упорядочить всё/видимое, общий план (плавно / мгновенно)
     { const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:4px;margin-top:4px;flex-wrap:wrap;pointer-events:auto;';
       const mkB = (txt, fn) => { const b = document.createElement('button'); b.style.cssText = bstyle; b.textContent = txt; b.addEventListener('click', fn); row.appendChild(b); };
-      // РЕЖИМ РИСОВАНИЯ СТРЕЛОК (стенд): вкл — параметры стенда (window.R26_DRAW_OPTS) или умолчания; подпись — по состоянию
+      // РЕЖИМ РИСОВАНИЯ СТРЕЛОК (стенд): вкл — параметры стенда (window.INTERGENTUM_DRAW_OPTS) или умолчания; подпись — по состоянию
       { const b = document.createElement('button'); b.style.cssText = bstyle;
         const sync = () => { const on = !!(self.engine && self.engine.isDrawingLinks && self.engine.isDrawingLinks()); b.textContent = 'рисование: ' + (on ? 'вкл' : 'выкл'); b.style.borderColor = on ? '#e6a763' : ''; };
-        b.addEventListener('click', () => { const e = self.engine; if (!e || !e.startDrawLinks) return; if (e.isDrawingLinks()) e.stopDrawLinks(); else e.startDrawLinks(window.R26_DRAW_OPTS || {}); window.__erase = false; sync(); });
+        b.addEventListener('click', () => { const e = self.engine; if (!e || !e.startDrawLinks) return; if (e.isDrawingLinks()) e.stopDrawLinks(); else e.startDrawLinks(window.INTERGENTUM_DRAW_OPTS || {}); window.__erase = false; sync(); });
         self._syncDrawBtn = sync; sync(); row.appendChild(b); }
-      // стенд «стёрка»: тот же режим рисования без источников (window.R26_ERASE_OPTS) — клик по линии решает хозяин
-      if (typeof window !== 'undefined') mkB('стёрка', () => { const e = self.engine; if (!e || !e.startDrawLinks || !window.R26_ERASE_OPTS) return;
-        if (e.isDrawingLinks() && window.__erase) { e.stopDrawLinks(); window.__erase = false; } else { e.startDrawLinks(window.R26_ERASE_OPTS); window.__erase = true; } });
+      // стенд «стёрка»: тот же режим рисования без источников (window.INTERGENTUM_ERASE_OPTS) — клик по линии решает хозяин
+      if (typeof window !== 'undefined') mkB('стёрка', () => { const e = self.engine; if (!e || !e.startDrawLinks || !window.INTERGENTUM_ERASE_OPTS) return;
+        if (e.isDrawingLinks() && window.__erase) { e.stopDrawLinks(); window.__erase = false; } else { e.startDrawLinks(window.INTERGENTUM_ERASE_OPTS); window.__erase = true; } });
       mkB('упорядочить всё', () => self.engine && self.engine.arrange(false));
       // ЗАПИСЬ ТРАЕКТОРИЙ (engine/recorder.js, отладка): вкл/выкл; после стопа — скачать файл записи
-      if (R26.Recorder) { const b = document.createElement('button'); b.style.cssText = bstyle; row.appendChild(b);
+      if (Graph.Recorder) { const b = document.createElement('button'); b.style.cssText = bstyle; row.appendChild(b);
         const bd = document.createElement('button'); bd.style.cssText = bstyle; bd.textContent = 'скачать запись'; row.appendChild(bd);
         const sync = () => { const r = self.engine && self.engine.recorder; const on = !!(r && r.on); b.textContent = on ? '■ стоп записи' : '● запись'; b.style.color = on ? '#ff4b3e' : '#cdbfa6'; bd.style.display = r && r.last && !on ? '' : 'none'; };
-        b.addEventListener('click', () => { if (self.engine) R26.recorderOf(self.engine).toggle(); sync(); });
+        b.addEventListener('click', () => { if (self.engine) Graph.recorderOf(self.engine).toggle(); sync(); });
         bd.addEventListener('click', () => { const r = self.engine && self.engine.recorder; if (r) r.download(); });
         self._syncRecBtn = sync; sync(); }
       // ОРИЕНТАЦИЯ УКЛАДКИ: горизонтальная ↔ вертикальная, сразу переукладка
@@ -514,7 +513,7 @@
       mkB('общий план · 0 с', () => self.engine && self.engine.flyTo(null, 0));
       mkB('к случайной ноде', () => {
         const e = self.engine; if (!e) return;
-        const u = e.universe, CLSR = R26.Universe.CLS.ROOM, pool = [];
+        const u = e.universe, CLSR = Graph.Universe.CLS.ROOM, pool = [];
         for (let i = 0; i < u.count; i++) if ((u.flags[i] & 1) && u.cls[i] !== CLSR && u.get_target_morph(i) >= 0.5) pool.push(i);
         if (pool.length) e.flyTo([pool[(Math.random() * pool.length) | 0]]);
       });
@@ -663,7 +662,7 @@
     for (const [roomKey, ch] of this.roomChunks) {
       let sx = 1, tx = 0, ty = 0;
       if (roomKey >= 0 && u && (u.flags[roomKey] & 1) && u.cls[roomKey] === CLS.ROOM) {
-        R26.math.getRoomMatrix(u, roomKey, out);   // к2: одна матрица на движок
+        Graph.math.getRoomMatrix(u, roomKey, out);   // к2: одна матрица на движок
         sx = out.sx; tx = out.tx; ty = out.ty;
       }
       // 3.1 · ЧАНК НЕСЁТ И ЗУМ, И МАСШТАБ ВЛОЖЕННОСТИ. Приговор автора: «вложенность нод и зум
@@ -757,8 +756,8 @@
   // множитель видимости уровня: тонкие плавно проявляются, крупные плавно растворяются (мм→см)
   // Широкие рампы: fade-in 6→50px, fade-out 700→1300px — переход растянут на много октав зума.
   DomBackend.prototype._tierAlpha = function (proj) {
-    const up = R26.math.clamp((proj - 6) / 44, 0, 1);
-    const down = R26.math.clamp((1300 - proj) / 600, 0, 1);
+    const up = Graph.math.clamp((proj - 6) / 44, 0, 1);
+    const down = Graph.math.clamp((1300 - proj) / 600, 0, 1);
     return Math.min(up, down);
   };
   // уровни сетки: шаги baseUnit*5^n, чей экранный размер в видимой полосе
@@ -854,8 +853,8 @@
     }
     const fb = this._focusBody;
     if (fb >= 0 && fb < u.count && (u.flags[fb] & 1) && u.cls[fb] !== CLS.ROOM && u.get_fact_morph(fb) >= CFG.beadViewUntil) {
-      R26.math.getWorldPos(u, fb, this._wp);
-      const ws = R26.math.getWorldScale(u, fb), w = u.get_fact_size_w(fb) * ws, h = u.get_fact_size_h(fb) * ws;
+      Graph.math.getWorldPos(u, fb, this._wp);
+      const ws = Graph.math.getWorldScale(u, fb), w = u.get_fact_size_w(fb) * ws, h = u.get_fact_size_h(fb) * ws;
       if (this.beads.has(fb)) this._releaseBead(fb, frame);
       this._placeCard(fb, u, cam, (this._wp[0] - w / 2 - cx) * k, (this._wp[1] - h / 2 - cy) * k, w * k, h * k, k, frame, true);
       live++;
@@ -867,9 +866,9 @@
       const ri = u.roomIdx[i];
       if (ri >= 0 && !rv[ri]) { this._releaseView(i, frame); continue; }  // комната вне фрустума
       // 2D₁ · posX/posY в Local тела; мировая позиция — через rd-матрицу (едет с рисуемой рамкой).
-      R26.math.getWorldPos(u, i, this._wp);
+      Graph.math.getWorldPos(u, i, this._wp);
       const wpx = this._wp[0], wpy = this._wp[1];
-      const ws = R26.math.getWorldScale(u, i);
+      const ws = Graph.math.getWorldScale(u, i);
       const dwx = wpx - fx, dwy = wpy - fy;
       if (dwx * dwx + dwy * dwy > fR2) continue;                    // не фокус — во втором проходе
       const w = u.get_fact_size_w(i) * ws, h = u.get_fact_size_h(i) * ws;
@@ -895,8 +894,8 @@
       if (el0 && el0._frame === frame) continue;                    // уже размещено в проходе 1
       const ri = u.roomIdx[i];
       if (ri >= 0 && !rv[ri]) { this._releaseView(i, frame); continue; }
-      R26.math.getWorldPos(u, i, this._wp);
-      const ws = R26.math.getWorldScale(u, i);
+      Graph.math.getWorldPos(u, i, this._wp);
+      const ws = Graph.math.getWorldScale(u, i);
       const w = u.get_fact_size_w(i) * ws, h = u.get_fact_size_h(i) * ws;
       const sx = (this._wp[0] - w / 2 - cx) * k, sy = (this._wp[1] - h / 2 - cy) * k, sw = w * k, sh = h * k;
       if (sw < CFG.lodCullPx && u.get_target_morph(i) > 0.5) { this._releaseView(i, frame); continue; }   // узелки не куллим — см. выше
@@ -958,7 +957,7 @@
     this.roomChunks.forEach(fn);
     if (this._auditHits) {
       audit.corpses += this._auditHits; audit.corpseFrames++; audit.lastFrame = frame;
-      if (frame - audit._mute > 60) { audit._mute = frame; console.warn('[R26 К-1] ТРУПЫ ПУЛА: ' + this._auditHits + ' видимых слотов без тела, кадр ' + frame); }
+      if (frame - audit._mute > 60) { audit._mute = frame; console.warn('[Graph К-1] ТРУПЫ ПУЛА: ' + this._auditHits + ' видимых слотов без тела, кадр ' + frame); }
     }
   };
 
@@ -1000,13 +999,13 @@
     const IV = this._ivOn ? this._ivBufs(u.count) : null;
     if (!this.debug && !IV) return;
     const k = cam.scale, cx = cam.x, cy = cam.y, vw = cam.vw, vh = cam.vh;
-    const on = this._diagOn, wp = this._dwp, M = R26.math;
+    const on = this._diagOn, wp = this._dwp, M = Graph.math;
     const frame = this._frameNo | 0, CAP = CFG.diagCap | 0;
     let full = 0, part = 0, geom = 0, used = 0, over = 0, ivD = false;
     if (IV) for (let i = u.count; i < IV.now.length && IV.now[i]; i++) { IV.now[i] = 0; ivD = true; }   // мир сжался (clear)
     for (let i = 0; i < u.count; i++) {
       if (!(u.flags[i] & 1) || u.cls[i] === CLS.ROOM) { if (IV && IV.now[i]) { IV.now[i] = 0; ivD = true; } continue; }
-      R26.math.getWorldPos(u, i, wp);
+      Graph.math.getWorldPos(u, i, wp);
       // П-3: размер как нарисован (узелок — со сжатием): рамки диагностики и «в кадре» для хозяина — те же, что у isOnScreen
       const dsz = this._dsz || (this._dsz = new Float64Array(2));
       M.drawnBodyWorldSize(u, i, k, dsz);
@@ -1236,7 +1235,7 @@
     // Выпиливается грепом по маркеру ВРЕМЕННО-ОТЛАДКА-МИРОВЫЕ-КООРДИНАТЫ.
     if (el._dbgw === undefined) el._dbgw = el._chrome.querySelector('[data-dbgw]') || null;
     if (el._dbgw) {
-      R26.math.getWorldPos(u, i, _dbgW2);
+      Graph.math.getWorldPos(u, i, _dbgW2);
       const sTxt = _dbgW2[0].toFixed(1) + ' ' + _dbgW2[1].toFixed(1);
       if (el._dbgwTxt !== sTxt) { el._dbgw.textContent = sTxt; el._dbgwTxt = sTxt; }
     }
@@ -1244,7 +1243,7 @@
     // предка и добор его якоря убраны: это делает сама localTargetToWorld.
     if (el._dbgt === undefined) el._dbgt = el._chrome.querySelector('[data-dbgt]') || null;
     if (el._dbgt) {
-      R26.math.localTargetToWorld(u, i, _dbgW2);
+      Graph.math.localTargetToWorld(u, i, _dbgW2);
       const tTxt = _dbgW2[0].toFixed(1) + ' ' + _dbgW2[1].toFixed(1);
       if (el._dbgtTxt !== tTxt) { el._dbgt.textContent = tTxt; el._dbgtTxt = tTxt; }
     }
@@ -1252,12 +1251,12 @@
     // (узелок — точка без строк, ему — только тултип). Раз в 10 кадров. Прибор: читает укладочные под своим
     // открытием скоупа чтения, как стенды. Выпиливается грепом по маркеру ВРЕМЕННО-ОТЛАДКА-УКЛАДОЧНЫЕ.
     // Тултип (title) — только при cfg.debugNodeTooltip (по умолчанию выкл): в продакшне подсказки делает фронт своими стилями.
-    if (R26.Relax && ((frame % 10) === 0 || el._dbgl === undefined)) {
+    if (Graph.Relax && ((frame % 10) === 0 || el._dbgl === undefined)) {
       if (el._dbgl === undefined) el._dbgl = el._chrome.querySelector('[data-dbgl]') || null;
       const S = u.scope; S.layoutRead++;
       let own = 0;
-      try { R26.math.localLayoutToWorld(u, i, _dbgL2); own = R26.Relax.ownTension ? R26.Relax.ownTension(u, i) : 0; } finally { S.layoutRead--; }
-      R26.math.localTargetToWorld(u, i, _dbgW2);
+      try { Graph.math.localLayoutToWorld(u, i, _dbgL2); own = Graph.Relax.ownTension ? Graph.Relax.ownTension(u, i) : 0; } finally { S.layoutRead--; }
+      Graph.math.localTargetToWorld(u, i, _dbgW2);
       const tn = Math.hypot(_dbgW2[0] - _dbgL2[0], _dbgW2[1] - _dbgL2[1]);
       const lTxt = _dbgL2[0].toFixed(1) + ' ' + _dbgL2[1].toFixed(1) + ' · напр ' + own.toFixed(1) + ' (абс ' + tn.toFixed(0) + ')';
       if (el._dbgl && el._dbglTxt !== lTxt) { el._dbgl.textContent = lTxt; el._dbglTxt = lTxt; }
@@ -1429,7 +1428,7 @@
   // тот же размер видел слой оверлея: линия к узелку упирается в его видимый край, а не в полный габарит тела.
   DomBackend.prototype._beadShrink = function (i, u) {
     const camZ = (this.engine && this.engine.camera && this.engine.camera.scale > 0) ? this.engine.camera.scale : 1;
-    return R26.math.beadShrink(u, i, camZ);   // П-3: единственный источник — math.js (его же зовёт ввод)
+    return Graph.math.beadShrink(u, i, camZ);   // П-3: единственный источник — math.js (его же зовёт ввод)
   };
   // МИРОВОЙ ПРЯМОУГОЛЬНИК ТЕЛА [x0,y0,x1,y1] по ФАКТУ — то, что видит глаз: карточка, узелок (с потолком) или
   // рамка комнаты. Источник концов линий оверлея. false — тела нет / рамка не посчитана.
@@ -1442,9 +1441,9 @@
       out4[0] = rf.x; out4[1] = rf.y; out4[2] = rf.x + rf.w; out4[3] = rf.y + rf.h; return true;
     }
     const wp = this._rwp || (this._rwp = new Float32Array(2));
-    R26.math.getWorldPos(u, i, wp);
+    Graph.math.getWorldPos(u, i, wp);
     const sz = this._rsz || (this._rsz = new Float64Array(2));
-    R26.math.drawnBodyWorldSize(u, i, (this.engine && this.engine.camera && this.engine.camera.scale > 0) ? this.engine.camera.scale : 1, sz);   // П-3
+    Graph.math.drawnBodyWorldSize(u, i, (this.engine && this.engine.camera && this.engine.camera.scale > 0) ? this.engine.camera.scale : 1, sz);   // П-3
     const w = sz[0], h = sz[1];
     out4[0] = wp[0] - w / 2; out4[1] = wp[1] - h / 2; out4[2] = wp[0] + w / 2; out4[3] = wp[1] + h / 2;
     return true;
@@ -1454,7 +1453,7 @@
   DomBackend.prototype.bodyCornerRadii = function (u, i, out4) {
     const CFG = this.cfg;
     if (!(i >= 0) || !(u.flags[i] & 1) || u.cls[i] === CLS.ROOM) return false;
-    const ws = R26.math.getWorldScale(u, i);
+    const ws = Graph.math.getWorldScale(u, i);
     let mn = Math.min(u.get_fact_size_w(i), u.get_fact_size_h(i)) * ws;
     if (u.get_fact_morph(i) < CFG.beadViewUntil) {
       if (u.subcls[i]) return false;                          // узелок инструмента — квадрат
@@ -1491,7 +1490,7 @@
     if (el._sc !== sc) {
       el._sc = sc;
       el.lastChild.style.borderRadius = sc ? '0' : '50%';
-      el.firstChild.style.backgroundImage = 'url("' + R26.assetUrl(this.cfg, 'assets/glow_circle_' + (sc ? 'cold' : 'hot') + '.png') + '")';
+      el.firstChild.style.backgroundImage = 'url("' + Graph.assetUrl(this.cfg, 'assets/glow_circle_' + (sc ? 'cold' : 'hot') + '.png') + '")';
     }
     el._lw = -1; el._lh = -1; el._tr = ''; el._lo = -1; el._lg = -1;
     el._body = i;   // К-1 · обратная ссылка прибора трупов
@@ -1555,8 +1554,8 @@
     const S = this._shS || (this._shS = {});
     if (S[theme]) return S[theme].ready ? S[theme].list : null;
     const rec = S[theme] = { ready: false, list: [] }, self = this;
-    fetch(R26.assetUrl(C, desc)).then((r) => r.json()).then((J) => {
-      J.src = R26.assetUrl(C, J.src);   // путь внутри описания — тем же правилом
+    fetch(Graph.assetUrl(C, desc)).then((r) => r.json()).then((J) => {
+      J.src = Graph.assetUrl(C, J.src);   // путь внутри описания — тем же правилом
       const im = new Image();
       im.onload = () => {
         const AW = im.naturalWidth, AH = im.naturalHeight, c = document.createElement('canvas'); c.width = AW; c.height = AH;
@@ -1582,9 +1581,9 @@
         rec.ready = true;
         if (self.engine && self.engine.wakeUpDude) self.engine.wakeUpDude();
       };
-      im.onerror = () => console.error('[R26] тени: атлас не загружен', J.src);
+      im.onerror = () => console.error('[Intergentum] тени: атлас не загружен', J.src);
       im.src = J.src;
-    }).catch((e) => console.error('[R26] тени: описание атласа не загружено', desc, e));
+    }).catch((e) => console.error('[Intergentum] тени: описание атласа не загружено', desc, e));
     return null;
   };
   DomBackend.prototype._shadowFor = function (el, lod, lw, lh, lx, ly, sw) {
@@ -1690,7 +1689,7 @@
       const slot = document.createElement('div');
       slot.style.cssText = 'position:absolute;left:0;top:' + (this.cfg.nodeHeaderPx || 16) + 'px;width:0;height:0;' +
         'overflow:hidden;user-select:text;-webkit-user-select:text;touch-action:auto;pointer-events:none;display:none;';
-      slot.setAttribute('data-r26-slot', '');
+      slot.setAttribute('data-intergentum-slot', '');
       el.appendChild(chrome); el.appendChild(slot);
       el._chrome = chrome; el._slot = slot;
       chunk.appendChild(el);
@@ -1771,7 +1770,7 @@
   };
   DomBackend.prototype._contentError = function (where, e) {
     const st = this._cstats(); st.ошибок++; st.последняяОшибка = where + ': ' + String(e && e.message || e);
-    console.error('[R26] содержимое ноды · ' + where + ':', e);
+    console.error('[Intergentum] содержимое ноды · ' + where + ':', e);
   };
   // идентификатор ноды для контрола: индекс тела + поколение (индекс переиспользуется после смерти — поколение нет)
   DomBackend.prototype._nodeId = function (u, i) { return i + '.' + (u.gen[i] | 0); };
@@ -1847,7 +1846,7 @@
     const ctx = {
       w: el._sw, h: el._sh, lod: 2 - el._lod,
       // итоговый экранный масштаб слота: зум × вложенность комнат (тот же множитель, что у чанка комнаты)
-      getScale: () => (live() && eng) ? R26.math.getWorldScale(eng.universe, i) * eng.camera.scale : 0,
+      getScale: () => (live() && eng) ? Graph.math.getWorldScale(eng.universe, i) * eng.camera.scale : 0,
       emit: (type, payload) => { if (live() && eng && eng.onNodeEvent) eng.onNodeEvent(nodeId, type, payload); }
     };
     this._cstats().показов++;
@@ -2014,15 +2013,15 @@
       }
     }
     const pad = CFG.roomPad;
-    const FP = R26.framePads(CFG), FL = FP.L, FT = FP.T, FR = FP.R, FB = FP.B;   // ориентация укладки (П-2)
+    const FP = Graph.framePads(CFG), FL = FP.L, FT = FP.T, FR = FP.R, FB = FP.B;   // ориентация укладки (П-2)
     // 2D · padding — константа в room-space (Local(r) до умножения на собственный масштаб). В world она
     // умножается на getWorldScale(r) — та же цепь матриц, что и тела внутри (padding должен компаундиться по depth,
     // иначе на глубине d он в 2^d раз больше контента — баг K1 из letter_frame_padding_verdict).
     const roomPfs = this._roomPfs || (this._roomPfs = new Float32Array(u.count + 16));
     for (let i = 0; i < u.count; i++) {
       if (!(u.flags[i] & 1) || u.cls[i] === CLS.ROOM) continue;
-      R26.math.getWorldPos(u, i, this._wp);
-      const ws = R26.math.getWorldScale(u, i);
+      Graph.math.getWorldPos(u, i, this._wp);
+      const ws = Graph.math.getWorldScale(u, i);
       const w = u.get_fact_size_w(i) * ws, h = u.get_fact_size_h(i) * ws;
       const l = this._wp[0] - w / 2, t = this._wp[1] - h / 2, rr = this._wp[0] + w / 2, b = this._wp[1] + h / 2;
       const a = acc[u.roomIdx[i]];   // ТОЛЬКО непосредственная комната
@@ -2068,7 +2067,7 @@
       // acc[r] только «есть ли видимое содержимое». rd-пружины оттикали в _roomsRd (пасс A).
       // Приёмка читает ЧИСТЫЙ ФАКТ (rf.x/y/w/h — матрица ЯДРА); рисуемое (rf.dx/dy/dw/dh) —
       // rd-грани через rd-МАТРИЦУ (rd-цепь родителей): рамка и содержимое едут вместе.
-      const mR = R26.math.getRoomMatrix(u, r, this._mRoom || (this._mRoom = { sx: 1, tx: 0, ty: 0 }));
+      const mR = Graph.math.getRoomMatrix(u, r, this._mRoom || (this._mRoom = { sx: 1, tx: 0, ty: 0 }));
       const fx = u.get_fact_frame_lx(r), fy = u.get_fact_frame_ly(r);
       const rf = this.roomFrames.get(r);
       if (!rf) continue;   // не бывает (пасс A создал), страховка
@@ -2234,6 +2233,18 @@
     }
     return best;
   };
+  const EDGE_STROKE_W = 300, EDGE_STROKE_H = 50;
+  function createEdgeStroke() {
+    const el = document.createElement('div');
+    el.style.cssText = `position:absolute;left:0;top:0;transform-origin:0 50%;width:${EDGE_STROKE_W}px;height:${EDGE_STROKE_H}px;pointer-events:none;`;
+    return el;
+  }
+  // Левая середина полоски лежит в (x, y) при любом повороте и масштабе.
+  function edgeStrokeTransform(x, y, dx, dy, len, thickness) {
+    const angle = Math.atan2(dy, dx) * 180 / Math.PI;
+    return 'translate(' + x.toFixed(2) + 'px,' + (y - EDGE_STROKE_H / 2).toFixed(2) + 'px) rotate(' + angle.toFixed(3) +
+      'deg) scaleX(' + (len / EDGE_STROKE_W).toFixed(5) + ') scaleY(' + (thickness / EDGE_STROKE_H).toFixed(4) + ')';
+  }
   // горячее ребро: одно на мир; рисуется ОТДЕЛЬНЫМ элементом поверх слоя рёбер (кэш обычных рёбер не трогается).
   // Тело умерло / переродилось / ребро исчезло — подсветка снимается сама; ребро не нарисовано (за кадром) — прячется.
   DomBackend.prototype.setHotEdge = function (u, b, e) { this._hotEdge = b >= 0 ? { b: b, g: u.gen[b] | 0, e: e } : null; };
@@ -2246,16 +2257,13 @@
     const h = this._hotEdge;
     let el = this._hotEl;
     if (!h || this._eHSt[h.e] !== fr) { if (el && el.parentNode) el.parentNode.removeChild(el); return; }
-    if (!el) {
-      el = this._hotEl = document.createElement('div');
-      el.style.cssText = 'position:absolute;left:0;top:0;transform-origin:0 0;width:300px;height:50px;pointer-events:none;';
-    }
+    if (!el) el = this._hotEl = createEdgeStroke();
     const col = CFG.emitterLinkHotColor || 'var(--eng-text)';
     if (el._col !== col) { el.style.background = col; el._col = col; }
     if (el.parentNode !== this.edgesLayer || el !== this.edgesLayer.lastChild) this.edgesLayer.appendChild(el);   // поверх остальных
     const e = h.e, x1 = this._eHX1[e], y1 = this._eHY1[e], dx = this._eHX2[e] - x1, dy = this._eHY2[e] - y1, len = Math.sqrt(dx * dx + dy * dy);
     const th = Math.max(this._eHTh[e] * (+CFG.emitterLinkHotMul || 2.5), +CFG.emitterLinkHotMinPx || 3);
-    const trs = 'translate(' + x1.toFixed(2) + 'px,' + (y1 - th / 2).toFixed(2) + 'px) rotate(' + (Math.atan2(dy, dx) * 180 / Math.PI).toFixed(3) + 'deg) scaleX(' + (len * 0.0033333).toFixed(5) + ') scaleY(' + (th * 0.02).toFixed(4) + ')';
+    const trs = edgeStrokeTransform(x1, y1, dx, dy, len, th);
     if (el._tr !== trs) { el.style.transform = trs; el._tr = trs; }
   };
   // Д-43 · НАКОНЕЧНИК НА РЕБРЕ РОДОСЛОВНОЙ — ДВА ШТРИХА той же толщины и цвета, что и ребро (решение автора 07.11.2026:
@@ -2276,8 +2284,7 @@
       const key = 2 * e + side;
       let r = E[key];
       if (!r) {
-        const mk = () => { const el = document.createElement('div'); el.style.cssText = 'position:absolute;left:0;top:0;transform-origin:0 50%;width:300px;height:50px;pointer-events:none;'; return el; };
-        r = E[key] = { el: mk(), el2: mk(), tr: '', tr2: '', bg: '', op: '', fr: -1, used: false };
+        r = E[key] = { el: createEdgeStroke(), el2: createEdgeStroke(), tr: '', tr2: '', bg: '', op: '', fr: -1, used: false };
       }
       if (r.el.parentNode !== layer) { layer.appendChild(r.el); layer.appendChild(r.el2); }
       if (r.bg !== bg) { r.el.style.background = bg; r.el2.style.background = bg; r.bg = bg; }
@@ -2286,9 +2293,8 @@
       const tx = side ? x2 : x1, ty = side ? y2 : y1, bx = side ? -ux : ux, by = side ? -uy : uy;
       // два штриха: направление назад, повёрнутое на ±half
       const d1x = bx * ca - by * sa, d1y = bx * sa + by * ca, d2x = bx * ca + by * sa, d2y = -bx * sa + by * ca;
-      // штрих: левая середина div (transform-origin 0 50%) — в остриё, дальше назад под углом
-      const p = (dxx, dyy) => 'translate(' + tx.toFixed(2) + 'px,' + (ty - 25).toFixed(2) + 'px) rotate(' + (Math.atan2(dyy, dxx) * 180 / Math.PI).toFixed(3) + 'deg) scaleX(' + (hl * 0.0033333).toFixed(5) + ') scaleY(' + (hth * 0.02).toFixed(4) + ')';
-      const t1 = p(d1x, d1y), t2 = p(d2x, d2y);
+      const t1 = edgeStrokeTransform(tx, ty, d1x, d1y, hl, hth);
+      const t2 = edgeStrokeTransform(tx, ty, d2x, d2y, hl, hth);
       if (r.tr !== t1) { r.el.style.transform = t1; r.tr = t1; }
       if (r.tr2 !== t2) { r.el2.style.transform = t2; r.tr2 = t2; }
       r.fr = fr; if (!r.used) { r.used = true; U.push(key); }
@@ -2334,14 +2340,14 @@
       // sizeW × worldScale тела. Позиции из мира, не из карточек (кулл не рвёт линию).
       // G2-D · конец ребра едет к ЦЕНТРУ по морфу: у ноды (morph=1) — середина грани,
       // у узелка (morph=0) — центр точки; лерп морфом — без скачка при переходе вида.
-      const wsA = R26.math.getWorldScale(u, a);
+      const wsA = Graph.math.getWorldScale(u, a);
       const mA = u.get_fact_morph(a) < 0 ? 0 : (u.get_fact_morph(a) > 1 ? 1 : u.get_fact_morph(a));
-      R26.math.getWorldPos(u, a, this._wp);
+      Graph.math.getWorldPos(u, a, this._wp);
       // ориентация (П-7): 'h' — правая грань источника → левая грань приёмника; 'v' — нижняя → верхняя. Множители оси, без if.
       const x1 = (this._wp[0] + u.get_fact_size_w(a) * 0.5 * mA * wsA * EAX - cx) * k, y1 = (this._wp[1] + u.get_fact_size_h(a) * 0.5 * mA * wsA * EAY - cy) * k;
-      const wsB = R26.math.getWorldScale(u, b);
+      const wsB = Graph.math.getWorldScale(u, b);
       const mB = u.get_fact_morph(b) < 0 ? 0 : (u.get_fact_morph(b) > 1 ? 1 : u.get_fact_morph(b));
-      R26.math.getWorldPos(u, b, this._wp);
+      Graph.math.getWorldPos(u, b, this._wp);
       const x2 = (this._wp[0] - u.get_fact_size_w(b) * 0.5 * mB * wsB * EAX - cx) * k, y2 = (this._wp[1] - u.get_fact_size_h(b) * 0.5 * mB * wsB * EAY - cy) * k;
       // фрустум-куллинг: если bbox сегмента целиком за пределами вьюпорта (+M) — не рисуем (перф на стрессе)
       if (drawn >= CFG.domBudget ||
@@ -2351,8 +2357,7 @@
       if (len < 1) { hide(ex); continue; }
       let el = ex;
       if (!el) {
-        el = document.createElement('div');
-        el.style.cssText = 'position:absolute;left:0;top:0;transform-origin:0 0;width:300px;height:50px;pointer-events:none;';   // курсор: указатель рёбрам не нужен (линии ловятся геометрией); origin 0 0: scaleY жмёт от верха → translate y1-effTh/2 сажает центр линии ровно на y1 (без 25px-сдвига)
+        el = createEdgeStroke();
         this.edgeEls[e] = el;
         el._kind = -1;
       }
@@ -2379,8 +2384,7 @@
       const lay = (EHL !== null && (EHL[e] & 4)) ? linkLayer : layer;   // Д-43: ребро связи — в слой без общей альфы
       if (el.parentNode !== lay) { lay.appendChild(el); writes++; }   // attach только видимого
       if (el._al === undefined || Math.abs(el._al - al) > 0.002) { el.style.opacity = al.toFixed(3); el._al = al; writes++; }
-      const ang = Math.atan2(dy, dx) * 180 / Math.PI;
-      const trs = 'translate(' + x1.toFixed(2) + 'px,' + (y1 - effTh / 2).toFixed(2) + 'px) rotate(' + ang.toFixed(3) + 'deg) scaleX(' + (len * 0.0033333).toFixed(5) + ') scaleY(' + (effTh * 0.02).toFixed(4) + ')';
+      const trs = edgeStrokeTransform(x1, y1, dx, dy, len, effTh);
       if (el._tr2 !== trs) { el.style.transform = trs; el._tr2 = trs; writes++; }   // осевшая сцена → ноль мутаций
       HX1[e] = x1; HY1[e] = y1; HX2[e] = x2; HY2[e] = y2; HTH[e] = effTh; HST[e] = fr; HDL[drawn] = e;
       drawn++;
@@ -2435,7 +2439,7 @@
   DomBackend.prototype._trackStop = function () {
     const T = this._trackBuf();
     this._u.stats.pinTrackText = T.csv();
-    console.log('[R26 трасса пина] тело ' + T.body + ', выборок ' + T.n +
+    console.log('[Graph трасса пина] тело ' + T.body + ', выборок ' + T.n +
       ' · текст в engine.stats.pinTrackText, список в engine.stats.pinTrack');
     if (T.n) console.log(this._u.stats.pinTrackText);
   };
@@ -2453,9 +2457,9 @@
       T.body = i;
       if (i < 0) return;
     }
-    R26.math.getWorldPos(u, i, this._dwp);
+    Graph.math.getWorldPos(u, i, this._dwp);
     T.xs.push(this._dwp[0]); T.ys.push(this._dwp[1]);
-    R26.math.localTargetToWorld(u, i, this._dwp);
+    Graph.math.localTargetToWorld(u, i, this._dwp);
     T.txs.push(this._dwp[0]);
     T.tys.push(this._dwp[1]);
     T.n++;
@@ -2693,11 +2697,11 @@
     return 1;
   };
 
-  // ── GUI-НОДА: СКЕВОМОРФНЫЙ СКИН (10.10.2026, канон R26 Design) ──
+  // ── GUI-НОДА: СКЕВОМОРФНЫЙ СКИН (10.10.2026, канон Graph Design) ──
   // Два спрайта, оба 9-срезом (border-image: углы и кромки фиксированы, середина тянется — нода ресайзится):
   //   брусок (assets/gui/gui_back.png — node.png, обрезанный по бруску) — сзади, шире карточки на кромку;
   //   крышка (assets/gui/gui_cap.png = node_cap.png) — ровно по карточке.
-  // Объём — параллакс: брусок смещается ОТ центра экрана по положению ноды на экране (в демо R26 Design — от курсора;
+  // Объём — параллакс: брусок смещается ОТ центра экрана по положению ноды на экране (в демо Graph Design — от курсора;
   // в жизни двигалась бы крышка, но интерфейс должен стоять — двигается задняя). Единицы — пиксели крышки × K
   // (cfg.guiSkinK: логических px на пиксель исходника; 0.385 — пропорции демо на пресете 240×104).
   // Вспышка — прямоугольник поверх крышки (_fxOverlay). Только LOD 0/1; дальше — обычная плашка.
@@ -2820,5 +2824,5 @@
   function esc(s) { return String(s).replace(/[&<>]/g, (c) => c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;'); }
 
   DomBackend.TMP_GUI_BARE = TMP_GUI_BARE;
-  R26.DomBackend = DomBackend;
-})(window.R26 || (window.R26 = {}));
+  Graph.DomBackend = DomBackend;
+})(window.Intergentum.graph);

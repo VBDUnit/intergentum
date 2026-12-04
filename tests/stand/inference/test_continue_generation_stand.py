@@ -55,7 +55,7 @@ class ContinueTest(ContinueCase):
         self.assertNotIn('inference.interrupted', self.meta_of(self.answers(agent)[0]), 'доделан — не оборван')
 
     async def test_a_prefix_starts_the_continuation_in_the_answer_field(self):
-        """Страж зацикливаний закрывает размышление мостиком: продолжение начинается с данного текста в поле ответа
+        """Перехватчик зацикливаний закрывает размышление мостиком: продолжение начинается с данного текста в поле ответа
         (чанк кладёт инференс — поле ответа его метка), модель доделывает уже после него."""
         agent = self.agent()
         half = await self.half(agent)

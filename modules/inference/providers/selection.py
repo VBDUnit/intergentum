@@ -39,6 +39,10 @@ SELECTOR_MODEL = 'model'
 WILDCARDS = ('*', '?')
 #: Рендер меты селектора: только `{{global.*}}`; вариативность `{a|b}` выключена — имя провайдера не случайно.
 GLOBALS_ONLY = regulations.GLOBALS_ONLY
+READINESS_REASONS = {'missing': 'карточка отсутствует', 'restart': 'изменение ожидает перезапуска',
+                     'disabled': 'выключен', 'binding': 'привязка ключа недоступна',
+                     'key': 'требуется ключ', 'unselected': 'не выбран'}
+
 REASON_NONE = 'провайдер не выбран'
 REASON_COOLING = 'провайдер остывает после 429'
 
@@ -73,7 +77,9 @@ def _apply(ctx, selector, target, defer_active):
     if isinstance(selector, str):
         provider = state.PROVIDERS.get(selector)
         if provider is None or not provider.usable:
-            return (), None
+            reason = state.PROVIDERS.status(selector)['state']
+            detail = READINESS_REASONS.get(reason, 'состояние подключения изменилось')
+            return (), f'провайдер «{selector}»: {detail}'
         if _cooling(ctx, provider):
             return (), REASON_COOLING
         model, reason = _model(ctx, provider, target, defer_active=defer_active)
@@ -244,8 +250,9 @@ def _named(ctx, regs):
     found, raw = regs.try_get(regulations.PROVIDER)
     selectors = raw if isinstance(raw, list) else [raw] if found else []
     names = [item for item in (_rendered(ctx, selector) for selector in selectors) if isinstance(item, str)]
-    if state.PROVIDERS.default:
-        names.append(state.PROVIDERS.default)
+    default = state.PROVIDERS.default
+    if default:
+        names.append(default)
     providers = (state.PROVIDERS.get(name) for name in names)
     return [provider for provider in providers if provider is not None and provider.usable
             and (gives_facts(provider) or not (targeted or provider.default_model))]

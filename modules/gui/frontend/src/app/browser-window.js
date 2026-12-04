@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-const TOKEN = 'fmaos.token';
-const CAMERA = 'fmaos.window.camera';
+const TOKEN = 'intergentum.token';
+const CAMERA = 'intergentum.window.camera';
 
 // Ссылка запуска отдаёт токен текущему окну. При перезагрузке он берётся из хранилища этого окна.
 export function takeToken() {

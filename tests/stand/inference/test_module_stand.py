@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Стенд модуля инференса, часть «модуль» (ТЗ 2.2 §2.2, §4, вердикт Н2): загрузка тихо и критическим, стоковая
-поставка (пользователь выбирает провайдера, дамми нет, OpenRouter выключен), акты генерации и `finish_task`
+поставка (список подключений пуст, доступны типы подключений), акты генерации и `finish_task`
 зарегистрированы, выгрузка без автоснятий."""
 import tomllib
 
@@ -13,21 +13,24 @@ ACTS = ('inference.generation.begin', 'inference.generation.next', 'inference.ge
 
 
 class StockSettingsTest(InferenceStandCase):
-    async def test_stock_has_an_lm_studio_preset_but_no_default_or_dummy(self):
+    async def test_clean_profile_has_no_connections_until_operator_adds_one(self):
         stock = tomllib.loads(stock_settings())
         self.assertEqual(stock['default_provider'], '')
-        self.assertNotIn('dummy', stock['providers'], 'дамми по умолчанию — никогда (вердикт Н2)')
-        lmstudio = stock['providers']['lmstudio']
-        self.assertEqual((lmstudio['family'], lmstudio['dialect'], lmstudio['base_url']),
-                         ('OPENAI_CHAT', 'lmstudio', 'http://localhost:1234/v1'))
-        openrouter = stock['providers']['openrouter']
-        self.assertEqual((openrouter['base_url'], openrouter['enabled'], openrouter['token']),
-                         ('https://openrouter.ai/api/v1', False, ''))
-        strata = stock['providers']['strata']
-        self.assertEqual((strata['family'], strata['dialect'], strata['placement'], strata['base_url'],
-                          strata['enabled'], strata['token']),
-                         ('OPENAI_CHAT', 'llamacpp', 'local', 'http://127.0.0.1:8080/v1', False, ''),
-                         'Strata на этой машине — в поставке выключенной (решение владельца 06.11)')
+        self.assertEqual(stock['providers'], {})
+        settings = await self.kernel.modules.kernel_read_settings_async(MODULE)
+        markup = settings.node('providers').markup
+        template = markup['template']
+        presets = markup['presets']
+        for name, preset in presets.items():
+            with self.subTest(preset=name):
+                self.assertTrue(set(preset['primary']) <= template.keys())
+                for field, value in preset['values'].items():
+                    self.assertIn(field, template)
+                    self.assertNotEqual(template[field].get('type'), 'secret')
+                    if 'values' in template[field]:
+                        self.assertIn(value, template[field]['values'])
+        self.assertEqual(presets['lmstudio']['values']['base_url'], 'http://localhost:1234/v1')
+        self.assertEqual(presets['openrouter']['values']['placement'], 'cloud')
 
 
 class ModuleLifecycleTest(InferenceStandCase):

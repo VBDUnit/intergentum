@@ -24,7 +24,7 @@ from ..mesh.sets import LineSet, PointSet
 from .background import clear_of, resolve as _resolve_env_bg
 from .camera import lens_of
 from .parallel import TileRunner, _tiles
-from .post import legacy_chain, plan_chain
+from .post import chain_inputs, legacy_chain, plan_chain
 from .shading import _post_pass
 from ..scene.cameras import PerspectiveCamera
 from ..scene.entity import Node
@@ -105,12 +105,19 @@ def _split_progress(kw):
     return kw.pop("progress"), kw
 
 
-def _pass_kw(kw, extra_elements=()):
+def _final_chain(kw):
+    chain = legacy_chain(kw.get("image_edges"), kw.get("image_edge_color", (0.0, 0.0, 0.0)),
+                         kw.get("image_depth_rel", 0.02), kw.get("image_normal_cos", 0.6),
+                         kw.get("aa"))
+    chain.extend(kw.get("post") or ())
+    return chain
+
+
+def _pass_kw(kw, h, extra_elements=()):
     """Аргументы одного прохода: без цепочки постпроцессоров (она — на итоговом кадре)."""
     out = {k: v for k, v in kw.items() if k not in _CHAIN_KW and k != "aspect"}
     els = tuple(out.pop("elements", ()) or ())
-    els += tuple(e for e in extra_elements if e not in els)
-    out["elements"] = els
+    out["elements"] = tuple(dict.fromkeys((*els, *extra_elements, *chain_inputs(_final_chain(kw), h=h))))
     return out
 
 
@@ -181,10 +188,7 @@ def _assemble(scene, passes, kind, width, height, kw, cam=None, side=0, depth_fr
     h = scene.h
     first = passes[0]
     els = dict(first.elements)
-    chain = legacy_chain(kw.get("image_edges"), kw.get("image_edge_color", (0.0, 0.0, 0.0)),
-                         kw.get("image_depth_rel", 0.02), kw.get("image_normal_cos", 0.6),
-                         kw.get("aa"))
-    chain.extend(kw.get("post") or ())
+    chain = _final_chain(kw)
     n = width * height
     plan = plan_chain(chain, els, n, h=h)
     specs = [sp for el in els.values() for sp in el.filter.planes(el, n)] + list(plan.planes)
@@ -243,7 +247,7 @@ def _render_cube(impl, scene, cam_node, width, height, want_normal, kw):
     kw = dict(kw, pool=own) if own is not None else kw
     try:
         o, ax = _world_pose(cam_node)
-        fkw = _pass_kw(kw, ("distance",))
+        fkw = _pass_kw(kw, h, ("distance",))
         passes = []
         for name, f, u in FACES:
             fcam = PerspectiveCamera(fov_y=math.pi / 2.0, near=cam.near, far=cam.far, iso=cam.iso,
@@ -291,7 +295,7 @@ def _render_dof_stack(impl, scene, cam_node, width, height, want_normal, kw):
         X, Y, Z = ax
         aspect = kw.get("aspect") or width / float(height)
         ty = math.tan(cam.fov_y * 0.5)
-        pkw = _pass_kw(kw)
+        pkw = _pass_kw(kw, h)
         pkw["samples"] = 1
         passes = []
         for i in range(n):

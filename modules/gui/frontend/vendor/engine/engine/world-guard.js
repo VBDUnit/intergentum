@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* R26 · world-guard.js — НАДЗИРАТЕЛЬ ЕДИНОЙ ОСИ КООРДИНАТ.
+/* Intergentum · world-guard.js — НАДЗИРАТЕЛЬ ЕДИНОЙ ОСИ КООРДИНАТ.
 
    Требование автора: «Я хочу запретить тестам ВЫБИРАТЬ цепочку. Полностью. Тест ОБЯЗАН проверять
    степень стабилизации с помощью вот этих вот единых функций приведения локальных координат
@@ -22,28 +22,28 @@
    ПОЧЕМУ НЕ ЗАПРЕТ ЛЕНТ. Ленты нужны законно: глубина сцены, состав комнаты, ветвление по классу.
    Запрещено не читать ленты, а СОБИРАТЬ ИЗ НИХ КООРДИНАТУ. Поэтому надзиратель считает вызовы оси,
    а не обращения к лентам. */
-(function (R26) {
+(function (Graph) {
   'use strict';
-  if (!(window.R26 && window.R26.debugTools)) return;   // набор отладки выключен (debug-flag.js)
-  if (!R26.math || !R26.math.walkChainToWorld) return;
+  if (!(window.Intergentum.graph && window.Intergentum.graph.debugTools)) return;   // набор отладки выключен (debug-flag.js)
+  if (!Graph.math || !Graph.math.walkChainToWorld) return;
 
   const S = { walk: 0, unwalk: 0, fact: 0, target: 0 };
 
-  const rawWalk = R26.math.walkChainToWorld;
-  const rawUnwalk = R26.math.unwalkFromWorld;
-  const K = R26.math.KIND;
+  const rawWalk = Graph.math.walkChainToWorld;
+  const rawUnwalk = Graph.math.unwalkFromWorld;
+  const K = Graph.math.KIND;
 
-  R26.math.walkChainToWorld = function (u, start, kind, out2) {
+  Graph.math.walkChainToWorld = function (u, start, kind, out2) {
     S.walk++;
     if (kind === K.FACT) S.fact++; else S.target++;
     return rawWalk(u, start, kind, out2);
   };
-  R26.math.unwalkFromWorld = function (u, i, kind, wx, wy, out2) {
+  Graph.math.unwalkFromWorld = function (u, i, kind, wx, wy, out2) {
     S.unwalk++;
     return rawUnwalk(u, i, kind, wx, wy, out2);
   };
 
-  R26.WorldGuard = {
+  Graph.WorldGuard = {
     stats: S,
     mark: function () { return { walk: S.walk, unwalk: S.unwalk, fact: S.fact, target: S.target }; },
     // Вернёт null, если всё честно, иначе строку с описанием нарушения.
@@ -60,4 +60,4 @@
                обратно: S.unwalk - m.unwalk };
     }
   };
-})(window.R26 || (window.R26 = {}));
+})(window.Intergentum.graph);

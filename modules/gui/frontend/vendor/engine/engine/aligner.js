@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* R26 · aligner.js — ВЫРАВНИВАТЕЛЬ (план 1.3).
+/* Intergentum · aligner.js — ВЫРАВНИВАТЕЛЬ (план 1.3).
 
    ЕДИНСТВЕННАЯ ДВЕРЬ между жизнью графа и укладкой. До него поводы пересчёта были
    рассыпаны по демиургу и тестфиду шестью вызовами requestRelayoutFor/requestRelayout,
@@ -26,9 +26,9 @@
    Дата похорон старого бэкенда — сразу после полной приёмки нового, отдельным коммитом.  */
 
 (function () {
-  const R26 = (window.R26 = window.R26 || {});
-  if (R26.__loaded_aligner) return;
-  R26.__loaded_aligner = 1;
+  const Graph = window.Intergentum.graph;
+  if (Graph.__loaded_aligner) return;
+  Graph.__loaded_aligner = 1;
 
   function Aligner(u) {
     this.u = u;
@@ -115,7 +115,7 @@
         }
       };
       u.stats.nanTrap = dump;
-      console.error('[R26] ЛОВУШКА NaN В ЦЕЛИ: ' + where + ', остров r' + root + ', тело ' + i);
+      console.error('[Intergentum] ЛОВУШКА NaN В ЦЕЛИ: ' + where + ', остров r' + root + ', тело ' + i);
       console.error(JSON.stringify(dump, null, 2));
       return;
     }
@@ -131,7 +131,7 @@
       dr.clear();
       for (let k = 0; k < batch.length; k++) {
         const r = batch[k];
-        if (!(u.flags[r] & 1) || u.cls[r] !== R26.Universe.CLS.ROOM) { this._all = true; continue; }
+        if (!(u.flags[r] & 1) || u.cls[r] !== Graph.Universe.CLS.ROOM) { this._all = true; continue; }
         be.island(r); this.laid.islands.push(r);
         this._trapNaN('island', r);
         this.nIslands++;
@@ -148,5 +148,5 @@
     return true;
   };
 
-  R26.Aligner = Aligner;
+  Graph.Aligner = Aligner;
 })();

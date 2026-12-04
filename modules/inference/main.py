@@ -74,7 +74,7 @@ def _tools(ctx):
 
 def _subscriptions(ctx):
     from kernel.activities import MESSAGE_ADDED_EVENTS, MESSAGE_CHANGED_EVENTS
-    from kernel.events import FORM_SYNC
+    from kernel.events import FORM_ASYNC_TASK, FORM_SYNC
     from kernel.globals import WORLD_RESUMED
     from modules.inference.handlers import feed, lifecycle, settings
     # Решение — синхронно, работа — задачей (кадр задачи рвёт стек): прямых рёбер к событиям у обработчиков нет.
@@ -94,6 +94,7 @@ def _subscriptions(ctx):
     subscriptions.append(ctx.kernel_subscribe_atomic(WORLD_RESUMED, lifecycle.on_world_resumed, FORM_SYNC, 0))
     from kernel.modules import MODULE_SETTINGS_CHANGED
     subscriptions.append(ctx.kernel_subscribe_atomic(MODULE_SETTINGS_CHANGED, settings.on_settings_changed, FORM_SYNC, 0))
+    subscriptions.append(ctx.kernel_subscribe_atomic(MODULE_SETTINGS_CHANGED, settings.activate_providers, FORM_ASYNC_TASK, 0))
     state.SUBSCRIPTIONS = tuple(subscriptions)
 
 
