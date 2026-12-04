@@ -3,6 +3,7 @@
 name = "html_viewer"
 types = ["text/html", "application/xhtml+xml", "application/x-mimearchive"]
 backend = "render_html_view"
+preview_limits = "html_preview_limits"
 
 [options]
 interactive = true

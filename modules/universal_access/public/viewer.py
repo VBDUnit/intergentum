@@ -11,7 +11,13 @@ from modules.universal_access.lib.html_to_md._images import _CONTENT_TYPE_MAP, _
 from sync.threads import run_blocking
 
 FUNCTION = 'render_html_view'
+LIMITS_FUNCTION = 'html_preview_limits'
 PARALLEL_READS = 16
+
+
+def html_preview_limits():
+    settings = state.SETTINGS.html_preview
+    return settings.auto_bytes, settings.manual_bytes
 
 
 async def _read_image(read):
@@ -48,14 +54,16 @@ async def render_html_view(chunk_id, op, args, api):
     archive = mime == web_preview.MHTML or (api.chunk.extension or '').casefold() in web_preview.MHTML_EXTENSIONS
     if not archive and mime not in web_preview.HTML_TYPES:
         return 'struct', {'error': 'unsupported'}
-    budget = min(web_preview.MAX_RENDERED, api.preview_limit) if api.preview_limit is not None else web_preview.MAX_RENDERED
-    limit_error = 'preview_too_large' if budget < web_preview.MAX_RENDERED else 'too-large'
+    _, manual_limit = html_preview_limits()
+    budget = min(manual_limit, api.preview_limit) if api.preview_limit is not None else manual_limit
+    limit_error = 'preview_too_large' if budget < manual_limit else 'too-large'
     charset = api.meta().get('content_type') or ''
     images = {}
     if not archive and api.companion_files is not None:
-        refs = await state.CTX.kernel_get_effector_atomic(REFERENCES).invoke_async(api.chunk, {'charset': charset})
+        refs = await state.CTX.kernel_get_effector_atomic(REFERENCES).invoke_async(
+            api.chunk, {'charset': charset, 'limit': budget})
         if refs['error']:
-            return 'struct', {'error': 'too-large' if refs['error'] == 'render-limit' else refs['error']}
+            return 'struct', {'error': limit_error if refs['error'] == 'render-limit' else refs['error']}
         if refs['names']:
             plan = await api.companion_files('_files', refs['names'], web_preview.MAX_PART)
             # Не читаем файлы, когда даже одна копия каждой картинки в base64 исчерпает лимит.

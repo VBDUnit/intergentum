@@ -81,3 +81,18 @@ max_description_chars = 600
 #@ help = { ru = "Веб-страница вложением уходит модели плашкой с именем файла; прочитать её агент может тулами open и fetch.", en = "A web page attachment reaches the model as a stub with its file name; the agent reads it with the tools open and fetch." }
 #@ default = 40
 stub_tokens = 40
+
+#@ title = { ru = "Предпросмотр HTML", en = "HTML preview" }
+[html_preview]
+#@ title = { ru = "Автоматический просмотр", en = "Automatic preview" }
+#@ help = { ru = "Размер подготовленной страницы вместе с картинками при обычном открытии.", en = "Size of the prepared page including images on regular open." }
+#@ type = "size"
+#@ unit = "B"
+#@ default = 67108864
+auto_bytes = 67108864
+#@ title = { ru = "Просмотр с увеличенным лимитом", en = "Preview with an increased limit" }
+#@ help = { ru = "Размер подготовленной страницы вместе с картинками после нажатия кнопки загрузки.", en = "Size of the prepared page including images after clicking to load it." }
+#@ type = "size"
+#@ unit = "B"
+#@ default = 268435456
+manual_bytes = 268435456

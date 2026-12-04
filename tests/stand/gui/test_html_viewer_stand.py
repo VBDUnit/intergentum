@@ -61,8 +61,8 @@ class HtmlViewerTest(ActionsCase):
         self.assertTrue(await self.wait_for(lambda: self.broadcaster.chunk_by_id(chunk.id.value) is chunk))
         return chunk.id.value
 
-    async def preview(self, source, manual=False):
-        lease = await self.done('content_preview_begin', source=source, manual=manual)
+    async def preview(self, source, manual=False, *, viewer=None):
+        lease = await self.done('content_preview_begin', source=source, manual=manual, viewer=viewer)
         headers = {'X-Token': self.token, 'X-Session': self.session, 'X-Preview': lease['token']}
         for op in ('gui.preview', 'preview'):
             data = kernel_serialize_non_atomic((Record(VIEWER_CALL, (1, 7, source, op, {})),))
@@ -76,11 +76,12 @@ class HtmlViewerTest(ActionsCase):
         for hint in ('text_html', 'application_xhtml_xml', 'application_x_mimearchive'):
             self.assertEqual(registry[hint]['viewer'], VIEWER)
             self.assertFalse(registry[hint]['inline'])
+            self.assertEqual(registry[hint]['preview_limits'], [64 << 20, 256 << 20])
         data = ('<!doctype html><html><head><meta charset="windows-1251"></head>'
                 '<body class="article"><h1>Привет</h1><a href="https://example.test/">Link</a>'
                 '<script>alert(1)</script><table><tr><td>Cell</td></tr></table></body></html>').encode('cp1251')
         source = await self.attach(data, 'text/html', 'html')
-        response = await self.preview(source)
+        response = await self.preview(source, viewer=VIEWER)
         self.assertEqual(response.headers['content-type'].split(';')[0], 'text/plain')
         preview = response.body.decode('utf-8')
         self.assertIn('<body class="article"><h1>Привет</h1>', preview)
@@ -106,6 +107,24 @@ class HtmlViewerTest(ActionsCase):
         source = await self.attach(b'<html><body>' + b'A' * 4096 + b'</body></html>', 'text/html', 'html')
         limited = await self.preview(source)
         self.assertEqual(kernel_deserialize_non_atomic(limited.body)[0][0].fields[2]['error'], 'preview_too_large')
+
+    async def test_html_preview_limits_follow_viewer_and_window(self):
+        html = await self.attach(b'<!doctype html><p>Saved page</p>', 'text/html', 'html')
+        text = await self.attach(b'Only plain text.', 'text/plain', 'txt')
+        automatic = await self.done('content_preview_begin', source=html, viewer=VIEWER)
+        self.assertEqual(automatic['limit'], 64 << 20)
+        for source, reason in ((html, 'busy'), (text, 'changed')):
+            result = await self.intent('content_preview_begin', source=source, viewer=VIEWER, manual=True)
+            self.assertEqual(result[:2], ('refused', reason), result)
+        await self.done('content_preview_end', token=automatic['token'])
+        manual = await self.done('content_preview_begin', source=html, viewer=VIEWER, manual=True)
+        self.assertEqual(manual['limit'], 256 << 20)
+        other = await self.intent('content_preview_begin', source=text)
+        self.assertEqual(other[:2], ('refused', 'busy'), other)
+        await self.done('content_preview_end', token=manual['token'])
+        other = await self.done('content_preview_begin', source=text)
+        self.assertEqual(other['limit'], 16 << 20)
+        await self.done('content_preview_end', token=other['token'])
 
     async def test_saved_page_companions_are_scoped_and_retryable(self):
         root = Path(module_set(True, with_universal_access=True), 'workspace')

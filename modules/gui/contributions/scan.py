@@ -507,7 +507,7 @@ class Scanner:
         return out
 
     async def _viewer(self, module, name, path):
-        from modules.gui.public.viewers import Viewer, options_of
+        from modules.gui.public.viewers import Viewer, options_of, validate_preview_limits
         manifest = _toml(await self._read_text(os.path.join(path, 'viewer.toml')))
         embedded = manifest.get('embedded', False)
         types = manifest.get('types', [])
@@ -541,7 +541,9 @@ class Scanner:
                 info.name == describe and info.function_class == FUNCTION_ASYNC
                 for info in self._ctx.kernel_get_module_public_functions_atomic(module))):
             raise InvalidContribution('describe — имя асинхронной публичной функции модуля')
-        return types, Viewer(module, name, path, options, backend, lists['scripts'], lists['styles'], describe, embedded)
+        limits = validate_preview_limits(self._ctx, module, manifest.get('preview_limits'))
+        return types, Viewer(module, name, path, options, backend, lists['scripts'], lists['styles'], describe,
+                             embedded, limits)
 
     async def _tool_views(self, module, folder):
         """Виды нод тулов модуля: подпапка на вид с `view.toml` и `view.js`. Маски `tools` — только тулы этого же

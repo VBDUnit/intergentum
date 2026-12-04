@@ -300,7 +300,8 @@ function viewerComplex() {
       mount(host, o) {
         opts = o;
         inner = IframeHost.lease();
-        binding = moduleViewers().previewBinding(inner, o.chunk.source);
+        const viewers = moduleViewers();
+        binding = viewers.previewBinding(inner, o.chunk.source, { entry: viewers.match(o.chunk.mime) });
         inner.mount(host, full(o));
         if (!ready(o) && moduleViewers()) {
           unwatch = moduleViewers().watch(() => { if (inner && opts && ready(opts)) { unwatch(); unwatch = null; inner.update(full(opts)); } });

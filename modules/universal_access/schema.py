@@ -53,12 +53,19 @@ class TokensSection:
 
 
 @dataclasses.dataclass
+class HtmlPreviewSection:
+    auto_bytes: int = 64 * 1024 * 1024
+    manual_bytes: int = 256 * 1024 * 1024
+
+
+@dataclasses.dataclass
 class AccessSettings:
     limits: LimitsSection = dataclasses.field(default_factory=LimitsSection)
     multimodal: MultimodalSection = dataclasses.field(default_factory=MultimodalSection)
     stamps: StampsSection = dataclasses.field(default_factory=StampsSection)
     feeds: FeedsSection = dataclasses.field(default_factory=FeedsSection)
     tokens: TokensSection = dataclasses.field(default_factory=TokensSection)
+    html_preview: HtmlPreviewSection = dataclasses.field(default_factory=HtmlPreviewSection)
 
 
 def check(settings):
@@ -86,6 +93,9 @@ def check(settings):
         problems.append(f'[tokens].stub_tokens = {settings.tokens.stub_tokens}: must be >= 0')
     if not settings.stamps.untrusted_prefix.strip() or not settings.stamps.untrusted_suffix.strip():
         problems.append('[stamps]: untrusted_prefix and untrusted_suffix must not be empty')
+    preview = settings.html_preview
+    if not 1024 <= preview.auto_bytes <= preview.manual_bytes <= (1 << 53) - 1:
+        problems.append('[html_preview]: expected 1024 <= auto_bytes <= manual_bytes <= 9007199254740991')
     if problems:
         raise ValueError('universal_access settings: ' + '; '.join(problems))
     return settings

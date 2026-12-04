@@ -35,7 +35,8 @@ class References(AsyncSingleShotSession):
     async def process(self, input, parameters):
         if input.size > web_preview.MAX_SOURCE:
             return {'error': 'too-large', 'names': []}
-        return web_preview.image_references(bytes(await input.read_all_async()), parameters['charset'])
+        return web_preview.image_references(bytes(await input.read_all_async()), parameters['charset'],
+                                            parameters['limit'])
 
 
 class Prepare(AsyncSingleShotSession):
@@ -58,7 +59,7 @@ def effectors(normalize, stub_tokens):
                  parameters=(Field('stub_tokens', 'int', default=int(stub_tokens)),),
                  output_schema=Schema((Field('value', 'int'),)), cost=1, max_duration=1.0),
         Analyzer(name=REFERENCES, session=References, universality=UNIVERSAL_BINARY, execution=EXECUTION_POOL_ONLY,
-                 parameters=(Field('charset', 'str'),),
+                 parameters=(Field('charset', 'str'), Field('limit', 'int')),
                  output_schema=Schema((Field('error', 'str'), Field('names', 'list'))), max_duration=20.0),
         Converter(name=PREPARE, session=Prepare, universality=UNIVERSAL_BINARY, execution=EXECUTION_POOL_ONLY,
                   output_types=('text/html', 'text/plain'), lossy=True,

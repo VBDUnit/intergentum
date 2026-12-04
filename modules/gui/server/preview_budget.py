@@ -3,10 +3,13 @@
 """Конечный бюджет представления окна: все связанные ответы, независимо от размера исходного чанка."""
 import dataclasses
 import math
+from kernel.blocks.errors import BlockError
 from sync.async_floor import AsyncLock
 from sync.collections_concurrent import ConcurrentDict
+from modules.gui.public import viewers
 from modules.gui.server import auth
 from modules.gui.server.commands import FUNCTION, Refused
+from modules.gui.server.content_work import WorkBusy, WorkGone
 
 HEADER = 'x-preview'
 PART_HEADER = 'x-preview-part'
@@ -102,22 +105,50 @@ class PreviewBudget:
 
     async def begin(self, args, command):
         source, session = args.get('source'), command.session.id
-        if await self.server.view_sources.chunk_async(source, session) is None:
+        chunk = await self.server.view_sources.chunk_async(source, session)
+        if chunk is None:
             raise Refused('not_found')
-        return await self.open(source, session, args.get('manual') is True)
+        manual = args.get('manual') is True
+        viewer_id = args.get('viewer')
+        if viewer_id is None:
+            return await self.open(source, session, manual)
+        viewer = viewers.viewer_by_id(viewer_id)
+        if viewer is None or viewer.preview_limits is None:
+            raise Refused('bad_command', 'viewer')
+        try:
+            detected = await self.server.content_detection.resolve(chunk, session, f'preview-begin:{command.request_id}')
+        except WorkBusy:
+            raise Refused('busy') from None
+        except WorkGone:
+            raise Refused('cancelled') from None
+        except TimeoutError:
+            raise Refused('timeout') from None
+        except BlockError:
+            raise Refused('changed') from None
+        actual = viewers.viewer_for_type(detected.content_type) if detected.content_type else None
+        if actual is not viewer or not self.server.view_sources.current(source, session, chunk):
+            raise Refused('changed')
+        limits = viewers.preview_limits_of(self.ctx, viewer.module, viewer.preview_limits)
+        if limits is None:
+            raise Refused('changed')
+        limit = limits[1] if manual else min(limits[0], self.settings.window_bytes)
+        return await self.open(source, session, manual, limit=limit, viewer=viewer.id)
 
-    async def open(self, source, session, manual=False):
+    async def open(self, source, session, manual=False, *, limit=None, viewer=None):
         async with self.lock.held(self.server.is_alive):
-            return self._open_locked(source, session, manual)
+            return self._open_locked(source, session, manual, limit=limit, viewer=viewer)
 
-    def _open_locked(self, source, session, manual=False):
+    def _open_locked(self, source, session, manual=False, *, limit=None, viewer=None):
         """Под self.lock: выдача и общий резерв выполняются одной операцией."""
-        limit = self.settings.manual_bytes if manual else self.settings.auto_bytes
+        if limit is None:
+            limit = self.settings.manual_bytes if manual else self.settings.auto_bytes
+        # Подтверждённое крупное представление вправе занять окно целиком.
+        window = max(self.settings.window_bytes, limit) if manual and viewer else self.settings.window_bytes
         held = sum(view.limit for view in self.views.values_snapshot() if view.session == session)
-        if held + limit > self.settings.window_bytes:
+        if held + limit > window:
             raise Refused('busy')
         token = auth.random_hex(self.ctx, 16)
-        self.views.set(token, Preview(session, source, limit))
+        self.views.set(token, Preview(session, source, limit, viewer=viewer))
         return {'token': token, 'limit': limit, 'decoded_bytes': self.settings.decoded_bytes}
 
     async def ensure(self, request, source):

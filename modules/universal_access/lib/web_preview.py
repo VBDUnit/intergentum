@@ -18,7 +18,6 @@ MHTML = 'application/x-mimearchive'
 MHTML_EXTENSIONS = ('mht', 'mhtml')
 HEADER_BYTES = 8192
 MAX_SOURCE = 32 * 1024 * 1024
-MAX_RENDERED = 64 * 1024 * 1024
 MAX_PART = 8 * 1024 * 1024
 MAX_PARTS = 256
 IMAGE_TYPES = frozenset(('image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif',
@@ -364,10 +363,10 @@ def _parse(source, assets, limit):
     return parser
 
 
-def image_references(data, charset):
+def image_references(data, charset, limit):
     assets = ImageReferences()
     try:
-        _parse(_decode(data, charset), assets, MAX_RENDERED)
+        _parse(_decode(data, charset), assets, limit)
     except Refusal as error:
         return {'error': str(error), 'names': []}
     except (RecursionError, ValueError):

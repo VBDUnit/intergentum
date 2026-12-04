@@ -11,9 +11,9 @@
 `html_to_md`, извлекатель лент RSS / Atom; утверждение `html.is_content` (арх §11).
 
 `init` (арх §4): состояние → настройки → утверждения → эффекторы → тулы → бекенд просмотрщика."""
-from kernel.modules import FUNCTION_ASYNC
+from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC
 from modules.universal_access import schema, state
-from modules.universal_access.public.viewer import FUNCTION, render_html_view
+from modules.universal_access.public.viewer import FUNCTION, LIMITS_FUNCTION, html_preview_limits, render_html_view
 
 
 def _assertions(ctx):
@@ -58,6 +58,8 @@ def init(ctx):
     _tools(ctx)
     ctx.kernel_register_public_function_atomic(FUNCTION, render_html_view,
                                                'Подготовить сохранённую веб-страницу к показу.', FUNCTION_ASYNC)
+    ctx.kernel_register_public_function_atomic(LIMITS_FUNCTION, html_preview_limits,
+                                               'Два бюджета показа HTML: обычный и по кнопке.', FUNCTION_ATOMIC)
     return None
 
 
@@ -65,6 +67,7 @@ def unload(ctx):
     """Снятие тулов, эффекторов и утверждений в обратном порядке регистрации (живые исполнения ядро уже остановило),
     сброс состояния."""
     from kernel.tools import ToolInUseError
+    ctx.kernel_unregister_public_function_atomic(LIMITS_FUNCTION)
     ctx.kernel_unregister_public_function_atomic(FUNCTION)
     for name in reversed(state.TOOLS):
         try:
