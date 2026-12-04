@@ -12,7 +12,7 @@
   const ZOOM_MIN = option("zoom_min", 0.25);
   const ZOOM_MAX = Math.max(option("zoom_max", 30), ZOOM_MIN);
   const PREFETCH = Math.max(0, Math.round(option("prefetch", 1)));
-  const A4 = 297 / 210;
+  const A4_RATIO = 210 / 297;
 
   const TEXTS = {
     ru: { not_document: "Это не документ.", no_page: "Нет такой страницы.", encrypted: "Документ зашифрован.",
@@ -34,6 +34,7 @@
   const where = document.getElementById("where");
   let count = 0, zoom = 1, slots = [], initialized = false, restored = null, saved = null, documentError = null;
 
+  let inferPageRatio = false;
   let hold = null;
   let shown = false, active = false, wanted = [], timer = null, retryAt = 0, delay = 1000;
 
@@ -90,6 +91,11 @@
     pagesBox.classList.toggle("overview", zoom < 0.5);
   }
 
+  function setPlaceholderRatio(ratio) {
+    pagesBox.style.setProperty("--placeholder-ratio", String(ratio));
+    ViewerBridge.setAspectRatio(ratio);
+  }
+
   async function load(slot) {
     const answer = await ViewerBridge.call("page", { page: slot.index, format: "svg" });
     if (!answer.bytes) throw new Error("failed");
@@ -103,7 +109,17 @@
       slot.box.prepend(image);
       slot.state = "ready";
       slot.box.removeAttribute("aria-busy");
-      if (image.naturalWidth && image.naturalHeight) slot.box.style.aspectRatio = image.naturalWidth + " / " + image.naturalHeight;
+      if (image.naturalWidth && image.naturalHeight) {
+        const ratio = image.naturalWidth / image.naturalHeight;
+        // A restored/scrolled view may render its first page well into the document.
+        const anchor = inferPageRatio && pagesBox.scrollTop > 0 && anchorAt(pagesBox.clientWidth / 2, 0);
+        slot.box.style.aspectRatio = String(ratio);
+        if (inferPageRatio) {
+          inferPageRatio = false;
+          setPlaceholderRatio(ratio);
+          if (anchor) pagesBox.scrollTop = anchor.box.offsetTop + anchor.down * anchor.box.offsetHeight;
+        }
+      }
     } finally {
       URL.revokeObjectURL(url);
     }
@@ -210,6 +226,8 @@
     message.setAttribute("aria-busy", "true");
     message.hidden = false;
     const info = (await ViewerBridge.call("info", {})).payload || {};
+    inferPageRatio = info.format === "pptx" || info.format === "docx";
+    setPlaceholderRatio(info.format === "pptx" ? 16 / 9 : A4_RATIO);
     count = Number(info.page_count) || 0;
     const sources = Array.isArray(info.source_units) ? info.source_units : [];
     initialized = true;
@@ -228,7 +246,6 @@
       pagesBox.append(box);
       slots.push({ index, box, state: "waiting" });
     }
-    ViewerBridge.setAspectRatio(1 / A4);
     applyState();
   }
 

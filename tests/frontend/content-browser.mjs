@@ -412,10 +412,16 @@ async function independentPanel() {
   window.fetch = original; removeEventListener('message', onMessage); setModuleViewers(null);
 }
 
-async function documentBusyScroll() {
+async function documentViewerMarkup() {
   const folder = '/modules/documents/.gui/viewers/document_viewer/';
   const [html, css, bridge, view] = await Promise.all(
     ['index.html', 'view.css', 'bridge.js', 'view.js'].map(name => fetch(folder + name).then(r => r.text())));
+  return html.replace('</head>', '<style>' + css + '</style></head>')
+    .replace('</body>', '<script>' + bridge + view + '<\/script></body>');
+}
+
+async function documentBusyScroll() {
+  const markup = await documentViewerMarkup();
   const frame = document.createElement('iframe');
   frame.style.cssText = 'width:500px;height:220px';
   document.body.append(frame);
@@ -439,8 +445,7 @@ async function documentBusyScroll() {
   };
   try {
     doc.open();
-    doc.write(html.replace('</head>', '<style>' + css + '</style></head>')
-      .replace('</body>', '<script>' + bridge + view + '<\/script></body>'));
+    doc.write(markup);
     doc.close();
     events.show();
     check(doc.querySelector('#message').getAttribute('aria-busy') === 'true', 'document preparation is visible');
@@ -507,6 +512,47 @@ async function documentBusyScroll() {
     await new Promise(resolve => setTimeout(resolve, 400));
     check(field.value === hidden, 'hiding the viewer cancels the pending hold');
   } finally { frame.remove(); }
+}
+
+async function documentPlaceholderSizes() {
+  const markup = await documentViewerMarkup();
+  for (const format of ['pptx', 'docx', 'pdf', 'xlsx']) {
+    const frame = document.createElement('iframe');
+    frame.style.cssText = 'width:500px;height:180px';
+    document.body.append(frame);
+    const win = frame.contentWindow, doc = frame.contentDocument;
+    const events = {}, requests = [], ratios = [];
+    win.viewer = {
+      lang: 'en', options: {}, on: (name, fn) => { events[name] = fn; }, onLang() {}, setState() {},
+      setAspectRatio: ratio => ratios.push(ratio),
+      async call(op, args) {
+        if (op === 'info') return { payload: { format, page_count: 12 } };
+        return new Promise(resolve => requests.push({ page: args.page, render(w, h) {
+          const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"/>`;
+          resolve({ contentType: 'image/svg+xml', payload: new win.TextEncoder().encode(svg).buffer });
+        } }));
+      },
+    };
+    try {
+      doc.open(); doc.write(markup); doc.close();
+      events.restore({ page: 5, zoom: 1 }); events.show();
+      await until(() => requests.length === 1);
+      const pages = doc.querySelectorAll('.page'), scroller = doc.querySelector('#pages');
+      const matches = (i, ratio) => Math.abs(pages[i].offsetWidth / pages[i].offsetHeight - ratio) < 0.01;
+      const initial = format === 'pptx' ? 16 / 9 : 210 / 297;
+      const inferred = format === 'docx' || format === 'pptx' ? 4 / 3 : initial;
+      check(requests[0].page === 5 && matches(0, initial) && matches(5, initial) && ratios[0] === initial,
+        format + ' reserves initial dimensions before any image arrives');
+      requests[0].render(640, 480);
+      await until(() => requests.length === 2);
+      check(matches(0, inferred) && matches(11, inferred) && matches(5, 4 / 3) && ratios.at(-1) === inferred &&
+        Math.abs(scroller.scrollTop - pages[5].offsetTop) <= 1, format + ' sizes waiting pages and keeps the restored page');
+      requests[1].render(300, 600);
+      await until(() => pages[requests[1].page].querySelector('img'));
+      check(matches(requests[1].page, 0.5) && matches(5, 4 / 3) && matches(11, inferred),
+        format + ' keeps measured pages independent of the shared estimate');
+    } finally { frame.remove(); }
+  }
 }
 
 async function documentPageLimit() {
@@ -833,7 +879,7 @@ async function geometry() {
 globalThis.contentTestDone = (async () => {
   try {
     await fileTextFallback(); await responsiveImage(); await lifecycle(); await previewGeometry(); await reconcileFeedPreviews();
-    await independentPanel(); await documentBusyScroll(); await documentPageLimit(); await viewerLoading();
+    await independentPanel(); await documentBusyScroll(); await documentPlaceholderSizes(); await documentPageLimit(); await viewerLoading();
     await documentRaces(); await textAttachments();
     // Производительность micro3d — отдельный заход, не критерий приёмки модуля GUI.
     if (new URLSearchParams(location.search).get('geometry') === '1') await geometry();
