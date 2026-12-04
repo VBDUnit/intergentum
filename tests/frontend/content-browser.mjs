@@ -458,6 +458,31 @@ async function documentBusyScroll() {
     scroller.scrollTop = 0;
     await until(() => pages[0].querySelector('img')?.naturalWidth);
     check(!pages[0].hasAttribute('aria-busy') && !doc.querySelector('.failed'), 'busy page renders when revisited');
+    const field = doc.querySelector('#zoom');
+    const enter = (value, key = 'Enter') => {
+      field.focus();
+      field.value = value;
+      field.dispatchEvent(new win.KeyboardEvent('keydown', { key, bubbles: true }));
+    };
+    scroller.scrollTop = pages[1].offsetTop + 40;
+    enter(' 3 0 0 0 % ');
+    check(field.value === '3000%' && doc.querySelector('#bigger').disabled &&
+      scroller.scrollTop > pages[1].offsetTop && scroller.scrollLeft > 0,
+      'large zoom accepts spaced percentages and stays on the page being read');
+    field.focus();
+    field.value = '275';
+    win.dispatchEvent(new win.Event('resize'));
+    check(field.value === '275', 'layout leaves an unfinished zoom entry alone');
+    field.blur();
+    check(field.value === '275%', 'leaving the field applies a bare number');
+    enter('junk');
+    enter('80', 'Escape');
+    check(field.value === '275%', 'invalid and cancelled entries retain the current zoom');
+    enter('1');
+    check(field.value === '25%' && doc.querySelector('#smaller').disabled, 'minimum zoom clamps and disables minus');
+    doc.querySelector('#reset').click();
+    check(field.value === '100%' && win.getComputedStyle(scroller).cursor === 'grab',
+      'reset restores the fit width and the viewport has a pan cursor');
   } finally { frame.remove(); }
 }
 
@@ -477,7 +502,7 @@ async function documentPageLimit() {
     addEventListener('message', e => {
       if (e.data?.probe !== 'state') return;
       parent.postMessage({ documentProbe: true, label: document.querySelector('#where').textContent,
-        zoom: document.querySelector('#zoom').textContent,
+        zoom: document.querySelector('#zoom').value,
         pages: [...document.querySelectorAll('.page img')].map(img => img.naturalWidth),
         error: document.querySelector('.page .failed')?.textContent }, '*');
     });`;

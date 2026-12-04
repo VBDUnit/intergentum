@@ -209,7 +209,7 @@ print("checked geometry")
             self.assertIn(word, help_text)
         layout = await self._checked(writer, 'describe_package', (('package', 'Documents'),
                                      ('section', 'docx_layout'), ('context', 'Find the layout recipe')))
-        self.assertIn('border_side', ''.join(chunk.text for chunk in layout))
+        self.assertIn('get_or_add_pPr().get_or_add_pBdr().border_side', ''.join(chunk.text for chunk in layout))
         script = f"""from docx import Document
 from docx.oxml import OxmlElement
 d = Document({source!r})

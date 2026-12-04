@@ -6,17 +6,14 @@ description: Makes and changes documents — docx, xlsx, pptx, pdf, GOST layouts
 ---
 # Making documents
 
-Create or revise Office content with a saved .py and `run_python_file` with `packages: Documents`, including a change to one paragraph or cell.
-For example, open the workbook with `load_workbook`, assign the new value to the target cell and save a new copy.
-For a styled report, keep the markup in your script and call `doctools.create(output_dir + "/report.docx", html=markup)`. Inspect the returned warnings and render the affected page.
-If the layout needs adjusting, patch the same .py with `apply_diff` and rerun it on its original input.
+Start from the latest accepted file when revising. Choose the shortest operation that preserves the surrounding content.
 
+- For one supported change, use `edit_document` with the object's address. For a new document with supplied markup, use `create_document`.
+- For related edits, use a small Documents script. Open the file once, apply a batch you can check together (often up to ten small changes), and save a new copy. For a new styled Word report, see the runnable example in `references/docx-layout.md`.
+- For standard conversion or PDF assembly, use the corresponding document tool or a declared shell command such as `soffice` or `pdfunite`.
 - When designing or recoloring a PDF, Word document, presentation or workbook, load `color-and-light` for palette and contrast guidance. Preserve any supplied brand or template colors.
 - For a source or handout people will open on a phone, use `generate_qr(data=url)` for the image (also available on its own with the `documents-qr` skill) and keep the descriptive label clickable. For placement and scanning on slides see `references/pptx-layout.md`.
 - Use `search_document` or `read_document` to locate source material. For Markdown, TXT and other plain-text sources use the file tools below.
-- Group related changes you can verify together. Open the current version once and save one copy. When a later change depends on the appearance, render the intermediate version first.
-- Use `run_shell_command` for standard conversions or PDF assembly. Declare the commands you use, for example
-  `soffice` or `pdfunite`. Write a version to a fresh name under `"$OUTPUT_DIR"`.
 
 Keep the exact visible name of each checked attachment. To undo an unsuccessful batch, pass the earlier name
 to the next edit or deliver that earlier attachment. In a script save a checkpoint to a fresh name under
@@ -32,17 +29,14 @@ mode: attachment
 content: <visible attachment name>
 ```
 
-For a multi-step script, identify the input, target objects and output before writing. If an unfamiliar API
-determines the rest of the work, check its documented signature or inspect one object first. Print a short
-observation after each meaningful stage, such as the sheet found, the number changed, or the name just saved.
-Use counts for loops. Keep prints simple: a filesystem query inside a print is another operation with its own
-access requirements. If a later line fails, use the error location and last completed stage. Check the output
-attachment or use `get_file_info` for a working file before repeating a write. Reopen the result to verify
-content when the task requires it.
+## Working on a script
+
+1. Identify the input version, the objects to change and what would prove the edit survived saving. For an unfamiliar operation, open its `describe_package` section. Try it on one paragraph, cell or shape and reopen the saved sample before applying it throughout a file.
+2. Save the script with `write_file` in the temporary folder your role permits (for example, `temp/layout.py`). Use `run_python_file` with `packages: Documents` and declare the paths and attachments it needs. Print short checkpoints such as the sheet found, the number changed and the output name. Inspect generator warnings.
+3. If execution stops, use the reported line and the last checkpoint. Check whether the output was already written. For a failed patch, reread the smallest unique range of the actual .py with `read_file_lines` and `line_numbers: false`. Copy its indentation into SEARCH. Keep all three diff markers at the same indentation in the tool argument. If the file stamp has changed, refresh it with `get_file_info` and inspect the range again. Patch just that range, then rerun the script on the input for this batch.
+4. Verify the requirement in the saved copy. Read back values, formulas or link destinations through the appropriate document API. For page numbers or layout, render the affected pages. A visible URL label alone does not establish a clickable destination.
 
 ## Tools you get and their limits
-
-Write your script once with `write_file` in the temporary folder your role permits (for example, `temp/layout.py`). Run its path with `run_python_file`, `packages: Documents`, and the inputs, attachments and paths it needs. After an error or feedback on the output, inspect the relevant lines with `read_file_lines`, patch the same .py with `apply_diff` and rerun it on the input for that edit.
 
 - `describe_package` — documentation for the same packages allowed in `run_python_file.packages`. Use its overview and named sections
   to choose supported imports and methods. The current tool description lists the available built-ins and file helpers.
@@ -2433,7 +2427,7 @@ For detailed Word and PowerPoint examples, read `references/docx-layout.md` and 
 - [ ] Check layout with `render_pages_overview` and look at the affected page with `render_page`. For an
   `[IGNORED]` warning, check whether the skipped property affects a requirement. If the result meets the
   requirement, continue with that file. Report any required effect that is still missing.
-- [ ] For a text, cell or slide edit, open the accepted version in your saved script and change the target object.
+- [ ] For a text, cell or slide edit, locate the target in the accepted version and change it with the chosen tool or script.
   For formatting an existing Office object, open that version with the Documents package in `run_python_file`,
   change the relevant paragraphs, cells or shapes, and save a new copy. For Word paragraph spacing see
   “Revise paragraph spacing” in `references/docx-layout.md`.

@@ -10,7 +10,7 @@
   const option = (key, fallback) => (typeof OPTIONS[key] === "number" ? OPTIONS[key] : fallback);
   const ZOOM_STEP = Math.max(option("zoom_step", 1.15), 1.01);
   const ZOOM_MIN = option("zoom_min", 0.25);
-  const ZOOM_MAX = Math.max(option("zoom_max", 4), ZOOM_MIN);
+  const ZOOM_MAX = Math.max(option("zoom_max", 30), ZOOM_MIN);
   const PREFETCH = Math.max(0, Math.round(option("prefetch", 1)));
   const A4 = 297 / 210;
 
@@ -18,17 +18,19 @@
     ru: { not_document: "Это не документ.", no_page: "Нет такой страницы.", encrypted: "Документ зашифрован.",
           broken: "Не удалось прочитать документ.", failed: "Не удалось показать документ.",
           "too-large": "Страница не поместилась в лимит предпросмотра.", busy: "Просмотрщик временно занят.",
+          smaller: "Уменьшить масштаб", bigger: "Увеличить масштаб", zoom: "Масштаб в процентах", reset: "Сбросить масштаб до 100%",
           preparing: "Подготавливаем документ…", page: "стр. {n} из {count}" },
     en: { not_document: "This is not a document.", no_page: "No such page.", encrypted: "The document is encrypted.",
           broken: "Could not read the document.", failed: "The document could not be shown.",
           "too-large": "The page exceeds the preview limit.", busy: "The viewer is temporarily busy.",
+          smaller: "Zoom out", bigger: "Zoom in", zoom: "Zoom percentage", reset: "Reset zoom to 100%",
           preparing: "Preparing document…", page: "page {n} of {count}" },
   };
   const words = () => TEXTS[String(ViewerBridge.lang()).slice(0, 2) === "ru" ? "ru" : "en"];
 
   const pagesBox = document.getElementById("pages");
   const message = document.getElementById("message");
-  const zoomLabel = document.getElementById("zoom");
+  const zoomField = document.getElementById("zoom");
   const where = document.getElementById("where");
   let count = 0, zoom = 1, slots = [], initialized = false, restored = null, saved = null, documentError = null;
 
@@ -86,11 +88,11 @@
   }
 
   function layout() {
+    const pageWidth = width();
     for (const slot of slots) {
-      slot.box.style.width = width() + "px";
-      slot.box.style.height = Math.round(width() * slot.aspect) + "px";
+      slot.box.style.width = pageWidth + "px";
+      slot.box.style.height = Math.round(pageWidth * slot.aspect) + "px";
     }
-    zoomLabel.textContent = Math.round(zoom * 100) + "%";
   }
 
   async function load(slot) {
@@ -98,6 +100,7 @@
     if (!answer.bytes) throw new Error("failed");
     const image = new Image();
     image.alt = "";
+    image.draggable = false;
     const url = URL.createObjectURL(new Blob([answer.bytes], { type: answer.contentType || "image/svg+xml" }));
     try {
       image.src = url;
@@ -137,15 +140,47 @@
     }
   }
 
-  function setZoom(value) {
-    zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, value));
+  const smaller = document.getElementById("smaller");
+  const bigger = document.getElementById("bigger");
+  const reset = document.getElementById("reset");
+  const percentage = () => Math.round(zoom * 100) + "%";
+
+  function updateControls() {
+    zoomField.value = percentage();
+    smaller.disabled = zoom <= ZOOM_MIN;
+    bigger.disabled = zoom >= ZOOM_MAX;
+  }
+
+  function labelControls() {
+    for (const control of [smaller, bigger, zoomField, reset]) {
+      control.title = words()[control.id];
+      control.setAttribute("aria-label", control.title);
+    }
+  }
+
+  function setZoom(value, x = pagesBox.clientWidth / 2, y = pagesBox.clientHeight / 2) {
+    const next = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, value));
+    if (next === zoom) { updateControls(); return; }
+    // The point under the pointer (or the viewport centre) stays on the same page.
+    const top = pagesBox.scrollTop + y;
+    const slot = slots.find(({ box }) => box.isConnected && box.offsetTop + box.offsetHeight >= top);
+    const box = slot?.box;
+    const across = box && (pagesBox.scrollLeft + x - box.offsetLeft) / box.offsetWidth;
+    const down = box && (top - box.offsetTop) / box.offsetHeight;
+    zoom = next;
     layout();
+    if (box) {
+      pagesBox.scrollLeft = box.offsetLeft + across * box.offsetWidth - x;
+      pagesBox.scrollTop = box.offsetTop + down * box.offsetHeight - y;
+    }
+    updateControls();
     visible();
   }
 
   function applyState() {
     if (typeof restored?.zoom === "number") zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, restored.zoom));
     layout();
+    updateControls();
     if (slots[restored?.page]?.box.isConnected) pagesBox.scrollTop = slots[restored.page].box.offsetTop;
     visible();
   }
@@ -177,15 +212,60 @@
     applyState();
   }
 
-  document.getElementById("smaller").addEventListener("click", () => setZoom(zoom / ZOOM_STEP));
-  document.getElementById("bigger").addEventListener("click", () => setZoom(zoom * ZOOM_STEP));
+  labelControls();
+  updateControls();
+  smaller.addEventListener("click", () => setZoom(zoom / ZOOM_STEP));
+  bigger.addEventListener("click", () => setZoom(zoom * ZOOM_STEP));
+  reset.addEventListener("click", () => setZoom(1));
+  zoomField.addEventListener("focus", () => zoomField.select());
+  zoomField.addEventListener("blur", () => {
+    const text = zoomField.value.replace(/\s/g, "");
+    if (text !== percentage() && /^\d+(?:[.,]\d+)?%?$/.test(text)) {
+      const percent = Number(text.replace("%", "").replace(",", "."));
+      if (Number.isFinite(percent)) setZoom(percent / 100);
+    }
+    updateControls();
+  });
+  zoomField.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") zoomField.value = percentage();
+    if (event.key === "Enter" || event.key === "Escape") {
+      event.preventDefault();
+      zoomField.blur();
+    }
+  });
+
+  let drag = null;
+  pagesBox.addEventListener("pointerdown", (event) => {
+    if (drag || !event.isPrimary || event.button !== 0) return;
+    const rect = pagesBox.getBoundingClientRect();
+    if (event.clientX - rect.left >= pagesBox.clientWidth || event.clientY - rect.top >= pagesBox.clientHeight) return;
+    pagesBox.setPointerCapture(event.pointerId);
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, left: pagesBox.scrollLeft, top: pagesBox.scrollTop };
+    pagesBox.classList.add("dragging");
+  });
+  pagesBox.addEventListener("pointermove", (event) => {
+    if (drag?.id !== event.pointerId) return;
+    pagesBox.scrollLeft = drag.left + drag.x - event.clientX;
+    pagesBox.scrollTop = drag.top + drag.y - event.clientY;
+  });
+  function endDrag() {
+    if (!drag) return;
+    if (pagesBox.hasPointerCapture(drag.id)) pagesBox.releasePointerCapture(drag.id);
+    drag = null;
+    pagesBox.classList.remove("dragging");
+  }
+  for (const name of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    pagesBox.addEventListener(name, (event) => { if (drag?.id === event.pointerId) endDrag(); });
+  }
   pagesBox.addEventListener("scroll", visible, { passive: true });
   pagesBox.addEventListener("wheel", (event) => {
     if (!event.ctrlKey) return;
     event.preventDefault();
-    setZoom(event.deltaY < 0 ? zoom * ZOOM_STEP : zoom / ZOOM_STEP);
+    const rect = pagesBox.getBoundingClientRect();
+    setZoom(event.deltaY < 0 ? zoom * ZOOM_STEP : zoom / ZOOM_STEP, event.clientX - rect.left, event.clientY - rect.top);
   }, { passive: false });
   window.addEventListener("keydown", (event) => {
+    if (event.target === zoomField || event.altKey || event.ctrlKey || event.metaKey) return;
     if (event.key === "+" || event.key === "=") setZoom(zoom * ZOOM_STEP);
     if (event.key === "-") setZoom(zoom / ZOOM_STEP);
   });
@@ -196,11 +276,13 @@
   });
   ViewerBridge.on("show", () => { shown = true; visible(); });
   ViewerBridge.on("hide", () => {
+    endDrag();
     shown = false;
     clearTimeout(timer);
     timer = null;
   });
   ViewerBridge.onLang(() => {
+    labelControls();
     if (documentError) say(documentError);
     else if (!initialized) message.textContent = words().preparing;
     for (const slot of slots) {

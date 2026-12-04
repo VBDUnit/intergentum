@@ -6,7 +6,29 @@ In a saved Documents script, use `doctools.create(output_dir + "/report.docx", h
 that spans pages. Quote attribute values and close every tag. For an existing DOCX, keep its styles and use a
 targeted edit if that covers the request.
 
-## Example
+## Try a new report on one page
+
+Run this as a saved script with the Documents package. The heading, link and footer each exercise a different part of a Word file.
+
+```python
+from docx import Document
+
+path = output_dir + "/report-sample.docx"
+markup = '''<document>
+<footer><p>Page <page/></p></footer>
+<h1 style="border-bottom:1pt solid #C8963E">Delivery update</h1>
+<p>Source: <a href="https://example.org/report">Delivery report</a></p>
+</document>'''
+warnings = doctools.create(path, html=markup)
+print("Writer warnings", warnings)
+doc = Document(path)
+print("Saved heading", doc.paragraphs[0].text)
+assert doc.paragraphs[1].hyperlinks[0].url == "https://example.org/report"
+```
+
+Use the returned attachment in `render_page` with `page="1"` and `format="layout"` to check the computed footer number. Check the heading rule on the rendered page. Once the sample meets the requirements, extend the markup in the same script. To change an existing file, open its accepted version as in **Revise paragraph spacing** below.
+
+## Theme and repeating table headings
 
 ```html
 <document>
