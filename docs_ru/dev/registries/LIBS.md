@@ -43,7 +43,7 @@
 | fontgate | typhon_heavy | 0.4.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | milieu_fs | typhon_heavy | 0.13.0 | https://github.com/VBDUnit/TyphonHeavy | ready | да | ДА |
 | path_access | typhon_heavy | 0.4.0 | оригинал — modules/files/lib/path_access | in_progress | да |  |
-| typhon_heavy | typhon_heavy | 0.13.0 | https://github.com/VBDUnit/TyphonHeavy | ready | да |  |
+| typhon_heavy | typhon_heavy | 0.13.1 | https://github.com/VBDUnit/TyphonHeavy | ready | да |  |
 | typhon_light | typhon_light | 0.7.0 | https://github.com/VBDUnit/TyphonLight | ready | да |  |
 | html_to_md | universal_access | 0.5.0 | поставка html_to_md 0.5.0, 06.11 (Result.redirect_url — адрес переадресации) |  | да |  |
 | microaudio | video_audio | 1.5.2 | https://github.com/VBDUnit/microaudio | ready | да |  |
