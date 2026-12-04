@@ -483,6 +483,29 @@ async function documentBusyScroll() {
     doc.querySelector('#reset').click();
     check(field.value === '100%' && win.getComputedStyle(scroller).cursor === 'grab',
       'reset restores the fit width and the viewport has a pan cursor');
+    const reset = doc.querySelector('#reset');
+    check(reset.hidden, 'reset is hidden at 100%');
+    enter('49');
+    check(!reset.hidden && pages[0].offsetTop === pages[1].offsetTop && pages[1].offsetLeft > pages[0].offsetLeft &&
+      pages[2].offsetTop > pages[0].offsetTop, 'pages below 50% fill rows from left to right');
+    enter('50');
+    check(pages[1].offsetTop > pages[0].offsetTop, '50% uses a single column');
+    reset.click();
+    const zoomKey = type => win.dispatchEvent(new win.KeyboardEvent(type, { key: '+', code: 'Equal' }));
+    zoomKey('keydown');
+    zoomKey('keyup');
+    check(field.value === '115%', 'a short press zooms exactly one step');
+    zoomKey('keydown');
+    await until(() => parseInt(field.value) > 160);
+    zoomKey('keyup');
+    const released = field.value;
+    await new Promise(resolve => setTimeout(resolve, 350));
+    check(field.value === released, 'holding zooms continuously and releasing stops it');
+    zoomKey('keydown');
+    events.hide();
+    const hidden = field.value;
+    await new Promise(resolve => setTimeout(resolve, 400));
+    check(field.value === hidden, 'hiding the viewer cancels the pending hold');
   } finally { frame.remove(); }
 }
 

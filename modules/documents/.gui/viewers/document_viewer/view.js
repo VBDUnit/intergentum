@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-// Просмотрщик документов: столбец страниц, каждая просится у бекенда (`page`) только когда видна или вот-вот станет
+// Просмотрщик документов: колонка или сетка страниц. Каждая просится у бекенда (`page`) только когда видна или вот-вот станет
 // видна (`prefetch`); масштаб — кнопками, клавишами + / − и колесом с Ctrl. Сведения (`info`) — число страниц.
 // Состояние наружу — масштаб и верхняя видимая страница. Надписи — на языке интерфейса.
 "use strict";
@@ -34,6 +34,7 @@
   const where = document.getElementById("where");
   let count = 0, zoom = 1, slots = [], initialized = false, restored = null, saved = null, documentError = null;
 
+  let hold = null;
   let shown = false, active = false, wanted = [], timer = null, retryAt = 0, delay = 1000;
 
   async function pump() {
@@ -83,16 +84,10 @@
     message.hidden = false;
   }
 
-  function width() {
-    return Math.max(80, Math.round((pagesBox.clientWidth - 24) * zoom));
-  }
-
   function layout() {
-    const pageWidth = width();
-    for (const slot of slots) {
-      slot.box.style.width = pageWidth + "px";
-      slot.box.style.height = Math.round(pageWidth * slot.aspect) + "px";
-    }
+    const pageWidth = Math.max(80, Math.round((pagesBox.clientWidth - 24) * zoom));
+    pagesBox.style.setProperty("--page-width", pageWidth + "px");
+    pagesBox.classList.toggle("overview", zoom < 0.5);
   }
 
   async function load(slot) {
@@ -108,14 +103,19 @@
       slot.box.prepend(image);
       slot.state = "ready";
       slot.box.removeAttribute("aria-busy");
-      if (image.naturalWidth > 0) slot.aspect = image.naturalHeight / image.naturalWidth;
-      layout();
+      if (image.naturalWidth && image.naturalHeight) slot.box.style.aspectRatio = image.naturalWidth + " / " + image.naturalHeight;
     } finally {
       URL.revokeObjectURL(url);
     }
   }
 
   function visible() {
+    if (hold?.frame) {
+      // Page demand and state messages can run less often than the visual animation.
+      const now = performance.now();
+      if (now < hold.nextScan) return;
+      hold.nextScan = now + 120;
+    }
     const top = pagesBox.scrollTop, bottom = top + pagesBox.clientHeight;
     let first = -1, last = -1;
     wanted = [];
@@ -149,6 +149,7 @@
     zoomField.value = percentage();
     smaller.disabled = zoom <= ZOOM_MIN;
     bigger.disabled = zoom >= ZOOM_MAX;
+    reset.hidden = percentage() === "100%";
   }
 
   function labelControls() {
@@ -158,18 +159,37 @@
     }
   }
 
-  function setZoom(value, x = pagesBox.clientWidth / 2, y = pagesBox.clientHeight / 2) {
+  function anchorAt(x, y) {
+    const left = pagesBox.scrollLeft + x, top = pagesBox.scrollTop + y;
+    const rect = pagesBox.getBoundingClientRect();
+    let box = document.elementFromPoint(rect.left + x, rect.top + y)?.closest(".page");
+    if (!box) {
+      // In the gap between pages, keep the nearest page in either layout.
+      let nearest = Infinity;
+      for (const slot of slots) {
+        const page = slot.box;
+        if (!page.isConnected) continue;
+        const dx = Math.max(page.offsetLeft - left, left - page.offsetLeft - page.offsetWidth, 0);
+        const dy = Math.max(page.offsetTop - top, top - page.offsetTop - page.offsetHeight, 0);
+        const distance = dx * dx + dy * dy;
+        if (distance < nearest) { nearest = distance; box = page; }
+      }
+    }
+    return box && { box, x, y, across: (left - box.offsetLeft) / box.offsetWidth,
+      down: (top - box.offsetTop) / box.offsetHeight };
+  }
+
+  function centreAnchor() {
+    return anchorAt(pagesBox.clientWidth / 2, pagesBox.clientHeight / 2);
+  }
+
+  function setZoom(value, anchor = centreAnchor()) {
     const next = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, value));
     if (next === zoom) { updateControls(); return; }
-    // The point under the pointer (or the viewport centre) stays on the same page.
-    const top = pagesBox.scrollTop + y;
-    const slot = slots.find(({ box }) => box.isConnected && box.offsetTop + box.offsetHeight >= top);
-    const box = slot?.box;
-    const across = box && (pagesBox.scrollLeft + x - box.offsetLeft) / box.offsetWidth;
-    const down = box && (top - box.offsetTop) / box.offsetHeight;
     zoom = next;
     layout();
-    if (box) {
+    if (anchor?.box.isConnected) {
+      const { box, x, y, across, down } = anchor;
       pagesBox.scrollLeft = box.offsetLeft + across * box.offsetWidth - x;
       pagesBox.scrollTop = box.offsetTop + down * box.offsetHeight - y;
     }
@@ -206,7 +226,7 @@
       if (source?.name) number.title = source.name;
       box.append(number);
       pagesBox.append(box);
-      slots.push({ index, box, aspect: A4, state: "waiting" });
+      slots.push({ index, box, state: "waiting" });
     }
     ViewerBridge.setAspectRatio(1 / A4);
     applyState();
@@ -214,8 +234,54 @@
 
   labelControls();
   updateControls();
-  smaller.addEventListener("click", () => setZoom(zoom / ZOOM_STEP));
-  bigger.addEventListener("click", () => setZoom(zoom * ZOOM_STEP));
+  function stopHold() {
+    if (!hold) return;
+    clearTimeout(hold.delay);
+    cancelAnimationFrame(hold.frame);
+    hold = null;
+    visible();
+  }
+
+  function startHold(button, source) {
+    if (!shown || button.disabled) return;
+    stopHold();
+    const direction = button === bigger ? 1 : -1;
+    const anchor = centreAnchor();
+    setZoom(zoom * ZOOM_STEP ** direction, anchor);
+    if (button.disabled) return;
+    hold = { source, delay: 0, frame: 0, nextScan: 0 };
+    hold.delay = setTimeout(() => {
+      const start = performance.now();
+      let previous = start;
+      function advance(now) {
+        const seconds = Math.max(0, Math.min(now - previous, 50)) / 1000;
+        previous = now;
+        const stepsPerSecond = 2 + 8 * Math.min(1, (now - start) / 1000);
+        setZoom(zoom * ZOOM_STEP ** (direction * seconds * stepsPerSecond), anchor);
+        if (button.disabled) stopHold();
+        else hold.frame = requestAnimationFrame(advance);
+      }
+      hold.frame = requestAnimationFrame(advance);
+    }, 300);
+  }
+
+  for (const button of [smaller, bigger]) {
+    button.addEventListener("pointerdown", (event) => {
+      if (!event.isPrimary || event.button !== 0) return;
+      button.setPointerCapture(event.pointerId);
+      startHold(button, event.pointerId);
+    });
+    for (const name of ["pointerup", "pointercancel", "lostpointercapture"]) {
+      button.addEventListener(name, (event) => { if (hold?.source === event.pointerId) stopHold(); });
+    }
+    // Keyboard and assistive activation can emit a click without a pointer press.
+    button.addEventListener("click", (event) => {
+      if (!event.detail) setZoom(button === bigger ? zoom * ZOOM_STEP : zoom / ZOOM_STEP);
+    });
+  }
+  window.addEventListener("blur", stopHold);
+  window.addEventListener("pagehide", stopHold);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) stopHold(); });
   reset.addEventListener("click", () => setZoom(1));
   zoomField.addEventListener("focus", () => zoomField.select());
   zoomField.addEventListener("blur", () => {
@@ -262,12 +328,20 @@
     if (!event.ctrlKey) return;
     event.preventDefault();
     const rect = pagesBox.getBoundingClientRect();
-    setZoom(event.deltaY < 0 ? zoom * ZOOM_STEP : zoom / ZOOM_STEP, event.clientX - rect.left, event.clientY - rect.top);
+    setZoom(event.deltaY < 0 ? zoom * ZOOM_STEP : zoom / ZOOM_STEP, anchorAt(event.clientX - rect.left, event.clientY - rect.top));
   }, { passive: false });
   window.addEventListener("keydown", (event) => {
     if (event.target === zoomField || event.altKey || event.ctrlKey || event.metaKey) return;
-    if (event.key === "+" || event.key === "=") setZoom(zoom * ZOOM_STEP);
-    if (event.key === "-") setZoom(zoom / ZOOM_STEP);
+    let button;
+    if (event.key === "-") button = smaller;
+    else if (event.key === "+" || event.key === "=") button = bigger;
+    else if ((event.key === " " || event.key === "Enter") && [smaller, bigger].includes(event.target)) button = event.target;
+    if (!button) return;
+    event.preventDefault();
+    if (!event.repeat) startHold(button, event.code || event.key);
+  });
+  window.addEventListener("keyup", (event) => {
+    if (hold?.source === (event.code || event.key)) stopHold();
   });
   window.addEventListener("resize", () => { layout(); visible(); });
   ViewerBridge.on("restore", (state) => {
@@ -276,8 +350,9 @@
   });
   ViewerBridge.on("show", () => { shown = true; visible(); });
   ViewerBridge.on("hide", () => {
-    endDrag();
     shown = false;
+    stopHold();
+    endDrag();
     clearTimeout(timer);
     timer = null;
   });
