@@ -42,6 +42,9 @@ const TX = {
   instantClosing: { ru: 'Завершение задания', en: 'Finishing snapshot job' },
   instantStale: { ru: 'Кадр сменился. Дождитесь его показа и попробуйте ещё раз.', en: 'The frame changed. Wait for it to display and try again.' },
   recordings: { ru: 'Готовые записи', en: 'Recordings' },
+  loadingList: { ru: 'Загрузка записей', en: 'Loading recordings' },
+  listFailed: { ru: 'Не удалось загрузить записи', en: 'Could not load recordings' },
+  retry: { ru: 'Повторить', en: 'Retry' },
   noRecordings: { ru: 'Записей нет', en: 'No recordings' },
   showing: { ru: 'Сейчас отображается:', en: 'Now showing:' },
   live: { ru: 'реальное состояние', en: 'the live state' },
@@ -129,6 +132,11 @@ const STYLE = `
 .rt__dialog::backdrop { background: rgb(0 0 0 / 40%); }
 .rt__mut { color: var(--ink-mut); font-size: var(--sz-sm, 0.9em); }
 .rt__err { color: var(--danger); font-size: var(--sz-sm, 0.9em); }
+.rt__row[hidden], .rt__row button[hidden] { display: none; }
+.rt__loading::before { content: ''; display: inline-block; vertical-align: middle; margin-inline-end: .5em;
+  width: .85em; height: .85em; border: 2px solid currentColor; border-inline-end-color: transparent;
+  border-radius: 50%; animation: rt-spin .8s linear infinite; }
+@keyframes rt-spin { to { transform: rotate(1turn); } }
 .rt__warn { color: var(--danger); font-size: var(--sz-sm, 0.9em); }
 .rt__mono { font-family: var(--font-mono, monospace); }
 .rt__form { display: flex; flex-direction: column; gap: var(--sp-1, 4px); }
@@ -189,7 +197,8 @@ export function mount(host, api) {
   let latestIntent = viewState.intent;
   let shown = null;                  // ответ просмотра, соответствующий опубликованному кадру
   let recordings = { total: 0, items: [] };
-  let listVersion = null;
+  let listVersion;
+  let scanProgress;
   let dragging = false;
   let busy = false;
   let viewError = false;
@@ -203,7 +212,11 @@ export function mount(host, api) {
   let destroyed = false;
   let pendingDelete = null;
   let deleting = null;
-  let listRequest = 0;
+  const listPageSize = 32;
+  let load = null;
+  let listBusy = false;
+  let listPending = false;
+  let visibleIds = new Set();
   let lastListPaint, lastBreakpointsPaint;
 
   // --- пояснение (решение архитектора 30.10) ---
@@ -235,6 +248,7 @@ export function mount(host, api) {
   const recRow = el('div', 'rt__wide', recBlock);
   const recBtn = lease(Button);
   recBtn.mount(recRow, { label: '', onClick: () => act(model.recording ? 'record_stop' : 'record_start') });
+  const storageNote = el('div', 'rt__err', recBlock);
   const instantNote = el('div', 'rt__err', recBlock);
 
   // --- готовые записи и просмотр ---
@@ -309,7 +323,19 @@ export function mount(host, api) {
   const stopBtn = lease(Button);
   stopBtn.mount(stopBox, { label: '', variant: 'ghost', onClick: () => call('play_close').then(take) });
   const listBox = el('div', 'rt__box', listBlock);
+  const listStatus = el('div', 'rt__row', listBlock);
+  listStatus.setAttribute('role', 'status');
+  const listMessage = el('span', 'rt__mut', listStatus);
+  const retryList = lease(Button);
+  retryList.mount(listStatus, { variant: 'ghost', onClick: () => refreshList(true) });
   const note = el('div', 'rt__err', root);
+  const actionErrors = new Map();
+  function actionError(owner, reason, recording) {
+    if (reason) actionErrors.set(owner, (recording ? recording + ' · ' : '') + tx('failed') + reason);
+    else if (!actionErrors.delete(owner)) return;
+    note.replaceChildren();
+    for (const text of actionErrors.values()) el('div', null, note).textContent = text;
+  }
 
   const dialog = el('dialog', 'rt__dialog', root);
   const question = el('p', null, dialog);
@@ -383,7 +409,7 @@ export function mount(host, api) {
       if (value.world_view) take(value);
       else run.timer = setTimeout(() => { run.timer = null; pumpAuto(); }, Math.min(value.wait_ms, 2147483647));
     } catch (error) {
-      if (auto === run) { cancelAuto(); note.textContent = tx('failed') + String(error); }
+      if (auto === run) { cancelAuto(); actionError('play', String(error)); }
     } finally {
       run.pending = false;
       // ready может прийти до ответа RPC. Проверить его после освобождения единственного запроса.
@@ -434,8 +460,8 @@ export function mount(host, api) {
       if (destroyed || (automatic && !auto)) return undefined;
       if (r?.reason === 'session_changed' || (session && session !== viewState.session)) return undefined;
       if (intent !== undefined && intent !== latestIntent) return undefined;
-      if (op !== 'recordings' || r?.status !== 'done')
-        note.textContent = r && r.status === 'done' ? '' : tx('failed') + ((r && (r.text || r.reason)) || '');
+      actionError(op.startsWith('play_') ? 'play' : op, r?.status === 'done' ? null : r?.text || r?.reason || tx('failed'),
+                  args?.recording);
       if (!r || r.status !== 'done') return undefined;
       return intent !== undefined && r.value?.world_view ? { ...r.value, intent } : r.value;
     } finally {
@@ -448,7 +474,7 @@ export function mount(host, api) {
   const wantDownload = new Set();
   async function download(id) {
     const r = await api.download('recording_download', { recording: id });
-    note.textContent = r && r.status === 'done' ? '' : tx('failed') + ((r && (r.text || r.reason)) || '');
+    actionError('recording_download', r?.status === 'done' ? null : r?.text || r?.reason || tx('failed'), id);
   }
 
   function instantAvailable() {
@@ -552,10 +578,86 @@ export function mount(host, api) {
         (viewState.phase === 'published' || viewState.phase === 'ready')) shown = requested;
   }
 
-  async function refreshList() {
-    const sequence = ++listRequest;
-    const value = await call('recordings', { from: 0, count: 200 });
-    if (!destroyed && sequence === listRequest && value) { recordings = value; paintList(); }
+  // Только этот загрузчик меняет строки и статус каталога. Новый проход вытесняет старый
+  // до проверки ответа, но дожидается освобождения единственного слота RPC.
+  function refreshList(retry = false) {
+    if (retry && load?.phase === 'error' && load.scan?.phase !== 'error') {
+      load.phase = 'loading';
+      load.error = '';
+      return requestList();
+    }
+    load = { rows: [], total: null, version: null, scan: model.catalog_scan, phase: 'loading', error: '',
+      retryScan: retry && load?.scan?.phase === 'error' };
+    if (!recordings.items.length) paintList();
+    return requestList();
+  }
+
+  async function requestList() {
+    listPending = true;
+    paintListStatus();
+    if (listBusy || destroyed) return;
+    listBusy = true;
+    try {
+      while (listPending && !destroyed) {
+        listPending = false;
+        const pass = load;
+        try {
+          if (pass.retryScan) {
+            pass.retryScan = false;
+            const reply = await api.call('recordings_retry');
+            if (destroyed || pass !== load) continue;
+            if (reply?.status !== 'done') throw new Error(reply?.text || reply?.reason || tx('failed'));
+          }
+          const offset = pass.rows.length;
+          const reply = await api.call('recordings', { from: offset, count: listPageSize });
+          if (destroyed || pass !== load) continue;
+          if (reply?.status !== 'done') throw new Error(reply?.text || reply?.reason || tx('failed'));
+          const page = reply.value;
+          if (!page || !Array.isArray(page.items) || !Number.isInteger(page.total) ||
+              (!page.items.length && offset < page.total)) throw new Error(tx('listFailed'));
+          if (offset && pass.version !== page.version) { refreshList(); continue; }
+          pass.version = page.version;
+          pass.total = page.total;
+          pass.scan = page.scan === undefined ? model.catalog_scan : page.scan;
+          pass.rows.push(...page.items);
+          const firstNew = recordings.items.length;
+          for (const row of page.items) {
+            if (!visibleIds.has(row.id)) { visibleIds.add(row.id); recordings.items.push(row); }
+          }
+          if (recordings.items.length > firstNew) paintList(firstNew);
+          if (pass.rows.length < page.total) listPending = true;
+          else if (pass.scan?.phase === 'error') throw new Error(pass.scan.error);
+          else if (pass.scan?.phase !== 'scanning' && (pass.scan || page.scan === undefined)) {
+            pass.phase = 'ready';
+            recordings = { total: page.total, items: pass.rows.slice() };
+            visibleIds = new Set(recordings.items.map(row => row.id));
+            paintList();
+          }
+        } catch (error) {
+          if (!destroyed && load === pass) {
+            pass.phase = 'error';
+            pass.error = error.message || String(error);
+            listPending = false;
+          }
+        }
+        if (!destroyed) paintListStatus();
+      }
+    } finally { listBusy = false; }
+  }
+
+  function paintListStatus() {
+    const loading = !load || load.phase === 'loading';
+    const failed = load?.phase === 'error';
+    const total = load?.scan?.phase === 'scanning' ? load.scan.total : load?.total;
+    const count = load?.rows.length || 0;
+    listBox.setAttribute('aria-busy', String(loading));
+    listStatus.hidden = !loading && !failed;
+    listMessage.className = failed ? 'rt__err' : 'rt__mut';
+    listMessage.classList.toggle('rt__loading', loading);
+    listMessage.textContent = failed ? tx('listFailed') + ' · ' + load.error :
+      loading ? tx('loadingList') + ' · ' + count + (total == null ? '' : ' / ' + total) : '';
+    retryList.update({ label: tx('retry') });
+    retryList.node.hidden = !failed;
   }
 
   // --- рисование ---
@@ -665,7 +767,7 @@ export function mount(host, api) {
     recHead.classList.toggle('rt__blink', on);
     recBtn.update({ label: on ? `🔴 ${tx('recordOn')}` : `⭕ ${tx('record')}`, variant: on ? 'danger' : 'primary' });
     const storage = model.storage;
-    if (storage && storage.ok === false) note.textContent = tx('storage') + (storage.reason || '');
+    storageNote.textContent = storage?.ok === false && model.catalog_scan?.phase !== 'error' ? tx('storage') + (storage.reason || '') : '';
   }
 
   function paintFrameLabel(frame, position) {
@@ -704,17 +806,21 @@ export function mount(host, api) {
     stopBtn.update({ label: tx('stop') });
   }
 
-  function paintList() {
+  function paintList(start = 0) {
+    const scroll = listBox.scrollTop;
+    let revealRow;
     if (pendingDelete && !recordings.items.some(row => row.id === pendingDelete)) closeDelete();
     listHead.textContent = tx('recordings');
-    listBox.textContent = '';
+    if (!start) listBox.textContent = '';
     const watching = leaving ? null : myWatch();
-    if (!recordings.items.length) { el('div', 'rt__mut', listBox).textContent = tx('noRecordings'); return; }
-    for (const r of recordings.items) {
+    if (!recordings.items.length && load?.phase === 'ready') {
+      el('div', 'rt__mut', listBox).textContent = tx('noRecordings'); return;
+    }
+    for (const r of recordings.items.slice(start)) {
       const on = watching && watching.recording === r.id;
       const sel = !on && r.id === selected;
       const item = el('div', 'rt__item rt__item--pick' + (on ? ' rt__item--on' : '') + (sel ? ' rt__item--sel' : ''), listBox);
-      if ((on || sel) && reveal) { reveal = false; item.scrollIntoView({ block: 'nearest' }); }
+      if ((on || sel) && reveal) { reveal = false; revealRow = item; }
       item.title = r.id;                           // имя записи — подсказкой: в строке оно не помещается
       const desc = el('div', 'rt__desc', item);
       desc.textContent = `${r.recording ? '● ' : ''}${recordingLabel(r.id, r.started, api.lang, new Date())} · ${countText('frames', r.frames)}`;
@@ -742,6 +848,8 @@ export function mount(host, api) {
         openRecording(r.id);
       });
     }
+    listBox.scrollTop = scroll;
+    revealRow?.scrollIntoView({ block: 'nearest' });
   }
 
   function openRecording(id) {
@@ -778,7 +886,14 @@ export function mount(host, api) {
 
   function onModel() {
     const version = model.recordings ? model.recordings.version : null;
+    const scan = model.catalog_scan;
+    const progress = scan && [scan.phase, scan.processed, scan.total, scan.error].join('/');
     if (version !== listVersion) { listVersion = version; refreshList(); }
+    else if (progress !== scanProgress && load) {
+      if (load.phase !== 'error') requestList();
+      else if (load.scan?.phase === 'error' && scan?.phase === 'scanning') refreshList();
+    }
+    scanProgress = progress;
     paint();
   }
 
@@ -789,19 +904,21 @@ export function mount(host, api) {
     if (reconnected) {
       clearScrub();
       myKey = null;
-      note.textContent = '';
+      actionErrors.clear(); note.replaceChildren();
       instantNote.textContent = '';
       loadWindowKey();
-      refreshList();
+    }
+    if (sessionChanged) {
+      recordings = { total: 0, items: [] }; visibleIds.clear(); paintList(); refreshList();
     }
     if (sessionChanged) { closeDelete(); recoverInstant(); }
     if (auto && (sessionChanged || v.intent !== auto.intent || ['idle', 'error'].includes(v.phase))) cancelAuto();
-    if (v.phase === 'error') { viewError = true; note.textContent = tx('failed') + (v.error || ''); }
-    else if (viewError) { viewError = false; note.textContent = ''; }
+    if (v.phase === 'error') { viewError = true; actionError('world_view', v.error || tx('failed')); }
+    else if (viewError) { viewError = false; actionError('world_view', null); }
     syncShown(); paintPlayback(); paintInstant(); paintSystem(); pumpAuto();
   });
   const offState = api.on('state', (ev) => { model = fold(ev); onModel(); });
-  const offLang = api.on('lang', () => { rules = new Intl.PluralRules(api.lang); paintForm(); paint(); });
+  const offLang = api.on('lang', () => { rules = new Intl.PluralRules(api.lang); paintForm(); paint(); paintListStatus(); });
   const offOpen = api.on('open', opened);
   function loadWindowKey() { call('whoami').then((v) => { if (v) { myKey = v.window; paint(); } }); }
   loadWindowKey();

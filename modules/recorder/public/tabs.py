@@ -6,7 +6,7 @@
 Одна функция на все действия; `args` пришли из браузера — проверяются как вход тула. Пульт `action` не нужен: всё
 здесь — пульт оператора (пауза, запись, перемотка, точки), а не действие в мире от имени человека. Служебные `op`
 с префиксом `gui.` шлёт сам gui — ответ на них не читается."""
-from modules.recorder import instant, pack, playback, seek, state
+from modules.recorder import instant, model, pack, playback, seek, state
 from modules.recorder.breakpoints import kinds
 from modules.recorder.public import api
 
@@ -85,7 +85,22 @@ async def gui_custom_tab_call(tab, op, args, context, *, action=None):
         return None
     if op == 'recordings':
         found = _args(args, 'from', 'count')
-        return await api.recorder_list_recordings(found.get('from', 0), found.get('count', 50))
+        start = found.get('from', 0)
+        scan = model.get('catalog_scan') or {}
+        page = await api.recording_page(start, found.get('count', 50),
+                                        refresh_archives=start == 0 and scan.get('phase') == 'ready')
+        return dict(page, version=state.LIST_VERSION.get(), scan=model.get('catalog_scan'))
+    if op == 'recordings_retry':
+        _args(args)
+        if (model.get('catalog_scan') or {}).get('phase') == 'error':
+            from modules.recorder.handlers.lifecycle import scan_catalog
+            model.set_values(catalog_scan={'phase': 'scanning'})
+            try:
+                ctx.kernel_spawn_task_non_atomic(scan_catalog, name='recorder: повторное чтение каталога')
+            except Exception as error:
+                model.set_values(catalog_scan={'phase': 'error', 'error': str(error)})
+                raise
+        return None
     if op == 'recording_pack':
         return await api.recorder_pack_recording(_args(args, 'recording').get('recording'))
     if op == 'recording_download':

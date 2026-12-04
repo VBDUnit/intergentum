@@ -18,22 +18,35 @@ async def on_all_modules_loaded(payload):
     if ctx is None:
         return None
     model.set_values(**{model.PAUSED: ctx.kernel_is_world_paused_atomic()})
-    root, reason = storage.root()
-    if root is None:
-        model.set_values(**{model.STORAGE: recording.storage_value(False, None, reason)})
-    else:
-        try:
-            async with state.OPERATIONS.held(state.alive):
-                await storage.scan()
-                model.set_values(**{model.STORAGE: recording.storage_value(True, root),
-                                    model.RECORDINGS: recording.recordings_value()})
-                if state.SETTINGS.record.autostart and state.RECORDING.get() is None:
-                    await recording.start()     # недоступное хранилище: ERROR и модель — внутри `start`
-        except OSError as error:
-            model.set_values(**{model.STORAGE: recording.storage_value(False, root, str(error))})
+    await scan_catalog(autostart=True)
     ctx.kernel_spawn_task_non_atomic(manager.time_poll_async, name='recorder: точки по времени')
     await assertions_dump.dump()
     return None
+
+
+async def scan_catalog(autostart=False):
+    model.set_values(catalog_scan={'phase': 'scanning'})
+    def progress(processed, total):
+        model.set_values(catalog_scan={'phase': 'scanning', 'processed': processed, 'total': total})
+
+    root, reason = storage.root()
+    try:
+        if root is None:
+            raise OSError(reason)
+        await storage.scan(progress)
+    except OSError as error:
+        model.set_values(catalog_scan={'phase': 'error', 'error': str(error)},
+                         storage=recording.storage_value(False, root, str(error)))
+        return
+    model.set_values(catalog_scan={'phase': 'ready'}, recordings=recording.recordings_value(),
+                     storage=recording.storage_value(True, root))
+    if autostart and state.SETTINGS.record.autostart:
+        async with state.OPERATIONS.held(state.alive):
+            if state.RECORDING.get() is None and not state.WINDOWS.size():
+                try:
+                    await recording.start()
+                except OSError:
+                    pass  # start уже опубликовал причину недоступности хранилища
 
 
 def on_world_paused(payload):

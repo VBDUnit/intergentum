@@ -7,7 +7,7 @@ import { createCommands } from '../../modules/gui/frontend/src/link/commands.js'
 import { createGraphBinding } from '../../modules/gui/frontend/src/views/graph/graph-binding.js';
 import { testGraphReplacement } from './graph-replacement-browser.mjs';
 import { testMarkerInsets } from './marker-insets-browser.mjs';
-import { testRecorderTab } from './recorder-tab-browser.mjs';
+import { testRecorderTab, testRecordingCatalog } from './recorder-tab-browser.mjs';
 const result = document.createElement('pre'); result.id = 'result'; document.body.append(result);
 const errors = [];
 window.addEventListener('error', (e) => errors.push(e.message));
@@ -58,6 +58,7 @@ try {
   await testMarkerInsets(check);
   await testRecorderTab(check);
   await testRecorderTab(check, true);
+  await testRecordingCatalog(check);
   check(errors.length === 0, errors.join('\n'));
   result.textContent = 'PASS: worker, latest intent, mirror; stock engine reset, nested rooms, captions, DOM edges, 1000/10000 bodies; marker insets; 30 rapid seeks; native + sandbox recorder button readiness/spinner/error';
 } catch (e) { result.textContent = 'FAIL: ' + e.stack + '\n' + errors.join('\n') + '\n' + JSON.stringify(window.rewindDebug?.()); }

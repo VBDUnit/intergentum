@@ -20,7 +20,7 @@ from sync.threads import run_blocking_joined
 
 from modules.recorder import model, reader_kit, state, storage
 
-SUFFIX = '.tar.xz'
+SUFFIX = storage.ARCHIVE_SUFFIX
 TEMP = '.part'
 BLOCK = tarfile.BLOCKSIZE
 #: Доля прогресса, после которой модель вкладки обновляется (каждый шаг — запись меты модели в кадр).
@@ -192,8 +192,3 @@ async def read_archive(index, offset, size):
     if offset >= total or size <= 0:
         return b''
     return await storage.run_act(storage.READ_ACT, archive_path(index), offset, min(size, total - offset))
-
-
-async def packed(index):
-    """Есть ли архив записи рядом с её папкой."""
-    return await storage.run_act(storage.EXISTS_ACT, archive_path(index))
