@@ -32,7 +32,7 @@
 "docs_ru/canon/architecture/kernel/architecture_stack_overview.md" = "0ccb498f49b194178134ee790b86e64b"
 "docs_ru/canon/architecture/modules/appendix_budget_guard_research_tokens.md" = "9e6401ff13c9613262dd040ffd9c2aa5"
 "docs_ru/canon/architecture/modules/appendix_draft_agent_model_selection_methodology.md" = "0b3a82e78ed7e7cc85dfd5fdd0c4b91c"
-"docs_ru/canon/architecture/modules/appendix_gui_settings_markup.md" = "1f1c9ddeeff2f8672cf0be53edc9e188"
+"docs_ru/canon/architecture/modules/appendix_gui_settings_markup.md" = "d3422875c67167bc512b8988de3435a9"
 "docs_ru/canon/architecture/modules/appendix_idle_guard_research_dead_agents.md" = "66d5db5940194f10a1c564065c112b50"
 "docs_ru/canon/architecture/modules/appendix_inference_thinking_blocks_policy.md" = "5815a50466606a8532c548d5486496e5"
 "docs_ru/canon/architecture/modules/appendix_loop_guard_domain_spec.md" = "c2db6e08fed63bb1ce295430124c9215"
@@ -58,12 +58,12 @@
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "3058129193195907dcaf84465af6566b"
 "docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "385e3f6742a587c73035473462b50d95"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "a297ddd8f33cdcbafa7fdb571b607154"
-"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "f23a86b963d90d708a1b13cec6aa5268"
+"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "060a4ac8923abb8bd0f99a0008fa72bd"
 "docs_ru/canon/architecture/modules/architecture_module_hardware.md" = "275443d57fbaecb65124d52b08e4a1a8"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "8355b5afedf82a23c77ed4f2b15585b2"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "8b18ee2391ddc68bd41c81c3f4c68aa7"
-"docs_ru/canon/architecture/modules/architecture_module_inference.md" = "83d29bb5d854bb2c190ee86d8c637a0b"
+"docs_ru/canon/architecture/modules/architecture_module_inference.md" = "8aee26bce3ff1e67e95238a7119736f6"
 "docs_ru/canon/architecture/modules/architecture_module_inference_effectors.md" = "2a367bcb7e9777766ad5a2ab687fee7c"
 "docs_ru/canon/architecture/modules/architecture_module_interroom.md" = "a3b97bd32d9142fc370293d312bce89e"
 "docs_ru/canon/architecture/modules/architecture_module_local_db.md" = "6644c7b792c92e8690aac81991b79da2"
@@ -1573,4 +1573,9 @@ files = 160
 [[history]]
 date = "2026-12-04"
 verdict = "owner-2026-12-04: имена, просмотрщики и сенсорный ввод GUI Intergentum"
+files = 160
+
+[[history]]
+date = "2026-12-04"
+verdict = "owner-2026-12-04: ключ карточки и статус локального подключения"
 files = 160
