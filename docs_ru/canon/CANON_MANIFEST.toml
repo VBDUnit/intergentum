@@ -78,7 +78,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_peripherals.md" = "909f10ba6f508b6eeb37e942467ea46a"
 "docs_ru/canon/architecture/modules/architecture_module_process_manager.md" = "853ee5c4d9ef4e6ed4195884ba79db90"
 "docs_ru/canon/architecture/modules/architecture_module_python_scripts.md" = "bfbad9918375768cc760915665b1219c"
-"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "a6c10c23820b52ea6423596e34037ad1"
+"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "98091679639a01cdcd53ef3366a9cb3f"
 "docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "3f261be7caea0a292e3072cf8c585f73"
 "docs_ru/canon/architecture/modules/architecture_module_resource_locks.md" = "3ed20c31132b667b323f44b0ce71a033"
 "docs_ru/canon/architecture/modules/architecture_module_roles.md" = "4c85f9350ed6cf6908b456046aee79af"
@@ -149,7 +149,7 @@
 "docs_ru/canon/concept/modules/concept_module_process_manager.md" = "74cdbd2253708d29e118575671f93d66"
 "docs_ru/canon/concept/modules/concept_module_processes.md" = "64f5919c4ad2981d23a443e3f1eba545"
 "docs_ru/canon/concept/modules/concept_module_python_scripts.md" = "94d052f4456fc323b83a9faa5c1186a8"
-"docs_ru/canon/concept/modules/concept_module_recognizer.md" = "628f636bbd54f46a407bff3094c9acf7"
+"docs_ru/canon/concept/modules/concept_module_recognizer.md" = "7adaf33fe871ca495f0cbf64aec35a2c"
 "docs_ru/canon/concept/modules/concept_module_recorder.md" = "e01ff2314506d5777f42096f11b76506"
 "docs_ru/canon/concept/modules/concept_module_resource_locks.md" = "b645774c9fb31a05867805a595be43f7"
 "docs_ru/canon/concept/modules/concept_module_roles.md" = "70a63328691c22cb85df02acbcac940a"
@@ -1624,4 +1624,9 @@ files = 161
 [[history]]
 date = "2026-12-05"
 verdict = "owner-2026-12-05: надзор idle_guard с учётом права на finish_task"
+files = 161
+
+[[history]]
+date = "2026-12-05"
+verdict = "owner-2026-12-05: видимые вложения, пути и буквальный текст в аргументах chunks"
 files = 161
