@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 import sys, tempfile, os
-sys.path.insert(0, '/home/user/fmaos')
+sys.path.insert(0, '/home/user/intergentum')
 from kernel.acts.builtin.fs import binary_scan_signature
 d = tempfile.mkdtemp()
 p = os.path.join(d, 'f.bin')

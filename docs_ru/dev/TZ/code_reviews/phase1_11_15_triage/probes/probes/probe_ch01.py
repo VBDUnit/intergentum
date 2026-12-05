@@ -3,7 +3,7 @@
 """Зонд CH-01: достраиваемая единица (тело по ссылке на файл) и сразу за ней EOF — дойдёт ли сообщение."""
 import asyncio
 import sys
-sys.path.insert(0, '/home/user/fmaos')
+sys.path.insert(0, '/home/user/intergentum')
 from kernel.transport import TransportClosedError
 from tests.contract.kernel.process_rooms.requests.test_body_refs import ReceiverTest, BODY
 

@@ -125,7 +125,7 @@
 - Внутренние: `Entry`, `Glossary`, `_table_names`, `TOOL_HEADING`, `EVENT_DOCS`, `MUTATION_VERBS`,
   `KIND_TITLES` (глоссарий); `scan`, `compare`, `forbidden_changes`, `changed_paths`, `current_area`,
   `FORBIDDEN_BY_AREA` (охрана).
-- `.github/workflows/ci.yml` — имя контура CI `fmaos`.
+- `.github/workflows/ci.yml` — имя контура CI проекта Intergentum задаёт поле `name`.
 
 ## Тесты
 

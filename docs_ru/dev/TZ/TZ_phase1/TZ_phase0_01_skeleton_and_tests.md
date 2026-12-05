@@ -35,8 +35,8 @@ tests/
 **3.2 Раннер** `tests/__main__.py` на `unittest` (stdlib, сторонних раннеров нет):
 - перед discovery зовёт `tools/update_registries.py` (оркестратор реестров) — ошибка реестра останавливает тесты;
 - затем `tools/add_license_headers.py --check` и `tools/check_module_docs.py` — как «тесты нулевого слоя» (ненулевой код — провал прогона);
-- discovery по слоям: по умолчанию `contract`, `unit`, `integration`, `stand`, `lint`, `golden`; `e2e`, `soak`, `chaos` — только с флагом `--slow` (переменная окружения `FMAOS_TESTS_SLOW=1` тоже);
-- асинхронные тесты — `unittest.IsolatedAsyncioTestCase`; общий базовый класс `tests.base.FmaosTestCase` с помощниками: `assert_silent()` (пока заглушка «оповещений WARNING+ не было» — реализуется в 1.3, когда появится `KernelNotifications`; сейчас — `NotImplementedError` с текстом «ждёт заход 1.3»), `golden_path(name)`, `dummy_time()` (заглушка до менеджера актов);
+- discovery по слоям: по умолчанию `contract`, `unit`, `integration`, `stand`, `lint`, `golden`; `e2e`, `soak`, `chaos` — только с флагом `--slow` (тот же режим включает значение `1` переменной окружения из `runner.SLOW_ENV`);
+- асинхронные тесты — `unittest.IsolatedAsyncioTestCase`; общий базовый класс из `tests/base.py` с помощниками: `assert_silent()` (пока заглушка «оповещений WARNING+ не было» — реализуется в 1.3, когда появится `KernelNotifications`; сейчас — `NotImplementedError` с текстом «ждёт заход 1.3»), `golden_path(name)`, `dummy_time()` (заглушка до менеджера актов);
 - итог — стандартный вывод `unittest`, код возврата ненулевой при любом провале; никаких «пропущенных как flaky» (§13.6).
 
 **3.3 Дамми-модуль** `tests/_dummies/dummy_module/` по раскладке `modules` §3: `settings.toml` с `[module]` (`name = "dummy"`), `main.py` с восемью функциями протокола (тела — `pass`/`return None`), пустые подпапки `tools/`, `acts/`, `handlers/`. Назначение — образец формата и первый испытуемый для менеджера модулей (заход 1.13). Ничего не делает; тест `tests/unit/test_dummy_module_layout.py` проверяет, что раскладка соответствует §3 (восемь функций на месте, `[module]` валиден).
@@ -60,7 +60,7 @@ tests/
 
 1. Скелет 3.1 создан; в каждой папке — `__init__.py`/README по назначению.
 2. Раннер 3.2: реестры → нулевой слой → discovery; флаг `--slow`; код возврата честный.
-3. `FmaosTestCase` с заглушками, помеченными «ждёт заход N».
+3. базовый класс синхронного теста с заглушками, помеченными «ждёт заход N».
 4. Дамми-модуль по раскладке; тест раскладки зелёный.
 5. Golden-каталог с правилом.
 6. `.gitignore` дополнен; `tools/run_tests.py`.

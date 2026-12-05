@@ -174,4 +174,4 @@
 
 ---
 
-Зонды (только чтение, вне репозитория): `/tmp/claude-0/-home-user-fmaos/2cc4a508-5db9-5e92-bcc0-9c82d4fc2ded/scratchpad/probe{1,2,4,5,6,7}.py`.
+Зонды (только чтение, вне репозитория): `/tmp/claude-0/-home-user-intergentum/2cc4a508-5db9-5e92-bcc0-9c82d4fc2ded/scratchpad/probe{1,2,4,5,6,7}.py`.

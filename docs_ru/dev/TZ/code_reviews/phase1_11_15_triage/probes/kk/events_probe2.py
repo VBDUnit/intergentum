@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 import re, subprocess, os
-root='/home/user/fmaos'
+root='/home/user/intergentum'
 names={}
 for dp,_,fs in os.walk(root+'/kernel'):
     for f in fs:

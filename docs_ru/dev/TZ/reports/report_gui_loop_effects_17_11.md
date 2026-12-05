@@ -36,7 +36,7 @@
 
 `createLoopEffects` — локальный декоратор графа, по образцу `createAttention`/`createCaptions`;
 `MIN_LOOP_EFFECT_MS` — минимальный срок короткого эффекта;
-`fmaos-dizzy-stars` — имя ассета в реестре оверлея. Новых мета-ключей, API модулей и настроек нет.
+`intergentum-dizzy-stars` — имя ассета в реестре оверлея. Новых мета-ключей, API модулей и настроек нет.
 
 ## Тесты
 

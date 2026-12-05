@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 import sys, array, os, tempfile
-sys.path.insert(0, '/home/user/fmaos')
+sys.path.insert(0, '/home/user/intergentum')
 from kernel.serialization import kernel_serialize_non_atomic, kernel_deserialize_non_atomic
 from kernel.serialization.structural import PackContext, PackModes, DetachedUnpackContext, RECIPIENT_PROCESS_WITHOUT_KERNEL
 def rt(v):

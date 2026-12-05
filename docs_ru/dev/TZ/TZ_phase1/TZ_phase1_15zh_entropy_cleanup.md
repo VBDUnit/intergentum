@@ -87,7 +87,7 @@
   `broadcast_arrived_atomic`, восемь `worker_*`); ссылки линтера на канон вместо ТЗ (`rules_imports.py:57-64, 262`);
   маркер `CURRENT.toml`; снять устаревшую пометку `CANON-QUESTION` в `kernel/lib/values.py:15-16` (вердикт есть);
   мёртвый комментарий `settings.py:216-217`.
-- **0.3** Пакет помощников тестов `tests/_support/` (новое имя) и `FmaosHelpers` в `tests/base.py` (G1): `as_module`,
+- **0.3** Пакет помощников тестов `tests/_support/` (новое имя) и общая примесь тестов в `tests/base.py` (G1): `as_module`,
   `set_dir`/`module_state`, `within`/`wait_until(_async)`, лестница дедлайнов (`CHILD_DEADLINE` сегодня в 10 местах с
   7 значениями), `process_alive` через акт `proc.alive`, `text`/`token_bytes`, `race(n, body)`, `tmp_dir` с уборкой,
   `assert_no_warnings` вместо мёртвой `assert_silent`. Делается первым: все новые тесты захода пишутся на нём.
@@ -169,7 +169,7 @@
 |---|---|---|
 | 5.1 | Сразу: T-01 (`or True`), T-04 (`shutdown_order()` вместо подмены приватного), T-05 (предикат SHELL_ATTACHED / первый CHILD_FRAME вместо сна), T-16 стенд (период по умолчанию + `allowed=('snapshots.facts_partial',)`), T-02.1 (`with open` ×3), T-12, T-13, T-14 | |
 | 5.2 | Окна по таймингам → ворота: T-07 (`test_lease.py:150-162`, `test_delete.py:33-39`, `test_chain_matrix:586`, `test_worker_process`, `cascade_*`, `arbiter:200`, `freeze_holder`), X-20 | |
-| 5.3 | Тесты-грёпы → линтер **[В:9.1]**: снять дубли (structural `test_registry`, transport `test_layer_purity` большая часть, worker_pool импорты, `hasattr(ModuleContext)` ×4, `__fmaos_operation__`); четыре новых правила: «сторона без ядра не импортирует ядро», «направление слоёв внутри ядра», `splitlines` в транспорте, «импорт по строке только в `resolve_callable`» + `open()` в `channel.py`; грёпы слов снять | |
+| 5.3 | Тесты-грёпы → линтер **[В:9.1]**: снять дубли (structural `test_registry`, transport `test_layer_purity` большая часть, worker_pool импорты, `hasattr(ModuleContext)` ×4, маркер операции из `kernel/atomic.py`); четыре новых правила: «сторона без ядра не импортирует ядро», «направление слоёв внутри ядра», `splitlines` в транспорте, «импорт по строке только в `resolve_callable`» + `open()` в `channel.py`; грёпы слов снять | |
 | 5.4 | Слои раннера **[В:9.3]**: перф-стенд → slow, chaos → fast, короткий функциональный стенд «журнал не копится» | |
 | 5.5 | Стенды по ТЗ: C-3 (лок — FIFO двух просителей в процессах, протухание, самоотпуск, withdraw), C-4 (запросы — три уровня, запрос внуку, SIGSTOP внука, контейнер skip без docker), C-1 chaos «мусор в stdout воркера»; T-02.7–8 (golden/integrity — генератор в режиме сравнения) | |
 | 5.6 | Фикстура-копия bootstrap → настоящий модуль **[В:2.2]** | |

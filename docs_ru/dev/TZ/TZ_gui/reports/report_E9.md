@@ -70,7 +70,7 @@
 - `public/viewers.py`: `Viewer`, `ViewerTypeTakenError`, `ViewerNotOwnedError`, `register`, `viewer_for_type`,
   `viewer_by_id`, `registry_value`, `i_state`, `restore`, `reset`, `options_of`; публичные функции — по канону.
 - `server/viewers.py`: `ViewerRoutes`, `ViewerApi`, `AnswerCache`, `assemble`, `load_backend`, `read_call`, `BadCall`.
-- Записи `VIEWER_CALL` (`0x10100`), `VIEWER_RESULT` (`0x10101`); тип ответа `application/x-fmaos-record`.
+- Записи `VIEWER_CALL` (`0x10100`), `VIEWER_RESULT` (`0x10101`); тип ответа `application/vbdunit-intergentum-record`.
 - `Broadcaster.chunk_by_id`; `StaticFiles.serve_from` (общая отдача файлов из любой папки).
 - `state.VIEWERS`, `state.VIEWER_TYPES`; секция настроек `[viewer]`.
 

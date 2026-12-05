@@ -422,8 +422,8 @@
 ## 13. Как гонять тесты
 
 Единая точка входа — `python -m tests [--slow|--nightly] [-v] [--shard K/N]`; раннер в `tests/_support/runner.py`,
-`tests/__main__.py` — тонкая обёртка, `tools/run_tests.py` берёт отсюда `main`. Флаги дублируются средой
-`FMAOS_TESTS_SLOW` и `FMAOS_TESTS_NIGHTLY` (`runner.py:64-71`).
+`tests/__main__.py` — тонкая обёртка, `tools/run_tests.py` берёт отсюда `main`. Те же режимы можно включить через переменные окружения,
+имена которых заданы в `runner.SLOW_ENV` и `runner.NIGHTLY_ENV` (`runner.py:64-71`).
 
 Перед discovery раннер прогоняет ступени, которые к этому ТЗ относятся напрямую (`runner.py:128-162`):
 
@@ -452,7 +452,7 @@
 Отдельного слоя «смоук» в раннере **нет**. Дымовые сценарии — это модуль `modules/diag_smoke` (тул + примеры
 `examples/<имя>/scenario.toml` + `script.ty`) и его стенд `tests/stand/diag_smoke/`, который входит в быструю
 ступень; ближе всего к этому ТЗ `test_media_and_archives.py`. Разовые прогонщики `.claude/notes/smoke/*.py` завязаны
-на пути с другой машины (`/home/user/fmaos`, `/tmp/claude-0/...`) и здесь не запускаются; `modules/smoke/` — папка
+на пути с другой машины (`/home/user/intergentum`, `/tmp/claude-0/...`) и здесь не запускаются; `modules/smoke/` — папка
 без исходников (§11).
 
 **Что с ними делать** (идея владельца 15.11, не в этом заходе). Замерено на этой машине 15.11 прогоном

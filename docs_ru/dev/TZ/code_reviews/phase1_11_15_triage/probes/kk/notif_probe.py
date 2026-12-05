@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 import ast, os, re, subprocess, sys
-root='/home/user/fmaos'
+root='/home/user/intergentum'
 pat=re.compile(r'^[a-z_]+\.[a-z_]+$')
 found={}
 for base in ('kernel','launch','modules/bootstrap','sync'):
@@ -23,7 +23,7 @@ for base in ('kernel','launch','modules/bootstrap','sync'):
                                     found.setdefault(b.value,set()).add(f'{os.path.relpath(p,root)}:{b.lineno}')
                                 elif isinstance(b,(ast.Name,ast.Attribute)):
                                     found.setdefault('<const>'+ast.unparse(b),set()).add(f'{os.path.relpath(p,root)}:{b.lineno}')
-canon=subprocess.run(['grep','-rhoE',r'[a-z_]+\.[a-z_]+','/home/user/fmaos/docs_ru/canon'],capture_output=True,text=True).stdout.split()
+canon=subprocess.run(['grep','-rhoE',r'[a-z_]+\.[a-z_]+','/home/user/intergentum/docs_ru/canon'],capture_output=True,text=True).stdout.split()
 cs=set(canon)
 for k in sorted(found):
     if k.startswith('<const>') or k not in cs:

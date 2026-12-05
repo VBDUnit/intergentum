@@ -747,7 +747,7 @@ False (POSIX).
    настройки §3.12 в `kernel/settings.py`; `Kernel.SUBSYSTEMS += ('blocks', KernelBlockManager)` последним;
    существующие тесты, перечисляющие `SUBSYSTEMS`, — дополнить.
 5. Unit-тесты (`tests/unit/kernel/blocks/`), soak (`tests/soak/kernel/test_blocks_stress.py`, только под
-   `--slow` / `FMAOS_TESTS_SLOW=1`; contract — ≤ 64 потоков, без тысячных стрессов в CI).
+   `--slow`; contract — ≤ 64 потоков, без тысячных стрессов в CI).
 6. В конце: наблюдатели `kernel/acts/builtin/block/watchers/` (база + Linux/macOS-BSD/Windows + опрос) и акты
    `watch.*`; в CI проверяется Linux и опрос.
 7. Навыки привести к факту: `block-manager` (имена функций, настройки, акты), `kernel` §3 (порядок старта),
