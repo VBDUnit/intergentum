@@ -40,7 +40,7 @@ from modules.recognizer.launch import answers, attachments, check, guid, interru
 from modules.recognizer.launch.common import (AUTO_EXPORT_MARK_KEY, EXPORT_KEY, EXTENDED_KEY, HIDDEN_KEY,
                                              MALFORMED_KEY, SCANNED_KEY, TYPE_KEY, TYPE_TOOL, mark_scanned)
 from modules.recognizer.remarks import notes
-from modules.recognizer.rights import machine
+from modules.recognizer.rights import body as right_body, machine
 from modules.recognizer.scoring import outcome as outcomes
 
 #: Зоны, где вызов — цитата или фрагмент программы: исполнить без спроса нельзя (ТЗ §2.5, вердикт Р24). Закрытое
@@ -73,6 +73,7 @@ class _Turn:
         self.activity_id = activity_id
         self.aliases = state.SETTINGS.detector.allow_aliases
         self.rights = machine.snapshot(ctx, activity_id)
+        self.selected = {}
         self._accessible = None
         self.message = message
         self.anchor = message.id
@@ -106,21 +107,34 @@ class _Link:
     hidden: object = None
     similarity: float = 1.0
     defects: tuple = ()
+    chunks: dict = dataclasses.field(default_factory=dict)
 
     @property
     def wraps(self):
         return self.tool is not None and self.tool.wraps_next_call
 
+    def check_constraints(self, turn, names):
+        """До подготовки файлов отсеять аргументы, для которых отсутствуют ограничения."""
+        for right in _right_refs(turn, self.tool.name):
+            if not names:
+                break
+            names.difference_update(right_body.constrained_names(turn.ctx, right, names))
+        if names:
+            text = texts.text('check.no_constraint', tool=self.tool.name, argument=min(names))
+            return dataclasses.replace(self, kind=REFUSE, text=text, reason=check.NO_CONSTRAINT)
+        return self
 
-def respond(ctx, activity_id, message, report, *, secret_values=()):
+
+def respond(ctx, activity_id, message, report, *, secret_values=(), selected=()):
     from modules.recognizer.launch.pipeline import known
     turn = _Turn(ctx, activity_id, message)
     items = sorted([(call.segment, call.span[0], call) for call in report.calls] +
                    [(attempt.segment, attempt.span[0], attempt) for attempt in report.attempts],
                    key=lambda item: (item[0], item[1]))
     items = [item[2] for item in items]
-    turn.secret_values = {id(item): dict(values) for item, values in zip(
-        (item for item in items if _is_call(item)), secret_values)}
+    calls = [item for item in items if _is_call(item)]
+    turn.secret_values = {id(item): dict(values) for item, values in zip(calls, secret_values)}
+    turn.selected = {id(call): parts for call, (tool, parts) in zip(calls, selected) if call.name == tool}
     links = {id(item): _resolve(turn, item, known) for item in items if _is_call(item)}
     from modules.recognizer.launch import paths
     hidden = [link.hidden for link in links.values() if link.hidden is not None
@@ -209,6 +223,8 @@ def _resolve(turn, call, known):
     try:
         exact = known(turn.ctx, call.name)
         link = _decide(turn, call, exact)
+        if link.kind == outcomes.EXECUTE:
+            link = _prepare_chunks(turn, link)
         if call.zone != ZONE_THINKING_CLOSED:
             _trace(turn, call, link)
         return link
@@ -220,6 +236,45 @@ def _resolve(turn, call, known):
         tool = found[0] if found is not None else None
         return _Link(call, REFUSE, tool, (), texts.text('refused.broken', tool=call.name), BROKEN,
                      secret_args.whole_call(call, tool))
+
+
+def _prepare_chunks(turn, link):
+    kinds = {arg.name for arg in link.tool.arguments if arg.kind == CHUNKS_KIND}
+    if not any(name in kinds for name, _ in link.arguments):
+        return link
+
+    def refuse(key, reason, **values):
+        return dataclasses.replace(link, kind=REFUSE, reason=reason,
+                                   text=texts.text(key, tool=link.tool.name, **values))
+
+    checked = link.check_constraints(turn, {name for name, value in link.arguments
+                                            if name not in kinds or not attachments.empty(value)})
+    if checked.kind == REFUSE:
+        return checked
+
+    prepared = {}
+    for name, value in link.arguments:
+        if name not in kinds:
+            continue
+        try:
+            parts = attachments.prepare(turn.ctx, turn.activity_id, value,
+                                        selected=turn.selected.get(id(link.call), {}).get(name))
+        except attachments.AttachmentRefused as error:
+            key, reason = _ATTACHMENT_REFUSALS[type(error)]
+            hidden = link.hidden and name in link.hidden.secrets
+            return refuse(key, reason, argument=name, name=name if hidden else error.name[:120])
+        path = next((part.source for part in parts if part.chunk is None), None)
+        if path is not None:
+            if link.hidden and name in link.hidden.secrets:
+                return refuse('refused.secret_path', 'attachment_file', argument=name)
+            if not state.SETTINGS.attachments.allow_paths_instead_of_chunks:
+                return refuse('refused.paths_disabled', 'attachment_file', argument=name, path=path)
+            from modules.recognizer.launch.paths import READ_TOOL
+            found = turn.ctx.kernel_find_tool_atomic(READ_TOOL, False)
+            if found is None or not machine.decide(turn.ctx, found[0], turn.rights, turn.aliases).allowed:
+                return refuse('refused.read_unavailable', 'attachment_file', argument=name, path=path)
+        prepared[name] = parts
+    return dataclasses.replace(link, chunks=prepared)
 
 
 def _decide(turn, call, exact):
@@ -412,6 +467,7 @@ def _answer(turn, chain, index):
 
 #: Отказ по вложению: вид → (ключ текста банка, причина для оповещения).
 _ATTACHMENT_REFUSALS = {
+    attachments.AmbiguousAttachment: ('refused.ambiguous_chunks', 'ambiguous_chunks'),
     attachments.AttachmentNotFound: ('refused.attachment', 'attachment'),
     attachments.AttachmentIsFile: ('refused.attachment_file', 'attachment_file'),
     attachments.AttachmentBadList: ('refused.attachment_list', 'attachment_list'),
@@ -424,17 +480,20 @@ def _params(turn, chain, rights):
     сообщения — копии прав на все звенья ниже (вложенный вызов найдёт право в ленте обёртки; у корня комнаты права
     вызвавшего за горизонт не проникают — их дают копии)."""
     link = chain[0]
-    arguments = check.effective_arguments(turn.ctx, link.tool, tuple(_arguments(turn, link)), rights[link.tool.name])
+    arguments = check.effective_arguments(turn.ctx, link.tool, tuple(_arguments(link)), rights[link.tool.name])
     if len(chain) > 1:
         arguments += ((PAYLOAD_ARGUMENT, _params(turn, chain[1:], rights)),)
     return ToolLaunchParams(link.tool.name, arguments, start_messages=_rights_copies(turn, chain[1:]))
 
 
-def _arguments(turn, link):
-    kinds = {argument.name: argument.kind for argument in link.tool.arguments}
+def _arguments(link):
     for name, value in link.arguments:
-        if kinds.get(name) == CHUNKS_KIND:
-            yield name, attachments.resolve(turn.ctx, turn.activity_id, value)
+        if name in link.chunks:
+            parts = link.chunks[name]
+            for part in parts:
+                if part.chunk is None:
+                    raise attachments.AttachmentIsFile(part.source)
+            yield name, tuple(part.chunk for part in parts)
         else:
             yield name, _as_text(value)
 

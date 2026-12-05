@@ -51,7 +51,8 @@ def fingerprint(ctx, links, chain):
     for link, resolved in zip(links, chain, strict=True):
         arguments = dict(link.arguments + link.defaults)
         has_secrets = has_secrets or any(arg.secret and arg.name in arguments for arg in resolved.tool.arguments)
-        values = tuple((name, value if isinstance(value, str) else tuple(chunk.id.value for chunk in value))
+        values = tuple((name, value if isinstance(value, str) else tuple(
+            ('literal', part.source) if part.literal else part.chunk.id.value for part in resolved.chunks[name]))
                        for name, value in sorted(arguments.items()))
         records.append((link.tool, values))
     try:

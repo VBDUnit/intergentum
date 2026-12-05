@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Автозамена путей: история, штатные права и слоты, закрытие подготовки при восстановлении."""
+import json
+
+from kernel.entities.chunks import TextChunk
 from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.message import Message
 from tests.stand.recognizer._support import A, RecognizerStandCase, as_module, TESTER
@@ -40,6 +43,125 @@ class PathsTest(RecognizerStandCase):
                                                                            identifier=identifier)
             self.acts.kernel_add_message_atomic(self.agent_id, Message((chunk,), author=self.root))
         return chunk
+
+    def structured(self, value):
+        call = json.dumps({'name': 'show', 'arguments': {'files': value}}, ensure_ascii=False)
+        self.say(self.agent_id, f'<tool_call>{call}</tool_call>')
+
+    async def test_explicit_text_boundaries_and_mixed_read(self):
+        image = self.attach('image')
+        literal = '# Plan\n\n  Paragraph, with "quotes" and \\slashes.\n'
+        self.structured([literal, image.visible_name, './data.bin', literal])
+        self.assertEqual(len(self.reads()), 1)
+        self.attach('image')  # одноимённое вложение появилось за время чтения
+        binary = self.deliver(self.reads()[0])
+        self.assertTrue(await self.wait_for(lambda: bool(self.got)))
+        first, second, third, fourth = self.got[0]['files']
+        self.assertIs(second, image)
+        self.assertIs(third, binary)
+        self.assertEqual((first.text, fourth.text), (literal, literal))
+
+    async def test_escaped_unicode_in_literal_chunk(self):
+        self.say(self.agent_id, r'<tool_call>{"name":"show","arguments":{"files":["Launch \ud83d\ude80."]}}</tool_call>')
+        self.assertTrue(await self.wait_for(lambda: bool(self.got)))
+        self.assertEqual(self.got[0]['files'][0].text, 'Launch 🚀.')
+
+    async def test_free_prose_keeps_terminal_newline(self):
+        prose = 'See docs/plan.md for details.\nKeep this line too.\n'
+        self.structured(prose)
+        self.assertTrue(await self.wait_for(lambda: bool(self.got)))
+        self.assertEqual([c.text for c in self.got[0]['files']], [prose])
+        self.assertFalse(self.reads())
+
+    def test_ambiguous_values_refuse_before_any_read(self):
+        eight = '\n'.join(['./a.bin'] * 8)
+        for value in ([''], ['   '], ['./a.bin', ''], 'report.md', ['report.md'],
+                      'README', 'Готово', 'План на завтра', 'Heading here.\n# Notes',
+                      'One sentence.\nTwo  spaces.', 'One sentence.\n\t\nNext sentence.',
+                      'One sentence.\nNext sentence.\n\n', eight + '\n./b.bin',
+                      './a.bin\nSome explanatory text.'):
+            with self.subTest(value=value):
+                self.structured(value)
+                self.assertIn('ambiguous', self.text_of(self.calls()[-1]))
+                self.assertFalse(self.reads())
+                self.assertFalse(self.got)
+
+    async def test_list_spellings_keep_one_multiline_chunk(self):
+        literal = 'First line.\n\n  Last line.\n'
+        for form in ('[' + json.dumps(literal) + ']', '(' + json.dumps(literal) + ',)',
+                     '{' + json.dumps(literal) + ',}', '\n  - |2+\n    First line.\n\n      Last line.\n'):
+            with self.subTest(form=form):
+                self.got.clear()
+                self.say(self.agent_id, 'tool: show\nfiles: ' + form)
+                self.assertTrue(await self.wait_for(lambda: bool(self.got)))
+                self.assertEqual([chunk.text for chunk in self.got[0]['files']], [literal])
+        self.assertFalse(self.reads())
+
+    def test_unconstrained_chunks_fail_before_classifying_or_reading(self):
+        agent = self.agent()
+        self.right(agent, 'show', extra='arguments: {}')
+        self.right(agent, 'read_binary_file')
+        for value in ('["./a.bin"]', '|-\n  # Heading\n\n  Draft.'):
+            self.say(agent, 'tool: show\nfiles: ' + value)
+            answer = self.feed(agent)[-1]
+            self.assertIn('no right sets a constraint', self.text_of(answer))
+            self.assertFalse(any(self.meta_of(m).get('recognizer.path_read') for m in self.feed(agent)))
+
+    async def test_nine_visible_names_include_the_original_multiline_text_chunk(self):
+        chunks = [self.attach('photo-' + str(i)) for i in range(8)]
+        with as_module(TESTER):
+            chunk = TextChunk('# Heading\n\n  Notes.\n')
+            self.acts.kernel_add_message_atomic(self.agent_id, Message((chunk,), author=self.root))
+        chunks.append(chunk)
+        self.structured('\n'.join(c.visible_name for c in chunks))
+        self.assertTrue(await self.wait_for(lambda: bool(self.got)))
+        self.assertEqual(self.got[0]['files'], tuple(chunks))
+        self.assertFalse(self.reads())
+
+    def test_eight_free_paths_are_accepted(self):
+        self.structured('\n'.join('./file-' + str(i) for i in range(8)))
+        self.assertEqual(len(self.reads()), 8)
+
+    def test_tool_caller_requires_own_effective_read_right(self):
+        self.register_tool('parent', arguments=())
+        caller = self.child(self.agent_id, 'parent')
+        self.right(caller, 'show')
+        self.say(caller, 'tool: show\nfiles: ./sample')
+        self.assertIn('cannot call read_binary_file', self.text_of(self.feed(caller)[-1]))
+        self.assertFalse(any(self.meta_of(m).get('recognizer.path_read') for m in self.feed(caller)))
+        self.right(caller, 'read_binary_file')
+        self.say(caller, 'tool: show\nfiles: ./sample')
+        self.assertEqual(sum(bool(self.meta_of(m).get('recognizer.path_read')) for m in self.feed(caller)), 1)
+
+    def test_wrapper_argument_without_constraint_prevents_child_read(self):
+        self.register_tool('wrap', arguments=(A('label'),), wraps_next_call=True)
+        self.right(self.agent_id, 'wrap', extra='arguments: {}')
+        self.say(self.agent_id, 'tool: wrap\nlabel: outer\n---\ntool: show\nfiles: ./sample')
+        self.assertIn('no right sets a constraint', self.text_of(self.calls()[-1]))
+        self.assertFalse(self.reads())
+
+    async def test_secret_literal_stays_out_of_pending_plan(self):
+        async def receive(files, private):
+            self.got.append(private[0].text)
+            return 'received'
+
+        self.register_tool('receive', receive, arguments=(A('files', 'chunks'), A('private', 'chunks', secret=True)))
+        self.right(self.agent_id, 'receive')
+        self.say(self.agent_id, 'tool: receive\nfiles: ./sample\nprivate: ["private line\\nmore private text"]')
+        pending = next(m for m in self.calls() if self.meta_of(m).get('recognizer.path_pending'))
+        self.assertNotIn('private line', repr(self.meta_of(pending)))
+        self.assertNotIn('private line', self.text_of(pending))
+        self.deliver(self.reads()[0])
+        self.assertTrue(await self.wait_for(lambda: bool(self.got)))
+        self.assertEqual(self.got, ['private line\nmore private text'])
+
+    def test_secret_path_is_not_published_by_a_public_read(self):
+        self.register_tool('private_input', arguments=(A('data', 'chunks', secret=True),))
+        self.right(self.agent_id, 'private_input')
+        self.say(self.agent_id, 'tool: private_input\ndata: ./sensitive-filename')
+        self.assertTrue(self.meta_of(self.calls()[-1]).get('recognizer.refused'))
+        self.assertNotIn('sensitive-filename', repr(self.calls()))
+        self.assertFalse(self.reads())
 
     async def test_punctuated_lists_use_existing_chunks_in_both_modes(self):
         left, right = self.attach('photo-a'), self.attach('photo-b')
@@ -112,8 +234,8 @@ class PathsTest(RecognizerStandCase):
         answers = [m for m in self.feed(other) if self.meta_of(m).get('answer')]
         self.assertEqual(len(answers), 1)
         self.assertTrue(all(self.meta_of(m).get('recognizer.refused') for m in answers))
-        self.assertFalse(any('tool: show' in self.text_of(m) for m in self.feed(other)
-                             if self.meta_of(m).get('type') != 'tool'))
+        self.assertEqual(self.meta_of(answers[0])['recognizer.tool'], 'show')
+        self.assertFalse(any(self.meta_of(m).get('recognizer.path_read') for m in self.feed(other)))
 
     def test_failed_read_removes_target_and_late_success_cannot_launch_it(self):
         from kernel.entities.chunks import TextChunk
@@ -328,8 +450,8 @@ class PathsTest(RecognizerStandCase):
 
     def test_bracketed_filename_is_not_mistaken_for_a_list(self):
         self.say(self.agent_id, 'tool: show\nfiles: [draft].pdf')
-        self.assertEqual(len(self.reads()), 1)
-        self.assertEqual(self.meta_of(self.reads()[0])['recognizer.args'], 'path=[draft].pdf')
+        self.assertEqual(self.reads(), [])
+        self.assertIn('ambiguous', self.text_of(self.calls()[-1]))
         self.assert_no_warnings(self.kernel)
 
     async def test_multiline_paths_are_still_supported(self):

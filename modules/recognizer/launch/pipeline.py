@@ -24,7 +24,7 @@ from modules.recognizer.scoring import names
 
 
 
-def handle(ctx, activity_id, message, *, secret_values=()):
+def handle(ctx, activity_id, message, *, secret_values=(), selected=()):
     """Одно сообщение ленты активности `activity_id` — от гейтов до ответов."""
     if ctx.kernel_is_snapshot_loading_atomic():
         return
@@ -51,7 +51,7 @@ def handle(ctx, activity_id, message, *, secret_values=()):
                                  f'сообщение {message.id.value} больше предела сканирования — не сканировалось')
         return
     try:
-        _respond(ctx, activity_id, message, found, secret_values)
+        _respond(ctx, activity_id, message, found, secret_values, selected)
     except EventCascadeError:
         raise
     except Exception as error:                           # граница изоляции — одно сообщение (решение владельца 10.11)
@@ -64,7 +64,7 @@ def handle(ctx, activity_id, message, *, secret_values=()):
             notes.put(ctx, activity_id, texts.text('remark.unparsed'))
 
 
-def _respond(ctx, activity_id, message, found, secret_values):
+def _respond(ctx, activity_id, message, found, secret_values, selected):
     report = state.DETECTOR.detect(found, lambda name: known(ctx, name))
     if not report.calls and not report.attempts:
         _mark_scanned(message)
@@ -73,7 +73,7 @@ def _respond(ctx, activity_id, message, found, secret_values):
         _mark_scanned(message)                           # чужой автор — не наш собеседник: без замечаний
         return
     from modules.recognizer.launch import respond
-    respond.respond(ctx, activity_id, message, report, secret_values=secret_values)
+    respond.respond(ctx, activity_id, message, report, secret_values=secret_values, selected=selected)
 
 
 def _own(ctx, activity_id, message):

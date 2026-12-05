@@ -157,6 +157,22 @@ class RepeatAsksTest(WithLoopGuardCase):
         await wait_until_async(lambda: len(self.questions()) == 1)
         self.assertEqual(len(self.started), 3)
 
+    async def test_literal_chunks_compare_by_complete_text(self):
+        async def collect(files):
+            self.started.append(files[0].text)
+            return 'received'
+
+        self.register_tool('collect', collect, arguments=(A('files', 'chunks'),))
+        self.right(self.agent_id, 'collect')
+        for index, suffix in enumerate(('first', 'second', 'second')):
+            literal = 'line\n' * 500 + suffix
+            call = json.dumps({'name': 'collect', 'arguments': {'files': [literal]}})
+            self.say(self.agent_id, f'<tool_call>{call}</tool_call>')
+            if index < 2:
+                await self.ran(index + 1)
+        self.assertEqual(len(self.questions()), 1)
+        self.assertEqual(len(self.started), 2)
+
     async def test_a_previous_preview_without_a_fingerprint_is_not_a_repeat(self):
         self.call()
         await self.ran(1)

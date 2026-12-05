@@ -182,14 +182,8 @@ class _Parser:
                     raise ParseFailure(FAIL_TRUNCATED, 'экран оборван')
                 code = text[i + 1]
                 if code == 'u':
-                    digits = text[i + 2:i + 6]
-                    if len(digits) < 4:
-                        raise ParseFailure(FAIL_TRUNCATED, 'экран \\u оборван')
-                    try:
-                        parts.append(chr(int(digits, 16)))
-                    except ValueError:
-                        raise ParseFailure(FAIL_SYNTAX, f'плохой экран \\u{digits}') from None
-                    i += 6
+                    char, i = _unicode_escape(text, i)
+                    parts.append(char)
                 elif code in _ESCAPES:
                     parts.append(_ESCAPES[code])
                     i += 2
@@ -214,6 +208,27 @@ class _Parser:
             return (int(raw) if raw.lstrip('-').isdigit() else float(raw)), j
         except ValueError:
             raise ParseFailure(FAIL_SYNTAX, f'не число {raw!r}') from None
+
+
+def _unicode_escape(text, start):
+    """JSON кодирует символы за пределами BMP парой UTF-16, в тексте чанка это один символ."""
+    def unit(pos):
+        digits = text[pos + 2:pos + 6]
+        if len(digits) < 4:
+            raise ParseFailure(FAIL_TRUNCATED, 'экран \\u оборван')
+        if any(ch not in '0123456789abcdefABCDEF' for ch in digits):
+            raise ParseFailure(FAIL_SYNTAX, 'неверный экран Unicode')
+        return int(digits, 16)
+
+    first = unit(start)
+    end = start + 6
+    if 0xD800 <= first <= 0xDBFF and text.startswith('\\u', end):
+        second = unit(end)
+        if 0xDC00 <= second <= 0xDFFF:
+            return chr(0x10000 + ((first - 0xD800) << 10) + second - 0xDC00), end + 6
+    if 0xD800 <= first <= 0xDFFF:
+        raise ParseFailure(FAIL_SYNTAX, 'непарный суррогат Unicode')
+    return chr(first), end
 
 
 def _bare_continues(text, i):

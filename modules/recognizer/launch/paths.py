@@ -35,7 +35,12 @@ def _find(ctx, caller, message_id):
 
 
 def _render(ctx, calls):
-    return '\n\n'.join(ctx.kernel_generate_tool_call_text_atomic(tool, arguments) for tool, arguments in calls)
+    printed = []
+    for tool, arguments in calls:
+        pairs = tuple((name, value if isinstance(value, str) else loose_json.dump([source for source, _ in value]))
+                      for name, value in arguments)
+        printed.append(ctx.kernel_generate_tool_call_text_atomic(tool, pairs))
+    return '\n\n'.join(printed)
 
 
 def _message(text, author):
@@ -45,23 +50,24 @@ def _message(text, author):
 def _plan(turn, chain):
     calls, bindings, paths, secret_values = [], [], [], []
     for call_index, link in enumerate(chain):
-        kinds = {argument.name: argument.kind for argument in link.tool.arguments}
         arguments = []
         hidden = dict(secret_args.masked_pairs(link.hidden, link.arguments))
         secret_values.append(tuple((name, value) for name, value in link.arguments
                              if link.hidden is not None and name in link.hidden.secrets))
         for name, value in link.arguments:
-            if kinds.get(name) != 'chunks':
+            if name not in link.chunks or (link.hidden and name in link.hidden.secrets):
                 arguments.append((name, hidden[name] if isinstance(hidden[name], str) else loose_json.dump(hidden[name])))
                 continue
             parts = []
-            for position, (visible, path) in enumerate(attachments.prepare(turn.ctx, turn.activity_id, value)):
-                if path is not None:
+            for position, part in enumerate(link.chunks[name]):
+                visible = part.source
+                if part.chunk is None:
                     bindings.append((call_index, name, position, len(paths)))
-                    paths.append(path)
+                    paths.append(part.source)
                     visible = attachments.pending_placeholder(len(paths))
-                parts.append(visible)
-            arguments.append((name, '\n'.join(parts)))
+                identifier = part.chunk.id.value if part.chunk is not None and not part.literal else None
+                parts.append((visible, identifier))
+            arguments.append((name, tuple(parts)))
         calls.append((link.tool.name, tuple(arguments)))
     return dict(calls=tuple(calls), bindings=tuple(bindings), results=tuple(None for _ in paths), slots=()), paths, tuple(secret_values)
 
@@ -69,8 +75,6 @@ def _plan(turn, chain):
 def expand(turn, items, links):
     """До ответов исходного сообщения заменить первый исправимый вызов; остатки разбираются тем же конвейером."""
     if not state.SETTINGS.attachments.allow_paths_instead_of_chunks or _get(turn.message, PENDING):
-        return False
-    if turn.ctx.kernel_find_tool_atomic(READ_TOOL, False) is None:
         return False
     position = 0
     while position < len(items):
@@ -86,11 +90,14 @@ def expand(turn, items, links):
         if any(link.kind != EXECUTE for link in chain) or chain[-1].wraps \
                 or len(chain) > state.SETTINGS.detector.max_chain_depth:
             continue
-        try:
+        if any(part.chunk is None for link in chain for parts in link.chunks.values() for part in parts):
+            # Путь может быть во вложенном вызове, а запрещённый аргумент — у обёртки.
+            for link in chain:
+                if not link.chunks and link.arguments:
+                    links[id(link.call)] = link.check_constraints(turn, {name for name, _ in link.arguments})
+            if any(links[id(link.call)].kind != EXECUTE for link in chain):
+                continue
             plan, paths, secret_values = _plan(turn, chain)
-        except attachments.AttachmentRefused:
-            continue                                    # штатный конвейер объяснит отсутствующее вложение/кривой список
-        if paths:
             shared = [link for link in links.values() if all(link is not part for part in chain) and
                       any((link.call.segment, link.call.span) == (part.call.segment, part.call.span) for part in chain)]
             if any(link.kind != EXECUTE for link in shared):
@@ -197,7 +204,7 @@ def answered(ctx, caller, answer):
         abort(ctx, caller, target, 'paths.failed')
         return
     results = list(plan['results'])
-    results[index] = chunks[0].visible_name
+    results[index] = (chunks[0].visible_name, chunks[0].id.value)
     plan = dict(plan, results=tuple(results))
     target.meta.set(AREA_SEMILOCAL, PENDING, plan)
     if all(result is not None for result in results):
@@ -217,15 +224,16 @@ def _complete(ctx, caller, target, plan):
             _render(ctx, plan['calls']):
         abort(ctx, caller, target, 'paths.changed')
         return
-    arguments = [dict(pairs) for _, pairs in plan['calls']]
+    arguments = [{name: list(value) if isinstance(value, tuple) else value for name, value in pairs}
+                 for _, pairs in plan['calls']]
     for call_index, name, position, read_index in plan['bindings']:
-        parts = arguments[call_index][name].split('\n')
-        parts[position] = plan['results'][read_index]
-        arguments[call_index][name] = '\n'.join(parts)
+        arguments[call_index][name][position] = plan['results'][read_index]
     calls = tuple((tool, tuple(values.items())) for (tool, _), values in zip(plan['calls'], arguments))
     secret_values = _close(target)
     ctx.kernel_replace_message_content_atomic(caller, target.id, _message(_render(ctx, calls), target.author), 'keep_meta')
-    pipeline.handle(ctx, caller, target, secret_values=secret_values)
+    selected = tuple((tool, {name: parts for name, parts in values.items() if isinstance(parts, list)})
+                     for (tool, _), values in zip(plan['calls'], arguments))
+    pipeline.handle(ctx, caller, target, secret_values=secret_values, selected=selected)
 
 
 def abort(ctx, caller, target, reason):

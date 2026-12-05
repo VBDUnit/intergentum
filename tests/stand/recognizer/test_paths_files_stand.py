@@ -102,7 +102,7 @@ class PathsFilesTest(RecognizerStandCase):
     async def test_two_real_files_and_target_all_use_slots(self):
         world.write_bytes(self.workspace + '/one.bin', b'one')
         world.write_bytes(self.workspace + '/two.bin', b'two')
-        self.say(self.agent_id, 'tool: show\nfiles: ["one.bin", "two.bin"]')
+        self.say(self.agent_id, 'tool: show\nfiles: ["./one.bin", "./two.bin"]')
         self.assertTrue(await self.wait_for(lambda: bool(self.got)))
         self.assertEqual(self.got, [(b'one', b'two')])
         self.assertTrue(await self.wait_for(lambda: any('target finished' in self.text_of(m)
@@ -132,7 +132,7 @@ class PathsFilesTest(RecognizerStandCase):
         self.assert_no_warnings(self.kernel)
 
     async def test_missing_file_does_not_start_target(self):
-        self.say(self.agent_id, 'tool: show\nfiles: missing.bin')
+        self.say(self.agent_id, 'tool: show\nfiles: ./missing.bin')
         self.assertTrue(await self.wait_for(lambda: any(self.meta_of(m).get('answer') and m.chunks
                                                        for m in self.feed(self.agent_id))))
         self.assertEqual(self.got, [])
@@ -144,7 +144,7 @@ class PathsFilesTest(RecognizerStandCase):
     async def test_path_constraint_is_checked_by_normal_read_pipeline(self):
         world.write_bytes(self.workspace + '/denied.bin', b'must not reach target')
         self.right(self.agent_id, 'read_binary_file', extra='arguments:\n  path:\n    constraint: |\n      assert: const.false\n')
-        self.say(self.agent_id, 'tool: show\nfiles: denied.bin')
+        self.say(self.agent_id, 'tool: show\nfiles: ./denied.bin')
         self.assertTrue(await self.wait_for(lambda: any(self.meta_of(m).get('answer') and m.chunks
                                                        for m in self.feed(self.agent_id))))
         self.assertEqual(self.got, [])

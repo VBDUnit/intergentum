@@ -5,10 +5,12 @@
 Видимое имя ищется по родословной в пределах комнаты. Абсолютный путь к ленте проверяет модуль файлов.
 Остальные пути обрабатывает штатная подстановка read_binary_file.
 """
+import dataclasses
 import functools
 import re
 
-from kernel.entities.predicates import MessagePredicate, SearchOptions
+from kernel.entities.chunks import Chunk, TextChunk
+from kernel.entities.predicates import ID_STARTS_WITH, MessagePredicate, SearchOptions
 from modules.recognizer import state, texts
 from modules.recognizer.detector import loose_json
 from modules.recognizer.detector.model import FAIL_BUDGET, FAIL_NESTING, ParseFailure, StepBudget
@@ -66,17 +68,23 @@ class AttachmentListNeedsBoundaries(AttachmentRefused):
     """Границы неявного списка вложений нельзя определить однозначно в бюджете поиска."""
 
 
-def resolve(ctx, activity_id, value):
-    """Значение аргумента (строка или список строк) → кортеж чанков по ссылке; не разрешилось хоть одно —
-    `AttachmentRefused`."""
-    chunks = []
-    for name, chunk in _references(ctx, activity_id, value):
-        if chunk is None:
-            if _is_path(name):
-                raise AttachmentIsFile(name)
-            raise AttachmentNotFound(name)
-        chunks.append(chunk)
-    return tuple(chunks)
+class AmbiguousAttachment(AttachmentRefused):
+    """Форма аргумента допускает несколько намерений."""
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Element:
+    """Исходное значение элемента и результат разрешения. Для пути результат появится после чтения."""
+    source: str
+    chunk: Chunk | None = None
+    literal: bool = False
+
+
+def empty(value):
+    """Только синтаксически пустой набор, включая пустую скалярную запись."""
+    if isinstance(value, str):
+        return not value.strip() or re.fullmatch(r'\s*\[\s*\]\s*', value) is not None
+    return isinstance(value, (tuple, list)) and not value
 
 
 def _items(value):
@@ -84,7 +92,10 @@ def _items(value):
         items = value
     elif isinstance(value, str):
         text = value.strip()
-        if text.startswith(('[', '{')):
+        if text.startswith(('[', '{', '(')):
+            # Допускаем перечисление в других скобках только с полностью заданными границами.
+            if (text[0], text[-1]) in (('(', ')'), ('{', '}')) and text[1:-1].lstrip().startswith(('"', "'")):
+                text = '[' + text[1:-1] + ']'
             try:
                 items, end, _ = loose_json.parse(text, 0, StepBudget(2 * len(text) + 1),
                                                  state.SETTINGS.detector.max_nesting)
@@ -111,10 +122,10 @@ def _text(value):
     return value if isinstance(value, str) else loose_json.dump(value)
 
 
-def find_by_name(ctx, activity_id, name):
+def find_by_name(ctx, activity_id, name, identifier=None):
     """Ближайший чанк с видимым именем `name` вверх по родословной в пределах комнаты — восходящим поиском ядра
     (`kernel_find_message_ascending_atomic`: своя лента, затем предки; свежие сообщения раньше старых) или `None`."""
-    predicate = MessagePredicate(chunk_name=name)
+    predicate = MessagePredicate(chunk_name=name, chunk_id_condition=ID_STARTS_WITH, chunk_id_value=identifier)
     found = ctx.kernel_find_message_ascending_atomic(activity_id, predicate, SearchOptions())
     return predicate.matching_chunk(found[1]) if found is not None else None
 
@@ -161,44 +172,99 @@ def _feed_path(name):
     return path == FEED_DIRECTORY or path.startswith(FEED_DIRECTORY + '/')
 
 
-def _references(ctx, activity_id, value):
+def _path_form(name):
+    if not _is_path(name) or '://' in name or '\n' in name:
+        return False
+    return (name.startswith(('/', './', '../', '\\', '.\\', '..\\')) or
+            bool(re.match(r'^[A-Za-z]:[/\\]', name)) or not any(ch.isspace() for ch in name))
+
+
+def _filename_like(name):
+    """Имя с расширением или отдельный адрес с неясными границами."""
+    return bool(re.search(r'\.[\w-]+$', name)) or _is_path(name) and not any(ch.isspace() for ch in name)
+
+
+def _prose(line):
+    # Конец предложения плюс слова. Точка внутри имени файла этого признака не даёт.
+    return (line.endswith(('.', '!', '?', '…', '。', '！', '？')) and
+            (len(line.split()) >= 2 or line.endswith(('。', '！', '？'))))
+
+
+def prepare(ctx, activity_id, value, *, selected=None):
+    """До любых чтений определить все элементы одного аргумента."""
     items, scalar = _items(value)
 
     @functools.cache
-    def lookup(name):
+    def lookup(name, identifier=None):
         if _feed_path(name):
+            chunk = None
             if ctx.kernel_module_exists_atomic('files'):
-                return ctx.kernel_call_module_function_atomic('files', 'feed_attachment', name, activity_id)
-            return None
-        return find_by_name(ctx, activity_id, name) if not _is_path(name) else None
+                chunk = ctx.kernel_call_module_function_atomic('files', 'feed_attachment', name, activity_id)
+            if chunk is None:
+                raise AttachmentNotFound(name)
+            return chunk
+        return find_by_name(ctx, activity_id, name, identifier) if '.' in name and not _is_path(name) else None
 
-    names = [line.strip() for item in items for line in item.split('\n') if line.strip()]
-    refs = [(name, lookup(name)) for name in names]
-    if scalar and any(chunk is None for _, chunk in refs):
-        budget = StepBudget(_DELIMITED_LOOKUPS)
+    def element(raw, explicit):
+        name = raw.strip()
+        if not name:
+            raise AmbiguousAttachment(raw)
+        if explicit and ('\n' in raw or '\r' in raw):
+            return Element(raw, TextChunk(raw), True)
+        chunk = lookup(name)
+        if chunk is not None or _path_form(name):
+            return Element(name, chunk)
+        if _prose(name) or explicit and not re.search(r'[./\\]', name):
+            return Element(raw, TextChunk(raw), True)
+        raise AmbiguousAttachment(name)
+
+    if selected is not None:
+        # После ожидания чтений видимые имена могут затениться. Перепроверяем
+        # доступность выбранного объекта в той же области по его исходному id.
+        if scalar or tuple(items) != tuple(source for source, _ in selected):
+            raise AttachmentBadList(_text(value))
+        parts = []
+        for source, identifier in selected:
+            if identifier is None:
+                parts.append(Element(source, TextChunk(source), True))
+            else:
+                chunk = lookup(source, identifier)
+                if chunk is None or chunk.id.value != identifier:
+                    raise AttachmentNotFound(source)
+                parts.append(Element(source, chunk))
+        return tuple(parts)
+    if not scalar:
+        return tuple(element(item, True) for item in items)
+    if not value.strip():
+        return ()
+    lines = value.splitlines()
+    names = [line.strip() for line in lines if line.strip()]
+    if all(lookup(name) is not None for name in names):
+        return tuple(Element(name, lookup(name)) for name in names)
+    if len(lines) > 1 and (len(lines) > 8 or any(
+            not line.strip() or line.startswith('#') or '  ' in line for line in lines)):
+        raise AmbiguousAttachment(value)
+    budget = StepBudget(_DELIMITED_LOOKUPS)
+    parts = []
+    try:
+        for name in names:
+            resolved = None if lookup(name) is not None else _delimited(name, lookup, budget)
+            if resolved:
+                parts.extend(Element(part, chunk) for part, chunk in resolved)
+            else:
+                parts.append(element(name, False))
+    except AmbiguousAttachment:
         try:
-            expanded = []
-            for name, chunk in refs:
-                parts = _delimited(name, lookup, budget) if chunk is None else None
-                expanded.extend(parts or [(name, chunk)])
-            if len(names) > 1 and any(chunk is None for _, chunk in expanded):
-                # Перенос после разделителя бывает частью одного списка, например «a,\nb».
-                joined = _delimited(value.strip(), lookup, budget)
-                if joined:
-                    expanded = joined
-            refs = expanded
+            joined = _delimited(value.strip(), lookup, budget) if len(names) > 1 else None
         except ParseFailure:
             raise AttachmentListNeedsBoundaries(value) from None
-    for name, chunk in refs:
-        if _feed_path(name) and chunk is None:
-            raise AttachmentNotFound(name)
-    return refs
-
-
-def prepare(ctx, activity_id, value):
-    """Разобрать значение для автозамены: `(видимое имя, путь или None)` на позицию.
-
-    Виртуальные пути всегда остаются ссылками на ленту, даже если чанк отсутствует.
-    """
-    return tuple((name if _feed_path(name) else chunk.visible_name, None) if chunk is not None else (None, name)
-                 for name, chunk in _references(ctx, activity_id, value))
+        if not joined:
+            raise
+        return tuple(Element(part, chunk) for part, chunk in joined)
+    except ParseFailure:
+        raise AttachmentListNeedsBoundaries(value) from None
+    if all(part.literal for part in parts):
+        return (Element(value, TextChunk(value), True),)
+    if any(part.literal for part in parts):
+        raise AmbiguousAttachment(value)
+    return tuple(parts)
