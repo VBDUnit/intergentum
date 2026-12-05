@@ -92,7 +92,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_video_audio.md" = "b13b322f974629f1a2f744d7e75530da"
 "docs_ru/canon/canon.dontunpackthisinfrountedplease" = "b7e715b37f568f90f5beffde3f437c63"
 "docs_ru/canon/concept/docs_conventions.md" = "ec4cf069bc3b2e4c4a3efa1000b30e33"
-"docs_ru/canon/concept/kernel/concept_000_overview.md" = "9f6cd73eaccc038e20304dad0e17c366"
+"docs_ru/canon/concept/kernel/concept_000_overview.md" = "969f4ad28364866b7054fa973a365b79"
 "docs_ru/canon/concept/kernel/concept_006_sync_primitives.md" = "4a7d5dfec300f4a9f1b0a55de5efa4b4"
 "docs_ru/canon/concept/kernel/concept_010_message.md" = "8ddd15f408defd48bae9206fbb5899e7"
 "docs_ru/canon/concept/kernel/concept_020_activity.md" = "85e66fe6730bc9b21886929de7f1db0f"
@@ -1593,4 +1593,9 @@ files = 160
 [[history]]
 date = "2026-12-05"
 verdict = "owner-2026-12-05: единое название Intergentum в русской документации"
+files = 160
+
+[[history]]
+date = "2026-12-05"
+verdict = "Уточнение readme в документации"
 files = 160

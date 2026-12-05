@@ -1,0 +1,14 @@
+---
+# SPDX-License-Identifier: CC-BY-4.0
+name: fiction-form-novel
+description: Build a novel across chapters and interlocking arcs. Use for роман and novel-length projects.
+---
+
+Choose the question that can stay alive for a whole book: who inherits the ship is answerable in one scene; what the heirs do to one another while nobody can leave can sustain decades. Draft two possible endings with different costs. Lay out the coarse turns before enumerating events. Give each major thread a desire, a decision and a collision with another thread. Reserve a separate character steward for each principal. Keep their private knowledge distinct.
+
+In the detailed pass, trace consequences between distant chapters. If a chapter can move anywhere, test what decision should make the next one possible. Alternate compression and duration: twenty uneventful years may take a paragraph; spend pages on the first daughter who refuses her parents' destination. Track when a thread last appeared and what the reader will remember. End each session by saving a chapter, state changes and the next live decision. At revision reread the opening after the ending; find a detail that now carries a second meaning without predicting the solution.
+
+```tool-grants
+tools: []
+deny: []
+```

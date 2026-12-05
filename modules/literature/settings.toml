@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+#@ title = { ru = "Литературная мастерская", en = "Fiction workshop" }
+#@ help = { ru = "Автор художественной прозы, редакционная комната и навыки работы над рукописью.", en = "Fiction author, editorial team and manuscript craft skills." }
+[module]
+name = "literature"
+requires_modules = ["roles", "skills", "files", "graphs", "documents"]

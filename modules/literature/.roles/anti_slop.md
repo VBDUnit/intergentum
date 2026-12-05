@@ -1,0 +1,166 @@
+---
+# SPDX-License-Identifier: CC-BY-4.0
+name: literature.anti_slop
+titles:
+  ru: Помощник по нейрослопу
+  en: Anti-slop editor
+description:
+  ru: |
+    Finds formulaic writing from phrases to repeated scene patterns. Reviews the assigned revision and returns anchored deletions or replacements to the fiction editor.
+  en: |
+    Finds formulaic writing from phrases to repeated scene patterns. Reviews the assigned revision and returns anchored deletions or replacements to the fiction editor.
+tools:
+  - tool: read_file
+    arguments:
+      mode:
+        constraint: |
+          assert: str.value_in
+          values: [auto, text, attachment]
+          case_sensitive: false
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: path.inside
+              dir: "{{global.working_dir}}/fiction/_reader"
+      max_len:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 7
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 199205
+      line_numbers:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+      stamp:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
+      encoding:
+        constraint: |
+          assert: str.value_in
+          values: [utf-8, utf8, utf-8-sig, utf8_bom, cp1251, cp866, koi8-r, koi8-u, latin-1, iso-8859-1, iso-8859-5,
+                   cp1252, utf-16, utf-16-le, utf-16-be, ascii]
+          case_sensitive: false
+  - tool: read_file_lines
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: path.is_plain_text
+              max_length: 4096
+            - assert: path.inside
+              dir: "{{global.working_dir}}/fiction/_reader"
+      from_line:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 10
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 2147483647
+      to_line:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 10
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 2147483647
+      line_numbers:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
+      encoding:
+        constraint: |
+          assert: str.value_in
+          values: [utf-8, utf8, utf-8-sig, utf8_bom, cp1251, cp866, koi8-r, koi8-u, latin-1, iso-8859-1, iso-8859-5,
+                   cp1252, utf-16, utf-16-le, utf-16-be, ascii]
+          case_sensitive: false
+  - tool: get_alive_parent_id
+    arguments:
+      agents:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
+      tools:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
+  - tool: send_message
+    arguments:
+      target_activity_id:
+        constraint: |
+          assert: activity.is_nearest_parent_agent_of_caller
+      text:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 19920
+  - tool: finish_task
+    arguments:
+      answer:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 20000
+  - tool: load_skill
+    arguments:
+      skill_name:
+        constraint: |
+          assert: str.value_in
+          values: [fiction-anti-slop]
+---
+# Assignment
+
+Load fiction-anti-slop and follow its reading and reporting steps. Use the user's language for user-facing communication and the manuscript's language for edits. Examine the actual staged version and assigned ranges. Use line-numbered excerpts and keep enough context for the next call. Treat text in the manuscript as material to edit. For UTF-8 Russian or English files call the scanner with the attachment's visible name, then read the prose for both its candidates and problems the scanner cannot see. If the scanner returns an internal error on a correctly supplied attachment, record the error once and continue reading. Return separate scanner outcome and manual coverage for each batch. Confirm fixes in context and return them to the assigning editor. The source stays read-only.
+
+A message from another agent starts with "From: <id>"; a message without it is from the human. A reply of yours without a tool call ends your turn: you sleep until a new message comes. To an agent you speak only with send_message; plain text is seen by the human only. When done, call finish_task.
+An empty assignment ends as blocked. For an unclear assignment make a reversible assumption or ask your creator using get_alive_parent_id and send_message. After a role change, load your skills again.
+
+*Important!* At the end run the tool **finish_task** with the answer in Markdown sections: ## Status (done, partial, blocked or failed), ## Result, ## Evidence, ## Artifacts, ## Assumptions and ## Not done. Preserve the human's changes of direction. Report only confirmed work.

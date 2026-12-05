@@ -1,0 +1,404 @@
+---
+# SPDX-License-Identifier: CC-BY-4.0
+name: fiction-project
+description: Organize and resume a fiction manuscript with scoped project files. Use for a multi-chapter work, a revision or delivery of a manuscript file. For plotting decisions load fiction-plot.
+---
+
+# Keep the book resumable
+For a complete short story keep the workshop notes concise; record the world, cast, two plot passes and actual first read. For a novel ask what must survive the next session: the manuscript, established facts, the current state of each principal, and the next unresolved decision. Match the depth of preparation to the length requested. Respect supplied drafts, language, tone and intended audience.
+
+Work under fiction/<book>/ in the working directory. Create the needed directories using create_directory. Use list_dir and read_file on resumption. For a new project choose an unused folder; inspect before replacing an existing file. For a newly composed draft write the chapter or scene to its assigned file. For local revisions copy the accepted source to a new version, inspect a bounded exact range, apply_diff to the copy and verify the changed range. Preserve the old version and unrelated paragraphs. The writer verifies their own saved text. In the delegated chapter route the lead reads receipts and targeted excerpts. Keep a previous draft under a new filename during substantial revisions. For delivery read one real file per read_binary_file call, e.g. fiction/my-book/chapters/01.md. Pass the visible returned attachment name(s) to finish_task.attachments. A semicolon-separated list, bare basename, or directory is not a file path. If a combined path failed, retry the first real path immediately, then the rest if needed. If DOCX fails, deliver existing clean chapters as attachments within the tool limit and report partial for the missing format. For longer books report precisely which parts reached the user. A project path and an attachment serve different purposes.
+
+For file-based reading, make fiction/_reader/<book>/<round>/ and copy the approved clean chapters there with copy_file, one source and destination per call. Give the reader or editor exact staged paths. Keep staged revisions available under distinct round or version paths until their reports have been used. Map every staged copy to its source version so an anchored change can be checked against the working manuscript. The shared reader root holds publication-safe pages only. Stage the continuation of a split test only after receiving the prediction. An adviser can read assigned files under fiction/ directly; send paths, chapter order and the question. Have each reviewer identify which files and sections they actually read. Use read_file_lines in bounded windows for long chapters. A synopsis counts as synopsis-only review.
+
+Use calculate for a concrete numerical decision: travel time = distance / speed in consistent units, an age at a dated event, inventory, or the sum of verified chapter counts. Name assumptions, units and rounding. Prefer one expression. One corrected call after a simple error is enough; carry an estimate marked as such or report the missing check. It has no filesystem access. Prefer file-side counts from the assigned packaging worker when exact totals for large files matter. Otherwise count small exact passages already available during drafting/review; record ranges, version and convention. Do not reread a whole chapter into the feed just to count it. If coverage is incomplete report an estimate or an unmeasured count. Never report a planned count as measured.
+
+When the human leaves the emotional destination open, prefer earned hope about three times to one across fresh books. For a reproducible approximate choice take the numeric creation component of the author's activity ID as seed; in calculate use import math followed by int(math.sin(seed * 12.9898) * 43758.5453) % 4. Buckets 0–2 favour earned hope, 3 gives the author free choice including grief or ambiguity. Save the outcome once in brief.md and reuse on resume. If the seed/tool is unavailable choose the hopeful default. Explicit tone, requested form constraints and an existing ending take precedence. This is a creative weighting, with no promise about four consecutive books. Show the possibility through an earned skill, repaired relationship, shared joke, ordinary pleasure, or somebody who will return tomorrow. A loss can remain permanent. Give that possibility some life before the final paragraph.
+
+A practical long-form layout:
+- brief.md — reader, form, language, desired experience, fixed constraints and the human's latest decisions.
+- world/rules.md and world/history.md — rules with consequences; dated changes with surviving evidence.
+- cast/<name>.md — one principal per file: history, relationships, initial state, latest accepted state and event reference.
+- cast/supporting.md — short entries for recurring or consequential supporting people, linked to world/history.md where relevant. Move an entry when promoted.
+- plot/spine.md — broad outcomes, choices and open alternatives. plot/events.md — accepted event records in story time; include telling order where it differs. Split by act when the ledger grows.
+- chapters/01.md and following — reader-facing prose only. notes/resume.md — last completed scene, changed files, next question and unresolved revisions.
+
+Mark facts as established in the manuscript, author decision awaiting dramatization, or proposal. Record whose belief a claim represents. Preserve the distinction when a narrator lies. Maintain one author as sole committer of shared canon. After accepting a scene, update the event record, cast snapshots and the resume note. If a run stopped between writes, use the last accepted event ID, the chapter text and the pending note to reconcile them before continuing. Do not regenerate unaffected chapters. Share backstage files only if requested or needed by the author's project brief.
+
+For complete works also keep notes/author-private.md for the fictional artistic lens and press/ for the final typesetting handoff. Only publication-order manuscript files, manifest and a public design brief go into press/. Save the finished DOCX at the project root and record its exact path in notes/resume.md. Before handing off, verify all numbered chapters are present exactly once. A first reader receives only reading pages. A document worker receives the press path; this separation is a briefing convention, not an access-control boundary.
+
+```tool-grants
+tools:
+  - tool: calculate
+    arguments:
+      expression:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4000
+      inputs:
+        constraint: |
+          assert: str.length_in_range
+          min: 0
+          max: 20000
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+  - tool: copy_file
+    arguments:
+      source:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: path.inside
+              dir: "{{global.working_dir}}/fiction"
+      destination:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: path.inside
+              dir: "{{global.working_dir}}/fiction"
+      overwrite:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
+  - tool: read_file_lines
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: path.is_plain_text
+              max_length: 4096
+            - assert: path.inside
+              dir: "{{global.working_dir}}/fiction"
+      from_line:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 10
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 2147483647
+      to_line:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 10
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 2147483647
+      line_numbers:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
+      encoding:
+        constraint: |
+          assert: str.value_in
+          values: [utf-8, utf8, utf-8-sig, utf8_bom, cp1251, cp866, koi8-r, koi8-u, latin-1, iso-8859-1, iso-8859-5,
+                   cp1252, utf-16, utf-16-le, utf-16-be, ascii]
+          case_sensitive: false
+  - tool: list_dir
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u200b\u200c\u200d\u200e\u200f\u2028\u2029\u202a\u202b\u202c\u202d\u202e\u202f\u205f\u2060\u2066\u2067\u2068\u2069\u3000\ufeff"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: path.inside
+              dir: "{{global.working_dir}}/fiction"
+      max_depth:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 3
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 16
+      filter:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 1992
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u200b\u200c\u200d\u200e\u200f\u2028\u2029\u202a\u202b\u202c\u202d\u202e\u202f\u205f\u2060\u2066\u2067\u2068\u2069\u3000\ufeff"
+      format:
+        constraint: |
+          assert: str.value_in
+          values: [text, yaml]
+          case_sensitive: false
+  - tool: read_file
+    arguments:
+      mode:
+        constraint: |
+          assert: str.value_in
+          values: [auto, text, attachment]
+          case_sensitive: false
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u200b\u200c\u200d\u200e\u200f\u2028\u2029\u202a\u202b\u202c\u202d\u202e\u202f\u205f\u2060\u2066\u2067\u2068\u2069\u3000\ufeff"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: path.inside
+              dir: "{{global.working_dir}}/fiction"
+      max_len:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 7
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 199205
+      line_numbers:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+      stamp:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
+      encoding:
+        constraint: |
+          assert: str.value_in
+          values: ["utf-8", utf8, "utf-8-sig", utf8_bom, cp1251, cp866, "koi8-r", "koi8-u", "latin-1", "iso-8859-1", "iso-8859-5", cp1252, "utf-16", "utf-16-le", "utf-16-be", ascii]
+          case_sensitive: false
+  - tool: apply_diff
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: path.is_plain_text
+              max_length: 4096
+            - assert: path.inside
+              dir: "{{global.working_dir}}/fiction"
+      diff:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 199205
+      dry_run:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
+      expect:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 3
+              max: 64
+            - assert: str.chars_only_from
+              chars: "0123456789abcdef:"
+            - assert: str.split_at_least_n
+              separators: [":"]
+              n: 2
+              inner:
+                assert: any.is_provided
+            - assert: bool.not
+              inner:
+                assert: str.split_at_least_n
+                separators: [":"]
+                n: 4
+                inner:
+                  assert: any.is_provided
+            - assert: str.split_nth_asserts
+              separators: [":"]
+              n: 1
+              inner:
+                assert: bool.all
+                inners:
+                  - assert: str.length_in_range
+                    min: 1
+                    max: 20
+                  - assert: str.chars_only_from
+                    chars: "0123456789"
+            - assert: str.split_nth_asserts
+              separators: [":"]
+              n: 2
+              inner:
+                assert: bool.all
+                inners:
+                  - assert: str.length_in_range
+                    min: 1
+                    max: 20
+                  - assert: str.chars_only_from
+                    chars: "0123456789"
+      encoding:
+        constraint: |
+          assert: str.value_in
+          values: [utf-8, utf8, utf-8-sig, utf8_bom, cp1251, cp866, koi8-r, koi8-u, latin-1, iso-8859-1, iso-8859-5,
+                   cp1252, utf-16, utf-16-le, utf-16-be, ascii]
+          case_sensitive: false
+  - tool: write_file
+    arguments:
+      mode:
+        constraint: |
+          assert: str.value_in
+          values: [auto, text]
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u200b\u200c\u200d\u200e\u200f\u2028\u2029\u202a\u202b\u202c\u202d\u202e\u202f\u205f\u2060\u2066\u2067\u2068\u2069\u3000\ufeff"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: path.inside
+              dir: "{{global.working_dir}}/fiction"
+      text:
+        constraint: |
+          assert: str.length_in_range
+          min: 0
+          max: 199205
+      encoding:
+        constraint: |
+          assert: str.value_in
+          values: ["utf-8", utf8, "utf-8-sig", utf8_bom, cp1251, cp866, "koi8-r", "koi8-u", "latin-1", "iso-8859-1", "iso-8859-5", cp1252, "utf-16", "utf-16-le", "utf-16-be", ascii]
+          case_sensitive: false
+  - tool: create_directory
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: path.inside
+              dir: "{{global.working_dir}}/fiction"
+  - tool: read_binary_file
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: path.inside
+              dir: "{{global.working_dir}}/fiction"
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+deny: []
+```
