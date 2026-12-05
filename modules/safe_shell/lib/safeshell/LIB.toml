@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name = "safeshell"
-version = "0.7.2"
-source_repo = "поставка SafeShell 0.7.2 (13.11.2026): контекст прогона; снятие процесса при выгрузке"
-source_commit = ""
+version = "0.8.0"
+source_repo = "https://github.com/VBDUnit/microshell"
+source_commit = "96eebd4e6ef79d676a8e91d5c1f8629923283eac"
 status = "ready"
 mirrors = []
 binary_paths = []

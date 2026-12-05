@@ -220,11 +220,12 @@ def main(method: Callable[..., Any]) -> Callable[..., Any]:
     return method
 
 
-def host(name_or_method: str | Callable[..., Any]):
+def host(name_or_method: str | Callable[..., Any], *, system: bool = False):
     """Метод на стороне вызывающего (§3.3).
 
     Зовётся ПО ИМЕНИ (§3.4), а не мешком байт: разбор делает движок, а автор
     просто пишет несколько методов. Имя по умолчанию - имя метода.
+    system=True передаёт SystemContext вместо одного файлового интерфейса.
     """
 
     def apply(method: Callable[..., Any], name: str) -> Callable[..., Any]:
@@ -234,6 +235,7 @@ def host(name_or_method: str | Callable[..., Any]):
             raise DeclarationError(
                 f"метод стороны вызывающего {name!r} должен быть асинхронным"
             )
+        setattr(method, "needs_system_context", system)
         setattr(method, _HOST_MARK, name)
         return method
 
@@ -254,15 +256,19 @@ def teardown_main(method: Callable[..., Any]) -> Callable[..., Any]:
     return method
 
 
-def teardown_host(method: Callable[..., Any]) -> Callable[..., Any]:
+def teardown_host(method=None, *, system: bool = False):
     """Завершение стороны вызывающего (§3.8).
 
     Именно эту сторону зовёт хостовая часть библиотеки, когда рабочий процесс
     умер: движка в тот момент нет, и "движок зовёт всегда" превратилось бы в
     "всегда, кроме самого важного случая".
     """
-    setattr(method, _TEARDOWN_HOST_MARK, True)
-    return method
+    def decorate(fn):
+        setattr(fn, _TEARDOWN_HOST_MARK, True)
+        setattr(fn, "needs_system_context", system)
+        return fn
+
+    return decorate(method) if method is not None else decorate
 
 
 def command(

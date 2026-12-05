@@ -46,6 +46,18 @@ _inside_handler: contextvars.ContextVar[bool] = contextvars.ContextVar(
 )
 
 
+@dataclass(frozen=True)
+class SystemContext:
+    """Trusted, host-local view of a command invocation. Never sent to the worker."""
+
+    module: Any
+    files: Any
+    wait_for: Any
+    command: str
+    run: int
+    link: int
+
+
 class _ВКонтексте:
     """Дождаться корутины В ЗАДАННОМ КОНТЕКСТЕ - без новой задачи.
 
@@ -205,6 +217,7 @@ class _Connection:
         #: экземпляры стороны хозяина, которым ещё предстоит завершение.
         self._контексты: dict[int, contextvars.Context] = {}
         self._instances: dict[tuple[int, int], Any] = {}
+        self._teardown_contexts: dict[tuple[int, int], SystemContext] = {}
         #: Обмены, чьи методы той стороны сейчас идут: номер -> хендл фона,
         #: и по прогону - какие номера его.
         self._calls: dict[int, Any] = {}
@@ -511,12 +524,19 @@ class _Connection:
                 )
             token = _inside_handler.set(True)
             try:
-                value = await getattr(instance, method.__name__)(
-                    self.host.guarded(
-                        message.get("location") or "", run=message["run"]
-                    ),
-                    message.get("data"),
-                )
+                access = self.host.guarded(message.get("location") or "", run=message["run"])
+                system_call = getattr(method, "needs_system_context", False)
+                system_teardown = getattr(declaration.teardown_host, "needs_system_context", False)
+                if system_call or system_teardown:
+                    if self.host.module_context is None:
+                        raise OSError("This command needs a system host.")
+                    system = SystemContext(self.host.module_context, access, self.host.door.wait_for,
+                                           declaration.name, message["run"], message["link"])
+                    if system_teardown:
+                        self._teardown_contexts[(system.run, system.link)] = system
+                    if system_call:
+                        access = system
+                value = await getattr(instance, method.__name__)(access, message.get("data"))
             finally:
                 _inside_handler.reset(token)
             # ⚠ Ответ кладётся ЦЕЛИКОМ, как есть.
@@ -630,7 +650,14 @@ class _Connection:
         if method is None:
             return
         try:
-            outcome = getattr(instance, method.__name__)(reason)
+            bound = getattr(instance, method.__name__)
+            if getattr(method, "needs_system_context", False):
+                system = self._teardown_contexts.pop((run, link), None)
+                if system is None:  # No system method ran on this standalone host.
+                    return
+                outcome = bound(system, reason)
+            else:
+                outcome = bound(reason)
             if inspect.isawaitable(outcome):
                 await outcome
         except Exception as err:  # noqa: BLE001
@@ -639,18 +666,6 @@ class _Connection:
             # иначе не узнает никто. Событие редкое, само себя не покажет, а
             # последствия накапливаются - ровно то, для чего заведены счётчики.
             self.host.note_teardown_fault(command, reason, err)
-
-    async def _завершить_при_смерти(self, instance, declaration) -> None:
-        try:
-            outcome = getattr(instance, declaration.teardown_host.__name__)(
-                TeardownReason.WORKER_DIED
-            )
-            if inspect.isawaitable(outcome):
-                await outcome
-        except Exception as err:  # noqa: BLE001
-            self.host.note_teardown_fault(
-                declaration.name, TeardownReason.WORKER_DIED, err
-            )
 
     # -- смерть процесса ---------------------------------------------------
 
@@ -680,7 +695,7 @@ class _Connection:
                 # ⚠ Каждое завершение - от имени СВОЕГО прогона, а не чтения
                 # канала, в котором заметили смерть.
                 await self._от_имени_прогона(
-                    run, self._завершить_при_смерти(instance, declaration)
+                    run, self._teardown(run, link, declaration.name, TeardownReason.WORKER_DIED)
                 )
         self._instances.clear()
         self._контексты.clear()
@@ -809,6 +824,7 @@ class Host:
         links: str | None = None,
         link_exceptions: list[str] | None = None,
         context: contextvars.Context | None = None,
+        module_context: Any = None,
     ) -> None:
         """⚠ Правила доступа к файлам ОБЯЗАТЕЛЬНЫ - у хоста или у прогона.
 
@@ -863,6 +879,7 @@ class Host:
         self._контекст_хоста = context if context is not None else contextvars.copy_context()
         self.paths = list(paths)
         self.access = access
+        self.module_context = module_context
         self.door = door if door is not None else get_host()
         #: Стиль путей хоста - один на правила, базу, обёртку и рабочие процессы.
         #:

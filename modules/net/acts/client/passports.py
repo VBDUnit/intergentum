@@ -17,9 +17,12 @@ PASSPORTS = (
         '{status, headers, body} (тело целиком)',
         # Ресурс не переживает вызов — владельца нет.
         wrapper=owners.opening('net.http_client.request', 8, ('client_numbers', 'proxy'), owned=False)),
-    act('net.http_client.stream.begin', bodies.stream_begin, _REQUEST,
-        'открыть ответ HTTP для чтения порциями → {talon, status, headers}',
-        wrapper=owners.opening('net.http_client.stream.begin', 8, ('client_numbers', 'proxy'))),
+    act('net.http_client.stream.begin', bodies.stream_begin, _REQUEST + (
+        ActArgument('include_heads', kind='bool'), ActArgument('deadline', kind='float'),
+        ActArgument('connect_deadline', kind='float')),
+        'открыть ответ HTTP для чтения порциями → {talon, status, headers}; для stdlib include_heads добавляет '
+        'блоки head_bytes, deadline и connect_deadline — монотонные сроки передачи и подключения',
+        wrapper=owners.opening('net.http_client.stream.begin', 11, ('client_numbers', 'proxy'))),
     act('net.http_client.stream.next', bodies.stream_next, (ActArgument('talon', kind='talon'),),
         'следующая порция тела ответа (как пришла, ≤ 64 КБ) → {data, done}'),
     act('net.http_client.stream.finish', bodies.stream_finish, (ActArgument('talon', kind='talon'),),

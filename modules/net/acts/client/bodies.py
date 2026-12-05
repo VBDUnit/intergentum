@@ -23,6 +23,7 @@
 (`UnsupportedError`: ключ сертификата, алгоритм подписи, …) — тот же запрос обычным соединением, оператору —
 оповещение (решение владельца 10.11 В7); отказ по существу (сертификат, алерт сервера) не повторяется."""
 import functools
+import math
 import os
 import time
 import urllib.parse
@@ -31,9 +32,10 @@ from kernel.acts.errors import ActRefusedTypeError, ActRefusedValueError
 from modules.net.acts import owners, resources
 from modules.net.acts.resource import IDLE_QUANTUM
 from modules.net.acts.client import chrome, identity
-from modules.net.acts.client.core import Exchange, ResponseTooLargeError, Target
+from modules.net.acts.client.core import Exchange, ResponseTooLargeError, Target, classify_failure
 from modules.net.lib import httpwire
 from sync.base import deadline_sanity
+from sync.errors import WaitExhaustedError
 from sync.threads import run_blocking
 
 METHODS = ('GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS')
@@ -185,14 +187,35 @@ def _exchange_for(quarantine, hub, wire, method, target, numbers, pairs, proxy, 
     return Exchange(hub, method, target, numbers, owner_module, owner_execution)
 
 
+async def _stream_step(numbers, sanity, fn, *args):
+    """Apply the transfer deadline also while awaiting a blocking step, including name resolution."""
+    end = numbers.get('deadline')
+    if end is None:
+        return await run_blocking(fn, *args, sanity=sanity, quantum=IDLE_QUANTUM)
+    left = end - time.monotonic()
+    if left <= 0:
+        raise TimeoutError('HTTP transfer deadline expired')
+    try:
+        result = await run_blocking(fn, *args, sanity=deadline_sanity(left, time.monotonic, alive=sanity),
+                                    quantum=min(left, IDLE_QUANTUM))
+    except WaitExhaustedError:
+        if time.monotonic() < end:
+            raise
+        raise TimeoutError('HTTP transfer deadline expired') from None
+    if time.monotonic() >= end:
+        raise TimeoutError('HTTP transfer deadline expired')
+    return result
+
+
 async def _open(hub, exchange, head, body, numbers):
     hub.add(exchange)
     try:
-        await run_blocking(exchange.perform, head, body, hub.pool, sanity=_perform_sanity(numbers),
-                           quantum=IDLE_QUANTUM)
-    except BaseException:
+        await _stream_step(numbers, _perform_sanity(numbers), exchange.perform, head, body, hub.pool)
+    except BaseException as error:
         exchange.close()
         hub.remove(exchange)
+        if isinstance(error, OSError):
+            classify_failure(error)
         raise
     return exchange
 
@@ -236,22 +259,42 @@ async def request(method, url, headers=None, body=b'', timeout=None, connect_tim
 
 
 async def stream_begin(method, url, headers=None, body=b'', timeout=None, connect_timeout=None, proxy=None,
-                       wire=None, numbers=None, proxy_setting='', owner_module=None, owner_execution=None, *,
-                       quarantine):
+                       wire=None, include_heads=None, deadline=None, connect_deadline=None, numbers=None, proxy_setting='',
+                       owner_module=None, owner_execution=None, *, quarantine):
     """Открыть ответ для чтения порциями → `{talon, status, headers}`."""
     method, target, head, body, numbers, pairs, wire = _prepare(method, url, headers, body, timeout, connect_timeout,
                                                                 proxy, wire, numbers, proxy_setting)
     hub = resources.hub(quarantine)
-    exchange = await _open(hub, _exchange_for(quarantine, hub, wire, method, target, numbers, pairs, proxy,
-                                              proxy_setting, owner_module, owner_execution), head, body, numbers)
+    if include_heads is not None and not isinstance(include_heads, bool):
+        raise ActRefusedTypeError('include_heads must be a boolean')
+    if include_heads and wire != 'stdlib':
+        raise ActRefusedValueError('Wire response headers require the stdlib HTTP transport')
+    for name, end in (('deadline', deadline), ('connect_deadline', connect_deadline)):
+        if end is None:
+            continue
+        if wire != 'stdlib':
+            raise ActRefusedValueError('Absolute HTTP deadlines require the stdlib transport')
+        if isinstance(end, bool) or not isinstance(end, (float, int)) or not math.isfinite(end):
+            raise ActRefusedValueError(f'{name} must be a finite monotonic timestamp')
+        if time.monotonic() >= end:
+            raise TimeoutError('HTTP deadline expired')
+        numbers[name] = end
+    exchange = _exchange_for(quarantine, hub, wire, method, target, numbers, pairs, proxy,
+                             proxy_setting, owner_module, owner_execution)
+    if include_heads:
+        exchange.head_bytes = bytearray()
+    await _open(hub, exchange, head, body, numbers)
     try:
         talon = quarantine.issue_talon(exchange)
     except BaseException:
         exchange.close()
         hub.remove(exchange)
         raise
-    return _noticed({'talon': talon, 'status': exchange.response.status, 'headers': _headers_of(exchange.response)},
-                    exchange)
+    result = {'talon': talon, 'status': exchange.response.status, 'headers': _headers_of(exchange.response)}
+    if include_heads:
+        result['head_bytes'] = bytes(exchange.head_bytes)
+        exchange.head_bytes = None
+    return _noticed(result, exchange)
 
 
 def _exchange(quarantine, talon, act):
@@ -265,8 +308,11 @@ async def stream_next(talon, *, quarantine):
     """Следующая порция тела → `{data, done}`; `done` — тело кончилось (порция при этом может нести последние байты;
     талон жив до `finish`)."""
     exchange = _exchange(quarantine, talon, 'stream.next')
-    data, done = await run_blocking(exchange.read_piece, sanity=_read_sanity(exchange.numbers),
-                                    quantum=IDLE_QUANTUM)
+    try:
+        data, done = await _stream_step(exchange.numbers, _read_sanity(exchange.numbers), exchange.read_piece)
+    except OSError as error:
+        classify_failure(error)
+        raise
     return {'data': data, 'done': done}
 
 

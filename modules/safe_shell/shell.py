@@ -188,7 +188,7 @@ def link_exceptions():
 def open_host():
     """Хост модуля без правил: правила приносит каждый прогон. Процессов ноль до первого вызова (пул ленивый)."""
     host = Host(list(state.COMMAND_PATHS), access=state.ACCESS, door=state.DOOR, pool_size=state.SETTINGS.pool.size,
-                services=catalog.SERVICES, limits=limits(), links=state.SETTINGS.links.mode,
+                module_context=state.CTX, services=catalog.SERVICES, limits=limits(), links=state.SETTINGS.links.mode,
                 link_exceptions=link_exceptions())
     host.kill_wait = KILL_WAIT
     return host

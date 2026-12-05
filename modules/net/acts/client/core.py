@@ -37,6 +37,17 @@ class StaleConnectionError(ConnectionResetError):
     — запрос он не обрабатывал, и повтор на новом соединении законен (ТЗ модуля net Р13)."""
 
 
+def classify_failure(error):
+    """Attach the portable HTTP failure category while preserving the original OSError and errno."""
+    for category, error_type in (
+        ('certificate', ssl.SSLCertVerificationError), ('tls', ssl.SSLError),
+        ('dns', socket.gaierror), ('size', ResponseTooLargeError),
+    ):
+        if isinstance(error, error_type):
+            error.net_http_failure = category
+            return
+
+
 class Target:
     """Куда идёт запрос: схема, хост, порт, цель в строке запроса, поле `Host`, прокси `(хост, порт, авторизация)`;
     `tunnel` — через прокси только туннелем `CONNECT` и для открытого HTTP (веб-сокет: прокси не видит кадров)."""
@@ -55,24 +66,41 @@ class Target:
         self.key = httpwire.pool.pool_key(scheme, host, port, proxy_name)
 
 
+def socket_timeout(idle, deadline):
+    """Bound each socket operation by both its idle timeout and the transfer deadline."""
+    if deadline is None:
+        return idle
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise TimeoutError('HTTP transfer deadline expired')
+    return min(idle, left) if idle else left
+
+
 class Wire:
     """Сокет с буфером принятого. `received` — пришёл ли хоть байт ответа на текущий запрос."""
 
-    __slots__ = ('sock', 'key', 'buffer', 'idle_since', 'received', '_closed')
+    __slots__ = ('sock', 'key', 'buffer', 'idle_since', 'received', '_closed', 'deadline', 'idle_timeout')
 
     def __init__(self, sock, key):
         self.sock = sock
+        self.deadline = self.idle_timeout = None
         self.key = key
         self.buffer = bytearray()
         self.idle_since = 0.0
         self.received = False
         self._closed = False
 
+    def limit_operation(self):
+        if self.deadline is not None:
+            self.sock.settimeout(socket_timeout(self.idle_timeout, self.deadline))
+
     def send_all(self, data):
+        self.limit_operation()
         self.sock.sendall(data)
 
     def fill(self):
         """Дочитать в буфер, что пришло; `False` — собеседник закрыл соединение."""
+        self.limit_operation()
         data = self.sock.recv(PIECE)
         if not data:
             return False
@@ -106,13 +134,17 @@ class Wire:
         sockets.close(self.sock)
 
 
-def _read_head(wire, *, max_line, max_header):
+def _read_head(wire, *, max_line, max_header, collected=None):
     """Голова ответа из буфера и сокета → байты головы без пустой строки; остаток — в буфере."""
     ceiling = max_line + max_header + 4
     while True:
         found = httpwire.find_head_end(wire.buffer)
         if found is not None:
             end, size = found
+            if collected is not None:
+                if len(collected) + end + size > ceiling:
+                    raise ResponseTooLargeError('Response header blocks exceed the configured limit')
+                collected.extend(memoryview(wire.buffer)[:end + size])
             head = bytes(wire.buffer[:end])
             del wire.buffer[:end + size]
             return head
@@ -124,10 +156,10 @@ def _read_head(wire, *, max_line, max_header):
             raise httpwire.ProtocolError('соединение закрыто посреди головы ответа')
 
 
-def read_response_head(wire, numbers):
+def read_response_head(wire, numbers, collected=None):
     """Голова ответа из соединения (промежуточные 1xx, кроме 101, пропускаются) → разобранный ответ."""
     while True:
-        head = _read_head(wire, max_line=numbers['max_line'], max_header=numbers['max_header'])
+        head = _read_head(wire, max_line=numbers['max_line'], max_header=numbers['max_header'], collected=collected)
         response = httpwire.parse_response_head(head, max_line=numbers['max_line'], max_headers=numbers['max_header'])
         if not (100 <= response.status < 200) or response.status == 101:
             return response
@@ -156,8 +188,14 @@ def open_socket(target, numbers):
     """Сокет до поставщика без TLS: напрямую или туннелем `CONNECT` через прокси (HTTPS и `tunnel`) → `Wire`. Общий
     для TLS stdlib (`connect`) и TLS «как Chrome» (`chrome.py`): прокси видит только хост и порт."""
     address = (target.proxy[0], target.proxy[1]) if target.proxy else (target.host, target.port)
-    sock = socket.create_connection(address, timeout=numbers['connect_timeout'])
+    deadline = numbers.get('deadline')
+    timeout = numbers['connect_timeout']
+    phase_end = numbers.get('connect_deadline')
+    if phase_end is not None:
+        deadline = min(deadline, phase_end) if deadline is not None else phase_end
+    sock = socket.create_connection(address, timeout=socket_timeout(timeout, deadline))
     wire = Wire(sock, target.key)
+    wire.deadline, wire.idle_timeout = deadline, timeout
     try:
         if target.proxy and (target.scheme == 'https' or target.tunnel):
             wire.send_all(httpwire.proxy.connect_request(target.host, target.port, target.proxy[2]))
@@ -182,6 +220,7 @@ def connect(target, numbers):
     wire = open_socket(target, numbers)
     try:
         if target.scheme == 'https':
+            wire.limit_operation()
             wire.sock = tls_context(numbers).wrap_socket(wire.sock, server_hostname=target.host)
     except BaseException:
         wire.close()
@@ -261,6 +300,7 @@ class Exchange(Resource):
         self.numbers = numbers
         self.wire = None
         self.response = None
+        self.head_bytes = None
         self.framing = None
         self.decoder = None
         self.done = False
@@ -285,7 +325,8 @@ class Exchange(Resource):
                 wire = connect(self.target, numbers)
             self._attach(wire)
             try:
-                wire.sock.settimeout(numbers['timeout'])
+                wire.deadline, wire.idle_timeout = numbers.get('deadline'), numbers['timeout']
+                wire.sock.settimeout(socket_timeout(wire.idle_timeout, wire.deadline))
                 wire.send_all(head + body)
                 response = self._read_final_head(wire)
             except (StaleConnectionError, BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
@@ -324,7 +365,7 @@ class Exchange(Resource):
             raise ConnectionAbortedError('обмен закрыт до отправки запроса')
 
     def _read_final_head(self, wire):
-        return read_response_head(wire, self.numbers)
+        return read_response_head(wire, self.numbers, self.head_bytes)
 
     # --- тело ---
 

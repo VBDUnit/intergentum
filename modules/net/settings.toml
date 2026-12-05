@@ -84,6 +84,10 @@ wire = "stdlib"
 
 #@ title = { ru = "Пределы", en = "Limits" }
 [limits]
+#@ title = { ru = "Буфер curl, МиБ", en = "curl buffer, MiB" }
+#@ help = { ru = "Предел тела запроса и совокупного буфера ответа одной команды curl.", en = "Limit on the request body and on the combined response buffer of one curl command." }
+#@ default = 8
+curl_buffer_mb = 8
 #@ title = { ru = "Потолок тела в память, МБ", en = "Body cap in memory, MB" }
 #@ help = { ru = "Тело запроса или ответа, которое собирается в память целиком; больше — потоком или отказ.", en = "A request or response body gathered into memory whole; beyond — as a stream or refused." }
 #@ default = 64

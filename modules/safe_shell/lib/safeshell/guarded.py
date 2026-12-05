@@ -575,7 +575,7 @@ class Guarded:
                 raise NotADirectoryError(20, "Not a directory")
             return полный
 
-    def check_write(self, path: str, append: bool = False) -> None:
+    def check_write(self, path: str, append: bool = False, *, single_name: bool = False) -> None:
         """Проверить, что `write` пройдёт, - НИЧЕГО не записывая.
 
         Нужна перенаправлениям: bash открывает файл ДО запуска команды, и если
@@ -586,6 +586,10 @@ class Guarded:
             полный = self._путь(path)
             self._запись(полный, создание=not append)
             self._родитель_есть(полный)
+            if single_name:
+                info = self._inner.lstat(полный)
+                if info and info.get("names", 1) > 1:
+                    raise PermissionError(13, "Output file has multiple names", path)
 
     def listing(self, path: str) -> list[str]:
         with _КакНаписал(path or "."):

@@ -39,6 +39,7 @@ class ClientSettings:
 
 @dataclasses.dataclass
 class LimitsSettings:
+    curl_buffer_mb: int = 8
     max_body_mb: int = 64
     max_request_line_kb: int = 8
     max_header_kb: int = 64
@@ -86,6 +87,7 @@ def check(settings):
                         ('server.max_connections_per_listener', server.max_connections_per_listener),
                         ('server.handshake_timeout_sec', server.handshake_timeout_sec),
                         ('limits.max_body_mb', limits.max_body_mb),
+                        ('limits.curl_buffer_mb', limits.curl_buffer_mb),
                         ('limits.max_request_line_kb', limits.max_request_line_kb),
                         ('limits.max_header_kb', limits.max_header_kb),
                         ('limits.max_ws_message_mb', limits.max_ws_message_mb)):

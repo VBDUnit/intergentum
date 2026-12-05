@@ -189,6 +189,26 @@ class StreamTest(ClientStandCase):
             await self.act('net.http_client.stream.next', begin['talon'])
         self.assert_no_warnings(self.kernel)
 
+    async def test_deadlines_and_raw_heads_belong_to_one_stream(self):
+        head = b'HTTP/1.1 200 OK\r\nContent-Length: 1\r\nX-R: first\r\nX-R: second\r\n\r\n'
+        stub = await self.stub(lambda req: head + b'x')
+        clock = self.kernel.acts.kernel_get_act_atomic('sys.time.monotonic')
+        now = clock.run().value
+        args = ('GET', stub.url, {}, b'', None, None, '', 'stdlib')
+        for deadlines in ((now - 1, None), (None, now - 1)):
+            with self.assertRaises(TimeoutError):
+                await self.act('net.http_client.stream.begin', *args, True, *deadlines)
+        self.assertEqual(stub.requests, [])
+        first = await self.act('net.http_client.stream.begin', *args, True, now + 5, now + 5)
+        self.assertEqual(first['head_bytes'], head)
+        self.assertEqual(await self.read_stream(first['talon']), (b'x', 1))
+        await self.act('net.http_client.stream.finish', first['talon'])
+        second = await self.stream('GET', stub.url)
+        self.assertEqual(set(second), {'talon', 'status', 'headers'})
+        self.assertEqual(await self.read_stream(second['talon']), (b'x', 1))
+        await self.act('net.http_client.stream.finish', second['talon'])
+        self.assertEqual(stub.connections, 1)
+
     async def test_finish_wakes_a_hanging_next(self):
         async def respond(request):
             request['writer'].write(b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n')
