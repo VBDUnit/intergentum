@@ -773,7 +773,7 @@ tools:
               key: role
               inner:
                 assert: str.value_in
-                values: [worker, reviewer, coder]
+                values: [worker, reviewer, coder, literature.author]
                 case_sensitive: false
             - assert: dict.value_asserts
               key: value
@@ -885,6 +885,15 @@ tools:
               min: 1
               max: 92050
             - assert: gui.user_confirmed
+      attachments:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
   - tool: load_skill
     arguments:
       skill_name:
@@ -1155,7 +1164,7 @@ Say what is needed, not how to make it: the sub-agent's skills know its tools. N
 language or a workaround ("use python-docx", "build the file by hand from XML"): a prescription like that sends the
 sub-agent around its own tools.
 
-Pass the human's files to worker and reviewer with the attachments argument.
+Pass the human's files in the attachments argument when the selected role accepts them.
 Pass relevant project files the same way when delegating to a coder.
 
 Every task that produces a result says: send the result files back as attachments of finish_task and name them in

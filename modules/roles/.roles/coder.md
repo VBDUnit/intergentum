@@ -560,6 +560,9 @@ tools:
           assert: str.length_in_range
           min: 1
           max: 19920
+      attachments:
+        constraint: |
+          assert: const.false
   - tool: run_shell_command_full
     arguments:
       command:

@@ -533,7 +533,61 @@ RULE_FINISH = Rule('role_finish_instruction', SRC_FINISH, MODULE_AREAS,
                    lambda unit: [])
 
 
+RULE_ATTACHMENTS = Rule('attachment_constraint_in_grant', 'решение владельца 05.12, трасса dill',
+                        MODULE_AREAS, 'право на создание агента или завершение задачи явно ограничивает attachments',
+                        lambda unit: [])
+_ATTACHMENT_TOOLS = frozenset(('create_agent', 'spawn_agent', 'finish_task'))
+
+
+def _has_attachment_tree(right):
+    arguments = right.get('arguments')
+    spec = arguments.get('attachments') if isinstance(arguments, dict) else None
+    source = spec.get('constraint') if isinstance(spec, dict) else None
+    if not isinstance(source, str):
+        return False
+    try:
+        roots = loads(source)
+    except StrictYamlError:
+        return False
+    if len(roots) != 1 or not isinstance(roots[0], dict):
+        return False
+    assertion = roots[0].get('assert')
+    return isinstance(assertion, str) and bool(assertion.strip())
+
+
+def check_attachment_constraints(root, units):
+    out = []
+    skills = (path for path in rights_files(root) if os.path.basename(path) == 'SKILL.md'
+              and os.path.basename(os.path.dirname(os.path.dirname(path))) == '.skills')
+    for path in [*role_files(root), *skills]:
+        with open(path, encoding='utf-8') as stream:
+            text = stream.read()
+        rel = os.path.relpath(path, root).replace(os.sep, '/')
+        parts = _grants_blocks(text) if os.path.basename(path) == 'SKILL.md' else [_header_lines(text)]
+        for part in parts:
+            if not part or dynamic_grants_line(part):
+                continue
+            try:
+                documents = loads('\n'.join(line for _, line in part))
+            except StrictYamlError as error:
+                out.append(Violation(rel, part[0][0], 0, RULE_ATTACHMENTS, f'не удалось разобрать права: {error}'))
+                continue
+            for doc in documents:
+                if not isinstance(doc, dict) or not isinstance(doc.get('tools'), list):
+                    continue
+                rows = [(number, match.group(1)) for number, line in part if (match := _GRANT.match(line))]
+                for index, right in enumerate(doc['tools']):
+                    if not isinstance(right, dict) or str(right.get('tool')).casefold() not in _ATTACHMENT_TOOLS:
+                        continue
+                    if not _has_attachment_tree(right):
+                        line = rows[index][0] if index < len(rows) and rows[index][1] == right['tool'] else part[0][0]
+                        out.append(Violation(rel, line, 0, RULE_ATTACHMENTS,
+                                             f'право №{index + 1} на {right["tool"]}: требуется дерево утверждения '
+                                             'в arguments.attachments.constraint'))
+    return out
+
+
 RULES = []
 REPO_RULES = [(RULE_RIGHTS, check_rights), (RULE_TWINS, check_twins), (RULE_CONVENTION, check_convention),
               (RULE_DUPLICATE, check_duplicates), (RULE_UNKNOWN, check_unknown_names),
-              (RULE_FINISH, check_finish_instruction), (RULE_DYNAMIC_SKILL_RIGHTS, check_dynamic_skill_rights)]
+              (RULE_ATTACHMENTS, check_attachment_constraints), (RULE_FINISH, check_finish_instruction), (RULE_DYNAMIC_SKILL_RIGHTS, check_dynamic_skill_rights)]

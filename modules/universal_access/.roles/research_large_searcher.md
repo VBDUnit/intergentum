@@ -27,6 +27,15 @@ tools:
           assert: str.length_in_range
           min: 1
           max: 19920
+      attachments:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
   - tool: web_search
     arguments:
       query:
@@ -438,6 +447,15 @@ tools:
           assert: str.length_in_range
           min: 1
           max: 20000
+      attachments:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
 ---
 # Role
 

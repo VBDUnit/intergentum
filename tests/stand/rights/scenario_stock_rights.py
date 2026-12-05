@@ -20,6 +20,7 @@ import tempfile
 
 from kernel.entities.activity import AgentActivityParams
 from kernel.entities.chunks import TextChunk
+from kernel.entities.message import Message
 from kernel.launch_config import LaunchConfiguration
 from kernel.lib.strict_yaml import loads
 from kernel.rules import CheckContext
@@ -495,6 +496,59 @@ class StockRightsTest(SnapshotsAsyncContractCase):
                     activity = self.launch(self.kernel, self.caller, tool, tuple(args.items()))
                     await self.wait_gone(self.kernel, activity)
                     self.assertIn(os.path.basename(path) if tool == 'search_files' else heading, found[activity])
+
+    async def test_literature_handoff_with_a_manuscript(self):
+        acts = self.kernel.activities
+        with as_module('tester'):
+            await self.kernel.modules.kernel_call_module_function_async('roles', 'roles_set', self.caller, 'concierge')
+            manuscript = acts.kernel_create_binary_chunk_from_bytes_atomic(b'chapter one')
+            acts.kernel_add_message_atomic(self.caller, Message((manuscript,), author=self.root))
+
+        async def allowed(agent, tool, **arguments):
+            with as_module('tester'):
+                verdict = await self.kernel.modules.kernel_call_module_function_async(
+                    'recognizer', 'recognizer_check_tool_call_async', agent, tool, arguments)
+            self.assertTrue(verdict['checked'], verdict)
+            return verdict['allowed']
+
+        for name in ('create_agent', 'finish_task'):
+            descriptor = self.tool(name)
+            self.assertIn('attachments', dict(descriptor.meta)['roles.required_grant_constraints'])
+            self.assertTrue(next(arg.optional for arg in descriptor.arguments if arg.name == 'attachments'))
+        self.assertTrue(await allowed(self.caller, 'create_agent', role='literature.author', task='Write.'))
+        self.assertFalse(await allowed(self.caller, 'create_agent', role='hardware_inspector', task='Inspect.',
+                                       attachments=(manuscript,)))
+        self.assertFalse(await allowed(self.caller, 'create_agent', role='literature.author', task='Read.',
+                                       attachments=(manuscript,) * 17))
+
+        def say(agent, call):
+            with as_module('tester'):
+                acts.kernel_add_message_atomic(agent, Message((TextChunk(call),), author=agent))
+
+        async def create(sender, role):
+            before = set(acts.kernel_get_descendants_atomic(self.room_id))
+            say(sender, f'tool: create_agent\nrole: {role}\ntask: Read the manuscript.\n'
+                        f'attachments: {manuscript.visible_name}')
+
+            def children():
+                return [aid for aid in acts.kernel_get_descendants_atomic(self.room_id) if aid not in before
+                        and acts.kernel_get_activity_info_atomic(aid).kind == 'agent'
+                        and any(manuscript in m.chunks_non_atomic() for m in acts.kernel_get_feed_messages_non_atomic(aid))]
+
+            self.assertTrue(await self.wait_for(children), role)
+            child, = children()
+            return child
+
+        author = await create(self.caller, 'literature.author')
+        adviser = await create(author, 'literature.adviser')
+        self.assertTrue(await allowed(adviser, 'finish_task', answer='Finished.'))
+        with as_module('tester'):
+            review = acts.kernel_create_binary_chunk_from_bytes_atomic(b'review notes')
+            acts.kernel_add_message_atomic(adviser, Message((review,), author=self.root))
+        say(adviser, f'tool: finish_task\nanswer: Review attached.\nattachments: {review.visible_name}')
+        self.assertTrue(await self.wait_for(lambda: any(review in m.chunks_non_atomic()
+                                                        for m in acts.kernel_get_feed_messages_non_atomic(author))))
+        await self.wait_gone(self.kernel, adviser)
 
     async def test_concierge_checks_decoded_ask_user_choices(self):
         role = _rights(os.path.join(ROOT, 'modules', 'roles/.roles/concierge.md'))

@@ -6,6 +6,7 @@ import re
 
 from kernel.modules import FUNCTION_ASYNC, FUNCTION_NON_ATOMIC
 from kernel.render import TEMPLATE_ONLY, TextRenderError
+from kernel.rules import RulesEngineError
 from modules.skills import grants, state
 from modules.skills.shelf import skillfile
 
@@ -31,8 +32,27 @@ def _template(ctx, body):
     return template, keys
 
 
+def _check_required_constraints(ctx, tools):
+    """Тул указывает, для каких необязательных аргументов поставщик права обязан задать ограничение."""
+    for spec in tools:
+        found = ctx.kernel_find_tool_atomic(spec['tool'], True)
+        if found is None:
+            continue
+        arguments = spec.get('arguments')
+        for name in dict(found[0].meta).get('roles.required_grant_constraints', ()):
+            argument = arguments.get(name) if isinstance(arguments, dict) else None
+            tree = argument.get('constraint') if isinstance(argument, dict) else None
+            if not isinstance(tree, str) or not tree.strip():
+                raise ProviderError(f'{spec["tool"]}: missing arguments.{name}.constraint')
+            try:
+                ctx.kernel_parse_assertion_tree_non_atomic(tree, 'yaml', strict=True)
+            except RulesEngineError as error:
+                raise ProviderError(f'{spec["tool"]}: invalid arguments.{name}.constraint ({error})') from error
+
+
 def _declaration(ctx, entry, value):
     tools, deny = skillfile.grant_lists(value)
+    _check_required_constraints(ctx, tools)
     tools, dropped = skillfile.filter_grants(tools, state.SETTINGS.grant.forbidden)
     if ctx.kernel_module_exists_atomic(grants.ROLES):
         functions = ctx.kernel_get_module_public_functions_atomic(grants.ROLES)

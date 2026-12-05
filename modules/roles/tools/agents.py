@@ -236,7 +236,8 @@ def described(extra=None):
 
 TOOLS = (
     (dict(name='create_agent', aliases=('spawn_agent',), description=described(), arguments=ARGUMENTS, group=None,
-          external=True, required=True, default_timeout=TIMEOUT), create_agent),
+          external=True, required=True, meta=(('roles.required_grant_constraints', ('attachments',)),),
+          default_timeout=TIMEOUT), create_agent),
     (dict(name='create_agent_extended',
           description=described({'ru': 'Плюс доп-права агенту (слабые: работают при сильном праве выше).',
                                  'en': 'Plus extra rights for the agent (weak: they work only with a strong right '

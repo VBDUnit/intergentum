@@ -17,6 +17,7 @@ from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL
 from sync.async_floor import AsyncManualResetEvent
+from tests.contract.kernel.tools_manager._support import A
 from tests.stand.skills._support import COPIES, MODULE, SHELF, TESTER, SkillsStandCase, as_module, module_set, skill_text
 
 SCAN_ERROR = 'skills.scan_error'
@@ -532,6 +533,36 @@ class DynamicSkillsCase(SkillsStandCase):
 
 
 class DynamicSkillTest(DynamicSkillsCase):
+    async def test_generated_creation_grant_requires_attachments_before_filtering(self):
+        self.declare('/reports')
+        declaration = self.provider.SKILL_VALUES['grants']['tools']
+        declaration.append({'tool': 'create_agent'})
+        failed = await self.load()
+        self.assertIn('create_agent: missing arguments.attachments.constraint', failed.text)
+        self.assertFalse(self.allowed(self.pupil, 'shelf_scope', {'path': '/reports/a'}))
+        declaration[-1]['arguments'] = {'attachments': {'constraint': 'assert: const.false'}}
+        self.assertIn('Calibrate', (await self.load()).text)
+        self.assertTrue(self.allowed(self.pupil, 'shelf_scope', {'path': '/reports/a'}))
+        self.assertNotIn('create_agent', [g.tool for g in self.grants_of(self.pupil)])
+
+    async def test_generated_finish_grant_allows_a_real_attachment(self):
+        self.register(self.kernel, 'finish_task', arguments=(A('answer'), A('attachments', 'chunks', optional=True)),
+                      meta=(('roles.required_grant_constraints', ('attachments',)),))
+        arguments = {'answer': {'constraint': 'assert: str.length_in_range\nmin: 1\nmax: 100'}}
+        self.provider.SKILL_VALUES['grants'] = {'tools': [{'tool': 'finish_task', 'arguments': arguments}]}
+        self.assertIn('missing arguments.attachments.constraint', (await self.load()).text)
+        arguments['attachments'] = {'constraint': '# TODO'}
+        self.assertIn('invalid arguments.attachments.constraint', (await self.load()).text)
+        self.assertNotIn('finish_task', [g.tool for g in self.grants_of(self.pupil)])
+        arguments['attachments']['constraint'] = ('assert: chunk.each_asserts\nmin: 1\nmax: 1\ninner:\n'
+                                                  '  assert: chunk.size_in_range\n  min: 1\n  max: 32')
+        self.assertIn('Calibrate', (await self.load()).text)
+        with as_module(TESTER):
+            chunk = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(b'review')
+        self.assertTrue(self.allowed(self.pupil, 'finish_task', {'answer': 'Done'}))
+        self.assertTrue(self.allowed(self.pupil, 'finish_task', {'answer': 'Done', 'attachments': (chunk,)}))
+        self.assertFalse(self.allowed(self.pupil, 'finish_task', {'answer': 'Done', 'attachments': (chunk, chunk)}))
+
     async def test_reapply_rights_without_reprinting_equal_instruction(self):
         self.declare('/first')
         first = await self.load()
@@ -971,7 +1002,7 @@ class SkillAuthorRoleTest(SkillsStandCase):
         # (SEND_MESSAGE), modules/inference/tools/finish_task.py (DESCRIPTOR).
         registered = {'get_alive_parent_id': {'agents', 'tools'},
                       'send_message': {'target_activity_id', 'text', 'chunks', 'variants'},
-                      'finish_task': {'answer'}}
+                      'finish_task': {'answer', 'attachments'}}
         rights = {right['tool']: right for right in self.role().tools}
         for tool, arguments in registered.items():
             self.assertEqual(set(rights[tool].get('arguments', {})), arguments, tool)

@@ -23,7 +23,7 @@ EXPECTED = {
     'ask_user': {'question', 'variants'},
     'run_in_background': set(),
     'get_generation_stats': {'context'},
-    'finish_task': {'answer'},
+    'finish_task': {'answer', 'attachments'},
     # Статичные графы (письма модуля графов 02.11–03.11): навык и сам тул.
     'load_skill': {'skill_name'},
     'static_graph': {'graph', 'task'},

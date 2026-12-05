@@ -42,6 +42,7 @@ DESCRIPTOR = dict(
                             {'ru': 'вложения результата — имена вложений из твоей ленты, по одному на строку',
                              'en': 'result attachments — attachment names from your feed, one per line'},
                             optional=True)),
+    meta=(('roles.required_grant_constraints', ('attachments',)),),
     default_timeout=TIMEOUT,
 )
 
