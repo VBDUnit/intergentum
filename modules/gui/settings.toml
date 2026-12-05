@@ -341,6 +341,12 @@ trusted = ["gui", "recorder"]
 
 #@ title = { ru = "Вопрос человеку", en = "Question to the human" }
 [ask_user]
+#@ title = { ru = "Предел длины записи вариантов", en = "Choice list input length limit" }
+#@ min = 1
+#@ max = 65536
+#@ default = 16384
+max_variants_chars = 16384
+
 #@ title = { ru = "Сколько ждать ответа", en = "How long to wait for an answer" }
 #@ help.ru = "Сколько тул ask_user ждёт ответа человека. Не дождался — честно отвечает агенту, что человек не ответил."
 #@ help.en = "How long the ask_user tool waits for the human's answer. If no answer comes, it honestly tells the agent so."

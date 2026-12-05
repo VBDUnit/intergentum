@@ -13,6 +13,7 @@
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
 import importlib
+import json
 import os
 import shutil
 import tempfile
@@ -465,6 +466,20 @@ class StockRightsTest(SnapshotsAsyncContractCase):
                     activity = self.launch(self.kernel, self.caller, tool, tuple(args.items()))
                     await self.wait_gone(self.kernel, activity)
                     self.assertIn(os.path.basename(path) if tool == 'search_files' else heading, found[activity])
+
+    async def test_concierge_checks_decoded_ask_user_choices(self):
+        role = _rights(os.path.join(ROOT, 'modules', 'roles/.roles/concierge.md'))
+        right = next(r for r in role if r['tool'] == 'ask_user')
+        with as_module('tester'):
+            tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(
+                right['arguments']['variants']['constraint'], 'yaml', strict=True)
+        for lengths, allowed in (([233, 152, 62, 109], False), ([104, 109, 55, 73], True),
+                                 ([97, 81, 48, 63], True), ([205] * 9, True), ([1] * 10, False)):
+            labels = ['я' * length for length in lengths]
+            self.assertEqual(await self.check(tree, json.dumps(labels, ensure_ascii=False)) is True, allowed)
+        for invalid in ('["unfinished"', '[1, 2]', 'options = [1]', '[""]', '[["nested"]]',
+                        '<choices><option>x</choices>', '<!DOCTYPE options><options/>'):
+            self.assertIsNot(await self.check(tree, invalid), True, invalid)
 
     async def test_concierge_asks_the_human(self):
         """Решения владельца 13.11 (трасса flute: консьерж завершился сам, создав исполнителя) и 09.11 (глубина

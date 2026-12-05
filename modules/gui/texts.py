@@ -42,6 +42,8 @@ BANK = {
                    'en': 'The interface is up: {url} — sign in with a user token ({names})'},
     'lan_hint': {'ru': 'С другого устройства — по адресу этой машины в сети вместо {host}.',
                  'en': 'From another device, use this machine’s network address instead of {host}.'},
+    'ask_bad_variants': {'ru': 'ожидался список текстовых вариантов, например ["Да", "Нет"]; предел ввода {limit} символов',
+                         'en': 'expected text choices, e.g. ["Yes", "No"]; input limit {limit} characters'},
     'ask_empty': {'ru': 'вопрос пустой', 'en': 'the question is empty'},
     'ask_variants': {'ru': 'Варианты ответа:', 'en': 'Answer variants:'},
     'ask_answer': {'ru': 'Человек ответил: {answer}', 'en': 'The human answered: {answer}'},

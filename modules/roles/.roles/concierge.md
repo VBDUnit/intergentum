@@ -680,24 +680,9 @@ tools:
           max: 1992
       variants:
         constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 1854
-            - assert: str.split_each
-              separators: ["\n"]
-              inner:
-                assert: str.length_in_range
-                min: 0
-                max: 205
-            - assert: bool.not
-              inner:
-                assert: str.split_at_least_n
-                separators: ["\n"]
-                n: 10
-                inner:
-                  assert: any.is_provided
+          assert: gui.ask_variants
+          max_count: 9
+          max_length: 205
   - tool: run_in_background
   - tool: get_generation_stats
     arguments:
@@ -812,7 +797,8 @@ You can inspect the working folder and read its files directly. Use `list_dir` f
 
 Answer with plain text — the human sees it in your feed. A question to the human is plain text too; the human's
 reply comes to you as a new message. When you need a choice among ready variants, or an answer you cannot go on
-without, ask with ask_user: the human sees buttons, and the question blinks until they answer. A plain clarifying
+without, ask with ask_user: the human sees buttons, and the question blinks until they answer. Omit variants for a free reply, or pass up to 9 labels of at most 205 characters each,
+one per line or as a JSON list such as ["By type", "By project"]. A plain clarifying
 question is just text in your feed.
 
 A reply of yours without a tool call ends your turn: you sleep until a new message comes. To an agent you speak only

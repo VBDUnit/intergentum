@@ -32,6 +32,7 @@ from sync.base import running_loop_or_none
 
 from modules.gui import state
 from modules.gui import texts
+from modules.gui.lib import ask_variants
 from modules.gui.assertions import user_confirmed
 
 NAME = 'ask_user'
@@ -63,10 +64,6 @@ class Waiter:
             self.event.set_from_thread(self.loop)
         else:
             self.event.set()
-
-
-def _variants(text):
-    return [line.strip() for line in str(text or '').split('\n') if line.strip()]
 
 
 def _ask_meta(message):
@@ -152,12 +149,15 @@ async def body(question, variants=None):
     question = str(question or '').strip()
     if not question:
         return texts.refusal('ask_empty')
-    options = _variants(variants)
     waiter = Waiter(me.id)
     state.ASK_WAITERS.set(me.id, waiter)
     try:
         asked, answer = _find(me.id)
         if asked is None:
+            try:
+                options = ask_variants.parse(variants)
+            except ask_variants.InvalidVariants:
+                return texts.refusal('ask_bad_variants', limit=state.SETTINGS.ask_user.max_variants_chars)
             await _ask_attention(ctx, me.id)
             message = Message((TextChunk(_question_text(question, options)),), author=me.id)
             message.meta.set(AREA_SEMILOCAL, ASK_KEY, {'question': question, 'variants': options})
@@ -195,8 +195,8 @@ def descriptor(settings):
                   'variants are buttons, the human may also answer in their own words. The answer is the human\'s text.'},
         arguments=(
             ToolArgument('question', 'text', {'ru': 'вопрос человеку', 'en': 'the question to the human'}),
-            ToolArgument('variants', 'text', {'ru': 'варианты ответа, по одному на строку',
-                                              'en': 'answer variants, one per line'}, optional=True),
+            ToolArgument('variants', 'text', {'ru': 'варианты по строкам или списком, например ["Да", "Нет"] (JSON, YAML, TOML, XML, кортеж)',
+                                              'en': 'one choice per line or a list, e.g. ["Yes", "No"] (JSON, YAML, TOML, XML, tuple)'}, optional=True),
         ),
         group=GROUP, required=False, external=True,
         default_timeout=settings.ask_user.timeout_s + 60)

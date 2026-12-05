@@ -60,6 +60,19 @@ class AskUserTest(ToolViewsCase):
         await self.wait_gone(self.kernel, tool)
         self.assertTrue(any(text.endswith('да') for text in self.texts_of(self.agent_id)), self.texts_of(self.agent_id))
 
+    async def test_choice_encodings_reach_the_window_as_separate_buttons(self):
+        for variants in ('["Да, так", "Нет"]', '("Да, так", "Нет")', '- Да, так\n- Нет',
+                         'variants = ["Да, так", "Нет"]', 'options: ["Да, так", Нет]',
+                         '<options><option>Да, так</option><option>Нет</option></options>'):
+            with self.subTest(variants=variants):
+                tool = self.launch(self.agent_id, 'ask_user', (('question', '?'), ('variants', variants)))
+                self.assertTrue(await self.wait_for(lambda: self.ask_meta(tool) is not None, 5))
+                self.assertEqual(self.ask_meta(tool)['variants'], ['Да, так', 'Нет'])
+                result = await self.result_of('send_message', activity=tool.value,
+                                              chunks=[{'kind': 'text', 'text': 'Свой ответ'}])
+                self.assertEqual(result['status'], 'done')
+                await self.wait_gone(self.kernel, tool)
+
     async def test_no_answer_is_an_honest_answer(self):
         self.state.SETTINGS.ask_user.timeout_s = 1
         try:

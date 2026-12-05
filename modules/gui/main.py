@@ -50,11 +50,12 @@ def _public_functions(ctx):
 
 
 def _assertions(ctx):
-    """Утверждение `user_confirmed` (арх §11): до тулов — ограничения аргументов в правах ссылаются на него."""
-    from modules.gui.assertions import user_confirmed
-    for descriptor in user_confirmed.ASSERTIONS:
+    """Утверждения GUI регистрируются до тулов: ограничения аргументов в правах ссылаются на них."""
+    from modules.gui.assertions import ask_variants, user_confirmed
+    descriptors = (*user_confirmed.ASSERTIONS, ask_variants.DESCRIPTOR)
+    for descriptor in descriptors:
         ctx.kernel_register_assertion_atomic(**descriptor)
-    state.ASSERTIONS = tuple(descriptor['name'] for descriptor in user_confirmed.ASSERTIONS)
+    state.ASSERTIONS = tuple(descriptor['name'] for descriptor in descriptors)
 
 
 def _tools(ctx):

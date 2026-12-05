@@ -192,6 +192,7 @@ class ViewsSettings:
 class AskUserSettings:
     #: Сколько тул `ask_user` ждёт ответа человека (вечного ожидания не бывает): дольше — честный ответ «не ответил».
     timeout_s: int = 1800
+    max_variants_chars: int = 16384
 
 
 @dataclasses.dataclass
@@ -264,6 +265,7 @@ RANGES = (
     ('nodes.tool_w', 1, None),
     ('nodes.tool_h', 1, None),
     ('nodes.name_max_chars', 1, NodesSettings.name_max_chars),
+    ('ask_user.max_variants_chars', 1, 65536),
     ('ask_user.timeout_s', 10, 7 * 24 * 3600),
 )
 
