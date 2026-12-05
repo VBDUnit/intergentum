@@ -77,11 +77,17 @@ class RoleConventionTest(FmaosTestCase):
 
     def test_no_parent_right_is_refused_but_not_for_a_top_role(self):
         self.write('modules/demo/.roles/plain.md', NO_PARENT.format(name='demo.plain'))
-        self.write('modules/roles/.roles/concierge.md', NO_PARENT.format(name='concierge'))
+        self.write('modules/roles/.roles/concierge.md', '---\nname: concierge\ntools: []\n---\n')
         found = self.found()
         self.assertEqual([(rel, line) for rel, line, _detail in found], [('modules/demo/.roles/plain.md', 2)],
                          'верхняя роль — по списку данных линтера, не по шапке')
         self.assertIn('get_alive_parent_id', found[0][2])
+
+    def test_standing_role_omits_finish_without_denying_it_to_children(self):
+        for entry in ('tools:\n  - tool: finish_task', 'deny:\n  - finish_task'):
+            with self.subTest(entry=entry):
+                self.write('modules/roles/.roles/concierge.md', '---\nname: concierge\n' + entry + '\n---\n')
+                self.assertEqual(len(self.found()), 1)
 
     def test_spawning_without_writing_to_the_children(self):
         self.write('modules/demo/.roles/boss.md', SPAWNS_MUTE)

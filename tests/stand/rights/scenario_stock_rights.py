@@ -511,6 +511,7 @@ class StockRightsTest(SnapshotsAsyncContractCase):
             self.assertTrue(verdict['checked'], verdict)
             return verdict['allowed']
 
+        self.assertFalse(await allowed(self.caller, 'finish_task', answer='placeholder'))
         for name in ('create_agent', 'finish_task'):
             descriptor = self.tool(name)
             self.assertIn('attachments', dict(descriptor.meta)['roles.required_grant_constraints'])
@@ -549,6 +550,10 @@ class StockRightsTest(SnapshotsAsyncContractCase):
         self.assertTrue(await self.wait_for(lambda: any(review in m.chunks_non_atomic()
                                                         for m in acts.kernel_get_feed_messages_non_atomic(author))))
         await self.wait_gone(self.kernel, adviser)
+        say(author, f'tool: finish_task\nanswer: Manuscript reviewed.\nattachments: {review.visible_name}')
+        self.assertTrue(await self.wait_for(lambda: any(review in m.chunks_non_atomic()
+                                                        for m in acts.kernel_get_feed_messages_non_atomic(self.caller))))
+        await self.wait_gone(self.kernel, author)
 
     async def test_concierge_checks_decoded_ask_user_choices(self):
         role = _rights(os.path.join(ROOT, 'modules', 'roles/.roles/concierge.md'))
@@ -565,19 +570,16 @@ class StockRightsTest(SnapshotsAsyncContractCase):
             self.assertIsNot(await self.check(tree, invalid), True, invalid)
 
     async def test_concierge_asks_the_human(self):
-        """Решения владельца 13.11 (трасса flute: консьерж завершился сам, создав исполнителя) и 09.11 (глубина
-        исследования): `finish_task`, запуск `research.medium` / `.large` и создание `coder` требуют разрешения человека
+        """Запуск `research.medium` / `.large` и создание `coder` требуют разрешения человека
         (`gui.user_confirmed`). Окна на стенде нет: такие вызовы отвергаются («спросить некого»), а дешёвые роли
         проходят без вопроса — ветка с вопросом в «или» не вычисляется."""
         rights = {right['tool']: right.get('arguments') or {}
                   for right in _rights(os.path.join(ROOT, 'modules', 'roles/.roles/concierge.md'))}
         role = rights['create_agent']['role']['constraint']
-        answer = rights['finish_task']['answer']['constraint']
+        self.assertNotIn('finish_task', rights)
         self.assertIn(CONFIRM, role)
-        self.assertIn(CONFIRM, answer)
         with as_module('tester'):
             role_tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(role, 'yaml', strict=True)
-            answer_tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(answer, 'yaml', strict=True)
         for name in ('worker', 'reviewer', 'skill_author', 'consultant', 'universal_access.research.tiny', 'Worker',
                      'literature.author'):
             self.assertIs(await self.check(role_tree, {'value': name}), True, name)
@@ -586,8 +588,6 @@ class StockRightsTest(SnapshotsAsyncContractCase):
                      'it_cto', 'it_coder', 'coder', 'CODER', ''):
             value = {'value': name, 'task': 'Implement the requested game feature.'}
             self.assertIsNot(await self.check(role_tree, value), True, name)
-        for text in ('Разговор окончен.', 'x', ''):
-            self.assertIsNot(await self.check(answer_tree, text), True, text)
 
     async def test_coder_execution_rights(self):
         role = os.path.join(ROOT, 'modules', 'roles', '.roles', 'coder.md')

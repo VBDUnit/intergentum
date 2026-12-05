@@ -22,7 +22,7 @@
 
 - `role_convention` (по репозиторию): конвенция ролей «вопросы вверх по лестнице» (решения архитектора 23.10 и 27.10;
   решение владельца 04.11 — проверка переехала сюда из сборки роли модулем ролей). У роли есть право узнать родителя —
-  кроме верхних ролей из данных; роль, создающая агентов, может им писать; у роли есть `finish_task`. Данные —
+  кроме верхних ролей из данных; роль, создающая агентов, может им писать; роль исполнителя имеет `finish_task`. Данные —
   `tools/lint/data/role_convention.toml`. Каждый файл роли судится сам по себе: права доп-ролей выбирает создатель
   агента во время работы, линтер их не видит. Отказ: у правила есть точная форма без ложных срабатываний.
 
@@ -155,7 +155,7 @@ SRC_CONVENTION = ('конвенция ролей «вопросы вверх п�
                   '04.11: верхние роли — списком снаружи роли, проверка — линтером); данные — '
                   'tools/lint/data/role_convention.toml; навык roles §4–§5')
 CONVENTION_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'role_convention.toml')
-CONVENTION_KEYS = ('top_roles', 'terminal_roles', 'parent_tools', 'child_tools', 'spawn_tools', 'finish_tools')
+CONVENTION_KEYS = ('top_roles', 'terminal_roles', 'no_finish_roles', 'parent_tools', 'child_tools', 'spawn_tools', 'finish_tools')
 #: Ключ верхнего уровня шапки роли (`name:`, `tools:`, `deny:` …) и элемент списка запретов `- <тул>`.
 _KEY = re.compile(r'^([A-Za-z_][A-Za-z0-9_]*):(.*)$')
 _DENIED = re.compile(r'^\s*-\s*([A-Za-z0-9_]+)\s*$')
@@ -167,7 +167,7 @@ def read_convention(path=CONVENTION_FILE):
         raw = tomllib.load(stream)
     out = {}
     for key in CONVENTION_KEYS:
-        value = raw.get(key, []) if key == 'terminal_roles' else raw.get(key)
+        value = raw.get(key, []) if key in ('terminal_roles', 'no_finish_roles') else raw.get(key)
         if not isinstance(value, list) or not all(isinstance(item, str) and item for item in value):
             raise ValueError(f'{path}: {key} — список непустых строк, получено {value!r}')
         out[key] = tuple(value)
@@ -233,7 +233,10 @@ def check_convention(root, units):
         spawns = sorted(granted & set(rule['spawn_tools']))
         if spawns and not granted & set(rule['child_tools']):
             gaps.append(f'создаёт агентов ({", ".join(spawns)}), но не может им писать ({", ".join(rule["child_tools"])})')
-        if not granted & set(rule['finish_tools']):
+        if name in rule['no_finish_roles']:
+            if (granted | denied) & set(rule['finish_tools']):
+                gaps.append('постоянная роль опускает право на завершение и его наследуемый запрет')
+        elif not granted & set(rule['finish_tools']):
             gaps.append(f'нет права завершить задачу ({", ".join(rule["finish_tools"])})')
         if gaps:
             rel = os.path.relpath(path, root).replace(os.sep, '/')

@@ -14,5 +14,6 @@ parent_tools = ["get_alive_parent_id", "get_alive_parent_id_interroom"]
 child_tools = ["send_message", "send_message_interroom"]
 # Тулы создания агентов: у кого они есть, у того есть и тул «написать детям».
 spawn_tools = ["create_agent", "create_agent_extended", "create_agent_room"]
-# Тулы завершения задачи: право — у каждой роли (навык roles §4).
+# Постоянный собеседник ждёт следующего сообщения. Исполнители возвращают результат постановщику.
+no_finish_roles = ["concierge"]
 finish_tools = ["finish_task"]
