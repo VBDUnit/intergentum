@@ -398,13 +398,13 @@ class StockRightsTest(SnapshotsAsyncContractCase):
                 [f'{work}/a.txt', 'notes', f'{system}/docs_ru/canon/x.md', f'{system}/docs_eng/a.md',
                  f'{system}/docs_ru/./canon//x.md'],
                 [f'{system}/modules/x.py', f'{system}/docs_ru/../modules/x.py', '/etc/passwd',
-                 f'{system}/docs_rux/a.md', ''],
+                 f'{system}/modules/docs_test/a.md', ''],
             ),
             ('read_file_lines', 'from_line'): (['1', '2', '50', '1000', '2147483647'],
                                                ['0', '-1', '2.5', '2147483648', '']),
             ('read_file_lines', 'to_line'): (['1', '2', '50', '1000', '2147483647'],
                                              ['0', '-1', '2.5', '2147483648', '']),
-            ('search_files', 'path'): ([work, f'{system}/docs_ru', f'{system}/docs_ru/canon', 'notes', f'{system}/docs_eng'],
+            ('search_files', 'path'): ([work, f'{system}/docs_ru', f'{system}/docs_ru/canon', 'notes', f'{system}/docs_eng/a.md'],
                                        [system, f'{system}/modules', '/etc', '..', '']),
             ('write_file', 'path'): ([f'{work}/answer.md', 'answer.md', 'notes/a.md', f'{work}/x/y.md', 'a.txt'],
                                      [f'{system}/docs_ru/a.md', f'{system}/docs_ru/canon/x.md', '/etc/x', '../x.md', '']),
@@ -420,22 +420,47 @@ class StockRightsTest(SnapshotsAsyncContractCase):
                     problems.append(f'{tool}.{argument}: {sample!r} → {"пропущено" if got is True else got}')
         self.assertEqual(problems, [], '\n'.join(problems))
 
-    async def test_concierge_reads_russian_documentation(self):
-        rights = {right['tool']: right for right in
-                  _rights(os.path.join(ROOT, 'modules', 'roles/.roles/concierge.md'))}
+    async def test_distribution_documentation_rights(self):
         with as_module('tester'):
             system = self.kernel.globals.kernel_global_get_atomic('kernel_local_launch_dir')
-        self.assertNotIn('write_file', rights)
-        for tool in ('read_file_lines', 'search_files', 'read_binary_file'):
-            constraint = rights[tool]['arguments']['path']['constraint']
-            with as_module('tester'):
-                tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(constraint, 'yaml', strict=True)
-            for path, allowed in ((f'{self.workdir}/notes.md', True),
-                                  (f'{system}/docs_ru/guides/help.md', tool != 'read_binary_file'),
-                                  (f'{system}/docs_ru_other/help.md', False),
-                                  (f'{system}/docs_ru/../modules/private.md', False)):
-                with self.subTest(tool=tool, path=path):
-                    self.assertEqual(await self.check(tree, path) is True, allowed)
+        docs = f'{system}/docs_ru'
+        manual = f'{system}/docs_local/manual'
+        for role in ('concierge', 'consultant'):
+            rights = {r['tool']: r.get('arguments', {}) for r in
+                      _rights(os.path.join(ROOT, 'modules', 'roles', '.roles', role + '.md'))}
+            cases = {
+                ('list_dir', 'path'): ([docs], [system, f'{system}/modules', f'{docs}/README.md']),
+                ('search_files', 'scope'): (
+                    [dict(value='content', path=docs, include='*.md;*.txt'),
+                     dict(value='content_files', path=docs, include='*.md'), dict(value='names', path=docs),
+                     dict(value='content', path=self.workdir), dict(value='content')],
+                    [dict(value='content', path=docs), dict(value='content_files', path=docs, include='*text'),
+                     dict(value='content', path=docs, include='*.toml')]),
+                ('search_files', 'path'): ([docs, manual + '.md'], [manual + '.toml', f'{system}/docs_notes.md']),
+            }
+            direct = (['read_binary_file', 'read_file_lines'] if role == 'consultant' else
+                      ['read_binary_file', 'read_file_lines', 'read_file', 'get_file_info', 'read_file_part',
+                       'read_markdown_section', 'get_markdown_toc'])
+            for tool in direct:
+                cases[tool, 'path'] = ([manual + ext for ext in ('.md', '.txt', '.PNG', '.jpg')] +
+                                       [f'{self.workdir}/ordinary.toml'],
+                                       [manual + '.toml', f'{system}/modules/docs_ru/a.md', f'{system}/docs_notes.md',
+                                        f'{docs}/../modules/private.md'])
+            if role == 'consultant':
+                cases['write_file', 'path'] = (['report.md'], [manual + '.md', f'{docs}/example.txt'])
+            else:
+                self.assertNotIn('write_file', rights)
+                cases['read_multiple_files', 'paths'] = ([manual + '.md\n' + manual + '.txt'],
+                                                         [manual + '.md\n' + manual + '.toml'])
+            for (tool, key), (accept, reject) in cases.items():
+                with as_module('tester'):
+                    tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(
+                        rights[tool][key]['constraint'], 'yaml', strict=True)
+                for values, expected in ((accept, True), (reject, False)):
+                    for value in values:
+                        with self.subTest(role=role, tool=tool, argument=value):
+                            result = await self.check(tree, value)
+                            self.assertEqual(result is True, expected, result)
 
     async def test_agents_find_and_read_installed_documentation(self):
         with as_module('tester'):
@@ -456,10 +481,14 @@ class StockRightsTest(SnapshotsAsyncContractCase):
             path = os.path.join(system, 'docs_ru', *relative.split('/'))
             for tool, args in (
                     ('search_files', dict(path=os.path.dirname(path), query=os.path.basename(path))),
+                    ('search_files', dict(path=os.path.dirname(path), query=heading, scope='content', include='*.md')),
                     ('read_file_lines', dict(path=path, from_line='1', to_line='8'))):
                 with self.subTest(role=role, tool=tool):
                     for key, value in args.items():
-                        rule = rights[tool]['arguments'][key]['constraint']
+                        spec = rights[tool]['arguments'][key]
+                        if spec.get('uses'):
+                            value = {'value': value, **{name: args[name] for name in spec['uses'] if name in args}}
+                        rule = spec['constraint']
                         with as_module('tester'):
                             tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(rule, 'yaml', strict=True)
                         self.assertIs(await self.check(tree, value), True)
@@ -495,10 +524,12 @@ class StockRightsTest(SnapshotsAsyncContractCase):
         with as_module('tester'):
             role_tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(role, 'yaml', strict=True)
             answer_tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(answer, 'yaml', strict=True)
-        for name in ('worker', 'reviewer', 'skill_author', 'consultant', 'universal_access.research.tiny', 'Worker'):
+        for name in ('worker', 'reviewer', 'skill_author', 'consultant', 'universal_access.research.tiny', 'Worker',
+                     'literature.author'):
             self.assertIs(await self.check(role_tree, {'value': name}), True, name)
         for name in ('universal_access.research.medium', 'universal_access.research.large', 'concierge',
-                     'universal_access.research.large.searcher', 'it_cto', 'it_coder', 'coder', 'CODER', ''):
+                     'universal_access.research.large.searcher', 'literature.chapter_author', 'literature.line_editor',
+                     'it_cto', 'it_coder', 'coder', 'CODER', ''):
             value = {'value': name, 'task': 'Implement the requested game feature.'}
             self.assertIsNot(await self.check(role_tree, value), True, name)
         for text in ('Разговор окончен.', 'x', ''):

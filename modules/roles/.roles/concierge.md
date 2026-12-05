@@ -34,8 +34,21 @@ tools:
               inner:
                 assert: str.ends_with
                 suffix: " "
-            - assert: path.inside
-              dir: "{{global.working_dir}}"
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.canonical_assert
+                  inner:
+                    assert: bool.all
+                    inners:
+                      - assert: typhon.code_is_true
+                        code: |
+                          root = global_vars["kernel_local_launch_dir"].replace("\\", "/").rstrip("/") + "/"
+                          relative = value[len(root):]
+                          value.startswith(root) and relative.startswith("docs_")
+                      - assert: path.is_dir
       max_depth:
         constraint: |
           assert: bool.all
@@ -97,8 +110,22 @@ tools:
               inner:
                 assert: str.ends_with
                 suffix: " "
-            - assert: path.inside
-              dir: "{{global.working_dir}}"
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.canonical_assert
+                  inner:
+                    assert: bool.all
+                    inners:
+                      - assert: typhon.code_is_true
+                        code: |
+                          root = global_vars["kernel_local_launch_dir"].replace("\\", "/").rstrip("/") + "/"
+                          relative = value[len(root):]
+                          value.startswith(root) and relative.startswith("docs_") and "/" in relative
+                      - assert: path.ext_in
+                        list: md;txt;png;jpg
       format:
         constraint: |
           assert: str.value_in
@@ -133,8 +160,22 @@ tools:
               inner:
                 assert: str.ends_with
                 suffix: " "
-            - assert: path.inside
-              dir: "{{global.working_dir}}"
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.canonical_assert
+                  inner:
+                    assert: bool.all
+                    inners:
+                      - assert: typhon.code_is_true
+                        code: |
+                          root = global_vars["kernel_local_launch_dir"].replace("\\", "/").rstrip("/") + "/"
+                          relative = value[len(root):]
+                          value.startswith(root) and relative.startswith("docs_") and "/" in relative
+                      - assert: path.ext_in
+                        list: md;txt;png;jpg
       max_len:
         constraint: |
           assert: bool.all
@@ -188,8 +229,17 @@ tools:
               inners:
                 - assert: path.inside
                   dir: "{{global.working_dir}}"
-                - assert: path.inside
-                  dir: "{{global.kernel_local_launch_dir}}/docs_ru"
+                - assert: path.canonical_assert
+                  inner:
+                    assert: bool.all
+                    inners:
+                      - assert: typhon.code_is_true
+                        code: |
+                          root = global_vars["kernel_local_launch_dir"].replace("\\", "/").rstrip("/") + "/"
+                          relative = value[len(root):]
+                          value.startswith(root) and relative.startswith("docs_") and "/" in relative
+                      - assert: path.ext_in
+                        list: md;txt;png;jpg
       from_line:
         constraint: |
           assert: bool.all
@@ -276,8 +326,22 @@ tools:
               inner:
                 assert: str.ends_with
                 suffix: " "
-            - assert: path.inside
-              dir: "{{global.working_dir}}"
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.canonical_assert
+                  inner:
+                    assert: bool.all
+                    inners:
+                      - assert: typhon.code_is_true
+                        code: |
+                          root = global_vars["kernel_local_launch_dir"].replace("\\", "/").rstrip("/") + "/"
+                          relative = value[len(root):]
+                          value.startswith(root) and relative.startswith("docs_") and "/" in relative
+                      - assert: path.ext_in
+                        list: md;txt;png;jpg
       context:
         constraint: |
           assert: str.length_in_range
@@ -316,13 +380,67 @@ tools:
               inners:
                 - assert: path.inside
                   dir: "{{global.working_dir}}"
-                - assert: path.inside
-                  dir: "{{global.kernel_local_launch_dir}}/docs_ru"
+                - assert: path.canonical_assert
+                  inner:
+                    assert: bool.all
+                    inners:
+                      - assert: typhon.code_is_true
+                        code: |
+                          root = global_vars["kernel_local_launch_dir"].replace("\\", "/").rstrip("/") + "/"
+                          relative = value[len(root):]
+                          value.startswith(root) and relative.startswith("docs_")
+                      - assert: bool.at_least_n
+                        n: 1
+                        inners:
+                          - assert: path.is_dir
+                          - assert: bool.all
+                            inners:
+                              - assert: typhon.expression_is_true
+                                expression: '"/" in value[len(global_vars["kernel_local_launch_dir"].rstrip("/\\")) + 1:]'
+                              - assert: path.ext_in
+                                list: md;txt
       scope:
+        uses: [path, include]
         constraint: |
-          assert: str.value_in
-          values: [names, files, folders, content, content_files]
-          case_sensitive: false
+          assert: bool.at_least_n
+          n: 1
+          inners:
+            - assert: dict.value_asserts
+              key: value
+              inner:
+                assert: str.value_in
+                values: [names, files, folders]
+                case_sensitive: false
+            - assert: bool.all
+              inners:
+                - assert: dict.value_asserts
+                  key: value
+                  inner:
+                    assert: str.value_in
+                    values: [content, content_files]
+                    case_sensitive: false
+                - assert: bool.at_least_n
+                  n: 1
+                  inners:
+                    - assert: bool.not
+                      inner:
+                        assert: dict.has_key
+                        key: path
+                    - assert: dict.value_asserts
+                      key: path
+                      inner:
+                        assert: path.inside
+                        dir: "{{global.working_dir}}"
+                    - assert: dict.value_asserts
+                      key: path
+                      inner:
+                        assert: path.is_file
+                    - assert: dict.value_asserts
+                      key: include
+                      inner:
+                        assert: str.value_in
+                        values: ["*.md", "*.txt", "*.md;*.txt", "*.txt;*.md"]
+                        case_sensitive: true
       mode:
         constraint: |
           assert: str.value_in
@@ -378,8 +496,22 @@ tools:
           inners:
             - assert: path.is_plain_text
               max_length: 4096
-            - assert: path.inside
-              dir: "{{global.working_dir}}"
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.canonical_assert
+                  inner:
+                    assert: bool.all
+                    inners:
+                      - assert: typhon.code_is_true
+                        code: |
+                          root = global_vars["kernel_local_launch_dir"].replace("\\", "/").rstrip("/") + "/"
+                          relative = value[len(root):]
+                          value.startswith(root) and relative.startswith("docs_") and "/" in relative
+                      - assert: path.ext_in
+                        list: md;txt;png;jpg
       context:
         constraint: |
           assert: str.length_in_range
@@ -426,8 +558,22 @@ tools:
           inners:
             - assert: path.is_plain_text
               max_length: 4096
-            - assert: path.inside
-              dir: "{{global.working_dir}}"
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.canonical_assert
+                  inner:
+                    assert: bool.all
+                    inners:
+                      - assert: typhon.code_is_true
+                        code: |
+                          root = global_vars["kernel_local_launch_dir"].replace("\\", "/").rstrip("/") + "/"
+                          relative = value[len(root):]
+                          value.startswith(root) and relative.startswith("docs_") and "/" in relative
+                      - assert: path.ext_in
+                        list: md;txt;png;jpg
       context:
         constraint: |
           assert: str.length_in_range
@@ -460,8 +606,22 @@ tools:
           inners:
             - assert: path.is_plain_text
               max_length: 4096
-            - assert: path.inside
-              dir: "{{global.working_dir}}"
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.canonical_assert
+                  inner:
+                    assert: bool.all
+                    inners:
+                      - assert: typhon.code_is_true
+                        code: |
+                          root = global_vars["kernel_local_launch_dir"].replace("\\", "/").rstrip("/") + "/"
+                          relative = value[len(root):]
+                          value.startswith(root) and relative.startswith("docs_") and "/" in relative
+                      - assert: path.ext_in
+                        list: md;txt;png;jpg
       context:
         constraint: |
           assert: str.length_in_range
@@ -492,8 +652,22 @@ tools:
             inners:
               - assert: path.is_plain_text
                 max_length: 4096
-              - assert: path.inside
-                dir: "{{global.working_dir}}"
+              - assert: bool.at_least_n
+                n: 1
+                inners:
+                  - assert: path.inside
+                    dir: "{{global.working_dir}}"
+                  - assert: path.canonical_assert
+                    inner:
+                      assert: bool.all
+                      inners:
+                        - assert: typhon.code_is_true
+                          code: |
+                            root = global_vars["kernel_local_launch_dir"].replace("\\", "/").rstrip("/") + "/"
+                            relative = value[len(root):]
+                            value.startswith(root) and relative.startswith("docs_") and "/" in relative
+                        - assert: path.ext_in
+                          list: md;txt;png;jpg
       max_len_each:
         constraint: |
           assert: bool.all
@@ -574,6 +748,16 @@ tools:
                     case_sensitive: false
                 - assert: roles.module_loaded
                   module: hardware
+            - assert: bool.all
+              inners:
+                - assert: dict.value_asserts
+                  key: value
+                  inner:
+                    assert: str.value_in
+                    values: [literature.author]
+                    case_sensitive: false
+                - assert: roles.module_loaded
+                  module: literature
       task:
         constraint: |
           assert: str.length_in_range
@@ -868,7 +1052,11 @@ A worker can access additional MCP tools through the `mcp` skill when those tool
 | what a picture shows: text, objects, counts | reviewer | images-looking |
 | evidence about exposure, color casts or saturation in a render | reviewer | images-color-diagnostics |
 | find facts in documents | reviewer | documents-reading |
-| write, fill, convert or assemble a document | worker | documents-making (+ documents-reading, a picture skill) |
+{{#iif
+assert = "roles.module_loaded"
+module = "literature"
+}}| explicitly asked to write fiction or poetry | literature.author | — |
+{{/iif}}| write, fill, convert or assemble a document | worker | documents-making (+ documents-reading, a picture skill) |
 | archives: look inside, extract, pack | worker | archives-basics |
 | audio or video: facts, fragments, frames | worker | video-audio-basics |
 | make short sounds | worker | video-audio-synthesis |
@@ -886,8 +1074,14 @@ A worker can access additional MCP tools through the `mcp` skill when those tool
 | run a Python script, a command line, compute with code | worker | the skill of the work (its scripts get that skill's libraries) |
 | facts from the web | universal_access.research.tiny | — |
 
-For a quick question about Intergentum, search `{{global.kernel_local_launch_dir}}/docs_ru` with
-`search_files` and read the matching section with `read_file_lines`. For a detailed explanation, give the
+Your working folder is `{{global.working_dir}}`. Relative file paths start there.
+The installed Russian documentation is under `{{global.kernel_local_launch_dir}}/docs_ru`.
+An installation may also include English documentation under `{{global.kernel_local_launch_dir}}/docs_eng`.
+For a quick question about Intergentum, use the full Russian documentation path with `search_files`.
+To search for a topic in the text, set `scope` to `content` and `include` to `*.md;*.txt`. To find a filename, use `scope: names`.
+Read the matching file with `read_file_lines` using its full path. For a general overview, read
+`{{global.kernel_local_launch_dir}}/docs_ru/canon/concept/kernel/concept_000_overview.md`.
+For a detailed explanation, give the
 consultant a one-off task and relay its `finish_task` answer. If the human asks for a direct consultation, tell the consultant in the task to talk directly with
 the human, and tell the human to open the consultant's feed in the interface. The consultant stays available
 in that feed until the consultation ends.

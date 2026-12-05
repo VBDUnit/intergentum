@@ -107,8 +107,8 @@ class ConciergeRoleTest(RolesStandCase):
 
 CONSULTANT = os.path.join(SOURCE_DIR, '.roles', 'consultant.md')
 #: Консультант (решение владельца 09.11): читает документацию установки, пишет только в рабочую папку, веба нет.
-CONSULTANT_TOOLS = {'search_files', 'read_file_lines', 'write_file', 'load_skill', 'get_alive_parent_id',
-                    'send_message', 'finish_task'}
+CONSULTANT_TOOLS = {'list_dir', 'read_binary_file', 'search_files', 'read_file_lines', 'write_file', 'load_skill',
+                    'get_alive_parent_id', 'send_message', 'finish_task'}
 
 
 class ConsultantRoleTest(RolesStandCase):
@@ -144,8 +144,8 @@ class ConsultantRoleTest(RolesStandCase):
         rights = self.rights()
         for tool in ('read_file_lines', 'search_files'):
             path = rights[tool]['arguments']['path']['constraint']
-            for folder in ('docs_ru', 'docs_eng'):
-                self.assertIn('{{global.kernel_local_launch_dir}}/' + folder, path, tool)
+            self.assertIn('kernel_local_launch_dir', path, tool)
+            self.assertIn('docs_', path, tool)
         write = rights['write_file']['arguments']['path']['constraint']
         self.assertNotIn('kernel_local_launch_dir', write, 'запись — только рабочая папка')
 
