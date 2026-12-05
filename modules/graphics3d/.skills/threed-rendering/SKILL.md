@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CC-BY-4.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: threed-rendering
-description: Produces final 3D renders and sets up scene materials, world and cameras. Use for beautiful or realistic renders, preview frames or final output. Load threed-materials for finish design and texture mapping. Load threed-lighting and threed-camera when designing a shot and threed-diagnostics to review its visual quality.
+description: Produces final 3D renders with render_scene and sets up scene materials, world and cameras. Use for beautiful or realistic renders, preview frames or final output. Load threed-materials for finish design and texture mapping. Load threed-lighting and threed-camera when designing a shot and threed-diagnostics to review its visual quality.
 ---
 # Rendering a 3D scene
 
@@ -11,14 +11,16 @@ answers with a new version — pass the selected verified name in `scene`.
 
 ## Choosing an operation
 
-For a series from an existing model, load threed-camera and threed-lighting before setting up the shot. Make one small get_viewport_screenshot with markup=false from the main delivery camera at the final aspect ratio. Use the GPU with scanline fallback. Check that the intended subject is visible and its form reads, then save that revision before expanding to the other views. Auto exposure is enabled for shaded images. For a heavy final, call `render_scene` separately with the saved scene and named cameras.
+When given a model to visualize, open it and inspect its units, subject, materials, lights and cameras. Reuse the setup that suits the brief. Load threed-camera or threed-lighting when changing the shot. Use `get_viewport_screenshot` from threed-looking with markup=false, the delivery camera and final aspect ratio for a small GPU preview (scanline fallback). Test an engine-specific effect with a small frame on that engine. Deliver final raster images with a separate `render_scene` call on the saved scene so the user sees progress. Auto exposure is enabled for shaded images.
 
-Prefer a saved ThreeD script for supported edits. Group linked changes with known inputs. Use a dedicated tool for a capability or diagnostic report specific to it. Check
+Use a dedicated tool when it completes the operation. For linked edits with known inputs, group 2–5 changes in a saved ThreeD script (at most 10). Inspect the result when the next decision depends on it. Check
 `describe_package(package="ThreeD", section="settings")` for supported calls and signatures.
 Omit `section` for the index when the relevant API is unclear. For a saved script, load `files` if you need workspace write access; run with `packages="ThreeD"` and omit `attachments` when there are none.
 Before an expensive final, identify what the viewer must be able to see. Check a small shaded frame from each delivery camera. If a part seems absent, use OBJECT markup from the same camera. Its pixel count measures visible coverage. Inspect the shaded detail for readability.
 Chain edits that need one another through the exact returned attachments. Reads can share one revision. Two edits from that same input create separate branches. After an interruption check the candidate input with `get_scene_info(scene=source, faces="false")` (from `threed-looking`) or inspect the named object before resuming. If the expected subject is missing, recover its saved revision. If none is available, ask for the source or approval to rebuild it.
 Use GPU for fast viewport checks (`hardware=true`). Use scanline when GPU is unavailable or to compare a suspect GPU frame from the same view.
+
+For unexpected low contrast, inspect the saved scene with `analyze_model` (from `threed-looking`) using the delivery camera and subject name. Check the framing, light positions and emitting sides before changing the engine. A focused accent or high-key look may be intentional.
 
 ## Runnable examples
 
@@ -49,7 +51,7 @@ Reuse suitable geometry, materials, lights and cameras already in the scene. Kee
 If a call refuses the edit, retry the corrected operation on its original input. If it returns `scene (3).m3d` and inspection shows the new finish hides the engraving, repeat the corrected material edit with `scene="scene (2).m3d"`, the input to that batch. In `run_python_file`, attach that same file and load it before editing.
 If the defect predates this batch, find the last revision where the affected feature passed its check.
 
-Prepare materials and environment in bounded groups. Inspect the intended camera after each meaningful look change. Run heavy RAYTRACE, CYCLES and PROGRESSIVE frames with render_scene for its dedicated deadline and progress.
+Prepare materials and environment in bounded groups. Inspect the intended camera after each meaningful look change. Run final raster frames with render_scene for its dedicated deadline and progress.
 
 ## Tools you get and their limits
 
@@ -749,14 +751,14 @@ and camera names containing commas.
 ## Save the final image
 
 Save and attach final raster frames as PNG. Save or attach RAW only when the user explicitly requests RAW.
-`render_scene` already attaches the completed PNG. In a ThreeD script use a `.png` output path with `m3d.render`.
+`render_scene` already attaches the completed PNG. For a small scripted diagnostic, use a `.png` output path with `m3d.render` and inspect `m3d.report()`.
 When a viewport or diagnostic result is a typed RAW attachment, load `images-basics` and run
 `image_resize(image="<RAW attachment name>", size="100%", filter="box")` for PNG at the same dimensions.
 Use the original attachment name so the tool can read its pixel format and size.
 
 ## Heavy frames from a scripted scene
 
-Strongly prefer a separate `render_scene` call for heavy `RAYTRACE`, `CYCLES` or `PROGRESSIVE` frames.
+Use a separate `render_scene` call for final raster frames on every engine.
 The render tool has its own longer deadline and can stream previews in its feed. ThreeD inside `run_python_file`
 shares the script's time and work limits. Its renderer does not publish those previews in the stock Typhon feed.
 A single expensive frame can hit the script deadline even after the scene is ready.
@@ -819,7 +821,7 @@ choice. Agree on the scope with the requester before assigning or writing a cust
 
 Use ThreeD for the first preview. In a fresh call, use
 the current visible checkpoint name in `attachments` and set `source` to the same visible name.
-This run checks the saved camera, then uses an explicit isometric view for comparison.
+This small diagnostic checks the saved camera, then uses an explicit isometric view for comparison. Deliver a requested raster with render_scene.
 
 ~~~yaml
 tool: write_file
@@ -867,11 +869,24 @@ call the same verified checkpoint and change one render setting.
   reports a work-budget refusal on the final image and the brief fixes the size, try fewer samples at
   that size. In PROGRESSIVE, `samples` counts passes with one path per pixel per pass.
 
-## When a call is denied
+## After a refusal
 
-Do not retry with altered arguments and do not try other tools to get around it. Report to the parent which call was
-denied, which limit applied, and what is left undone.
+Keep the verified input scene. For invalid arguments, check the signature. For a geometry refusal, inspect the named input and feature before retrying. For an exhausted budget, reduce the work within the requested quality. A permission refusal requires an appropriate grant. Report any remaining blocker.
 
 ## Report back
 
-The final picture and the scene under ## Artifacts; the engine, size and samples used under ## Evidence.
+The requested frames and any requested scene under ## Artifacts; the engine, size and samples used under ## Evidence.
+
+## Find the skill for your next action
+
+If a tool you need is missing, check the available skill catalog and use `load_skill` for the relevant capability. Include skills from other modules when the task crosses domains. For help writing a script, use `describe_package` for methods, classes and arguments. Omit the section to see the package index.
+
+- `threed-looking` — inspect or measure an existing model, check contacts, or take a viewport screenshot.
+- `threed-rendering` — visualize a supplied or newly built scene and deliver a final PNG with `render_scene`.
+- `threed-camera` — choose a viewpoint, lens or crop and verify what the camera sees.
+- `threed-lighting` — place light sources and shape shadows, reflections and subject separation.
+- `threed-materials` — design finishes, assign materials and check texture scale and coverage.
+- `threed-diagnostics` — investigate an image or geometry defect and test its cause.
+- `threed-modeling` — create or edit meshes and scenes, import models or convert formats.
+- `threed-detailing` — refine forms with curves and modifiers or repair a mesh.
+- `threed-cad` — build dimensioned parts with sketches and editable features, or exchange CAD solids.

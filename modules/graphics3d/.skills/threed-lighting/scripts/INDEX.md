@@ -1,6 +1,6 @@
 # Runnable threed-lighting examples
 
-Set the environment or adjust one light in a saved ThreeD script. Compare the same camera view after each adjustment.
+Inspect the saved environment and light poses in the delivery camera. Compare the same camera view after each adjustment.
 
 Use ThreeD. Bind paths in `inputs` using one `name: path` line per variable. In `paths`, give the destination folder `w`, or `rw` when reading inputs from the same folder. Bind `source` to an existing .m3d or to the mounted path of its attachment. Code runs in a fresh interpreter.
 

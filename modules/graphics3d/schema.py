@@ -49,6 +49,7 @@ class CadSettings:
 @dataclasses.dataclass
 class ViewportSettings:
     reject_empty_frame: bool = True
+    light_coverage_warnings: bool = True
     max_size: int = 800
     views: list[str] = dataclasses.field(default_factory=lambda: ['front', 'right', 'top', 'iso'])
     hardware: bool = True

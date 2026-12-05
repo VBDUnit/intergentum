@@ -24,7 +24,9 @@ from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from kernel.multimodal import (END_OF_STREAM, EXECUTION_POOL_ONLY, AsyncEffectorSession, Converter,
                                EffectorInputError, Field, Generator, Schema)
 from modules.graphics3d import formats, rawimage
-from modules.graphics3d.effectors.camera_report import excluded_objects, geometry_boxes
+from modules.graphics3d.lib.micro3d_masks.visibility import (
+    camera_coverage, dominant_support, geometry_boxes, LightCoverage,
+)
 from modules.graphics3d.lib.micro3d.render.camera import resolve_camera
 from modules.graphics3d.lib.micro3d.render.views import view_cameras
 from modules.graphics3d.effectors.cad import cad_face_text
@@ -142,6 +144,10 @@ def check_shots(scene, parameters, shots, layout):
         if layout == 'collage':
             views = masks.shot_view_set(shots, projection)
             cameras = view_cameras(scene, views, target, 1.0)
+        light_views = {}
+        authored_light = (parameters.get('light_coverage_warnings', True) and not parameters.get('markup')
+                          and str(parameters.get('engine', '')).upper() != 'WORKBENCH')
+        inspector = LightCoverage(scene, budget) if authored_light else None
         for shot in shots:
             kind, node = shot
             label = masks.shot_label(shot) or 'auto'
@@ -154,8 +160,19 @@ def check_shots(scene, parameters, shots, layout):
             else:
                 camera = resolve_camera(scene, node, aspect)
             with budget.scope():
-                groups = excluded_objects(boxes, camera, aspect, budget)
-            if not groups:
+                groups, candidates = camera_coverage(boxes, camera, aspect, budget)
+            if inspector and inspector.lights and candidates:
+                # A focus on a geometry node explicitly identifies the subject of a standard view.
+                if target is not None and kind in ('view', 'direction') and any(n is target for n, _ in boxes):
+                    light_targets = [item for item in candidates if item[0] is target]
+                else:
+                    light_targets = candidates
+                key = tuple(n.id for n, _ in light_targets)
+                if key not in light_views:
+                    budget.charge(16 * len(key) + 1024)
+                    light_views[key] = ([], inspector.warnings(light_targets))
+                light_views[key][0].append(label)
+            if not groups or len(candidates) > 1:
                 continue
             count = sum(map(len, groups.values()))
             reasons = []
@@ -165,6 +182,13 @@ def check_shots(scene, parameters, shots, layout):
                     sample += f' (+{len(names)-5} more)'
                 reasons.append(f'{reason}: {sample}')
             line = f'{label}: {count}/{len(boxes)} objects outside frame. ' + '; '.join(reasons)
+            if len(candidates) == 1:
+                node, box = candidates[0]
+                if box is not None:
+                    description = ''
+                    if target is not node and dominant_support(node, box, boxes, tuple(scene.axes.up), budget):
+                        description = ' (large horizontal surface, possibly the floor)'
+                    line += f'. Only {node.name}{description} may be in frame; check the intended subject.'
             if count == len(boxes):
                 if 'behind camera' in groups or 'outside frame' in groups:
                     line += '. Check camera location and local -Z toward the subject.'
@@ -172,6 +196,11 @@ def check_shots(scene, parameters, shots, layout):
                     line += '. Check camera clipping distances.'
                 empty.append(line)
             messages.append(line)
+        by_warning = {}
+        for labels, notes in light_views.values():
+            if notes:
+                by_warning.setdefault(' '.join(notes), []).extend(labels)
+        messages.extend(f'{", ".join(labels)}: {warning}' for warning, labels in by_warning.items())
     if empty and parameters.get('reject_empty_frame', True):
         raise EffectorInputError('Render stopped before sampling. ' + '\n'.join(empty))
     return messages
@@ -426,6 +455,7 @@ def effectors(settings):
                               Field('hardware', 'bool', default=bool(settings.viewport.hardware)),
                               Field('default_views', 'list', default=list(settings.viewport.views)),
                               Field('color_samples', 'str', default=settings.viewport.color_samples),
+                              Field('light_coverage_warnings', 'bool', default=settings.viewport.light_coverage_warnings),
                               Field('reject_empty_frame', 'bool', default=settings.viewport.reject_empty_frame),
                               Field('frame_warnings', 'dict', default=asdict(settings.frame_warnings)),
                               Field('engine', 'str', default=''), Field('samples', 'int', default=1),

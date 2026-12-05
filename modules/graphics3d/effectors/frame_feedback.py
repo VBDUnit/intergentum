@@ -6,7 +6,8 @@ from modules.graphics3d.lib.micro3d.scene.lights import hash32, r2_shift
 
 from kernel.entities.meta import AREA_SEMILOCAL
 from modules.graphics3d.lib.micro3d.render.display import luminance, resolve_exposure
-from modules.graphics3d.effectors.camera_report import geometry_boxes, lamp_description
+from modules.graphics3d.effectors.camera_report import lamp_description
+from modules.graphics3d.lib.micro3d_masks.visibility import geometry_boxes
 from modules.graphics3d.effectors.views import lib_axes
 from modules.graphics3d.schema import FrameWarningSettings
 from modules.graphics3d.lib import micro3d_masks as masks
@@ -208,7 +209,10 @@ def frame_feedback(chunk, data, picture, frames, shots, parameters, *, budget, b
                     if scene.environment is not None:
                         lines.append(f'World strength {scene.environment.strength:g}.')
         if note:
-            lines.append(note + ' Check subject coverage and lighting against the intended shot.')
+            followup = (' Inspect saved light positions and aim with analyze_model using this camera and subject name.'
+                        if shot[0] == 'camera' and not technical else
+                        ' Check subject coverage and lighting against the intended shot.')
+            lines.append(note + followup)
             if frame.render_engine == 'native':
                 lines.append('Compare the same scene, view and aspect with get_viewport_screenshot '
                              '(markup=false, hardware=false, max_size=320). If the symptom persists on scanline, '

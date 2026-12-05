@@ -311,6 +311,7 @@ def effectors(settings):
                               Field('hardware', 'bool', default=False),
                               Field('default_views', 'list', default=list(settings.viewport.views)),
                               Field('color_samples', 'str', default=settings.viewport.color_samples),
+                              Field('light_coverage_warnings', 'bool', default=settings.viewport.light_coverage_warnings),
                               Field('reject_empty_frame', 'bool', default=settings.viewport.reject_empty_frame),
                               Field('frame_warnings', 'dict', default=asdict(settings.frame_warnings)),
                               Field('engine', 'str', default=''), Field('samples', 'int', default=1),

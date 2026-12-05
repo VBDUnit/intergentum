@@ -15,9 +15,9 @@ vertices`).
 
 ## Choosing an operation
 
-Place a single part or a repeated group in a saved ThreeD script. For a regular pattern, keep spacing, count and orientation together in the script.
+A single primitive can be placed with its creation tool. For a regular pattern, keep spacing, count and orientation together in the script.
 
-Prefer a saved ThreeD script for supported edits. Group linked changes with known inputs. Use a dedicated tool for a capability or diagnostic report specific to it. Check
+Use a dedicated tool when it completes the operation. For linked edits with known inputs, group 2–5 changes in a saved ThreeD script (at most 10). Inspect the result when the next decision depends on it. Check
 `describe_package(package="ThreeD", section="bpy_edit")` for supported calls and signatures.
 Omit `section` for the index when the relevant API is unclear. For a saved script, load `files` if you need workspace write access; run with `packages="ThreeD"` and omit `attachments` when there are none.
 Before building an array, verify one instance and one placement. Compute centres and orientations from the same origin and axes. Check the diameter, spacing or silhouette that defines the pattern before repeating it. For tool primitives read [object types and dimensions](references/object-types.md).
@@ -66,7 +66,7 @@ Write your script once with `write_file` in the temporary folder your role permi
 - Python scripts `run_python_file(packages="ThreeD", …)` for procedural work and the `blender` shell command for
   documented CLI operations (below).
 - Paths only inside the working folder or the allowed feed directories. Curves, modifiers, mesh cleanup → load `threed-detailing`;
-  material nodes, textures, world, cameras, final render → load `threed-rendering`.
+  finishes and textures → `threed-materials`; lights and world → `threed-lighting`; framing → `threed-camera`; final images → `threed-rendering`.
 
 ```tool-grants
 tools:
@@ -1491,7 +1491,7 @@ section before choosing the `bpy`, `cadquery`, `trimesh` or `m3d` facade.
   starting an expensive next group. Building, smoothing and assigning materials to many separate objects can
   repeatedly trigger contact checks even in a script that never renders. Keep objects separate where you need
   independent editing. For many elements that form one mesh, prepare their buffers and submit them together.
-- For a heavy ray-traced or path-traced final, stop the script after saving the render-ready `.m3d`.
+- For a final raster image, stop the script after saving the render-ready `.m3d`.
   Load `threed-rendering` and use `render_scene` separately so the final has its own deadline and visible progress.
 - If a shell command produces or updates a supported scene file, run a view check focused on the changed geometry on that file before
   the next command group.
@@ -1620,12 +1620,25 @@ the next row before saving to a new name.
 - For a STEP request, offer SAT 7.0 if the receiving CAD system accepts it. For FBX, USD or blend, choose an
   alternative that fits the destination. Preserve the editable `.m3d` when the model needs further work.
 
-## When a call is denied
+## After a refusal
 
-Do not retry with altered arguments and do not try other tools to get around it. Report to the parent which call was
-denied, which limit applied, and what is left undone.
+Keep the verified input scene. For invalid arguments, check the signature. For a geometry refusal, inspect the named input and feature before retrying. For an exhausted budget, reduce the work within the requested quality. A permission refusal requires an appropriate grant. Report any remaining blocker.
 
 ## Report back
 
-Attach the scene (`.m3d`), the exported files and the last picture under ## Artifacts; under ## Evidence — the
+Attach the requested scene, exports or images under ## Artifacts; under ## Evidence — the
 checks of step 1 with the numbers and contacts that satisfy them.
+
+## Find the skill for your next action
+
+If a tool you need is missing, check the available skill catalog and use `load_skill` for the relevant capability. Include skills from other modules when the task crosses domains. For help writing a script, use `describe_package` for methods, classes and arguments. Omit the section to see the package index.
+
+- `threed-looking` — inspect or measure an existing model, check contacts, or take a viewport screenshot.
+- `threed-rendering` — visualize a supplied or newly built scene and deliver a final PNG with `render_scene`.
+- `threed-camera` — choose a viewpoint, lens or crop and verify what the camera sees.
+- `threed-lighting` — place light sources and shape shadows, reflections and subject separation.
+- `threed-materials` — design finishes, assign materials and check texture scale and coverage.
+- `threed-diagnostics` — investigate an image or geometry defect and test its cause.
+- `threed-modeling` — create or edit meshes and scenes, import models or convert formats.
+- `threed-detailing` — refine forms with curves and modifiers or repair a mesh.
+- `threed-cad` — build dimensioned parts with sketches and editable features, or exchange CAD solids.

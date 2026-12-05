@@ -280,7 +280,7 @@ async def render_preview(scene, level, projection, size, views=None, objects=Non
 
 
 RENDER_DESCRIPTION = {
-    'ru': 'Финальный рендер сцены — когда нужен итог или пользователь просит качество. engine (имена Blender): '
+    'ru': 'Для итоговой картинки вызывайте render_scene отдельным тулом: ход рендера виден пользователю. engine (имена Blender): '
           'WORKBENCH — сканлайн стандартным светом (секунды). EEVEE — GPU-рендерер с резервом на сканлайне. '
           'CYCLES — трассировка путей: реальный свет, тени, стекло — минуты, samples — сэмплов на сторону пикселя; '
           'RAYCAST, RAYTRACE — между ними. PROGRESSIVE — трассировка путей проходами (samples — число проходов). '
@@ -288,7 +288,7 @@ RENDER_DESCRIPTION = {
           'Список стандартных видов обычно даёт коллаж, layout=frames выдаёт виды по отдельности, включая PROGRESSIVE. '
           'Для взгляда по ходу работы берите '
           'get_viewport_screenshot — он быстрее.',
-    'en': 'A final render of the scene — when a result is needed or the user asks for quality. engine (Blender '
+    'en': 'For a final raster image call render_scene as a separate tool so the user can follow render progress. engine (Blender '
           'names): WORKBENCH — scanline with the default light (seconds). EEVEE — GPU renderer with scanline '
           'fallback. CYCLES — path tracing: real light, shadows, glass — minutes, samples — samples per pixel '
           'side; RAYCAST, RAYTRACE — in between. PROGRESSIVE traces paths in passes (samples is the number of passes). '

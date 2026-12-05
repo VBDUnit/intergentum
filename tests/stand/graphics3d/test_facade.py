@@ -195,6 +195,24 @@ print(m3d.report())
                      'pathtrace via pathtrace, 32x24, Cam, 2 samples per pixel side (4 initial paths per pixel)'):
             self.assertIn(line, output, self.text_of(answer))
 
+    async def test_shaded_script_reports_a_missed_emitter(self):
+        await self.catalog_ready()
+        script = """import bpy
+bpy.ops.object.select_all(action="SELECT")
+bpy.ops.object.delete()
+bpy.ops.mesh.primitive_cube_add(location=(0, 0, -4))
+bpy.ops.object.camera_add(location=(0, 0, 0))
+bpy.context.scene.camera = bpy.context.object
+bpy.ops.object.light_add(type="AREA", location=(0, 0, -8))
+bpy.context.object.name = "BackPanel"
+m3d.report()
+m3d.render(renderer="projection", size=(32, 24))
+print(m3d.report())
+"""
+        _, answer = await self.call(script=script, packages='ThreeD', seconds=60)
+        output = ''.join(self.script_output(answer, 'stdout'))
+        self.assertIn('BackPanel: all target bounds are behind the emitting plane', output, self.text_of(answer))
+
     async def test_saved_exposure_matches_backend_render(self):
         from modules.graphics3d.effectors.scene import draw
         from modules.graphics3d.lib import micro3d

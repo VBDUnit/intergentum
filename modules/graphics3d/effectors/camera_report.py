@@ -2,86 +2,15 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Camera-space inspection for the optional analyze_model camera argument."""
 from collections import Counter
-from itertools import product
 import math
 
 from modules.graphics3d.lib import micro3d
 from modules.graphics3d.lib import micro3d_masks as masks
-from modules.graphics3d.lib.micro3d.core.linalg import _transform4
+from modules.graphics3d.lib.micro3d_masks.visibility import (
+    geometry_boxes, projected_box, projection_cost, LightCoverage,
+)
 from modules.graphics3d.lib.micro3d.render.camera import camera_matrices
 from modules.graphics3d.lib.micro3d.render.display import resolve_exposure
-from modules.graphics3d.lib.micro3d.scene.entity import is_geometry
-
-
-def projected_box(box, view, projection, near, far):
-    corners = [_transform4(view, *p)[:3] for p in product(*zip(*box))]
-    depths = [-p[2] for p in corners]
-    lo, hi = min(depths), max(depths)
-    if hi <= 0:
-        return 'behind camera', lo, hi, 0
-    if hi < near:
-        return 'before near clip', lo, hi, 0
-    if lo > far:
-        return 'beyond far clip', lo, hi, 0
-    clipped = [p for p, d in zip(corners, depths) if near <= d <= far]
-    # The extrema of a projected convex box are at vertices. Clip its twelve edges
-    # to positive depth before dividing by w, including boxes containing the camera.
-    for i, a in enumerate(corners):
-        for bit in (1, 2, 4):
-            j = i ^ bit
-            if j <= i:
-                continue
-            b = corners[j]
-            for plane in (near, far):
-                if min(depths[i], depths[j]) < plane < max(depths[i], depths[j]):
-                    t = (plane-depths[i]) / (depths[j]-depths[i])
-                    clipped.append(tuple(x + (y-x)*t for x, y in zip(a, b)))
-    screen = [_transform4(projection, *p) for p in clipped]
-    xs = [p[0]/p[3] for p in screen]
-    ys = [p[1]/p[3] for p in screen]
-    left, right = min(xs), max(xs)
-    bottom, top = min(ys), max(ys)
-    if right < -1 or left > 1 or top < -1 or bottom > 1:
-        return 'outside frame', lo, hi, 0
-    area = (min(1, right)-max(-1, left)) * (min(1, top)-max(-1, bottom)) / 4
-    partial = lo < near or hi > far or min(left, bottom) < -1 or max(right, top) > 1
-    return 'partially clipped' if partial else 'in frame', lo, hi, area
-
-
-def geometry_boxes(scene):
-    budget = scene.h
-    budget.stress()
-    boxes = []
-    for node in scene.iter_nodes():
-        if getattr(node.payload, 'viewport_only', False):
-            continue
-        if is_geometry(node.payload) or hasattr(node.payload, 'bounds_local'):
-            budget.charge(512)  # Retained (node, world bounds), coordinates and list slot.
-            boxes.append((node, scene.world_aabb(node, include_children=False)))
-    return boxes
-
-
-def projection_cost(budget, count):
-    budget.stress()
-    budget.stress_amount(count / 8)  # Eight corners and twelve clipped edges per bounding box.
-    budget.charge(8192 if count else 0)  # One projection's reusable peak scratch space.
-
-
-def excluded_objects(boxes, camera, aspect, budget):
-    lens = camera.payload
-    groups = {}
-    if not lens.linear or getattr(lens, 'dof', False):
-        return groups
-    projection_cost(budget, len(boxes))
-    budget.charge(16 * len(boxes))  # Grouped references to excluded object names.
-    view, projection = camera_matrices(camera, aspect)
-    for node, box in boxes:
-        if box is None:
-            continue
-        reason, _, _, _ = projected_box(box, view, projection, lens.near, lens.far)
-        if reason in ('behind camera', 'before near clip', 'beyond far clip', 'outside frame'):
-            groups.setdefault(reason, []).append(node.name)
-    return groups
 
 
 def lamp_description(node, unit, target):
@@ -145,6 +74,8 @@ def camera_report(scene, requested, subject, width, height):
     boxes = geometry_boxes(scene)
     target = None
     if lens.linear:
+        if getattr(lens, 'dof', False):
+            lines.append('Depth of field: bounds below describe the central ray projection only.')
         view, projection = camera_matrices(camera, width/height)
         projection_cost(budget, len(boxes))
         rows = []
@@ -185,4 +116,7 @@ def camera_report(scene, requested, subject, width, height):
         lines.append(lamp_description(node, scene.unit, target))
     if len(lights) > 20:
         lines.append(f'{len(lights)-20} more enabled lamps')
+    targets = [(node, box) for node, box in boxes if node.name == subject] if subject else boxes
+    if targets:
+        lines.extend(LightCoverage(scene, budget).warnings(targets))
     return lines

@@ -1,6 +1,6 @@
 # Runnable threed-rendering examples
 
-Prepare the camera and subject framing in a saved ThreeD script. For a heavy final, call `render_scene` separately with the saved scene and named cameras.
+Prepare the camera and subject framing in a saved ThreeD script. For a final raster image, call `render_scene` separately with the saved scene and named cameras.
 
 Use ThreeD. Bind paths in `inputs` using one `name: path` line per variable. In `paths`, give the destination folder `w`, or `rw` when reading inputs from the same folder. Bind `source` to an existing .m3d or to the mounted path of its attachment. Code runs in a fresh interpreter.
 

@@ -736,8 +736,7 @@ For a text-only view, request a targeted ASCII projection and read its legend al
 
 ## Verify
 
-- Text and measures are the truth; a picture only shows which name is where. A picture and the text disagree —
-  look again at the same version before you say anything.
+- Use measurements for dimensions, camera geometry for framing, OBJECT markup for visible pixels and a shaded frame for appearance. Use the same scene revision throughout.
 - Define the dimension first. Name the object, coordinate frame, axis or section and units. Use
   `get_object_info` or `analyze_model` for overall bounds. For a local feature, use its geometric parameters
   or the available geometry. State which dimension you confirmed when only bounds are available. For an
@@ -753,12 +752,25 @@ For a text-only view, request a targeted ASCII projection and read its legend al
 - Never invent parts, holes or materials that are not in the tree or on the picture.
 - A picture shows the labels of one level at a time: for several questions take several pictures.
 
-## When a call is denied
+## After a refusal
 
-Do not retry with altered arguments and do not try other tools to get around it. Report to the parent which call was
-denied, which limit applied, and what is left undone.
+Keep the verified input scene. For invalid arguments, check the signature. For a geometry refusal, inspect the named input and feature before retrying. For an exhausted budget, reduce the work within the requested quality. A permission refusal requires an appropriate grant. Report any remaining blocker.
 
 ## Report back
 
-The answer under ## Result; the pictures that prove it attached and named under ## Evidence.
+The answer under ## Result; give the measurements or views that support it under ## Evidence.
 Save requested raster pictures as PNG using the delivery steps in `threed-rendering`. Save RAW only on an explicit user request.
+
+## Find the skill for your next action
+
+If a tool you need is missing, check the available skill catalog and use `load_skill` for the relevant capability. Include skills from other modules when the task crosses domains. For help writing a script, use `describe_package` for methods, classes and arguments. Omit the section to see the package index.
+
+- `threed-looking` — inspect or measure an existing model, check contacts, or take a viewport screenshot.
+- `threed-rendering` — visualize a supplied or newly built scene and deliver a final PNG with `render_scene`.
+- `threed-camera` — choose a viewpoint, lens or crop and verify what the camera sees.
+- `threed-lighting` — place light sources and shape shadows, reflections and subject separation.
+- `threed-materials` — design finishes, assign materials and check texture scale and coverage.
+- `threed-diagnostics` — investigate an image or geometry defect and test its cause.
+- `threed-modeling` — create or edit meshes and scenes, import models or convert formats.
+- `threed-detailing` — refine forms with curves and modifiers or repair a mesh.
+- `threed-cad` — build dimensioned parts with sketches and editable features, or exchange CAD solids.

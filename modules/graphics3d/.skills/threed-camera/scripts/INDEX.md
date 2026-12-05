@@ -1,6 +1,6 @@
 # Runnable threed-camera examples
 
-Set the camera pose in a saved ThreeD script. Compare candidate frames at the same aspect ratio and use a named camera for the render.
+Check the saved camera pose and lens. Compare candidate frames at the same aspect ratio and use a named camera for the render.
 
 Use ThreeD. Bind paths in `inputs` using one `name: path` line per variable. In `paths`, give the destination folder `w`, or `rw` when reading inputs from the same folder. Bind `source` to an existing .m3d or to the mounted path of its attachment. Code runs in a fresh interpreter.
 

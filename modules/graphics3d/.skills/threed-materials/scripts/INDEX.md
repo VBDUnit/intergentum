@@ -1,6 +1,6 @@
 # Runnable threed-materials examples
 
-Set the surface finish in a saved ThreeD script, even for one assignment. Inspect the object in a lit view and check its material ID.
+Use the material tool for a single supported assignment or a short saved script for linked finish edits. Inspect the object in a lit view and check its material ID.
 
 Use ThreeD. Bind paths in `inputs` using one `name: path` line per variable. In `paths`, give the destination folder `w`, or `rw` when reading inputs from the same folder. Bind `source` to an existing .m3d or to the mounted path of its attachment. Code runs in a fresh interpreter.
 

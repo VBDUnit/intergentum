@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CC-BY-4.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: threed-detailing
-description: Adds curves and modifiers to 3D models and repairs meshes. Load after threed-modeling to sweep or revolve a profile, bridge faces, clean a mesh or group parts. Use threed-modeling for basic geometry and threed-rendering for materials, lighting and finished images.
+description: Adds curves and modifiers to 3D models and repairs meshes. Use to sweep or revolve a profile, bridge faces, clean a mesh or group parts. Use threed-modeling for basic geometry and the matching materials, lighting or rendering skill for the finish or image.
 ---
 # Detailing a 3D scene
 
@@ -12,9 +12,9 @@ After each batch, inspect the saved version with labelled views before continuin
 
 ## Choosing an operation
 
-For one bevel, open the accepted scene and adjust its modifier in a saved ThreeD script. Inspect the silhouette before choosing a new width.
+For a bevel, open the accepted scene and adjust its modifier. Inspect the silhouette before choosing a new width.
 
-Prefer a saved ThreeD script for supported edits. Group linked changes with known inputs. Use a dedicated tool for a capability or diagnostic report specific to it. Check
+Use a dedicated tool when it completes the operation. For linked edits with known inputs, group 2–5 changes in a saved ThreeD script (at most 10). Inspect the result when the next decision depends on it. Check
 `describe_package(package="ThreeD", section="bpy_edit")` for supported calls and signatures.
 Omit `section` for the index when the relevant API is unclear. For a saved script, load `files` if you need workspace write access; run with `packages="ThreeD"` and omit `attachments` when there are none.
 Test one edge, face or path segment on the saved input. Inspect its width, extent and silhouette at the intended scale before applying the treatment to matching elements.
@@ -975,11 +975,24 @@ To bring a SAT body into the current scene, load `threed-modeling` and use
 - `SWEEP` needs a path curve (`path`), `LOFT` a second curve (`second`).
 - Modifiers stay live until `apply_modifiers`; face tools refuse an object with modifiers.
 
-## When a call is denied
+## After a refusal
 
-Do not retry with altered arguments and do not try other tools to get around it. Report to the parent which call was
-denied, which limit applied, and what is left undone.
+Keep the verified input scene. For invalid arguments, check the signature. For a geometry refusal, inspect the named input and feature before retrying. For an exhausted budget, reduce the work within the requested quality. A permission refusal requires an appropriate grant. Report any remaining blocker.
 
 ## Report back
 
-As in `threed-modeling`: the scene and pictures under ## Artifacts, the checks with numbers under ## Evidence.
+As in `threed-modeling`: the requested deliverables under ## Artifacts, the checks with numbers under ## Evidence.
+
+## Find the skill for your next action
+
+If a tool you need is missing, check the available skill catalog and use `load_skill` for the relevant capability. Include skills from other modules when the task crosses domains. For help writing a script, use `describe_package` for methods, classes and arguments. Omit the section to see the package index.
+
+- `threed-looking` — inspect or measure an existing model, check contacts, or take a viewport screenshot.
+- `threed-rendering` — visualize a supplied or newly built scene and deliver a final PNG with `render_scene`.
+- `threed-camera` — choose a viewpoint, lens or crop and verify what the camera sees.
+- `threed-lighting` — place light sources and shape shadows, reflections and subject separation.
+- `threed-materials` — design finishes, assign materials and check texture scale and coverage.
+- `threed-diagnostics` — investigate an image or geometry defect and test its cause.
+- `threed-modeling` — create or edit meshes and scenes, import models or convert formats.
+- `threed-detailing` — refine forms with curves and modifiers or repair a mesh.
+- `threed-cad` — build dimensioned parts with sketches and editable features, or exchange CAD solids.

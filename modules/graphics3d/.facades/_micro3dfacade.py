@@ -101,6 +101,7 @@ from micro3d.image import hdr as _hdr_либы
 import micro3d_masks as _маски
 from micro3d_masks import report as _отчёт_масок
 from micro3d_masks import blender as _блендер
+from micro3d_masks import visibility as _охват
 
 
 # ═════════════════════════ пороги по методу §10 канона ═════════════════════════
@@ -943,6 +944,13 @@ def _кадр_сцены(milieu, мир, renderer="projection", view=None, camer
 
     def снять():
         with _в_осях_micro3d(мир), _камера_кадра(мир, view, camera, w, h, "persp") as кам:
+            if (mode is None or mode.name == "shaded") and кв.get("lighting") != "default":
+                with мир.сцена._process() as бюджет, бюджет.scope():
+                    охват = _охват.LightCoverage(мир.сцена, бюджет)
+                    if охват.lights:
+                        границы = _охват.geometry_boxes(мир.сцена)
+                        _, цели = _охват.camera_coverage(границы, кам, w / h, бюджет)
+                        мир.журнал.extend(охват.warnings(цели))
             if renderer == "progressive":
                 рр = _m.PathtraceRenderer(max_depth=max_depth or 8)
             else:

@@ -10,7 +10,7 @@ Identify the exposed layer and the scale at which its features will be seen. Use
 
 ## Choosing an operation
 
-Prefer a saved ThreeD script for supported edits. Group linked changes with known inputs. Use a dedicated tool for a capability or diagnostic report specific to it. Check
+Use a dedicated tool when it completes the operation. For linked edits with known inputs, group 2–5 changes in a saved ThreeD script (at most 10). Inspect the result when the next decision depends on it. Check
 `describe_package(package="ThreeD", section="bpy_edit")` for supported calls and signatures.
 Omit `section` for the index when the relevant API is unclear. For a saved script, load `files` if you need workspace write access; run with `packages="ThreeD"` and omit `attachments` when there are none.
 Inspect one representative surface under stable light before sharing the finish. Use OBJECT markup to locate the subject, MATERIAL markup for assigned coverage, then a shaded view for the actual finish.
@@ -582,3 +582,17 @@ tools:
           max: 1992
 deny: []
 ```
+
+## Find the skill for your next action
+
+If a tool you need is missing, check the available skill catalog and use `load_skill` for the relevant capability. Include skills from other modules when the task crosses domains. For help writing a script, use `describe_package` for methods, classes and arguments. Omit the section to see the package index.
+
+- `threed-looking` — inspect or measure an existing model, check contacts, or take a viewport screenshot.
+- `threed-rendering` — visualize a supplied or newly built scene and deliver a final PNG with `render_scene`.
+- `threed-camera` — choose a viewpoint, lens or crop and verify what the camera sees.
+- `threed-lighting` — place light sources and shape shadows, reflections and subject separation.
+- `threed-materials` — design finishes, assign materials and check texture scale and coverage.
+- `threed-diagnostics` — investigate an image or geometry defect and test its cause.
+- `threed-modeling` — create or edit meshes and scenes, import models or convert formats.
+- `threed-detailing` — refine forms with curves and modifiers or repair a mesh.
+- `threed-cad` — build dimensioned parts with sketches and editable features, or exchange CAD solids.

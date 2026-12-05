@@ -1,6 +1,6 @@
 # Runnable threed-detailing examples
 
-For one bevel, open the accepted scene and adjust its modifier in a saved ThreeD script. Inspect the silhouette before choosing a new width.
+For a bevel, open the accepted scene and adjust its modifier. Inspect the silhouette before choosing a new width.
 
 Use ThreeD. Bind paths in `inputs` using one `name: path` line per variable. In `paths`, give the destination folder `w`, or `rw` when reading inputs from the same folder. Bind `source` to an existing .m3d or to the mounted path of its attachment. Code runs in a fresh interpreter.
 
