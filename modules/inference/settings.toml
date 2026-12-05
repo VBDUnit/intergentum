@@ -61,7 +61,7 @@ priority = 199
 #@ template.enabled = { title = { ru = "Включён", en = "Enabled" }, default = true }
 #@ template.models = { title = { ru = "Допустимые модели", en = "Allowed models" }, default = ["*"] }
 #@ template.default_model = { default = "", title = { ru = "Модель по умолчанию", en = "Default model" }, help = { ru = "Оставьте пустым для автоматического выбора, когда подходит ровно одна модель. Если подходят несколько, укажите ID.", en = "Leave empty to select a model automatically when exactly one matches. If several match, enter an ID." } }
-#@ template.max_parallel = { type = "int", min = 0, title = { ru = "Генераций разом", en = "Generations at once" }, help = { ru = "0 — без предела. Если не задано, у локального провайдера 1, у облачного — без предела.", en = "0 means unlimited. If unset, local providers allow one and cloud providers are unlimited." } }
+#@ template.max_parallel = { type = "int", min = 0, title = { ru = "Параллельных генераций", en = "Generations at once" }, help = { ru = "0 — без предела. Если не задано, у локального провайдера 1, у облачного — без предела.", en = "0 means unlimited. If unset, local providers allow one and cloud providers are unlimited." } }
 #@ template.advertise = { title = { ru = "Показывать агентам", en = "Advertise to agents" }, default = true, advanced = true }
 #@ template.streaming = { title = { ru = "Потоковый ответ", en = "Stream responses" }, default = true, advanced = true }
 #@ template.economy = { title = { ru = "Уровень экономии", en = "Economy level" }, type = "int", advanced = true }
