@@ -58,7 +58,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "3058129193195907dcaf84465af6566b"
 "docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "385e3f6742a587c73035473462b50d95"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "a297ddd8f33cdcbafa7fdb571b607154"
-"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "841a949eb23d6573babf22d4809a366c"
+"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "07e787895c1957ddad7ef1c6e9136064"
 "docs_ru/canon/architecture/modules/architecture_module_hardware.md" = "275443d57fbaecb65124d52b08e4a1a8"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "8355b5afedf82a23c77ed4f2b15585b2"
@@ -1614,4 +1614,9 @@ files = 161
 [[history]]
 date = "2026-12-05"
 verdict = "Уточнения"
+files = 161
+
+[[history]]
+date = "2026-12-05"
+verdict = "owner-2026-12-05: форматы вариантов ответа ask_user и ограничения роли"
 files = 161
