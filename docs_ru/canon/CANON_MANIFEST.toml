@@ -61,7 +61,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_gui.md" = "07e787895c1957ddad7ef1c6e9136064"
 "docs_ru/canon/architecture/modules/architecture_module_hardware.md" = "275443d57fbaecb65124d52b08e4a1a8"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
-"docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "8355b5afedf82a23c77ed4f2b15585b2"
+"docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "366889c7a68871cbae6e1866ea9db710"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "8b18ee2391ddc68bd41c81c3f4c68aa7"
 "docs_ru/canon/architecture/modules/architecture_module_inference.md" = "8aee26bce3ff1e67e95238a7119736f6"
 "docs_ru/canon/architecture/modules/architecture_module_inference_effectors.md" = "2a367bcb7e9777766ad5a2ab687fee7c"
@@ -130,7 +130,7 @@
 "docs_ru/canon/concept/modules/concept_module_gui.md" = "b046df33a164cd776be011895a84802d"
 "docs_ru/canon/concept/modules/concept_module_hardware.md" = "6f0d3e5f46c02a14d1a90086b5bff667"
 "docs_ru/canon/concept/modules/concept_module_hints.md" = "f57d91028b842d6312ee04edeefda7b7"
-"docs_ru/canon/concept/modules/concept_module_idle_guard.md" = "fc95edb40c173267badf73a2e923e016"
+"docs_ru/canon/concept/modules/concept_module_idle_guard.md" = "cbea4bfe7b1125ac261801b5fd1bdf55"
 "docs_ru/canon/concept/modules/concept_module_images.md" = "e08b0dd440e9e782bc0c2c0ace0e3097"
 "docs_ru/canon/concept/modules/concept_module_inference.md" = "7a43adfa371f31f60e33d392ed55310e"
 "docs_ru/canon/concept/modules/concept_module_inference_effectors.md" = "73895696706b70819f51b724ae90aec8"
@@ -1619,4 +1619,9 @@ files = 161
 [[history]]
 date = "2026-12-05"
 verdict = "owner-2026-12-05: форматы вариантов ответа ask_user и ограничения роли"
+files = 161
+
+[[history]]
+date = "2026-12-05"
+verdict = "owner-2026-12-05: надзор idle_guard с учётом права на finish_task"
 files = 161
