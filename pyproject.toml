@@ -30,4 +30,4 @@ classifiers = [
 Repository = "https://github.com/VBDUnit/intergentum"
 
 [project.scripts]
-intergentum = "launch.main:main"
+intergentum = "intergentum.launch:installed_main"

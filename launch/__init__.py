@@ -7,3 +7,13 @@
 вердиктом архитектора при сдаче 1.11в; `launch/` — область линтера: запреты кода системы действуют, кроме правила
 «внешний мир только актами» (до-ядерный код, актов ещё нет).
 """
+
+
+def installed_main():
+    """Expose the private installation root to the project's absolute imports for this process."""
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from launch.main import main
+    return main()

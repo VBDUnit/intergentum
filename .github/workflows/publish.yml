@@ -59,6 +59,7 @@ jobs:
           mkdir dist
           python -B -c "from tools.intergentum_build import build_sdist; print(build_sdist('dist'))"
           python -m pip wheel --no-index --no-deps --no-cache-dir --wheel-dir dist dist/*.tar.gz
+          python tools/check_distribution.py dist/*.tar.gz dist/*.whl
       - name: Start the installed wheel outside the checkout
         timeout-minutes: 3
         run: |
@@ -66,11 +67,13 @@ jobs:
           venv="$RUNNER_TEMP/venv/bin"
           "$venv/python" -m pip install --no-index dist/*.whl
           cd "$RUNNER_TEMP"
-          site=$("$venv/python" -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
+          site=$("$venv/python" -c 'import sysconfig; print(sysconfig.get_path("purelib") + "/intergentum")')
           mkdir -p settings/modules/{bootstrap,files} working
           printf '[root]\nkind = "tool"\nname = "list_tools"\n' > settings/modules/bootstrap/settings.toml
           printf '[working_dir]\noverride = "%s/working"\nseed = false\n' "$PWD" > settings/modules/files/settings.toml
           "$venv/intergentum" --settings_dir="$PWD/settings" --kernel_table="$site/kernel_table.toml" --modules_table="$site/modules_table.toml" </dev/null
+          cd "$site"
+          "$venv/python" -m unittest tests.stand.rights.scenario_stock_rights.StockRightsTest.test_agents_find_and_read_installed_documentation
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: distributions

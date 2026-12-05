@@ -419,6 +419,53 @@ class StockRightsTest(SnapshotsAsyncContractCase):
                     problems.append(f'{tool}.{argument}: {sample!r} → {"пропущено" if got is True else got}')
         self.assertEqual(problems, [], '\n'.join(problems))
 
+    async def test_concierge_reads_russian_documentation(self):
+        rights = {right['tool']: right for right in
+                  _rights(os.path.join(ROOT, 'modules', 'roles/.roles/concierge.md'))}
+        with as_module('tester'):
+            system = self.kernel.globals.kernel_global_get_atomic('kernel_local_launch_dir')
+        self.assertNotIn('write_file', rights)
+        for tool in ('read_file_lines', 'search_files', 'read_binary_file'):
+            constraint = rights[tool]['arguments']['path']['constraint']
+            with as_module('tester'):
+                tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(constraint, 'yaml', strict=True)
+            for path, allowed in ((f'{self.workdir}/notes.md', True),
+                                  (f'{system}/docs_ru/guides/help.md', tool != 'read_binary_file'),
+                                  (f'{system}/docs_ru_other/help.md', False),
+                                  (f'{system}/docs_ru/../modules/private.md', False)):
+                with self.subTest(tool=tool, path=path):
+                    self.assertEqual(await self.check(tree, path) is True, allowed)
+
+    async def test_agents_find_and_read_installed_documentation(self):
+        with as_module('tester'):
+            system = self.kernel.globals.kernel_global_get_atomic('kernel_local_launch_dir')
+        found = {}
+
+        def capture(payload):
+            if payload.activity_id == activity:
+                messages = self.kernel.activities.kernel_get_feed_snapshot_non_atomic(activity).messages
+                found[activity] = ''.join(c.text for c in messages[-1].chunks if isinstance(c, TextChunk))
+
+        activity = None
+        self.subscribe(self.kernel, 'before_kernel_delete_activity_atomic', capture, module='docs-test')
+        for role, relative, heading in (
+                ('concierge', 'guides/interface.md', 'Как устроено окно'),
+                ('consultant', 'canon/concept/kernel/concept_020_activity.md', '# Активность')):
+            rights = {r['tool']: r for r in _rights(os.path.join(system, 'modules', 'roles', '.roles', role + '.md'))}
+            path = os.path.join(system, 'docs_ru', *relative.split('/'))
+            for tool, args in (
+                    ('search_files', dict(path=os.path.dirname(path), query=os.path.basename(path))),
+                    ('read_file_lines', dict(path=path, from_line='1', to_line='8'))):
+                with self.subTest(role=role, tool=tool):
+                    for key, value in args.items():
+                        rule = rights[tool]['arguments'][key]['constraint']
+                        with as_module('tester'):
+                            tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(rule, 'yaml', strict=True)
+                        self.assertIs(await self.check(tree, value), True)
+                    activity = self.launch(self.kernel, self.caller, tool, tuple(args.items()))
+                    await self.wait_gone(self.kernel, activity)
+                    self.assertIn(os.path.basename(path) if tool == 'search_files' else heading, found[activity])
+
     async def test_concierge_asks_the_human(self):
         """Решения владельца 13.11 (трасса flute: консьерж завершился сам, создав исполнителя) и 09.11 (глубина
         исследования): `finish_task`, запуск `research.medium` / `.large` и создание `coder` требуют разрешения человека

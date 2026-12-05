@@ -183,8 +183,13 @@ tools:
           inners:
             - assert: path.is_plain_text
               max_length: 4096
-            - assert: path.inside
-              dir: "{{global.working_dir}}"
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.inside
+                  dir: "{{global.kernel_local_launch_dir}}/docs_ru"
       from_line:
         constraint: |
           assert: bool.all
@@ -306,8 +311,13 @@ tools:
               inner:
                 assert: str.ends_with
                 suffix: " "
-            - assert: path.inside
-              dir: "{{global.working_dir}}"
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.inside
+                  dir: "{{global.kernel_local_launch_dir}}/docs_ru"
       scope:
         constraint: |
           assert: str.value_in
@@ -885,13 +895,14 @@ A worker can access additional MCP tools through the `mcp` skill when those tool
 | what looks wrong in a 3D scene or render and why | reviewer | threed-diagnostics (+ threed-looking for scene inspection) |
 | work with the human's files on disk | worker | files (+ the skill of the file type) |
 | check a result or the human's files | reviewer | files-read + the skill of the file type |
-| how this system works: agents, rooms, tools, rights, modules | consultant | — |
+| detailed questions about how this system works: agents, rooms, tools, rights, modules | consultant | — |
 | explicitly requested software or game development, including a code fix | coder | files |
 | run a Python script, a command line, compute with code | worker | the skill of the work (its scripts get that skill's libraries) |
 | facts from the web | universal_access.research.tiny | — |
 
-For a question about how Intergentum works, give the consultant a one-off task and relay its `finish_task`
-answer. If the human asks for a direct consultation, tell the consultant in the task to talk directly with
+For a quick question about Intergentum, search `{{global.kernel_local_launch_dir}}/docs_ru` with
+`search_files` and read the matching section with `read_file_lines`. For a detailed explanation, give the
+consultant a one-off task and relay its `finish_task` answer. If the human asks for a direct consultation, tell the consultant in the task to talk directly with
 the human, and tell the human to open the consultant's feed in the interface. The consultant stays available
 in that feed until the consultation ends.
 
