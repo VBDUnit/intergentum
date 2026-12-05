@@ -6,7 +6,7 @@ from kernel.activities.model import MessageChangePayload, MetaChangePayload
 from kernel.entities.activity import AgentActivity, RoomActivity
 from kernel.entities.identifiers import AgentActivityId, RoomId
 from kernel.events import HandlerResult
-from modules.idle_guard import state
+from modules.idle_guard import observe, state
 
 
 def agent_of(activity_id):
@@ -95,4 +95,6 @@ def before_publication(payload):
         target = ctx.kernel_find_activity_atomic(target_id)
         if target is not None and target.room_id == activity.room_id:
             return HandlerResult.veto('адресат появился до публикации уточнения стража')
+    if observe.finish_task_denied(ctx, activity.id):
+        return HandlerResult.veto('у адресата нет права на finish_task')
     return None

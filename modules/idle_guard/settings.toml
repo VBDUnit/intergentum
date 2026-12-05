@@ -10,6 +10,10 @@ period_sec = 10
 #@ title = { ru = "Комнат для сверки за проход", en = "Rooms to reconcile per scan" }
 #@ default = 1
 reconcile_rooms_per_scan = 1
+#@ title = { ru = "Пропускать агентов без права на finish_task", en = "Skip agents without the finish_task right" }
+#@ help = { ru = "Исключать агента из надзора, если распознаватель подтвердил отсутствие права на finish_task.", en = "Skip an agent when the tool recognizer confirms that finish_task is not allowed." }
+#@ default = true
+ignore_without_finish_task = true
 
 [timeout]
 #@ title = { ru = "Режим порога", en = "Threshold mode" }

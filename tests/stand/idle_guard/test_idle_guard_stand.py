@@ -24,7 +24,7 @@ WAIT_RIGHT = ('tool: wait_agent\narguments:\n  target_activity_id:\n    constrai
 
 class _IdleGuardStand(InferenceStandCase):
     SCRIPT = ([{'content': 'resumed'}],)
-    IDLE_SETTINGS = '[scan]\nperiod_sec = 1\n[timeout]\nfixed_first_sec = 30\n'
+    IDLE_SETTINGS = '[scan]\nperiod_sec = 1\nignore_without_finish_task = false\n[timeout]\nfixed_first_sec = 30\n'
 
     def load_modules(self):
         folder = _module_set()
@@ -47,6 +47,59 @@ class _IdleGuardStand(InferenceStandCase):
 
     def announcements(self, agent):
         return [message for message in self.feed(agent) if 'Confirmed circular wait' in self.text_of(message)]
+
+
+class FinishTaskEligibilityTest(_IdleGuardStand):
+    IDLE_SETTINGS = '[scan]\nperiod_sec = 1\n[timeout]\nfixed_first_sec = 30\n'
+
+    def grant_finish(self, agent):
+        return self.add(agent, right_text('finish_task'), author=self.root, meta=((AREA_GLOBAL, 'type', 'tool'),))
+
+    def guard_replies(self, agent):
+        return [message for message in self.feed(agent) if self.meta_of(message).get('inference.from') == 'idle_guard']
+
+    async def test_default_skips_idle_agent_without_finish_task(self):
+        ignored, monitored = self.agent(), self.agent()
+        self.grant_finish(monitored)
+        for agent in (ignored, monitored):
+            self.add(agent, 'Task is complete. The result is ready.', author=agent)
+        self.assertTrue(await self.wait_for(lambda: self.guard_replies(monitored), 40))
+        self.assertIn('call finish_task', self.text_of(self.guard_replies(monitored)[0]))
+        self.assertFalse(self.guard_replies(ignored))
+        self.assert_no_warnings(self.kernel)
+
+    async def test_publication_checks_current_effective_rights(self):
+        observe = import_module('modules.idle_guard.observe')
+        state = import_module('modules.idle_guard.state')
+        agent = self.agent()
+
+        def publish():
+            return observe.publish(state.CTX, state.EPOCH.get(), agent, 'escalate',
+                                   diagnosis='WAITING', agent=agent.value)
+
+        self.assertIsNone(publish())
+        self.grant_finish(agent)
+        self.assertIsNotNone(publish())
+        await self.settle(agent)
+        self.add(agent, 'tool: finish_task\ndeny: true', author=self.root, meta=((AREA_GLOBAL, 'type', 'tool'),))
+        self.assertIsNone(publish())
+        self.assertEqual(len(self.guard_replies(agent)), 1)
+
+    async def test_wait_cycle_excludes_agent_without_finish_task(self):
+        monitored, ignored = self.agent(), self.agent()
+        self.grant_finish(monitored)
+        self.wait_agent(monitored, ignored)
+        self.wait_agent(ignored, monitored)
+        await self.quiet(1.5)
+        for agent in (monitored, ignored):
+            self.assertTrue(self.acts.kernel_get_descendants_atomic(agent))
+        self.assertFalse(self.guard_replies(ignored))
+        self.assertFalse(self.guard_replies(monitored))
+        self.grant_finish(ignored)
+        # Выдача права — новая реплика, которая штатно прерывает текущий wait_agent.
+        await self.settle(ignored)
+        self.add(ignored, 'tool: wait_agent\ntarget_activity_id: ' + monitored.value, author=ignored)
+        self.assertTrue(await self.wait_for(lambda: self.announcements(monitored) or self.announcements(ignored), 6))
 
 
 class IdleGuardStandTest(_IdleGuardStand):

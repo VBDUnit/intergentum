@@ -10,6 +10,8 @@ from kernel.entities.message import Message, MessageSnapshot
 from kernel.entities.meta import AREA_GLOBAL, MetaMutation, OP_SET
 from kernel.entities.predicates import COND_EQUALS, KIND_EMPTY, KIND_NON_EMPTY, MessagePredicate, SearchOptions
 from kernel.events.errors import EventVetoedError
+from kernel.modules.errors import (ModuleNotLoadedError, ModuleUnloadingError, PublicFunctionClassError,
+                                   PublicFunctionNotFoundError)
 from kernel.modules.model import FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
 from modules.idle_guard import state
 
@@ -29,6 +31,24 @@ def active(activity):
 
 def generating(activity):
     return activity.meta.find_visible(state.PHASE)[1] is not None
+
+
+def finish_task_denied(ctx, agent):
+    """Исключать агента по вердикту распознавателя для зарегистрированного тула."""
+    if not state.SETTINGS.scan.ignore_without_finish_task:
+        return False
+    name = 'recognizer_is_tool_allowed'
+    try:
+        if not ctx.kernel_module_exists_atomic('recognizer') or not any(
+            fn.name == name and fn.function_class == FUNCTION_ATOMIC
+            for fn in ctx.kernel_get_module_public_functions_atomic('recognizer')
+        ):
+            return False
+        verdict = ctx.kernel_call_module_function_atomic('recognizer', name, agent, 'finish_task')
+    except (ActivityNotFoundError, ModuleNotLoadedError, ModuleUnloadingError, PublicFunctionClassError,
+            PublicFunctionNotFoundError):
+        return False
+    return verdict['allowed'] is False and verdict['reason'] != 'unknown'
 
 
 def slots(ctx, activity_id):

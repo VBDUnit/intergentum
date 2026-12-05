@@ -279,7 +279,8 @@ class Tracker:
             return False
         answer, content = probe.own_reply(self.ctx, agent, message)
         if (answer is not None and self.in_epoch() and not self.ctx.kernel_is_world_paused_atomic()
-                and probe.parse(content, lambda word: self.resolve(self.agents[agent].room, word)).diagnostic):
+                and probe.parse(content, lambda word: self.resolve(self.agents[agent].room, word)).diagnostic
+                and self.can_monitor(agent)):
             observe.mark_probe_reply(self.ctx, agent, answer)
         return True
 
@@ -330,6 +331,19 @@ class Tracker:
                         if isinstance(activity, AgentActivity):
                             ctx.kernel_notify_atomic(SEVERITY_WARNING, 'idle_guard.unregistered_agent', member.value)
 
+    def can_monitor(self, agent):
+        if not observe.finish_task_denied(self.ctx, agent):
+            return True
+        self.invalidate(agent)
+        record = self.agents.get(agent)
+        if record is not None:
+            record.progress()
+            record.prompted = False
+            record.sample = None
+            record.unavailable = None
+            record.unavailable_scans = 0
+        return False
+
     def fresh_activity(self, agent, *, wait_slot=False):
         if not self.in_epoch() or self.ctx.kernel_is_world_paused_atomic():
             return None
@@ -343,7 +357,7 @@ class Tracker:
                 return None
         except ActivityNotFoundError:
             return None
-        return activity
+        return activity if self.can_monitor(agent) else None
 
     def resolve(self, room, word):
         folded = word.casefold()
@@ -378,7 +392,7 @@ class Tracker:
         for agent, question in tuple(self.questions.items()):
             record = self.agents.get(agent)
             activity = self.ctx.kernel_find_activity_atomic(agent)
-            if not observe.active(activity) or record is None or self.descendant_count[agent]:
+            if not observe.active(activity) or record is None or self.descendant_count[agent] or not self.can_monitor(agent):
                 self.questions.pop(agent, None)
                 continue
             needs_answer = question.answer is None or question.conversion is not None
@@ -533,7 +547,8 @@ class Tracker:
                 self.dependencies.pop(agent, None)
                 continue
             activity = self.ctx.kernel_find_activity_atomic(agent)
-            if not observe.active(activity) or observe.generating(activity) or self.descendant_count[agent]:
+            if (not observe.active(activity) or observe.generating(activity) or self.descendant_count[agent]
+                    or not self.can_monitor(agent)):
                 self.dependencies.pop(agent, None)
                 continue
             dependency = observation.dependency
@@ -581,6 +596,8 @@ class Tracker:
         return None
 
     def escalate(self, activity, diagnosis):
+        if not self.can_monitor(activity.id):
+            return False
         parent = self.parent(activity)
         if parent is not None:
             result = observe.publish(self.ctx, self.epoch, parent.id, 'escalate',

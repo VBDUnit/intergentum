@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 class Scan:
     period_sec: int = 10
     reconcile_rooms_per_scan: int = 1
+    ignore_without_finish_task: bool = True
 
 
 @dataclass(frozen=True)
