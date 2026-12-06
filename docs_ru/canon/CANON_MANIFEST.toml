@@ -88,7 +88,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_skills.md" = "e278f43da1c07694507cf50f9e367eec"
 "docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "42f1aafbf3eb1af93ebce239fff341cd"
 "docs_ru/canon/architecture/modules/architecture_module_typhon_light.md" = "c21efcbe29be561765d8981c4cd20d5c"
-"docs_ru/canon/architecture/modules/architecture_module_universal_access.md" = "87bc6d599878ec6dbdf3fdf4b08db41f"
+"docs_ru/canon/architecture/modules/architecture_module_universal_access.md" = "8f952bfa0261b5c6e024cd77c60bc6ae"
 "docs_ru/canon/architecture/modules/architecture_module_video_audio.md" = "b13b322f974629f1a2f744d7e75530da"
 "docs_ru/canon/canon.dontunpackthisinfrountedplease" = "b7e715b37f568f90f5beffde3f437c63"
 "docs_ru/canon/concept/docs_conventions.md" = "ec4cf069bc3b2e4c4a3efa1000b30e33"
@@ -1629,4 +1629,9 @@ files = 161
 [[history]]
 date = "2026-12-05"
 verdict = "owner-2026-12-05: видимые вложения, пути и буквальный текст в аргументах chunks"
+files = 161
+
+[[history]]
+date = "2026-12-06"
+verdict = "owner-2026-12-06: права поисковых ролей на HTTP и сохранение ответа"
 files = 161
