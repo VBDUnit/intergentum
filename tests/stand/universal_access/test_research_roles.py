@@ -52,6 +52,10 @@ def rights_of(head):
 LONG = 'x' * 5000
 #: (тул, аргумент) или аргумент → (легитимные, нелегитимные); `@workdir` — рабочая папка стенда.
 CASES = {
+    'line': (['curl https://example.org', 'curl -fsSI "https://example.org/a?b=c&d=e"'],
+             ['curl --json @file https://example.org', 'curl -T a https://example.org', 'ls', 'curl https://example.org > a']),
+    'commands': (['curl'], ['ls', 'curl,cat']),
+    'attachments': ([], ['', 'not a chunk list']),
     'query': (['python release', 'x', 'q' * 4096, 'что такое RAG', 'site:python.org asyncio'],
               ['', 'q' * 4097, 'a\nb', 'a\x00b', 'a‮b']),
     'max_results': (['', '1', '10', '50', '07'], ['0', '51', '-1', '1.5', 'ten']),
@@ -87,10 +91,13 @@ CASES = {
     'agents': (['true', 'false', 'True'], ['yes', '', '1', 'on', 'falsey']),
     'tools': (['true', 'false', 'True'], ['yes', '', '1', 'on', 'falsey']),
     'max_depth': (['1', '2', '16', '8', '03'], ['0', '17', '', 'x', '1.5']),
-    'max_entries': (['1', '100', '5000', '42', '0999'], ['0', '5001', '', 'x', '-1']),
+    'max_lines': (['1', '100', '1992', '42', '0999'], ['0', '1993', '', 'x', '-1']),
     'max_len': (['1', '1000', '199205', '42', '0999'], ['0', '199206', '', 'x', '-1']),
     'filter': (['*.md', '*', 'a', 'f' * 1992, 'plan*'], ['', 'a\nb', 'f' * 1993, '\x00', 'a‮b']),
     'format': (['text', 'yaml', 'TEXT'], ['json', '', 'md', 'xml', 'txt']),
+    ('read_file', 'mode'): (['auto', 'text', 'attachment'], ['binary', '../text']),
+    ('write_file', 'mode'): (['auto', 'text'], ['attachment', 'binary']),
+    ('read_file', 'format'): (['text', 'TEXT'], ['yaml', 'json']),
     ('write_file', 'text'): (['', 'a', 'w' * 199205, '# Plan\n', 'текст'], ['w' * 199206, 'w' * 200000, 'w' * 300000,
                                                                            'w' * 199207, 'w' * 250000]),
     ('send_message', 'text'): (['hi', 's' * 19920, 'question?', 'ответ', 'a'], ['', 's' * 19921, 's' * 30000,
@@ -110,7 +117,7 @@ OWN_TESTS = {'target_activity_id'}
 
 
 class ResearchRolesTest(AccessStandCase):
-    COPIES = ('universal_access', 'files', 'download', 'search', 'roles', 'recognizer', 'forwarding')
+    COPIES = ('universal_access', 'files', 'download', 'search', 'roles', 'recognizer', 'forwarding', 'safe_shell', 'typhon_light')
 
     async def check(self, tree, value):
         with as_module('tester'):
@@ -141,6 +148,8 @@ class ResearchRolesTest(AccessStandCase):
             tools = set(rights)
             with self.subTest(role=name):
                 self.assertTrue({'get_alive_parent_id', 'send_message', 'finish_task'} <= tools)
+                self.assertEqual('run_shell_command' in tools, name in {
+                    'universal_access.research.tiny', 'universal_access.research.large.searcher'})
                 if name.endswith(('.medium', '.large', '_manager')):
                     self.assertFalse(tools & WEB, 'оркестраторы и менеджеры не ходят в веб')
                 if tools & SPAWN:
@@ -164,6 +173,8 @@ class ResearchRolesTest(AccessStandCase):
             seen.add((tool, argument, text))
             tree = self.parse(text, f'{stem}/{tool}/{argument}')
             good, bad = CASES.get((tool, argument)) or CASES.get(argument) or (None, None)
+            if tool == 'run_shell_command' and argument == 'paths':
+                good, bad = (['research w'], ['. rw', 'research r']) if stem.endswith('searcher') else ([''], ['. r'])
             if bad is None:
                 if argument == 'answer':
                     top = int(text.split('max: ')[1].split()[0])

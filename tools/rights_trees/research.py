@@ -39,7 +39,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from tools.rights_trees.video_audio import (  # noqa: E402  (печать и узлы — общие с генератором модуля видео)
-    FLAG, INVISIBLE, all_, any_, chars, dump, integer, length, node, not_, or_empty, values)
+    CHUNKS_MESSAGE, FLAG, INVISIBLE, all_, any_, chars, dump, integer, length, node, not_, or_empty, values)
 
 ROLES_DIR = os.path.join(ROOT, 'modules', 'universal_access', '.roles')
 R = 'universal_access.research'
@@ -105,6 +105,30 @@ FETCH = ('fetch', {
     # язык страниц (решения владельца 09.11): тег, как `lang` у поиска; 35 — длиннейший тег BCP 47 с регионом и письмом
     'language': or_empty(all_(length(2, 35), chars('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-'))),
 })
+def research_curl(save=False):
+    """Literal retrieval forms. The shell checks syntax and Files checks the actual output location."""
+    prefix = r'curl +(?:(?:-[fsSLIi]+|--head|--include|--location|--fail|--silent|--show-error) +)*'
+    address = r'https?://[A-Za-z0-9._~:/?&=%+#,@!-]+'
+    url = f'(?:"{address}"|{address})'
+    line = node('typhon.regex_fullmatch', pattern=prefix + url)
+    paths = length(0, 0)
+    if save:
+        # Absolute paths have the same meaning even if the shell starts on the feed volume.
+        dest = r'(?P<dest>(?:[A-Za-z]:/|/)[^"$`\\:*?<>|]+)'
+        output = node('typhon.regex_named_group_asserts', pattern='^' + prefix + '-o "' + dest + '" +' + url + '$',
+                      group='dest', inner=node('path.inside', dir=RESEARCH_DIR))
+        line = any_(line, output)
+        paths = node('path.each_access', inner=all_(
+            node('dict.value_asserts', key='mode', inner=values(['w'])),
+            node('dict.value_asserts', key='path', inner=node('path.inside', dir=RESEARCH_DIR))))
+    return ('run_shell_command', {
+        'line': all_(length(1, URL_MAX + PATH_MAX + 128), LINE_CLEAN,
+                     node('safe_shell.line_is_single_listed', allowed=['curl']),
+                     node('safe_shell.line_has_no_constructs'), line),
+        'commands': values(['curl']), 'paths': paths, 'context': CONTEXT,
+    })
+
+
 GET_CONTEXT_LENGTH = ('get_context_length', {'context': CONTEXT})
 COUNT_TOKENS = ('count_tokens', {'text': length(1, COUNT_TEXT_MAX), 'context': CONTEXT})
 CALCULATE = ('calculate', {'expression': length(1, EXPRESSION_MAX), 'inputs': or_empty(length(1, EXPRESSION_MAX)),
@@ -136,11 +160,12 @@ def create_agent(roles, additional=()):
     rights = {'role': values(roles), 'task': length(1, TASK_MAX)}
     if additional:
         rights['additional_roles'] = values(additional)
+    rights['attachments'] = CHUNKS_MESSAGE
     return ('create_agent', rights)
 
 
 def finish(answer_max):
-    return ('finish_task', {'answer': length(1, answer_max)})
+    return ('finish_task', {'answer': length(1, answer_max), 'attachments': CHUNKS_MESSAGE})
 
 
 #: Компилятор пишет итог текстом (markdown в `research/<topic>/`): документ и картинки из итога делает worker того, кто
@@ -155,7 +180,7 @@ def role(*rights, children=False, answer=ANSWER_WORKER):
 
 
 RIGHTS = {
-    'research_tiny': role(*WEB, GET_CONTEXT_LENGTH, COUNT_TOKENS, answer=ANSWER_SEARCH),
+    'research_tiny': role(*WEB, research_curl(), GET_CONTEXT_LENGTH, COUNT_TOKENS, answer=ANSWER_SEARCH),
     'research_medium': role(
         create_agent([f'{R}.tiny', f'{R}.medium.fact_checker', f'{R}.medium.contradiction_finder', f'{R}.compiler']),
         *FILES, GET_CONTEXT_LENGTH, CALCULATE, children=True, answer=ANSWER_TOP),
@@ -169,7 +194,7 @@ RIGHTS = {
     'research_large_glossary_builder': role(*WEB, *FILES, GET_CONTEXT_LENGTH, COUNT_TOKENS),
     'research_large_search_manager': role(create_agent([f'{R}.large.searcher']), *FILES, GET_CONTEXT_LENGTH, CALCULATE,
                                           children=True),
-    'research_large_searcher': role(create_agent([f'{R}.large.collision_finder']), *WEB, *FILES, GET_CONTEXT_LENGTH,
+    'research_large_searcher': role(create_agent([f'{R}.large.collision_finder']), *WEB, research_curl(save=True), *FILES, GET_CONTEXT_LENGTH,
                                     COUNT_TOKENS, children=True),
     'research_large_collision_finder': role(
         create_agent([f'{R}.large.conflict_resolver', f'{R}.large.precision_checker']), *FILES, COUNT_TOKENS,
