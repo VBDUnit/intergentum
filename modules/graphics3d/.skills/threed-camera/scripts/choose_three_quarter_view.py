@@ -37,5 +37,6 @@ for name, degrees in [("EndOn", 0), ("Hero", -65)]:
     camera.data.clip_start = 0.001
 bpy.context.scene.camera = hero
 
-# Save a new revision so the input remains available.
+# Inspect both named views of this version at the same aspect. Check where the handle
+# opening is visible and whether the lid overlaps it before adopting one viewpoint.
 m3d.save(destination + "/choose_three_quarter_view.m3d")

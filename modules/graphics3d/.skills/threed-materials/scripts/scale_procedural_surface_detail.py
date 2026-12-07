@@ -21,5 +21,9 @@ checker.inputs["Color2"].default_value = (0.38,0.55,0.48,1)
 tree.links.new(checker.outputs["Color"],bsdf.inputs["Base Color"])
 obj.active_material = finish
 
-# Keep the input revision available for comparison or recovery.
+# Read back the shader on the assigned object. A disconnected checker has no visible effect.
+assigned = obj.active_material.node_tree.nodes.get("Principled BSDF")
+linked = assigned.inputs["Base Color"].is_linked
+print(obj.name, "checker drives base colour", linked)
+assert linked, "Inspect the shader link before tuning the checker scale."
 m3d.save(destination + "/scale_procedural_surface_detail.m3d")

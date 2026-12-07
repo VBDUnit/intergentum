@@ -25,7 +25,14 @@ mesh = bpy.data.meshes.new("Shell")
 mesh.from_pydata(vertices, [], faces)
 obj = bpy.data.objects.new("Shell", mesh)
 bpy.context.collection.objects.link(obj)
-print("Vertices / faces:", len(mesh.vertices), len(mesh.polygons))
+# Measure the built top and bottom widths. A face count would also pass for a straight-sided box.
+points = [v.co for v in mesh.vertices]
+widths = []
+for z in (min([p.z for p in points]), max([p.z for p in points])):
+    xs = [p.x for p in points if abs(p.z - z) < 0.00001]
+    widths.append(max(xs) - min(xs))
+print("Base and top widths", widths)
+assert abs(widths[0] - 2*sections[0][1]) < 0.0001 and abs(widths[1] - 2*sections[-1][1]) < 0.0001, "Inspect the end rings."
 
 # Keep the input revision available for comparison or recovery.
 m3d.save(destination + "/shape_tapered_housing.m3d")

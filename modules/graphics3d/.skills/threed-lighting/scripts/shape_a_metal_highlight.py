@@ -17,5 +17,6 @@ key.data.size_y = 0.135 / unit
 # Hold the previous watts and world fixed to see the effect of redistributing the light.
 print(key.name, "strip in metres", key.data.size * unit, key.data.size_y * unit, "watts", key.data.energy)
 
-# Keep the input revision available for comparison or recovery.
+# From Hero compare the length and width of the panel reflection with the control.
+# If only the backdrop changes, check the panel's position in the subject's reflection.
 m3d.save(destination + "/shape_a_metal_highlight.m3d")

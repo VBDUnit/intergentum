@@ -26,5 +26,6 @@ lamp.data.size = 0.12 / unit
 lamp.data.energy = 0.45
 lamp.data.color = (0.76, 0.84, 1)
 
-# Keep the input revision available for comparison or recovery.
+# Inspect both sides of the subject in the same shaded frame. Use a neutral patch on
+# the cool side if you need to distinguish a source colour cast from the surface colour.
 m3d.save(destination + "/light_a_warm_room_with_cool_window.m3d")

@@ -28,5 +28,8 @@ hero.data.lens = gate * (distance - radius) / (2 * radius * 1.35)
 hero.data.shift_x, hero.data.shift_y = 0, 0
 hero.constraints.new(type="TRACK_TO").target = subject
 
-# Check Hero at this aspect ratio on the saved revision.
-m3d.save(destination + "/frame_subject_without_floor.m3d")
+# Read the subject's projected bounds and clip interval at the intended aspect before using this crop.
+revision = destination + "/frame_subject_without_floor.m3d"
+m3d.save(revision)
+render = bpy.context.scene.render
+print(f'analyze_model(scene={revision!r}, camera={hero.name!r}, object_name={subject.name!r}, resolution_x="{render.resolution_x}", resolution_y="{render.resolution_y}")')

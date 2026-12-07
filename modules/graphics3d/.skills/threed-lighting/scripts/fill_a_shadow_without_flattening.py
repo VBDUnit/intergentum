@@ -23,5 +23,11 @@ lamp.data.size = 0.12 / unit
 lamp.data.energy = 0.13
 lamp.data.color = (1, 0.96, 0.9)
 
-# Keep the input revision available for comparison or recovery.
-m3d.save(destination + "/fill_a_shadow_without_flattening.m3d")
+revision = destination + "/fill_a_shadow_without_flattening.m3d"
+m3d.save(revision)
+# Check the saved rig with threed-looking. A tracked lamp's stored Euler angles can differ
+# from its evaluated direction. Read Fill's distance and angle to the subject in the report.
+camera = bpy.context.scene.camera
+if camera:
+    print(f"analyze_model(scene={revision!r}, camera={camera.name!r}, object_name={subject.name!r})")
+# At fixed exposure compare the shadow side with the control. Foreground geometry can block a well-aimed fill.

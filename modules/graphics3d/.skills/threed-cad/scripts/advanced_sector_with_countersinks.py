@@ -18,7 +18,10 @@ top = part.faces(">Z").workplane(origin=(0, 0, 0))
 centres = [(30 * math.cos(math.radians(a)), 30 * math.sin(math.radians(a))) for a in (-150, -90)]
 # Ø8 over Ø4 with a 90° cone cuts 2 mm axially; 6 mm of cylindrical wall remains.
 part = top.pushPoints(centres).cskHole(4, 8, 90)
-print(part.history())
+# Count the conical seats in the solid before assigning the next feature to a face.
+seats = part.faces("%CONE").size()
+print("Countersink seats", seats)
+assert seats == len(centres), "Inspect the top datum and both hole centres."
 
 # Save a new revision so the input remains available.
 m3d.save(destination + "/advanced_sector_with_countersinks.m3d")

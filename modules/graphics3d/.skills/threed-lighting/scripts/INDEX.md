@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Runnable threed-lighting examples
 
-Inspect the saved environment and light directions from the delivery camera. Save a manual-exposure control before comparing powers. Use the same camera, renderer and tone mapping for each test.
+Check the directed source against the surface it should reach. The fill and gallery scripts print an `analyze_model` call for the saved revision. Load `threed-looking` and read the named lamp's angle, emitting side or spot coverage. For an indirect source select its intended bounce surface. For SUN inspect the cast shadow. Check the visible change in a small shaded frame from the delivery camera. Save a manual-exposure control before comparing powers and keep the renderer and tone mapping fixed.
 
 Use ThreeD. Bind paths in `inputs` using one `name: path` line per variable. In `paths`, give the destination folder `w`, or `rw` when reading inputs from the same folder. Bind `source` to an existing .m3d or to the mounted path of its attachment. Code runs in a fresh interpreter.
 

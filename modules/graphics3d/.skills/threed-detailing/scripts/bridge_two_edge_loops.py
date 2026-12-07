@@ -16,7 +16,17 @@ mesh = bpy.data.meshes.new("Shell")
 mesh.from_pydata(vertices, [], faces)
 obj = bpy.data.objects.new("Shell", mesh)
 bpy.context.collection.objects.link(obj)
-print("Vertices / faces:", len(mesh.vertices), len(mesh.polygons))
+# Each open rim contributes four boundary edges. Adjacent walls must share the other four.
+uses = {}
+for polygon in mesh.polygons:
+    ring = polygon.vertices
+    for a, b in zip(ring, ring[1:] + ring[:1]):
+        edge = (min(a, b), max(a, b))
+        uses[edge] = uses.get(edge, 0) + 1
+boundary = sum([count == 1 for count in uses.values()])
+shared = sum([count == 2 for count in uses.values()])
+print("Open rim edges", boundary, "shared wall edges", shared)
+assert boundary == 8 and shared == 4 and len(uses) == 12, "Inspect rim ordering and duplicate vertices."
 
 # Keep the input revision available for comparison or recovery.
 m3d.save(destination + "/bridge_two_edge_loops.m3d")

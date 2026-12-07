@@ -48,5 +48,7 @@ hero.data.clip_start = 0.001
 hero.data.lens = 50
 bpy.context.scene.camera = hero
 
-# Keep the input revision available for comparison or recovery.
-m3d.save(destination + "/prepare_studio_render_scene.m3d")
+# Inspect the subject and key from Hero before building a more elaborate rig.
+revision = destination + "/prepare_studio_render_scene.m3d"
+m3d.save(revision)
+print(f'analyze_model(scene={revision!r}, camera={hero.name!r}, object_name={subject.name!r})')

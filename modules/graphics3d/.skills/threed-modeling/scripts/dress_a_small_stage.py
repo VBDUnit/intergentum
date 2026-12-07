@@ -9,7 +9,8 @@ import bpy, m3d
 m3d.load(source, replace=True)
 
 # Lift the subject by the thickness of the plinth to preserve contact.
-bpy.data.objects["Subject"].location.z += 0.008
+subject = bpy.data.objects["Subject"]
+subject.location.z += 0.008
 bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 0, 0.004))
 block = bpy.context.object
 block.name = "Plinth"
@@ -17,6 +18,12 @@ block.dimensions = (0.085, 0.075, 0.008)
 plinth_finish = bpy.data.materials.new("Plinth slate")
 plinth_finish.diffuse_color = (0.08,0.12,0.15,1)
 block.active_material = plinth_finish
+# Check actual contact in a shared world frame before adding the backdrop.
+subject_pose, plinth_pose = subject.matrix_world, block.matrix_world
+bottom = min([(subject_pose @ v.co).z for v in subject.data.vertices])
+top = max([(plinth_pose @ v.co).z for v in block.data.vertices])
+print("Subject-to-plinth clearance", bottom - top)
+assert abs(bottom - top) < 0.00001, "Restore the input and place the subject on the plinth."
 # Keep the backdrop behind the subject so it cannot hide the silhouette.
 bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 0.11, 0.075))
 block = bpy.context.object

@@ -35,7 +35,7 @@ visibility, take one OBJECT-marked view with that camera and read the subject pi
 
 When a shaded test loses detail, record the scene revision, camera and actual engine. For a suspect
 GPU frame use a small scanline viewport of the same view (`markup=false, hardware=false`).
-If both show the defect, inspect subject visibility, light and exposure. Use `images-color-diagnostics`
+If both show the defect, return to GPU for previews and inspect subject visibility, light and exposure. Use `images-color-diagnostics`
 to compare the affected region with the background. Change one cause and recheck from the same camera.
 
 ## Working with scene versions
@@ -750,7 +750,7 @@ and camera names containing commas.
 ## Save the final image
 
 Save and attach final raster frames as PNG. Save or attach RAW only when the user explicitly requests RAW.
-`render_scene` already attaches the completed PNG. For a small scripted diagnostic, use a `.png` output path with `m3d.render` and inspect `m3d.report()`.
+`render_scene` attaches the completed PNG.
 When a viewport or diagnostic result is a typed RAW attachment, load `images-basics` and run
 `image_resize(image="<RAW attachment name>", size="100%", filter="box")` for PNG at the same dimensions.
 Use the original attachment name so the tool can read its pixel format and size.
@@ -768,27 +768,7 @@ A single expensive frame can hit the script deadline even after the scene is rea
 3. Run the final separately and follow the tool feed. If it stops, keep the saved scene and any returned frames.
    Use the reported reason and last progress update to decide what to change before retrying.
 
-Keep in-script rendering for small checks or script-specific features. For a Blender-style draft, set the engine
-explicitly after loading. Changing `scene.cycles.samples` alone leaves the current engine selected.
-
-```python
-import bpy
-scene = bpy.context.scene
-scene.render.engine = "CYCLES"
-scene.camera = bpy.data.objects["Cam"]
-scene.cycles.samples = 4  # Blender-style target paths per pixel, rounded up to a square
-
-png = m3d.render(renderer="pathtrace", size=(160, 120), samples=1)  # a small draft from the active camera
-svg = m3d.svg(camera="Cam")
-preview = m3d.ascii(view="front")
-draft = m3d.render(renderer="progressive", camera="Cam", size=(160, 120), passes=4, samples=1)
-print(m3d.report())
-```
-
-`camera="Cam"` works with `m3d.render`, `m3d.svg` and `m3d.ascii`. Use `view="camera:Cam"` when
-selecting by view and disambiguating names such as a camera called `front`. In Typhon use `passes=` for
-progressive drafts. A time-based draft with `seconds=5` requires a host clock and checks the time after each
-complete pass. Use the report to confirm the actual renderer and sampling.
+For a pixel-processing script or a file-based integration test, the [pixel fixture](scripts/preview_scene_lighting.py) shows how to write a thumbnail from a named camera. ThreeD also provides `m3d.svg` for line art and `m3d.ascii` for a text view.
 
 ## SVG line drawings
 
@@ -816,35 +796,22 @@ If a brief asks for those features, show the closest built-in result and ask the
 vector line drawing and a shaded raster frame. When delegating, pass on the requested format and the same
 choice. Agree on the scope with the requester before assigning or writing a custom exporter.
 
-### Resume a script render from a checkpoint
+### Inspect a saved camera and deliver its frame
 
-Use ThreeD for the first preview. In a fresh call, use
-the current visible checkpoint name in `attachments` and set `source` to the same visible name.
-This small diagnostic checks the saved camera, then uses an explicit isometric view for comparison. Deliver a requested raster with render_scene.
+For an existing scene, take its exact revision name from the feed. With `threed-looking` loaded, inspect a small shaded frame at the delivery aspect. For example, for a 4∶3 panel:
 
 ~~~yaml
-tool: write_file
-path: temp/panel_view.py
-text: |
-  import bpy
-
-  m3d.load(output_dir + "/" + source, replace=True)
-  assert bpy.context.scene.camera.name == "Panel camera"
-  assert len(bpy.data.objects["Panel"].data.polygons) == 1
-  print("checkpoint verified")
-  m3d.render(renderer="projection", view="iso", size=(160, 120), path=output_dir + "/panel-iso.png")
+tool: get_viewport_screenshot
+scene: panel.m3d
+camera: Panel camera
+markup: "false"
+hardware: "true"
+max_size: "320"
+resolution_x: "320"
+resolution_y: "240"
 ~~~
 
-~~~yaml
-tool: run_python_file
-path: temp/panel_view.py
-packages: ThreeD
-attachments: panel.m3d
-inputs: "source: panel.m3d"
-~~~
-
-When the small frame is correct, start another call for each higher-quality variant. Give each
-call the same verified checkpoint and change one render setting.
+Check the feature the viewer needs to see, such as a highlight along the panel's bevel. When a reflection or transmitted detail depends on the delivery engine, use a small `render_scene` test on that engine. Once the feature reads, call `render_scene` on this revision and camera at the requested size. Its tool feed carries progress and the finished PNG.
 
 ## Verify
 
@@ -854,9 +821,10 @@ call the same verified checkpoint and change one render setting.
   highlight and the shadow detail. For a grounded subject, check the contact with its support. If a check fails,
   correct the cause on a small frame before spending the final render budget.
 - For deliberate color or lighting, load `color-and-light`. For a concrete question about exposure, contrast,
-  cast or saturation, load `images-color-diagnostics` and measure the relevant area on a plain test frame
-  before the final render. Change one light, material or view setting and compare with the same camera and
-  presentation settings. Use the intended exposure and tone mapping when exporting a linear-float source.
+  cast or saturation, load `images-color-diagnostics`. Use `image_histogram` on a subject patch for clipping,
+  `image_waveform_rgb` to locate a channel imbalance across the frame, or `image_vectorscope` on a known neutral
+  area for the direction of a cast. Compare the same region (`rect="WxH+X+Y"`) after changing one cause.
+  Measure the displayed frame at the intended exposure and tone mapping.
 
 ## Edge cases
 

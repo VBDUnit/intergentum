@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Поставка CAD-навыка, его анонс и выдача прав штатному worker."""
+import ast
 import importlib
 import math
 import shutil
@@ -298,6 +299,8 @@ print("applied", label.data.font.name)
         answer = await self.call_from_feed(worker, call['tool'], inputs=call['inputs'], expression=call['expression'])
         self.assertIn('side_m=0.30 key_W=9.00 fill_W=2.25', ''.join(c.text for c in answer.chunks if isinstance(c, TextChunk)))
 
+        await self.wait_skill('threed-looking')
+        await self.call_from_feed(worker, 'load_skill', skill_name='threed-looking')
         fixture = """import bpy, m3d
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.context.scene.unit_settings.scale_length = unit
@@ -309,6 +312,12 @@ subject = bpy.context.object
 subject.name = "Subject"
 subject.parent = mount
 subject.location = (0.12/unit, 0, 0.03/unit)
+bpy.ops.object.camera_add(location=(1/unit, -1/unit, 0.5/unit))
+camera = bpy.context.object
+camera.name = "Mount camera"
+camera.data.clip_end = 10 / unit
+camera.constraints.new(type="TRACK_TO").target = subject
+bpy.context.scene.camera = camera
 m3d.save(source)
 """
         for unit in (1, 0.001):
@@ -320,7 +329,20 @@ m3d.save(source)
                 generated.unlink(missing_ok=True)
                 answer = await self.call_from_feed(worker, 'run_python_file', path=str(example), packages='ThreeD',
                                                    inputs=f'source: {source}\ndestination: {workspace}', paths=f'{workspace} rw')
-                self.assertTrue(generated.exists(), ''.join(c.text for c in answer.chunks if isinstance(c, TextChunk)))
+                reply = '\n'.join(c.text for c in answer.chunks if isinstance(c, TextChunk))
+                self.assertIn('analyze_model(', reply)
+                followup = reply[reply.index('analyze_model('):].splitlines()[0]
+                call = ast.parse(followup, mode='eval').body
+                arguments = {kw.arg: ast.literal_eval(kw.value) for kw in call.keywords}
+                self.assertEqual(Path(arguments['scene']), generated)
+                self.assertEqual(arguments['camera'], 'Mount camera')
+                self.assertEqual(arguments['object_name'], 'Subject')
+                analysis = await self.call_from_feed(worker, 'analyze_model', **arguments)
+                details = ''.join(c.text for c in analysis.chunks if isinstance(c, TextChunk))
+                self.assertIn('subject Subject: in frame', details)
+                fill = next(line for line in details.splitlines() if line.startswith('Fill:'))
+                self.assertIn('off axis', fill)
+                self.assertNotIn('behind emitting face', fill)
                 scene = decode_m3d(generated.read_bytes()).scene
                 self.assertEqual(scene.unit, unit)
                 nodes = {node.name: node for node in scene.iter_nodes()}
@@ -338,7 +360,7 @@ m3d.save(source)
 
     async def test_stock_workers_discover_read_and_execute_examples(self):
         from tests.base import ROOT
-        from modules.graphics3d.lib.micro3d import CADBody, decode_m3d
+        from modules.graphics3d.lib.micro3d import CADBody, decode_m3d, is_geometry
         from modules.graphics3d.lib.micro3d_masks.blender import LightData
         self.allow_loud('roles.grouping_overflow')
         self.register(self.kernel, 'finish_task', arguments=(A('answer'), A('attachments', 'chunks', optional=True)))
@@ -396,6 +418,15 @@ m3d.save(source)
 
         def output(stem):
             return decode_m3d((workspace / (stem + '.m3d')).read_bytes()).scene
+
+        sector = output('notch_a_mesh_sector')
+        body, = [node for node in sector.iter_nodes() if is_geometry(node.payload)]
+        self.assertEqual(body.name, 'Notched sector')
+        measure = sector.measure(body)
+        self.assertTrue(measure.closed)
+        self.assertFalse(measure.inside_out)
+        # 24 circular segments span this quarter turn. The notch removes 0.8 × 0.6 × 2.
+        self.assertAlmostEqual(measure.volume, 24 * (5**2 - 2**2) * math.sin(math.pi / 48) - 0.96, places=5)
 
         for stem, features in (
             ('advanced_sector_with_countersinks', ['PlaneFeature', 'SketchFeature', 'Revolve', 'Hole']),

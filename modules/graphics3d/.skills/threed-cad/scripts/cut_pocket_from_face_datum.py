@@ -13,7 +13,9 @@ plate = cq.Workplane("XY").rect(38, 28).extrude(8)
 # The outer face normal points OUT of the stock. A negative blind depth goes into it.
 datum = plate.faces(">Z").workplane(centerOption="CenterOfMass")
 pocket = datum.rect(22, 14).cutBlind(-5)
-print(pocket.history())
-
-# Keep the input revision available for comparison or recovery.
+# For a blind pocket the missing volume gives its mean depth across the footprint.
+solid_volume = pocket.val().Volume()
+floor = 8 - (38 * 28 * 8 - solid_volume) / (22 * 14)
+print("Remaining pocket floor in mm", floor)
+assert abs(floor - 3) < 0.001, "Inspect pocket depth and its datum."
 m3d.save(destination + "/cut_pocket_from_face_datum.m3d")

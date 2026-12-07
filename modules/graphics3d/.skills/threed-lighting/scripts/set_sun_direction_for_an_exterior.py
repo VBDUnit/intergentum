@@ -20,6 +20,8 @@ sun.data.color = (1, 0.92, 0.8)
 # Start with the existing world for skylight and check the shaded side of the entrance.
 print("Sun", sun.data.energy, "W/m², angular diameter", math.degrees(sun.data.angle), "degrees")
 
-# Use render_scene on the saved Street camera. For an overcast comparison, lock the
-# exposure on a separate control before reducing direct sun and adjusting the sky.
-m3d.save(destination + "/set_sun_direction_for_an_exterior.m3d")
+# A SUN covers the whole site. Check where the entrance casts its shadow from Street.
+revision = destination + "/set_sun_direction_for_an_exterior.m3d"
+m3d.save(revision)
+print(f'get_viewport_screenshot(scene={revision!r}, camera="Street", markup="false", max_size="480")')
+# Check a disputed cast shadow with a small render_scene frame on the delivery engine.

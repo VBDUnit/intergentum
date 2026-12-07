@@ -9,8 +9,12 @@ import bpy, m3d
 m3d.load(source, replace=True)
 
 subject, key = bpy.data.objects["Subject"], bpy.data.objects["Key"]
-# Make a subject-relative light rig in this study copy. Blender converts the original
-# placement into the target frame, including a previous parent, with keep_transform.
+# Measure the original throw in the shared world frame.
+offset = key.matrix_world.to_translation() - subject.matrix_world.to_translation()
+unit = bpy.context.scene.unit_settings.scale_length
+before_m = offset.length * unit
+assert before_m > 0, "Choose a key at a nonzero distance from the subject."
+# Reparent the key about the subject while keeping its current world placement.
 bpy.ops.object.select_all(action="DESELECT")
 key.select_set(True)
 bpy.context.view_layer.objects.active = subject
@@ -24,7 +28,10 @@ key.data.size *= factor
 if key.data.shape == "RECTANGLE":
     key.data.size_y *= factor
 key.data.energy *= factor**2
-print("Panel width / power:", key.data.size, key.data.energy)
+offset = key.matrix_world.to_translation() - subject.matrix_world.to_translation()
+after_m = offset.length * unit
+print("Key distance in metres", before_m, "to", after_m, "panel width in metres", key.data.size * unit, "watts", key.data.energy)
+assert abs(after_m / before_m - factor) < 0.001, "Inspect the parent transform before comparing brightness."
 # Compare two revisions from the same camera at a fixed manual exposure.
 
 # Keep the input revision available for comparison or recovery.

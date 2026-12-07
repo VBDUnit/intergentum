@@ -344,8 +344,7 @@ if scene.camera:
 
 - Give a location for each finding, such as the rear half of the bore or the shadow under the front edge. Tie the claim to a frame, a measurement or a control test.
 - Check the actual final frame at delivery size against the brief. If an HDR warning reports a required correction, record it as a meter reading. Check whether the named surface is visible and whether the light reaches it before recommending a change.
-- If available, load `images-color-diagnostics`. Use its measurements to compare exposure, contrast and
-  color balance in a plain camera frame against a control frame.
+- For a colour or exposure finding, load `images-color-diagnostics` and measure the plain camera frame. Check clipping with `image_histogram`, locate bright or saturated bands with `image_waveform_brightness_saturation`, or compare a suspected neutral patch with `image_vectorscope`. When several readings matter, `image_color_diagnostics(image=frame, preset="card-rgb", rect=region)` returns them together. Use the same region and display settings for the control.
 - Mark a cause as unconfirmed if the available evidence does not distinguish it from another cause. On text-only input, report geometric findings and mark exposure, hue and specular quality as unverified.
 
 ## Edge cases

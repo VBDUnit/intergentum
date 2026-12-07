@@ -26,5 +26,7 @@ window.data.size = 0.10 * k / unit
 window.data.energy = 1.0 * k**2
 window.data.color = (0.76, 0.84, 1)
 print("Window", distance_m, "m to target,", window.data.size * unit, "m wide,", window.data.energy, "W")
-# Keep the existing return light, materials and Gallery camera. Inspect this revision from Gallery.
-m3d.save(destination + "/light_a_room_scale_window.m3d")
+# Check that the casting is on the emitting side, then look for the gradient across it from Gallery.
+revision = destination + "/light_a_room_scale_window.m3d"
+m3d.save(revision)
+print(f'analyze_model(scene={revision!r}, camera="Gallery", object_name="Leaning casting")')

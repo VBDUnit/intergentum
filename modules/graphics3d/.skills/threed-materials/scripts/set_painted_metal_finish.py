@@ -17,5 +17,9 @@ surface.inputs["Base Color"].default_value = (0.025, 0.19, 0.14, 1)
 surface.inputs["Roughness"].default_value = 0.22
 subject.active_material = paint
 
-# Save a new revision so the input remains available.
+# Inspect the shader actually bound to the visible surface before adjusting the studio.
+assigned = subject.active_material
+metallic = assigned.node_tree.nodes.get("Principled BSDF").inputs["Metallic"].default_value
+print(subject.name, "coating", assigned.name, "metallic", metallic)
+assert metallic == 0, "Inspect the assigned coating before adjusting the light."
 m3d.save(destination + "/set_painted_metal_finish.m3d")

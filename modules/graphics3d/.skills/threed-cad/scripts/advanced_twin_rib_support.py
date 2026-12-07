@@ -17,7 +17,11 @@ datum = base.faces(">Z").workplane(centerOption="CenterOfMass")
 footprint = [(-16, -10), (-13, -10), (-13, 8), (13, 8),
              (13, -10), (16, -10), (16, 12), (-16, 12)]
 part = datum.polyline(footprint).close().extrude(18)
-print(part.history())
+# The finished solid should contain the base, back wall and both webs exactly once.
+expected = 40 * 32 * 4 + (32 * 4 + 2 * 3 * 18) * 18
+volume = part.val().Volume()
+print("Support volume in mm³", volume, "expected", expected)
+assert abs(volume - expected) < 0.01, "Inspect the webs and their joint with the base."
 
 # Save a new revision so the input remains available.
 m3d.save(destination + "/advanced_twin_rib_support.m3d")

@@ -17,5 +17,9 @@ for i in range(4):
 bpy.ops.mesh.primitive_cube_add(size=1,location=(1.5*pitch,0,height+thickness/2))
 bpy.context.object.dimensions = (3*pitch+thickness,thickness,thickness)
 
-# Keep the input revision available for comparison or recovery.
+# Measure the built intervals in one world frame before extending the row.
+positions = [bpy.data.objects["Post" + str(i+1)].matrix_world.to_translation().x for i in range(4)]
+intervals = [b - a for a, b in zip(positions, positions[1:])]
+print("Post intervals in scene units", intervals)
+assert max([abs(gap - pitch) for gap in intervals]) < 0.0001, "Inspect the post positions."
 m3d.save(destination + "/assemble_repeating_bays.m3d")

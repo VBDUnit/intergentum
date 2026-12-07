@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+<!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Runnable threed-modeling examples
 
 A single primitive can be placed with its creation tool. For a regular pattern, keep spacing, count and orientation together in the script.
@@ -9,6 +11,7 @@ The studio fixture comes from `threed-rendering/scripts/prepare_studio_render_sc
 - [add_parts_to_existing_assembly.py](add_parts_to_existing_assembly.py) — Add two locating feet to the sides of the subject using one shared finish.
 - [assemble_repeating_bays.py](assemble_repeating_bays.py) — Set out three bays with equal pitch, shared post thickness and level lintels.
 - [build_indexed_mesh.py](build_indexed_mesh.py) — Build an indexed tetrahedron; expect four triangular faces and positive signed volume.
+- [notch_a_mesh_sector.py](notch_a_mesh_sector.py) — Set a live primitive to a 90° sector and subtract a cutter. Measure the removed volume and check that a ray clears the notch while its neighbour hits solid material.
 - [dress_a_small_stage.py](dress_a_small_stage.py) — Frame the studio subject with a low plinth and an offset backdrop; compare Hero.
 - [shape_tapered_housing.py](shape_tapered_housing.py) — Build a tapered housing with a waist and flared foot. Check the side silhouette.
 

@@ -1446,19 +1446,11 @@ or unsupported faces. Save the working `.m3d` for edits, materials and hierarchy
 
 ## Holes and cuts in meshes
 
-For a faceted part, make the cutter in your saved ThreeD script, set a BOOLEAN modifier on the body to
-`DIFFERENCE` with that cutter and apply it with `bpy.ops.object.modifier_apply` on the active body. Keep
-each cut small. For a dimensioned solid, use the sketch and cut workflow in `threed-cad`.
+For a faceted part, adapt [the sector and notch script](scripts/notch_a_mesh_sector.py). Set the live primitive parameters, place a cutter that clears both faces and apply a BOOLEAN modifier on the active body. Remove the script's construction cutter. Check the resulting mesh before using it for the next feature. A solid needs a closed, outward-oriented surface. A ray through the intended opening and another through adjacent material distinguish a correctly placed cut from one of the same volume elsewhere.
 
-If your role only has the individual mesh tools, the equivalent calls below consume one cutter per cut:
-1. Make the cutter longer than the body is thick, so it goes through: `create_object(scene="bracket (2).m3d",
-   type="CYLINDER", name="hole1", location="[15, 12.5, 1]", parameters="radius: 2.5\ndepth: 4\nvertices: 16")`.
-2. Subtract it right away: `boolean_operation(scene="bracket (3).m3d", object_name="plate", target="hole1",
-   operation="DIFFERENCE")`. The cutter is used up.
-3. Next hole — the same two steps. Do not join many cutters into one: one big cut takes minutes and can fail.
-4. Choose enough cutter sides for the requested mesh tolerance. For specified diameters and countersinks,
-   load `threed-cad` when the part can be modeled parametrically.
-A cutter waiting for its cut makes a warning "inside … 100%" — that is expected until you subtract it.
+In `analyze_model` read the affected body's closure and edge counts. The general scene check can be quiet while that body has a non-manifold edge.
+
+For one critical cut between two existing meshes, use `boolean_operation(scene=source, object_name=body, target=cutter, operation="DIFFERENCE")`. This tool consumes the cutter and returns the revised scene and its change report. If the check fails, inspect the original operands and repeat the corrected cut from that revision. Use `threed-cad` when editable solid features are required.
 
 ## Look at a detail
 

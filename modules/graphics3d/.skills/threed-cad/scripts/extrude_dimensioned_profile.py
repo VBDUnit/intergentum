@@ -13,7 +13,10 @@ bpy.context.scene.unit_settings.scale_length = 0.001
 width, height, thickness = 30, 20, 6
 # A centred sketch gives later features a useful symmetric datum.
 plate = cq.Workplane("XY").rect(width, height).extrude(thickness)
-print(plate.report())
-
-# Keep the input revision available for comparison or recovery.
+# Measure the built solid before using its top face as a datum for the next feature.
+bounds = plate.val().BoundingBox()
+size = (bounds.xlen, bounds.ylen, bounds.zlen)
+print("Built plate in mm", size)
+assert max([abs(a - b) for a, b in zip(size, (width, height, thickness))]) < 0.001, "Check plate dimensions."
 m3d.save(destination + "/extrude_dimensioned_profile.m3d")
+print(m3d.report(max_bytes=800))

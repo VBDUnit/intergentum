@@ -26,5 +26,6 @@ lamp.data.color = (0.83, 0.91, 1)
 lamp.data.shape = "RECTANGLE"
 lamp.data.size_y = 0.015 / unit
 
-# Keep the input revision available for comparison or recovery.
+# Compare the same camera at fixed exposure. Inspect the intended silhouette edge and the
+# adjacent background. A panel can brighten the floor while leaving that edge dark.
 m3d.save(destination + "/separate_a_dark_subject_with_rim.m3d")

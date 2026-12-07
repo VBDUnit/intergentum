@@ -15,5 +15,6 @@ desired_fraction = 1/3
 hero.data.shift_x = 0.5-desired_fraction
 # Try 0.382 for the golden section; keep the side with contextual detail open.
 
-# Keep the input revision available for comparison or recovery.
+# Check the centre of the marked subject in Hero at the delivery aspect. Lens shift
+# and visible subject position can differ if the subject was off-axis to begin with.
 m3d.save(destination + "/place_subject_on_thirds.m3d")

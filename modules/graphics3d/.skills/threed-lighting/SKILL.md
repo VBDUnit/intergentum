@@ -21,7 +21,9 @@ a silhouette at night, a finish on a studio stand. Inspect the existing sources,
    compensation, tone mapping and renderer identical. Auto exposure is the normal choice for a standalone shaded shot.
 4. Save the revision. For an unfamiliar rig or a suspect result, load `threed-looking` and call `analyze_model`
    with the named camera and subject. Check actual distance, emitting side or cone, world strength and exposure mode.
-   Judge the effect in a small shaded frame from that camera. An OBJECT-marked view can locate a hidden subject.
+   If the intended patch is behind the panel or outside the spot, correct the light pose on the input revision and recheck. A spot can deliberately graze the subject while its centre is outside the cone.
+   In the shaded view look for the specific change on the receiving surface. A wall can block a well-aimed lamp.
+   For a bounced key inspect the bounce wall and the indirect effect on the subject in a small delivery-engine frame.
 
 ## Choosing an operation
 
@@ -302,7 +304,8 @@ deny: []
 - **Reflective or transparent material.** Inspect the light shape and adjacent dark region reflected in the surface. Move or resize the panel to reveal curvature. For glass, the background and transmitted scene matter too. Use a small test on the delivery engine when the fast preview differs.
 - **Colour.** For colour matching start with a neutral key and fixed white balance. For a motivated warm/cool scheme choose one dominant source and check a neutral patch in the same view. Inspect individual channels when a coloured highlight loses detail.
 - **Large bright and dark regions together.** Locate each on the subject and compare with the background.
-  A frame average or nine colour samples can hide a white reflection beside a black recess. Load `images-color-diagnostics` for regional histograms or waveforms.
+  A frame average can hide a white reflection beside a black recess. Load `images-color-diagnostics`.
+  Use `image_histogram` on the affected patch for clipped channels, `image_waveform_brightness_saturation` to locate bright and saturated areas across the frame, or `image_vectorscope` on a known neutral patch to check a cast. Compare the same regions at fixed exposure.
   The HDR correction in a render warning describes what the meter needed. Check for an unintended lamp, wrong unit, aim or missing reflection before changing exposure.
 - **Intentional high-key, low-key or accent light.** Judge the detail the brief calls for, including what should remain in shadow.
   If tests start undoing each other, return to the last useful version and isolate a different cause.

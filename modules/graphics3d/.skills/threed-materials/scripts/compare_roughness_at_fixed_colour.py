@@ -24,6 +24,9 @@ for x, roughness in [(-0.027, 0.13), (0.027, 0.52)]:
     surface.inputs["Metallic"].default_value = 1
     surface.inputs["Roughness"].default_value = roughness
     sample.active_material = metal
+    assigned = sample.active_material.node_tree.nodes.get("Principled BSDF")
+    print(sample.name, sample.active_material.name, "roughness", assigned.inputs["Roughness"].default_value)
 
-# Save a new revision so the input remains available.
+# In a small render_scene frame from Hero, compare the widths of the two reflected panels.
+# Keep both swatches in the same frame so the exposure and source shape are shared.
 m3d.save(destination + "/compare_roughness_at_fixed_colour.m3d")

@@ -19,5 +19,6 @@ for sign in [-1,1]:
     rail.dimensions = (sqrt(dx*dx+dy*dy),0.0025,0.0008)
     rail.rotation_euler.z = atan2(dy,dx)
 
-# Keep the input revision available for comparison or recovery.
+# Look through Hero. Both rails should lead toward the subject while their inner tips
+# leave its silhouette readable. Inspect a top view to distinguish placement from perspective.
 m3d.save(destination + "/use_leading_lines_in_a_set.m3d")
