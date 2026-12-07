@@ -1645,7 +1645,7 @@ critical = true
 critical = false
 
 [images.files]
-".compress/images.compress.toml" = "dfa47e373f27e43e952928802d7ae4df"
+".compress/images.compress.toml" = "83132ba4d6aac2bd13d8cf865b099150"
 ".facades/_pillowfacade.py" = "f8f33b987a5fa1e341419f36b80a2ddb"
 ".facades/pillow.py" = "5710d945ca82697089ef16b10b6ca961"
 ".gui/about.toml" = "c67c17e62dedb1845098eb7f22b27b0e"

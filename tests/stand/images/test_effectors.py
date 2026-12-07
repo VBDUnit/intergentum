@@ -5,6 +5,10 @@
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
+import tomllib
+from pathlib import Path
+
+from tests.base import ROOT
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.multimodal import EffectorInputError, EffectorRouteError
 from tests._support.waiting import within
@@ -183,6 +187,36 @@ class ProcessingStand(ImagesStandCase):
         self.assertIn(result.type_hint, self.raw_hints)
         width, height = self.size_of(result)
         self.assertLessEqual(width * height, 20000)
+
+    async def test_compression_captions_remain_below_tiles_on_repeated_merges(self):
+        path = Path(ROOT, 'modules/images/.compress/images.compress.toml')
+        with path.open('rb') as stream:
+            actions = tomllib.load(stream)['contributions']
+        params, = (entry['action']['parameters'] for entry in actions
+                   if entry['action']['effector'] == 'processor_image_collage')
+        chunks = [await self.decoded(self.png(w, h, color)) for w, h, color in (
+            (320, 96, (10, 90, 180, 255)), (96, 256, (200, 80, 10, 255)), (128, 128, (35, 205, 40, 255)))]
+        names = ['wide_scene_with_a_long_descriptive_filename.png', 'portrait.png', 'square.png']
+        for generation in range(3):
+            frames = [self.raw.from_bytes(chunk, await chunk.read_all_async()).frames[0] for chunk in chunks]
+            plan = self.lib.plan_collage([self.size_of(chunk) for chunk in chunks], names,
+                                         max_pixels=params['canvas_pixels'], shrink=params['shrink_factor'],
+                                         caption_pos=params['caption_pos'])
+            result = await within(self.effector('processor_image_collage').invoke_async(
+                chunks, {**params, 'captions': names}))
+            canvas = self.raw.from_bytes(result, await result.read_all_async()).frames[0]
+            self.assertLessEqual(canvas.width * canvas.height, params['canvas_pixels'])
+            for cell, frame in zip(plan.cells, frames):
+                x, y, width, height = cell.image
+                self.assertGreaterEqual(cell.caption[1], y + height)
+                band = self.lib.crop(canvas, cell.caption)
+                self.assertGreater(len(set(band.data[::self.lib.bytes_per_pixel(band.pixel_format)])), 1)
+                expected = self.lib.collage([frame], shrink=params['shrink_factor'])
+                tile = self.lib.crop(canvas, (x, y, width, height))
+                self.assertEqual((tile.width, tile.height), (expected.width, expected.height))
+                self.assertEqual(tile.data, expected.data)
+            chunks = [result]
+            names = [f'collage_{generation + 1}.png']
 
     async def test_collage_refuses_encoded_input(self):
         with self.assertRaises(Exception):
