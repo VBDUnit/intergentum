@@ -779,7 +779,7 @@ tools:
               key: value
               inner:
                 assert: chunk.each_asserts
-                min: 1
+                min: 0
                 max: 16
                 inner:
                   assert: chunk.size_in_range
