@@ -58,14 +58,14 @@ EXPORT_DESCRIPTION = {
           'use instead. Flat formats (stl, ply, 3mf, dxf) lose materials and hierarchy. '
           'For SVG line art, use m3d.svg() in the ThreeD package.',
 }
-FILEPATH_HELP = {'ru': 'что читать: имя вложения или путь к файлу', 'en': 'what to read: an attachment name or a file path'}
-INTO_HELP = {'ru': 'влить в эту сцену (имя вложения или путь .m3d); не задано — новая сцена',
+FILEPATH_HELP = {'ru': 'что читать: полный ID вложения или путь к файлу', 'en': 'what to read: a full attachment ID or a file path'}
+INTO_HELP = {'ru': 'влить в эту сцену (полный ID вложения или путь .m3d); не задано — новая сцена',
              'en': 'merge into this scene (an attachment name or a .m3d path); not given — a new scene'}
 NAME_HELP = {'ru': 'имя прочитанного объекта (и новой сцены)', 'en': 'the name of the read object (and of a new scene)'}
 LOCATION_HELP = {'ru': 'куда поставить прочитанное, [x, y, z]', 'en': 'where to put what is read, [x, y, z]'}
 ROTATION_HELP = {'ru': 'поворот прочитанного, Эйлер XYZ в радианах [x, y, z]',
                  'en': 'rotation of what is read, Euler XYZ in radians [x, y, z]'}
-SCENE_HELP = {'ru': 'какая сцена: имя вложения или путь', 'en': 'which scene: an attachment name or a path'}
+SCENE_HELP = {'ru': 'какая сцена: полный ID вложения или путь', 'en': 'which scene: a full attachment ID or a path'}
 FORMAT_HELP = {'ru': 'во что: m3d, glb, gltf, obj, stl, ply, 3mf, dxf, sat',
                'en': 'into what: m3d, glb, gltf, obj, stl, ply, 3mf, dxf, sat'}
 OBJECT_HELP = {'ru': 'записать только этот объект (с потомками)', 'en': 'write only this object (with its children)'}
@@ -254,8 +254,8 @@ def tools(settings):
                     group=GROUP_IO), export_model),
         (descriptor('merge_scenes', MERGE_DESCRIPTION,
                     [ToolArgument('scene', 'text', SCENE_HELP),
-                     ToolArgument('other', 'text', {'ru': 'какую сцену влить: имя вложения или путь',
-                                                    'en': 'which scene to merge in: an attachment name or a path'}),
+                     ToolArgument('other', 'text', {'ru': 'какую сцену влить: полный ID вложения или путь',
+                                                    'en': 'which scene to merge in: a full attachment ID or a path'}),
                      ToolArgument('name', 'text', NAME_HELP, optional=True),
                      ToolArgument('location', 'text', LOCATION_HELP, optional=True),
                      ToolArgument('rotation', 'text', ROTATION_HELP, optional=True)],

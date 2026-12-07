@@ -108,7 +108,7 @@ class GuidCheckSettings:
 
 @dataclasses.dataclass
 class AttachmentSettings:
-    allow_paths_instead_of_chunks: bool = True
+    allow_paths_instead_of_chunks: bool = False
 
 
 @dataclasses.dataclass

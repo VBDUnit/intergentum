@@ -2,17 +2,18 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Классификация источника (арх, справблок §1; ТЗ §3.2) — что решается по форме строки, без внешнего мира.
 
-Порядок канона: `camera[:id]` → камера; схема `…://` → адрес; голое видимое имя чанка беседы → вложение; существующий
+Порядок канона: `camera[:id]` → камера; схема `…://` → адрес; полный ID или голое видимое имя чанка беседы → вложение; существующий
 путь → файл или папка (это решает модуль файлов дочерними тулами — `fanout.py`); путь не существует, а его последнее
 имя — видимое имя вложения → вложение; явный путь (`/`, `./`, `../`, `~`, `C:` с обратной косой, обратная косая, косая при первом куске
 без признаков домена) → «файла нет», в поиск НЕ уходит (решение владельца 03.11); строка «похожа на домен» без
 пробелов → адрес `https://`; иначе (обычная фраза) → поиск.
 
-Вложение ищется восходящим поиском ядра по видимому имени чанка — так же, как подмена аргументов-вложений
+Вложение ищется дверями ядра по полному ID или видимому имени чанка — так же, как подмена аргументов-вложений
 распознавателем и `open_attachment`: лента вызывающего, затем предки в пределах комнаты; ближайший."""
 import re
 
-from kernel.entities.predicates import MessagePredicate, SearchOptions
+from kernel.entities.chunks import TextChunk, binary_attachment_reference_value
+from kernel.entities.predicates import ID_STARTS_WITH, MessagePredicate, SearchOptions
 
 KIND_URL = 'url'
 KIND_SEARCH = 'web_search'
@@ -43,11 +44,13 @@ def split_sources(text):
 
 
 def by_form(source):
-    """Вид по одной форме строки: камера, адрес — сразу; остальное — `KIND_PATH` (решат файлы и вложения)."""
+    """Вид по одной форме строки: камера, адрес и ссылка на вложение — сразу; остальное — `KIND_PATH` (решат файлы и вложения)."""
     if source.casefold() == CAMERA or source.casefold().startswith(CAMERA + ':'):
         return KIND_CAMERA
     if _SCHEME.match(source):
         return KIND_URL
+    if binary_attachment_reference_value(source) is not None:
+        return KIND_INLINE
     return KIND_PATH
 
 
@@ -82,12 +85,15 @@ def as_url(source):
     return HTTPS + source
 
 
-def find_inline(ctx, activity, name):
+def find_inline(ctx, activity, name, *, text_id=None):
     """Чанк беседы с видимым именем `name` в области родословной вызывающего — или `None`. `activity` — своя
     инструментальная активность: вызывающий — её эмиттер. Поиск — восходящий поиск ядра
     (`kernel_find_message_ascending_atomic`: лента вызывающего, затем предки в пределах комнаты; ближайший)."""
     if not name or has_path_separator(name) or activity.emitter_id is None:
         return None
-    predicate = MessagePredicate(chunk_name=name)
+    predicate = MessagePredicate(chunk_name=name, chunk_id_condition=ID_STARTS_WITH, chunk_id_value=text_id)
     found = ctx.kernel_find_message_ascending_atomic(activity.emitter_id, predicate, SearchOptions())
-    return predicate.matching_chunk(found[1]) if found is not None else None
+    chunk = predicate.matching_chunk(found[1]) if found is not None else None
+    if text_id is None or isinstance(chunk, TextChunk) and chunk.id.value == text_id:
+        return chunk
+    return None

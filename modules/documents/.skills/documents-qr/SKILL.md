@@ -6,7 +6,7 @@ description: Creates a scannable QR image for a link or short text. Use for hand
 ---
 # Make a QR code
 
-Call `generate_qr(data="https://example.org/report")` with the exact destination. The result is an SVG image attachment. Keep its visible attachment name when passing it to a document tool or script. Pair a link with a short clickable caption so the digital document also works on the device displaying it.
+Call `generate_qr(data="https://example.org/report")` with the exact destination. The result is an SVG image attachment. Copy its full ID from the attachment id= line into a document tool or the script’s attachments argument. In document markup, use its displayed filename; in TyphonHeavy, read its filename from attachment_filenames. Pair a link with a short clickable caption so the digital document also works on the device displaying it.
 
 Keep the code square, dark on white and surrounded by a quiet zone at least four modules wide. For a projected slide, prefer one code. Use up to three when the audience needs separate destinations, each with a distinct caption. On a 960 × 540 pt slide start at 96–120 pt per side. Scan the finished slide or print at the intended distance and compare the decoded destination with the caption’s link.
 

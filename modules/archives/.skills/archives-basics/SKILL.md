@@ -11,7 +11,7 @@ For a content change such as renaming a ZIP member, write a new ZIP from the ori
 
 ## Inspect, choose a destination, extract, verify
 
-1. **Inspect the archive.** For a disk file, use `read_binary_file` from the `files` skill. Pass the visible name of
+1. **Inspect the archive.** For a disk file, use `read_binary_file` from the `files` skill. Pass the full ID of
    the returned attachment as `archive_path` to `archive_tree`. The tool recognizes the format from the bytes, so
    a name ending in `(.zip)` can be left as it is. Use `archive_list` when you need details such as sizes or encryption.
 2. **Choose the layout.** For disk extraction, pick one real member and check where it will land: `dest` followed by
@@ -26,12 +26,12 @@ For a content change such as renaming a ZIP member, write a new ZIP from the ori
 
 ### Example: two ZIPs form one sequence
 
-Read `zip sequences/part A (.zip)` using `read_binary_file`. If the returned attachment is named `part A (.zip)`,
-inspect it with:
+Read `zip sequences/part A (.zip)` using `read_binary_file`. Copy its returned ID into `archive_path`.
+In the examples, replace `<part A attachment ID>` and `<part B attachment ID>` with those actual IDs:
 
 ```yaml
 tool: archive_tree
-archive_path: part A (.zip)
+archive_path: <part A attachment ID>
 ```
 
 Read and inspect part B the same way. Suppose A contains `shot/0000.png` through `shot/0058.png` and B contains
@@ -39,12 +39,12 @@ Read and inspect part B the same way. Suppose A contains `shot/0000.png` through
 
 ```yaml
 tool: archive_extract
-archive_path: part A (.zip)
+archive_path: <part A attachment ID>
 dest: zip sequences/result
 overwrite: "false"
 ```
 
-Call `archive_extract` for B using its attachment name and the same `dest` and `overwrite`. All expected frames
+Call `archive_extract` for B using its attachment ID and the same `dest` and `overwrite`. All expected frames
 should now be in `zip sequences/result/shot/`. To put the frames directly in `zip sequences/result/`, add
 `strip_prefix: shot/` to both calls. Check for every name from `0000.png` through `0120.png`. To rename or
 move the result as a whole, load `files` and use `move_file` with a free destination.
@@ -708,7 +708,7 @@ To open an extracted attachment, use the tools for its own type. Inspect an arch
 
 ## Scripts and commands: where files can go
 
-- For a saved script, pass feed attachments by name and read them under `output_dir`. The root and its `temp/` contain flat files.
+- For a saved script, pass full IDs in attachments and open each input using `feed_attachments_dir + "/" + attachment_filenames[id]`. The root and its `temp/` contain flat files.
   Use a permitted working directory for archive trees, or return members as attachments.
 - The working folder is open to `run_python_file` and `run_shell_command` only when you list it in `paths` (its full path
   or a subfolder, with a mode). Without it `os.listdir(".")` and relative names fail even though `os.getcwd()` prints

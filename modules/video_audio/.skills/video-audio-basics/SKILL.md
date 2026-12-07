@@ -2252,7 +2252,7 @@ deny: []
 - **Scripts:** PyAV and OpenCV read video, pydub edits audio — the same libraries as the tools. In a package
   everything is forbidden except what its description lists: read it (`describe_package`) before writing code.
   Frames by script: `import av`, `with av.open(path) as container:`, `for frame in container.decode(video=0):`,
-  `frame.to_png(output_dir + "/f.png")`; or `cap = cv2.VideoCapture(path)`, `cap.set(cv2.CAP_PROP_POS_FRAMES, n)`,
+  `frame.to_png(feed_attachments_dir + "/f.png")`; or `cap = cv2.VideoCapture(path)`, `cap.set(cv2.CAP_PROP_POS_FRAMES, n)`,
   `ok, frame = cap.read()`, `cv2.imwrite(...)`. Sound: `from pydub import AudioSegment`, `seg[:1000]`, `a + b`,
   `seg.export(path, format="wav")`. For a storyboard the `video_storyboard` tool is shorter.
 - Media tools take an attachment or `path`. Tools that produce files can return an attachment or use `dest`.
@@ -2275,7 +2275,7 @@ text: |
   import cv2
 
   import os
-  path = os.path.join(output_dir, input_path) if from_feed else input_path
+  path = os.path.join(feed_attachments_dir, attachment_filenames[input_path]) if from_feed else input_path
   cap = cv2.VideoCapture(path)
   try:
       if not cap.isOpened():
@@ -2284,7 +2284,7 @@ text: |
       ok, frame = cap.read()
       if not ok:
           raise ValueError("Video opened but did not yield a frame.")
-      if not cv2.imwrite(output_dir + "/frame.png", frame):
+      if not cv2.imwrite(feed_attachments_dir + "/frame.png", frame):
           raise ValueError("Frame could not be saved.")
       print("frame saved")
   finally:
@@ -2308,9 +2308,9 @@ name into both `attachments` and `input_path`.
 tool: run_python_file
 path: temp/read_frame.py
 packages: OpenCV
-attachments: clip 1.mp4
+attachments: <video attachment ID>
 inputs: |-
-  input_path: clip 1.mp4
+  input_path: <video attachment ID>
   from_feed: true
 ~~~
 

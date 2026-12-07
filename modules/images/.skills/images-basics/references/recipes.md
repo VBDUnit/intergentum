@@ -55,7 +55,7 @@ Draw each box with `ImageDraw.Draw(img).rectangle(box, outline="red")`. Check ed
 
 ## Cut out several pieces
 
-For each box, save `img.crop(box)` under a distinct filename in `output_dir`. Adjust a box in the same script and rerun on the original.
+For each box, save `img.crop(box)` under a distinct filename in `feed_attachments_dir`. Adjust a box in the same script and rerun on the original.
 
 ## Create a tiny PNG from RGB bytes
 
@@ -75,7 +75,7 @@ text: |
           assert copy.size == (2, 1)
           assert copy.getpixel((0, 0)) == (255, 0, 0)
           assert copy.getpixel((1, 0)) == (0, 255, 0)
-          copy.save(output_dir + "/rgb-check.png")
+          copy.save(feed_attachments_dir + "/rgb-check.png")
       finally:
           copy.close()
           del copy

@@ -264,11 +264,11 @@ class FirstMessageTest(ToolsAsyncContractCase):
         self.assertEqual(len(chunks), 3, 'текст до вложения, чанк, текст после')
         head, attached, tail = chunks
         self.assertIs(attached, image, 'тот же объект чанка, по ссылке')
-        self.assertIn(image.visible_name, head.text.split('\n')[-1])
+        self.assertIn(image.attachment_reference, head.text.split('\n')[-1])
         self.assertIn('image/png', head.text.split('\n')[-1])
         self.assertTrue(tail.text.startswith('percent: 110%'))
         documents = strict_yaml.loads(head.text + '\n' + tail.text)
-        self.assertEqual(documents, [{'image': image.visible_name, 'percent': '110%'}])
+        self.assertEqual(documents, [{'image': image.attachment_reference, 'percent': '110%'}])
 
     async def test_secret_argument_is_masked_in_the_feed_but_real_for_the_body(self):
         seen = {}

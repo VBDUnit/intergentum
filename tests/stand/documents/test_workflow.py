@@ -18,6 +18,8 @@ class DocumentWorkflowTest(SkillsStandCase):
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
+        # These cases exercise the explicitly enabled path-compatibility workflow.
+        importlib.import_module('modules.recognizer.state').SETTINGS.attachments.allow_paths_instead_of_chunks = True
         packages = importlib.import_module('modules.typhon_heavy.state')
         self.assertTrue(await self.wait_for(lambda: packages.CATALOG is not None, seconds=60))
 
@@ -85,7 +87,7 @@ class DocumentWorkflowTest(SkillsStandCase):
             with self.subTest(skill=skill):
                 agent = await self._role(role)
                 await self._load(agent, skill)
-                _, result = await self._say(agent, 'tool: render_page\nfile_path: pages.pdf\npage: 2\nformat: layout',
+                _, result = await self._say(agent, 'tool: render_page\nfile_path: ./pages.pdf\npage: 2\nformat: layout',
                                             'read_binary_file', 'render_page')
                 self.assertEqual(len(result), 1)
                 self.assertIsInstance(result[0], TextChunk)
@@ -277,7 +279,7 @@ print(r.text, r.bold, r.element.find(docx.oxml.ns.qn('w:rPr')).partname)
         ):
             with self.subTest(encoding=encoding):
                 world.write_bytes(os.path.join(self.workspace, name), '# Заголовок\n\nТекст с диска.'.encode(encoding))
-                binary, result = await self._say(agent, f'tool: convert_document\nfile_path: {name}\nto: docx{standard}',
+                binary, result = await self._say(agent, f'tool: convert_document\nfile_path: ./{name}\nto: docx{standard}',
                                                  'read_binary_file', 'convert_document')
                 self.assertIsInstance(binary[0], BinaryChunk)
                 self.assertIsNone(binary[0].type_hint)
@@ -296,7 +298,7 @@ print(r.text, r.bold, r.element.find(docx.oxml.ns.qn('w:rPr')).partname)
         source = engine.create('<presentation><slide><h1>Original</h1></slide></presentation>',
                                to='pptx', markup='html')
         world.write_bytes(os.path.join(self.workspace, 'deck.pptx'), source)
-        _, result = await self._say(agent, 'tool: edit_document\nfile_path: deck.pptx\n'
+        _, result = await self._say(agent, 'tool: edit_document\nfile_path: ./deck.pptx\n'
                                     'at: add-slide:#2\ncontent: <h1>New title</h1>',
                                     'read_binary_file', 'edit_document')
         self.assertIsInstance(result[-1], BinaryChunk, result)
@@ -310,7 +312,7 @@ print(r.text, r.bold, r.element.find(docx.oxml.ns.qn('w:rPr')).partname)
         source = engine.create('<workbook><sheet name="Base"><p>Original</p></sheet></workbook>',
                                to='xlsx', markup='html')
         world.write_bytes(os.path.join(self.workspace, 'inventory.xlsx'), source)
-        _, result = await self._say(agent, 'tool: edit_document\nfile_path: inventory.xlsx\n'
+        _, result = await self._say(agent, 'tool: edit_document\nfile_path: ./inventory.xlsx\n'
                                     'at: add-sheet:Stock\ncontent: <p>New label</p>',
                                     'read_binary_file', 'edit_document')
         self.assertIsInstance(result[-1], BinaryChunk, result)
@@ -326,7 +328,7 @@ print(r.text, r.bold, r.element.find(docx.oxml.ns.qn('w:rPr')).partname)
                   b'<rect width="16" height="8" fill="#ba3300"/></svg>')
         world.write_bytes(os.path.join(self.workspace, name), source)
         imported, made = await self._say(
-            agent, f'tool: create_document\nformat: docx\nobjects: {name}\ncontent: |\n  ![]({name})',
+            agent, f'tool: create_document\nformat: docx\nobjects: ./{name}\ncontent: |\n  ![]({name})',
             'read_binary_file', 'create_document')
         self.assertEqual(imported[0].visible_name, name)
         self.assertIsInstance(made[0], BinaryChunk, made)
@@ -341,7 +343,7 @@ print(r.text, r.bold, r.element.find(docx.oxml.ns.qn('w:rPr')).partname)
         outside = os.path.join(self.tmp_dir(), 'outside.md')
         world.write_bytes(outside, b'# Content outside the working directory\n')
         call = 'tool: convert_document\nfile_path: {}\nto: docx'
-        binary, answer = await self._say(agent, call.format('bad.md'), 'read_binary_file', 'convert_document')
+        binary, answer = await self._say(agent, call.format('./bad.md'), 'read_binary_file', 'convert_document')
         self.assertIsInstance(binary[0], BinaryChunk)
         self.assertIn('contains non-text bytes', ''.join(chunk.text for chunk in answer))
 
@@ -352,7 +354,7 @@ print(r.text, r.bold, r.element.find(docx.oxml.ns.qn('w:rPr')).partname)
         settings = importlib.import_module('modules.recognizer.state').SETTINGS.attachments
         settings.allow_paths_instead_of_chunks = False
         world.write_bytes(os.path.join(self.workspace, 'unopened.md'), b'# A valid text source\n')
-        refused, = await self._say(agent, call.format('unopened.md'), 'convert_document')
+        refused, = await self._say(agent, call.format('./unopened.md'), 'convert_document')
         self.assertTrue(all(isinstance(chunk, TextChunk) for chunk in refused))
 
     async def test_worker_can_combine_document_and_image_packages(self):

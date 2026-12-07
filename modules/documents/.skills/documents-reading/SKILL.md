@@ -33,12 +33,13 @@ Write your script once with `write_file` in the temporary folder your role permi
 - `convert_document` — export one document to a Markdown or HTML attachment. For Word, use HTML export
   or `read_document(format="html")` to inspect hyperlinks, visible character formatting, formulas
   as LaTeX, and merged cells by page. To inspect just
-  one Word page, use `read_document(format="html", pages="2", file_path="<name>")`.
+  one Word page, use `read_document(format="html", pages="2", file_path="<full attachment ID>")`.
 - `read_file`, `read_file_lines`, `read_file_part` — read Markdown and plain text from the working directory or a
   virtual file. `get_markdown_toc` lists headings. `read_markdown_section` reads a named section. `search_files`
   searches files by name or content. Use these on original files or an exported attachment in the feed.
-- Document tools accept the name of a visible attachment or a file path. A file in the working directory is read
-  automatically through `read_binary_file`. For example, `read_document(file_path="reports/summary.docx")`.
+- Document tools take an attachment ID in `file_path`. For a workspace document, first call
+  `read_file(path="reports/summary.docx", mode="attachment")`, then copy the returned full ID into `file_path`.
+  For an exported text attachment, use `open_attachment` with its ID or read it through its virtual file path.
 - `extract_tables` — table data; `extract_images` — the pictures inside. For PDF, `pages` selects the source pages.
   For Excel, select a sheet by name. Each result names the sheet and its cell range. For PowerPoint,
   select slides with `pages`. Each result names the slide and the table number on it. Use `format: csv`
@@ -1598,12 +1599,12 @@ deny: []
 ## Workflow
 
 Copy this checklist and tick items as you go:
-- [ ] 1. Look: `get_metadata(file_path="<name>")`.
-- [ ] 2. Find instead of reading everything: `search_document(file_path="<name>", query="total")`; a question —
-  `read_document(file_path="<name>", context="the payment terms")`; table data — `extract_tables`.
-- [ ] 3. For document-wide text work, export with `convert_document(file_path="<name>", to="markdown")`. Use
+- [ ] 1. Look: `get_metadata(file_path="<full attachment ID>")`.
+- [ ] 2. Find instead of reading everything: `search_document(file_path="<full attachment ID>", query="total")`; a question —
+  `read_document(file_path="<full attachment ID>", context="the payment terms")`; table data — `extract_tables`.
+- [ ] 3. For document-wide text work, export with `convert_document(file_path="<full attachment ID>", to="markdown")`. Use
   `get_markdown_toc`, `read_markdown_section` or `read_file_lines` on `/mnt/attachments_in_feed_as_files/<activity id>/<exported name>`.
-- [ ] 4. Layout matters (a form, a stamp, a signature) — `render_page(file_path="<name>", page="3")` and look.
+- [ ] 4. Layout matters (a form, a stamp, a signature) — `render_page(file_path="<full attachment ID>", page="3")` and look.
 - [ ] 5. Verify, then report.
 
 For Word, omit `pages` when reading continuous Markdown body text. An explicit `pages="all"` reads every laid-out page, including its running header and footer. Use `pages="3-5"` for that inclusive range. The HTML tool also reads laid-out pages. In scripts, `doctools.read(path, as_="html")` exports the logical body. The shell command `pandoc in.docx -t html` also exports logical HTML. Long text can be exported to Markdown and read by line or heading. The per-call page limit in the render settings applies to images.
@@ -1648,7 +1649,7 @@ on the applicable command for its supported flags. Use stdout for text or get a 
 
 ## When a call is denied
 
-Check an attachment name or malformed argument against the actual input. Correct an input error or request a smaller
+Check an attachment ID or malformed argument against the actual input. Correct an input error or request a smaller
 range when the tool reports a size limit. For a permission denial, report the tool, the rejected capability and what is
 left undone to the parent.
 

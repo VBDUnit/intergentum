@@ -881,6 +881,10 @@ class ModuleContext:
         return self._invoke(self._kernel.activities.kernel_find_live_emitter_atomic, activity_id)
 
     @atomic_door
+    def kernel_resolve_binary_chunk_atomic(self, start_activity_id, reference):
+        return self._invoke(self._kernel.activities.kernel_resolve_binary_chunk_atomic, start_activity_id, reference)
+
+    @atomic_door
     def kernel_find_message_ascending_atomic(self, start_activity_id, predicate, options):
         return self._invoke(self._kernel.activities.kernel_find_message_ascending_atomic, start_activity_id, predicate, options)
 

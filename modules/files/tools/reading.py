@@ -358,8 +358,10 @@ def descriptors():
              (path, argument('max_len', 'лимит знаков текста', 'character limit for text', optional=True,
                              default=settings.tools.read_max_len),
               argument('mode', 'auto — небольшой текст сразу, прочие файлы вложением; text — принудительно текст; '
-                       'attachment — исходное вложение.', 'auto returns small text directly and other files as '
-                       'attachments; text forces text; attachment returns the original file.', optional=True,
+                       'attachment — загрузить исходный файл как бинарное вложение для передачи его полного ID '
+                       'другим тулам.', 'auto returns small text directly and other files as '
+                       'attachments; text forces text; attachment loads the original file as a binary attachment; '
+                       'pass its returned full ID to attachment arguments.', optional=True,
                        default=MODE_AUTO),
               _line_numbers(), context_argument(),
               argument('stamp', 'true — шапкой ответа кодировка, переводы строк, BOM и штамп для expect',

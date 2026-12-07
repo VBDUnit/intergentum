@@ -57,6 +57,9 @@ FIXED = {
                                'null, списки и словари, без тегов YAML',
                          'en': 'the inputs value {name!r} cannot be passed to the script: use strings, numbers, '
                                'true/false, null, lists and mappings, without YAML tags'},
+    'feed_name_taken': {'ru': 'имя {name!r} занято переменной файловой проекции; выбери другое имя ввода или пакета',
+                        'en': 'the name {name!r} belongs to the attachment directory interface; choose another input '
+                              'or package alias'},
     'inputs_name_taken': {'ru': 'ключ inputs {name!r} совпадает с именем из объявленного пакета — назови переменную '
                                 'иначе',
                           'en': 'the inputs key {name!r} clashes with a name of a declared package — rename the '

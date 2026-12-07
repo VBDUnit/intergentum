@@ -29,9 +29,10 @@ import dataclasses
 import re
 
 from kernel.activities.errors import ActivityNotFoundError
-from kernel.entities.chunks import BinaryChunk, TextChunk
+from kernel.entities.chunks import ATTACHMENT_ID_MARKER, BinaryChunk, TextChunk
+from kernel.entities.message import ChunkStub
 from kernel.entities.meta import AREA_SEMILOCAL
-from kernel.entities.predicates import MessagePredicate, SearchOptions
+from kernel.entities.predicates import ID_STARTS_WITH, MessagePredicate, SearchOptions
 from kernel.multimodal import MultimodalError
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from modules.inference import state
@@ -420,30 +421,45 @@ def _compress_meta(pairs, name):
                  and key.name == name), None)
 
 
+def attachment_label(chunk):
+    """Copyable reference to the binary object placed in the conversation."""
+    if isinstance(chunk, ChunkStub):
+        return f'{ATTACHMENT_ID_MARKER}{chunk.id.value}.{chunk.extension}'
+    return ATTACHMENT_ID_MARKER + chunk.attachment_reference
+
+
 def _saved_source_note(ctx, activity_id, pairs):
-    """Use the same visible-name lookup as the attachment argument recognizer, then verify the identity."""
+    """Check that the preserved original can be addressed and belongs to the recorded source message."""
     ref = _compress_meta(pairs, 'compress.original_attachment')
     if ref is None:
         return ''
     unavailable = '[Saved source attachment unavailable.]'
-    if not isinstance(ref, dict) or not all(isinstance(ref.get(key), str) for key in ('source', 'chunk', 'name')):
+    if not isinstance(ref, dict) or not all(isinstance(ref.get(key), str) and ref[key]
+                                            for key in ('source', 'chunk', 'name')):
         return unavailable
-    predicate = MessagePredicate(chunk_name=ref['name'])
+    # In existing snapshots the extension is part of the stored visible name.
+    _, separator, extension = ref['name'].rpartition('.')
+    if not separator or not extension:
+        return unavailable
+    reference = f'{ref["chunk"]}.{extension}'
     try:
-        found = ctx.kernel_find_message_ascending_atomic(activity_id, predicate, SearchOptions())
+        resolved = ctx.kernel_resolve_binary_chunk_atomic(activity_id, reference)
+        original = resolved.chunk
+        if original is None or original.id.value != ref['chunk']:
+            return unavailable
+        predicate = MessagePredicate(chunk_id_condition=ID_STARTS_WITH, chunk_id_value=ref['chunk'])
+        matches = ctx.kernel_collect_messages_ascending_atomic(activity_id, predicate, SearchOptions(snapshot=True))
     except ActivityNotFoundError:
         return unavailable
-    if found is None:
-        return unavailable
-    _, message = found
-    original = predicate.matching_chunk(message)
-    if not isinstance(original, BinaryChunk) or original.id.value != ref['chunk']:
-        return unavailable
-    info = _compress_meta(message.meta.pairs(), 'compress.old_chunks.info')
-    source = info.get('source', message.id.value) if isinstance(info, dict) else message.id.value
-    if source != ref['source']:
-        return unavailable
-    return f'[Saved source attachment {ref["name"]!r}. Use its name with a permitted attachment tool.]'
+    for _, message in matches:
+        info = _compress_meta(message.meta, 'compress.old_chunks.info')
+        source = info.get('source', message.id.value) if isinstance(info, dict) else message.id.value
+        if source != ref['source']:
+            continue
+        if any(isinstance(c, BinaryChunk) and c.id == original.id and c.extension == original.extension
+               and c.body_token == original.body_token for c in message.chunks):
+            return '[Saved source attachment]\n' + attachment_label(original)
+    return unavailable
 
 
 def _remember(key, value, capacity):

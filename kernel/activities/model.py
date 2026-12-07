@@ -5,7 +5,7 @@
 текст вызова тула (арх 044 §5а), первое сообщение инструментальной активности (арх 020 §1)."""
 import dataclasses
 
-from kernel.entities.chunks import TextChunk
+from kernel.entities.chunks import BinaryChunk, TextChunk
 from kernel.entities.identifiers import Identifier
 from kernel.entities.message import Message
 from kernel.events.model import EventPayload
@@ -21,6 +21,14 @@ PUBLIC_REPLACE_REST_MERGE = 'public_replace_rest_merge'
 MERGE_SILENT = 'merge_silent'
 KEEP_META = 'keep_meta'
 META_MODES = (REPLACE_ALL, MERGE_OVERWRITE, MERGE_KEEP, MERGE_STRICT, PUBLIC_REPLACE_REST_MERGE, MERGE_SILENT, KEEP_META)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class BinaryChunkLookup:
+    """Найденный чанк; при отсутствии или неоднозначности chunk равен None."""
+
+    chunk: BinaryChunk | None
+    ambiguous: bool = False
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -262,12 +270,12 @@ def first_message_parts(tool_name, arguments, texts, secret_names=(), placeholde
             continue
         if len(value) == 1:
             chunk = value[0]
-            line = strict_yaml.format_pair(name, chunk.visible_name, typed=False)
+            line = strict_yaml.format_pair(name, printing.format_chunks(value), typed=False)
             if '\n' not in line:
                 line += f'   # {chunk.type_hint or chunk.extension}'
             buffer.append(line)
         else:
-            buffer.append(strict_yaml.format_pair(name, '\n'.join(chunk.visible_name for chunk in value), typed=False))
+            buffer.append(strict_yaml.format_pair(name, printing.format_chunks(value), typed=False))
         parts.append('\n'.join(buffer))
         buffer = []
         parts.extend(value)

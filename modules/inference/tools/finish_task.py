@@ -28,19 +28,19 @@ DESCRIPTOR = dict(
     description={
         'ru': ('Завершить свою задачу и вернуть ответ тому, кто её поставил. Зови, когда работа сделана: агент '
                'исчезает, его ответ уходит постановщику. В обязательном answer изложи итог и при необходимости '
-               'укажи исходные или сохранённые файлы. Чтобы отправить файл с итогом, укажи его имя в attachments. '
+               'укажи исходные или сохранённые файлы. Для отправки вложения скопируй его полный ID из строки attachment id= в attachments. '
                'Постановщик получит текст и только выбранные вложения. После вызова ничего '
                'не пиши — тебя уже нет.'),
         'en': ('Finish your task and return the answer to whoever gave it. Call it when the work is done: the agent '
                'disappears, its answer goes to the task giver. Give the report in the required answer argument. '
-               'You can cite source files or files saved on disk. List the files you want to send in attachments '
-               'by their attachment names. The task giver receives the report and the selected attachments. '
+               'You can cite source files or files saved on disk. To send an attachment, copy its full ID from the attachment id= line '
+               'into attachments. The task giver receives the report and the selected attachments. '
                'Write nothing after the call — you are gone.'),
     },
     arguments=(ToolArgument('answer', 'text', {'ru': 'итоговый ответ задачи', 'en': 'the final answer of the task'}),
                ToolArgument('attachments', 'chunks',
-                            {'ru': 'вложения результата — имена вложений из твоей ленты, по одному на строку',
-                             'en': 'result attachments — attachment names from your feed, one per line'},
+                            {'ru': 'вложения из сообщений, по одному на строку: полный ID бинарного вложения или имя текстового чанка',
+                             'en': 'one attachment per line: the full ID of a binary attachment or the displayed name of a text chunk'},
                             optional=True)),
     meta=(('roles.required_grant_constraints', ('attachments',)),),
     default_timeout=TIMEOUT,

@@ -5,7 +5,7 @@
 from kernel.entities.chunks import TextChunk
 
 from modules.mcp_server import state
-from modules.mcp_server.lib.mcpwire import content, jsonrpc, schema
+from modules.mcp_server.lib.mcpwire import content, schema
 
 
 def input_schema(tool):
@@ -46,7 +46,7 @@ def native_arguments(tool, supplied):
             attachments, size = _attachments(value, remaining)
             remaining -= size
             chunks.extend(attachments)
-            value = jsonrpc.encode_json([chunk.visible_name for chunk in attachments]).decode("utf-8")
+            value = tuple(attachments)
         args.append((arg.name, value))
     return tuple(args), tuple(chunks)
 

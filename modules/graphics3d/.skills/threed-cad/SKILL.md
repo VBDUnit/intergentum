@@ -37,14 +37,14 @@ This skill grants ThreeD for run_python_file and describe_package, and blender f
 For linked edits with known inputs, use a short script, usually 2–5 scene changes and at most 10 per call.
 Count repeated edits inside loops. If the next instance depends on a measurement, stop and check the prototype first. Load the named input attachment in each fresh call, save a distinct .m3d and check the result.
 Stop the script where a measurement, a visual check or a tool report determines the next edit.
-Edited tool attachments reach inference by name and report. Request the views needed for the specific visual check.
-Reuse suitable geometry, materials, lights and cameras already in the scene. Keep the exact attachment name with one checked fact, e.g. “scene (2).m3d — Bracket exists with its base sketch”.
-If a call refuses the edit, retry the corrected operation on its original input. If it returns `scene (3).m3d` and inspection shows the new hole misses its specified centre, repeat the corrected drilling with `scene="scene (2).m3d"`, the input to that batch. In `run_python_file`, attach that same file and load it before editing.
+Edited tool attachments reach inference with their full ID and report. Request the views needed for the specific visual check.
+Reuse suitable geometry, materials, lights and cameras already in the scene. Keep the exact attachment ID with one checked fact, e.g. “scene (2).m3d — Bracket exists with its base sketch”.
+If a call refuses the edit, retry the corrected operation on its original input. If it returns `scene (3).m3d` and inspection shows the new hole misses its specified centre, repeat the corrected drilling with `scene="<scene attachment ID>"`, the input to that batch. In `run_python_file`, attach that same file and load it before editing.
 If the defect predates this batch, find the last revision where the affected feature passed its check.
 
 Before placing a feature on an unfamiliar or changed planar face, request get_object_info with the same face tag or selector. Use its part-local origin and axes to project the intended point. Group same-face points in one workplane operation. Keep editable CAD history when choosing a scripting operation.
 
-For a tool-built part, pass the exact revision in `attachments` and read it in a ThreeD script with `m3d.load(output_dir + "/" + name, replace=True)`, where `name` is the visible filename. For a disk copy, load its permitted disk path. After inspecting or changing the scene, save a new .m3d and continue its named part with CAD tools. A fresh cq.Workplane starts a new construction.
+For a tool-built part, pass the full ID of the exact revision in `attachments` and read it in a ThreeD script with `m3d.load(feed_attachments_dir + "/" + attachment_filenames[id], replace=True)`, where `id` is that full ID. For a disk copy, load its permitted disk path. After inspecting or changing the scene, save a new .m3d and continue its named part with CAD tools. A fresh cq.Workplane starts a new construction.
 
 For a bore entering a curved surface, choose a construction plane perpendicular to the bore axis. Check that the cutter spans both outside surfaces and that its section is at the specified station. General solid subtraction can be expensive; verify the result before relying on it.
 
@@ -1031,16 +1031,16 @@ import cadquery as cq
 bpy.ops.wm.read_factory_settings(use_empty=True)
 plate = cq.Workplane("XY").rect(30, 20).extrude(6)
 print(plate.report())
-m3d.save(output_dir + "/base.m3d")
+m3d.save(feed_attachments_dir + "/base.m3d")
 ```
 
-**Separate tool.** Use the returned part name in `get_object_info(scene="base.m3d", object_name="part", face="extrude.end")`; substitute the actual planar tag from the report. Project the hole centres into the returned face frame, then pass the same-face points to the workplane in the saved script. For an uncertain composite outline, request the sketch report and SVG from `cad_sketch` before extruding. Resolve gaps and intersections on that profile first.
+**Separate tool.** Use the returned part name in `get_object_info(scene="<scene attachment ID>", object_name="part", face="extrude.end")`; substitute the actual planar tag from the report. Project the hole centres into the returned face frame, then pass the same-face points to the workplane in the saved script. For an uncertain composite outline, request the sketch report and SVG from `cad_sketch` before extruding. Resolve gaps and intersections on that profile first.
 
 Keep the checked .m3d with its feature history. Export a copy in the requested exchange format.
 
 ### SAT exchange
 
-- Export the checked solid with `export_model(scene="part.m3d", object_name="part", format="sat", name="part")`.
+- Export the checked solid with `export_model(scene="<scene attachment ID>", object_name="part", format="sat", name="part")`.
   SAT 7.0 carries geometry in millimetres. It supports planar faces, cylindrical walls and full circular conical
   bands. A round countersink or chamfer transfers as a cone when both rims are complete circles on the same axis.
   A cone ending at an apex or trimmed to a sector can cause the whole body to be skipped. Read the report and
@@ -1056,7 +1056,7 @@ Keep the checked .m3d with its feature history. Export a copy in the requested e
 ## Verify
 
 - **Check the saved result after each batch.** Use the returned measurements when they settle the question. Choose a view or section when position, overlap or the exit of a cut still needs evidence. For a full survey call
-  `get_viewport_screenshot(scene="plate (4).m3d", views="sides", level="SURFACE", markup="true")` on the
+  `get_viewport_screenshot(scene="<scene attachment ID>", views="sides", level="SURFACE", markup="true")` on the
   current version. For a hidden or unclear feature use `views="sides_and_corners"` or a larger single view.
   If the render arrives as ASCII, inspect its silhouette and the scene's titled ASCII views. Use the viewport
   legend and CAD report for surface names. Write one observation naming the view and the feature before continuing.

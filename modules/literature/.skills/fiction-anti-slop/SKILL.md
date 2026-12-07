@@ -10,15 +10,15 @@ Check the actual words and nearby action. Give the fiction editor actionable cha
 
 ## Tools and their limits
 
-Read staged sources under `fiction/_reader/` with the file tools from your role. For an assigned UTF-8 Russian or English file, call `read_binary_file` on its one path. Pass the exact visible attachment name as a one-item list.
+Read staged sources under `fiction/_reader/` with the file tools from your role. For an assigned UTF-8 Russian or English file, call `read_binary_file` on its one path. Copy the full ID from the returned attachment id= line into a one-item list.
 
 ```yaml
 tool: fiction_scan_style
-manuscript: ["story-01.txt"]
+manuscript: ["<returned attachment ID>"]
 language: ru
 ```
 
-Only the filename goes in `manuscript`. The scanner takes one attachment up to 256 KiB. Its optional file-reading context is for a short request. An attachment-list format error warrants one retry with the exact visible name. If the file is too large, the scan fails, the text was pasted or the language is outside Russian and English, carry on by reading the assigned source. Report scan status and reading coverage separately. The scanner returns candidates and a limited sample. Its counts cannot validate edits or establish who wrote the text.
+Put the returned attachment ID in `manuscript`. The scanner takes one attachment up to 256 KiB. Its optional file-reading context is for a short request. An attachment-list format error warrants one retry with the copied attachment ID. If the file is too large, the scan fails, the text was pasted or the language is outside Russian and English, carry on by reading the assigned source. Report scan status and reading coverage separately. The scanner returns candidates and a limited sample. Its counts cannot validate edits or establish who wrote the text.
 
 ```tool-grants
 tools:

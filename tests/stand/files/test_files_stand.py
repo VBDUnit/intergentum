@@ -241,6 +241,35 @@ class FeedStand(FilesStandCase):
         self.assertEqual(refused, errno.EINVAL)
         self.assertTrue(any(m.meta.find_visible('files.draft') == (True, 'Makefile') for m in feed))
 
+    async def test_projection_names_survive_appending_a_file_with_an_assigned_alias(self):
+        chunks = [self.attach(self.root, stem, ext, body) for stem, ext, body in (
+            ('note', 'md', b'first'), ('note.md', '__missing_extension__', b'second'),
+            ('temp', '__missing_extension__', b'file named temp'))]
+
+        async def listing():
+            root = self.emitter_feed
+            result = {}
+            for entry in self.act(LIST).run(root).value:
+                if entry.is_dir:
+                    continue
+                path = root + '/' + entry.name
+                chunk = self.kernel.modules.kernel_call_module_function_atomic('files', 'feed_attachment', path)
+                result[entry.name] = (chunk.attachment_reference, bytes(self.act(READ).run(path).value))
+            return result
+
+        before, error, _ = await self.in_tool(listing)
+        self.assertIsNone(error, repr(error))
+        self.assertEqual(before, {'note.md': (chunks[0].attachment_reference, b'first'),
+                                  'note.md (2)': (chunks[1].attachment_reference, b'second'),
+                                  'temp (2)': (chunks[2].attachment_reference, b'file named temp')})
+        self.attach(self.root, 'note.md (2)', '__missing_extension__', b'later')
+        self.attach(self.root, 'temp (2)', '__missing_extension__', b'later temp')
+        after, error, _ = await self.in_tool(listing)
+        self.assertIsNone(error, repr(error))
+        self.assertEqual({name: after[name] for name in before}, before)
+        self.assertEqual(sorted(body for _, body in after.values()), sorted(
+            (b'first', b'second', b'file named temp', b'later', b'later temp')))
+
     async def test_names_behave_like_file_names(self):
         """Имена на точке ведут себя как имена файлов (имена вложений ядра, решение архитектора 22.10): одно имя с
         разными расширениями, точки внутри имени, удалить и создать снова, переименовать туда и обратно."""

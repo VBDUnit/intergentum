@@ -18,9 +18,10 @@ Windows и macOS, ссылки — после разыменования) сто
 Равные повторы и эквивалентные буквальные поддеревья сворачиваются до передачи воркеру. Конфликты режимов
 отклоняются с позициями обеих записей. Библиотека проверяет полученный набор. Пустой набор законен."""
 from kernel.acts import names as act_names
+from kernel.entities.chunks import BinaryChunk
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.tools import NotInToolBodyError
-from kernel.modules import FUNCTION_ASYNC
+from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
 from modules.typhon_heavy import state
 from modules.typhon_heavy.host import WINDOWS
 from modules.typhon_heavy.lib.path_access import BASE_KEY
@@ -77,7 +78,32 @@ def feed_directories():
     ctx = state.CTX
     if not ctx.kernel_module_exists_atomic(FILES_MODULE):
         return ()
+    if not any(fn.name == 'feed_directories' and fn.function_class == FUNCTION_ATOMIC
+               for fn in ctx.kernel_get_module_public_functions_atomic(FILES_MODULE)):
+        return ()
     return ctx.kernel_call_module_function_atomic(FILES_MODULE, 'feed_directories')
+
+
+class AttachmentProjectionError(ValueError):
+    """The selected inputs no longer correspond to the files in the call's first message."""
+
+
+def projected_inputs(attachments):
+    """Pair original references with the actual Files placement. Kernel naming collisions preserve the body."""
+    sources = [chunk for chunk in attachments or () if isinstance(chunk, BinaryChunk)]
+    if not sources:
+        return ()
+    ctx = state.CTX
+    if not ctx.kernel_module_exists_atomic(FILES_MODULE) or not any(
+            fn.name == 'feed_input_files' and fn.function_class == FUNCTION_NON_ATOMIC
+            for fn in ctx.kernel_get_module_public_functions_atomic(FILES_MODULE)):
+        raise AttachmentProjectionError('Files cannot report the selected attachment filenames.')
+    files = ctx.kernel_call_module_function_non_atomic(FILES_MODULE, 'feed_input_files')
+    if len(files) != len(sources) or any(original.body_token != placed.body_token or
+                                         original.extension != placed.extension
+                                         for original, (placed, _) in zip(sources, files)):
+        raise AttachmentProjectionError('Selected inputs no longer match their placement in the attachment directory.')
+    return tuple((original, placed, name) for original, (placed, name) in zip(sources, files))
 
 
 def _declared(paths_text, base_dir, fold=False):

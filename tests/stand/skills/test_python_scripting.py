@@ -88,7 +88,9 @@ class PythonScriptingStand(SkillsStandCase):
         with as_module('tester'):
             chunk = self.acts.kernel_create_binary_chunk_from_bytes_atomic(
                 data, extension=ext, type_hint=hint, identifier=new_identifier_with_custom_tail(ChunkId, stem))
-            self.acts.kernel_add_message_atomic(agent, Message((chunk,), author=agent))
+            message = Message((chunk,), author=agent)
+            self.acts.kernel_add_message_atomic(agent, message)
+            return message.chunks_non_atomic()[0]
 
     async def load_skill(self, agent, skill):
         result = await self.call_from_feed(agent, 'load_skill', skill_name=skill)
@@ -126,7 +128,7 @@ class PythonScriptingStand(SkillsStandCase):
                             self.assertIn('For the rare short, one-off check' if tool == 'run_python' else 'Calculate an expression',
                                           description)
                             if tool == 'run_python':
-                                self.assertIn('Save deliverables under `output_dir`', description)
+                                self.assertIn('output_dir is an alias for feed_attachments_dir', description)
                         offered = await rights.rerender_async(roles_state.CTX, previous['load_skill'], lang, lod=lod)
                         self.assertIn(SKILL, offered['description'])
                         if lod >= 0.5:
@@ -145,8 +147,9 @@ class PythonScriptingStand(SkillsStandCase):
                 path = save['path'].replace('agent_example', agent.value)
                 self.assertEqual(read['path'], save['path'])
                 await self.run_example(agent, save, path=path)
-                self.attach(agent, 'counts', 'txt', b'7\n8\n')
-                answer = await self.run_example(agent, read, path=path)
+                selected = self.attach(agent, 'counts', 'txt', b'7\n8\n')
+                answer = await self.run_example(agent, read, path=path, attachments=selected.attachment_reference,
+                                                inputs=f'source: {selected.attachment_reference}')
                 self.assertIn('rows read 2', self.text(answer))
                 self.assertIn('15', self.text(answer))
                 if name == 'reviewer':
@@ -158,18 +161,19 @@ class PythonScriptingStand(SkillsStandCase):
         self.addCleanup(setattr, script_files, 'files', script_files.files)
         script_files.files = False
         rendered = await rights.rerender_async(roles_state.CTX, previous['run_python'], 'en')
-        self.assertIn('Save deliverables under `output_dir`', rendered['description'])
+        self.assertIn('output_dir is an alias for feed_attachments_dir', rendered['description'])
         self.assertIn('The script itself has no file functions', rendered['description'])
 
     async def test_worker_uses_a_delivered_checkpoint_by_current_name(self):
         agent = await self.role('worker')
         await self.load_skill(agent, 'threed-modeling')
         await self.load_skill(agent, 'threed-rendering')
+        await self.load_skill(agent, 'threed-looking')
         help_text = await self.call_from_feed(agent, 'describe_package', package='ThreeD', section='bpy_edit')
         self.assertIn('from_pydata', self.text(help_text))
         await self.load_skill(agent, 'files')
         save_build, build = examples('graphics3d', 'threed-modeling', '### Check a small custom mesh')
-        save_resume, resume = examples('graphics3d', 'threed-rendering', '### Resume a script render')
+        preview, = examples('graphics3d', 'threed-rendering', '### Inspect a saved camera and deliver its frame')
         self.attach(agent, 'panel', 'm3d', b'older checkpoint')
         await self.run_example(agent, save_build)
         answer = await self.run_example(agent, build)
@@ -185,12 +189,15 @@ class PythonScriptingStand(SkillsStandCase):
                        for activity, message in self._last.items())
 
         self.assertTrue(await self.wait_for(build_feed_closed, CHILD_DEADLINE), 'build tool feed was not removed')
-        await self.run_example(agent, save_resume)
-        final = await self.run_example(agent, resume, attachments=panel.visible_name,
-                                       inputs=f'source: {panel.visible_name}')
-        self.assertIn('checkpoint verified', self.text(final))
-        self.assertTrue(any(chunk.visible_name == 'panel-iso.png' for chunk in final.chunks
-                            if isinstance(chunk, BinaryChunk)))
+        final = await self.run_example(agent, preview, scene=panel.attachment_reference)
+        frames = [chunk for chunk in final.chunks if isinstance(chunk, BinaryChunk)]
+        self.assertEqual(len(frames), 1, self.text(final))
+        self.assertEqual(frames[0].type_hint, 'image/bgra8')
+        found, image = frames[0].meta.find_visible('images.raw')
+        self.assertTrue(found)
+        self.assertEqual((image['width_px'], image['height_px']), (320, 240))
+        self.assertTrue(await frames[0].read_all_async())
+        self.assertIn('panel (2).m3d', self.text(final))
         for wrong_script, reason in (
                 (save_build['text'].replace('[(0, 1, 2)]', '[(0, 1, 3)]'), 'vertex index out of range'),
                 (save_build['text'].replace('append(bpy.data.materials["Slate"])', 'append("Slate")'),
@@ -221,10 +228,12 @@ class PythonScriptingStand(SkillsStandCase):
         source = Path(ROOT, 'tests/stand/video_audio/golden/video.mp4').read_bytes()
         (folder / 'clip 1.mp4').write_bytes(source)
         self.addCleanup((folder / 'clip 1.mp4').unlink)
-        self.attach(agent, 'clip 1', 'mp4', source, 'video/mp4')
+        selected = self.attach(agent, 'clip 1', 'mp4', source, 'video/mp4')
         await self.run_example(agent, save_frame)
-        for call in (disk, feed):
-            answer = await self.run_example(agent, call)
+        calls = ((disk, {}), (feed, {'attachments': selected.attachment_reference,
+                                    'inputs': f'input_path: {selected.attachment_reference}\nfrom_feed: true'}))
+        for call, overrides in calls:
+            answer = await self.run_example(agent, call, **overrides)
             self.assertIn('frame saved', self.text(answer))
             self.assertTrue(any(chunk.visible_name.startswith('frame') for chunk in answer.chunks
                                 if isinstance(chunk, BinaryChunk)))
@@ -421,6 +430,29 @@ class PythonScriptingStand(SkillsStandCase):
             verdict = await self.allowed_async(reviewer, 'write_file', dict(path=str(path), text='changed'))
             self.assertFalse(verdict['allowed'])
         self.assertEqual(material.read_text(), 'original')
+
+    async def test_saved_script_without_prior_feed_entries_preserves_caller_references(self):
+        worker = await self.role('worker')
+        await self.load_skill(worker, 'files')
+        with as_module('tester'):
+            files = [self.acts.kernel_create_binary_chunk_from_bytes_atomic(
+                data, extension='bin', identifier=new_identifier_with_custom_tail(ChunkId, 'sample'))
+                for data in (b'one', b'two')]
+        refs = [file.attachment_reference for file in files]
+        script = Path(self.workspace, 'selected.py')
+        self.addCleanup(script.unlink, missing_ok=True)
+        script.write_text(
+            f'print(list(attachment_filenames) == {refs!r})\n'
+            'for filename in attachment_filenames.values():\n'
+            '    with open(feed_attachments_dir + "/" + filename, "rb") as f:\n'
+            '        print(filename, f.read().decode())', encoding='utf-8')
+        endings = self.collect(self.kernel, 'before_kernel_delete_activity_atomic', module='observe-inputs')
+        tool = self.launch(self.kernel, worker, 'run_python_file',
+                           (('path', str(script)), ('attachments', tuple(files))))
+        await self.wait_gone(self.kernel, tool)
+        answer = next(event.last_message for event in endings if event.activity_id == tool)
+        text = ''.join(c.text for c in answer.chunks_non_atomic() if hasattr(c, 'text'))
+        self.assertIn('True\nsample.bin one\nsample (2).bin two', text)
 
     async def test_saved_script_combines_packages_and_returns_the_result_file(self):
         worker = await self.role('worker')

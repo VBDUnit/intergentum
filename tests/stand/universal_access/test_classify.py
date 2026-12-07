@@ -39,6 +39,37 @@ class FormTable(AccessStandCase):
 
 
 class BatchClassification(AccessStandCase):
+    async def test_full_ids_reach_open_and_fetch_without_file_or_search_fallback(self):
+        agent = self.agent()
+        own = self.attach(agent, b'inline bytes', 'memo', 'txt')
+        other = self.attach(self.agent(), b'sibling bytes', 'memo', 'txt')
+        self.write(b'workspace bytes', other.attachment_reference)
+        for call in (self.open, self.fetch):
+            answer = await call(agent, f'attachment id={own.attachment_reference.swapcase()};{other.attachment_reference}')
+            self.assertEqual(answer.meta['import'], 'inline;inline')
+            self.assertIn('inline bytes', answer.text)
+            self.assertIn('unavailable', answer.text)
+            self.assertNotIn('workspace bytes', answer.text)
+            self.assertNotIn('sibling bytes', answer.text)
+        self.assertEqual(len(self.codes(FAILED)), 2)
+
+    async def test_case_colliding_references_fail_only_the_affected_source(self):
+        from kernel.entities.identifiers import ChunkId
+        from kernel.entities.message import Message
+        from tests._support.frames import as_module
+        agent = self.agent()
+        own = self.attach(agent, b'valid source body', 'valid', 'txt')
+        head = ChunkId.generate().value
+        with as_module('tester'):
+            chunks = tuple(self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
+                data, extension='txt', identifier=ChunkId(head + '__' + suffix))
+                for suffix, data in (('QUFB', b'first'), ('QUFb', b'second')))
+            self.kernel.activities.kernel_add_message_atomic(agent, Message(chunks, author=self.root))
+        answer = await self.open(agent, f'{chunks[0].attachment_reference};{own.attachment_reference}')
+        self.assertIn('matches multiple attachments', answer.text)
+        self.assertIn('valid source body', answer.text)
+        self.assertEqual(len(self.codes(FAILED)), 1)
+
     async def test_every_kind_in_one_batch(self):
         self.write(b'notes body', 'notes.txt')
         self.write(b'inside', 'docs', 'a.txt')

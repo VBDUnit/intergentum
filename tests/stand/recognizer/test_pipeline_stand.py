@@ -189,8 +189,9 @@ class AttachmentTest(PipelineCase):
                 self.right(self.agent_id, 'show')
                 self.say(self.agent_id, call('show', '{"files": "%s"}' % path))
                 text = self.refusal()
-                self.assertIn('read_binary_file', text)
-                self.assertIn(path.replace('\\\\', '\\'), text)
+                self.assertIn('full ID', text)
+                self.assertIn('ask the task author', text)
+                self.assertNotIn('read_binary_file', text)
 
     def test_broken_list_is_refused_as_a_list(self):
         for value in ('"[\\"a.txt\\", "', '["a.txt", 1]', '[["a.txt"]]'):

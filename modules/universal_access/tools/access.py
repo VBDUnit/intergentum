@@ -130,10 +130,10 @@ def _arguments(settings):
     limits = settings.limits
     return (
         ToolArgument('sources', 'text', both(
-            'источники через «;»: адрес http(s)://…, путь к файлу или папке, имя вложения беседы (вида report.pdf), '
+            'источники через «;»: адрес http(s)://…, путь к файлу или папке, полный ID вложения беседы, '
             'поисковый запрос; домен без схемы (example.com) — адрес',
-            'sources separated by «;»: an http(s)://… address, a path to a file or folder, the name of a conversation '
-            'attachment (like report.pdf), a search query; a domain without a scheme (example.com) is an address')),
+            'sources separated by «;»: an http(s)://… address, a path to a file or folder, the full ID of a conversation '
+            'attachment, a search query; a domain without a scheme (example.com) is an address')),
         ToolArgument('max_tokens_total', 'text', both(
             'потолок токенов всего ответа, целое > 0', 'the token ceiling of the whole answer, a whole number > 0'),
             optional=True, default=str(limits.default_max_tokens_total)),

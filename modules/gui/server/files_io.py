@@ -180,7 +180,7 @@ class FilesIoIntents:
             chunks = ()
             if upload is not None:
                 chunk = await self._server.uploads.take(upload, command.session)
-                arguments += (('content', chunk.visible_name),)
+                arguments += (('content', (chunk,)),)
                 chunks = (chunk,)
             else:
                 arguments += (('text', text),)

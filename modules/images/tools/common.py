@@ -22,8 +22,8 @@ GROUP = 'image'
 GROUP_DRAW = 'image_draw'
 GROUP_RENDER = 'image_render'
 IMAGE_BATCH = ToolArgument('image', 'chunks', {
-    'ru': f'от 1 до {limits.IMAGES_PER_BATCH} изображений; имена вложений по одному на строку',
-    'en': f'1 to {limits.IMAGES_PER_BATCH} images; one attachment name per line',
+    'ru': f'от 1 до {limits.IMAGES_PER_BATCH} изображений; полные ID вложений по одному на строку',
+    'en': f'1 to {limits.IMAGES_PER_BATCH} images; one full attachment ID per line',
 })
 #: Таймаут жизни тулов обработки по умолчанию, секунды (оператор переопределяет в `[tool_timeouts]`).
 DEFAULT_TIMEOUT = 300

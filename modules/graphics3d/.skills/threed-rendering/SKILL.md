@@ -44,10 +44,10 @@ This skill grants ThreeD for run_python_file and describe_package, and blender f
 For linked edits with known inputs, use a short script, usually 2–5 scene changes and at most 10 per call.
 Count edits inside loops too. Load the named input attachment in each fresh call, save a distinct .m3d and check the result.
 Stop the script where a measurement, a visual check or a tool report determines the next edit.
-Edited tool attachments reach inference by name and report. Request the views needed for the specific visual check.
+Edited tool attachments reach inference with their full ID and report. Request the views needed for the specific visual check.
 For pixel processing, load images-basics and use a separate run_python_file call with packages="Pillow" on the saved frame.
-Reuse suitable geometry, materials, lights and cameras already in the scene. Keep the exact attachment name with one checked fact, e.g. “scene (2).m3d — the camera and key light are approved”.
-If a call refuses the edit, retry the corrected operation on its original input. If it returns `scene (3).m3d` and inspection shows the new finish hides the engraving, repeat the corrected material edit with `scene="scene (2).m3d"`, the input to that batch. In `run_python_file`, attach that same file and load it before editing.
+Reuse suitable geometry, materials, lights and cameras already in the scene. Keep the exact attachment ID with one checked fact, e.g. “<checked scene ID> — the camera and key light are approved”.
+If a call refuses the edit, retry the corrected operation on its original input. If it returns `scene (3).m3d` and inspection shows the new finish hides the engraving, repeat the corrected material edit with `scene="<scene attachment ID>"`, the input to that batch. In `run_python_file`, attach that same file and load it before editing.
 If the defect predates this batch, find the last revision where the affected feature passed its check.
 
 Prepare materials and environment in bounded groups. Inspect the intended camera after each meaningful look change. Run final raster frames with render_scene for its dedicated deadline and progress.
@@ -722,26 +722,26 @@ deny: []
 
 ## Workflow
 
-**Short script.** Prepare one output composition from a checked scene with a named camera. Save the example as a .py file and pass its path to `run_python_file` with `packages: ThreeD`. Attach the checked .m3d and bind `source` in `inputs` to its visible attachment name.
+**Short script.** Prepare one output composition from a checked scene with a named camera. Save the example as a .py file and pass its path to `run_python_file` with `packages: ThreeD`. Attach the checked .m3d and bind `source` in `inputs` to its full attachment ID.
 
 ```python
 import bpy
-m3d.load(output_dir + "/" + source, replace=True)
+m3d.load(feed_attachments_dir + "/" + attachment_filenames[source], replace=True)
 scene = bpy.context.scene
 scene.camera = bpy.data.objects["Cam"]
 scene.render.resolution_x = 960
 scene.render.resolution_y = 540
-m3d.save(output_dir + "/render-ready.m3d")
+m3d.save(feed_attachments_dir + "/render-ready.m3d")
 ```
 
-**Separate tool.** Test the crop at the same aspect ratio, then launch the heavy final as its own `render_scene(scene="render-ready.m3d", camera="Cam", engine="CYCLES", resolution_x="960", resolution_y="540", samples="4")`. Follow progress and inspect the delivered PNG.
+**Separate tool.** Test the crop at the same aspect ratio, then launch the heavy final as its own `render_scene(scene="<scene attachment ID>", camera="Cam", engine="CYCLES", resolution_x="960", resolution_y="540", samples="4")`. Follow progress and inspect the delivered PNG.
 
 For a designed render, use `threed-lighting` and `threed-camera` to choose a light setup and shot.
 Use `threed-diagnostics` to check a test frame from the delivery camera before the expensive render.
 For SAT input, use `import_model` from `threed-modeling` and set up materials and lighting in the returned `.m3d`.
 
 For a camera and two standard angles in one result, use
-`render_scene(scene="desk (11).m3d", camera="Cam", views="front, iso", resolution_x="480", resolution_y="270")`.
+`render_scene(scene="<scene attachment ID>", camera="Cam", views="front, iso", resolution_x="480", resolution_y="270")`.
 Each PNG is 480×270. Finished frames are attached to the same answer and are kept if a later frame times out.
 For standard views alone, `views="quad"` gives a contact sheet with front, right, top and iso. Add
 `layout="frames"` to get four separate files. Use `views='front, camera:"Detail, close", iso'` for a specific order
@@ -752,8 +752,8 @@ and camera names containing commas.
 Save and attach final raster frames as PNG. Save or attach RAW only when the user explicitly requests RAW.
 `render_scene` attaches the completed PNG.
 When a viewport or diagnostic result is a typed RAW attachment, load `images-basics` and run
-`image_resize(image="<RAW attachment name>", size="100%", filter="box")` for PNG at the same dimensions.
-Use the original attachment name so the tool can read its pixel format and size.
+`image_resize(image="<RAW attachment ID>", size="100%", filter="box")` for PNG at the same dimensions.
+Use the original attachment ID so the tool can read its pixel format and size.
 
 ## Heavy frames from a scripted scene
 
@@ -762,8 +762,8 @@ The render tool has its own longer deadline and can stream previews in its feed.
 shares the script's time and work limits. Its renderer does not publish those previews in the stock Typhon feed.
 A single expensive frame can hit the script deadline even after the scene is ready.
 
-1. Use the script to build the scene, set the delivery camera, and save `m3d.save(output_dir + "/render-ready.m3d")`.
-2. Call `render_scene` with the attachment's actual name, the intended camera and engine, and a small or low-sample
+1. Use the script to build the scene, set the delivery camera, and save `m3d.save(feed_attachments_dir + "/render-ready.m3d")`.
+2. Call `render_scene` with the attachment's full ID, the intended camera and engine, and a small or low-sample
    test first. If a work-budget refusal occurs at a fixed delivery size, try fewer samples at the same size.
 3. Run the final separately and follow the tool feed. If it stops, keep the saved scene and any returned frames.
    Use the reported reason and last progress update to decide what to change before retrying.
@@ -798,11 +798,11 @@ choice. Agree on the scope with the requester before assigning or writing a cust
 
 ### Inspect a saved camera and deliver its frame
 
-For an existing scene, take its exact revision name from the feed. With `threed-looking` loaded, inspect a small shaded frame at the delivery aspect. For example, for a 4∶3 panel:
+For an existing scene, copy its full attachment ID from the feed. With `threed-looking` loaded, inspect a small shaded frame at the delivery aspect. For example, for a 4∶3 panel:
 
 ~~~yaml
 tool: get_viewport_screenshot
-scene: panel.m3d
+scene: <scene attachment ID>
 camera: Panel camera
 markup: "false"
 hardware: "true"

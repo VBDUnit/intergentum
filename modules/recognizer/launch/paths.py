@@ -204,7 +204,7 @@ def answered(ctx, caller, answer):
         abort(ctx, caller, target, 'paths.failed')
         return
     results = list(plan['results'])
-    results[index] = (chunks[0].visible_name, chunks[0].id.value)
+    results[index] = (chunks[0].attachment_reference, chunks[0].id.value)
     plan = dict(plan, results=tuple(results))
     target.meta.set(AREA_SEMILOCAL, PENDING, plan)
     if all(result is not None for result in results):

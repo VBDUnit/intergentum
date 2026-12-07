@@ -44,17 +44,17 @@ When changing to a different face, write the axes and the signs of the offsets b
 
 ## Resume a tool-built part in a saved script
 
-Pass the exact scene attachment in `attachments`, and the same filename as the string input `source`.
+Pass the exact scene attachment in `attachments`, and the same full ID as the string input `source`.
 For a workspace copy, pass its permitted disk path as `source`, omit `attachments`, and load `source` directly.
 
 ```python
 import m3d
-print(m3d.load(output_dir + "/" + source, replace=True))
+print(m3d.load(feed_attachments_dir + "/" + attachment_filenames[source], replace=True))
 # Inspect the loaded part or make the script-side edit here.
-m3d.save(output_dir + "/checked.m3d")
+m3d.save(feed_attachments_dir + "/checked.m3d")
 ```
 
-Continue with the actual returned attachment name and the original part name. For instance, inspect its
+Continue with the full returned attachment ID and the original part name. For instance, inspect its
 planar tag with `get_object_info(scene=returned_name, object_name=part_name, face=tag)` and pass that
 same revision, part and tag to `cad_hole`. A script can round-trip the scene without rebuilding its CAD stack.
 
@@ -97,7 +97,7 @@ draw the actual traces and check which side of the new segment is material.
 These examples use millimetres as scene units. Choose positions and selectors from the current part.
 
 **New bore.** With the 30 × 20 × 6 mm plate from the skill, call
-`cad_hole(scene="plate (4).m3d", part="plate", face="base.end", points="0 0", diameter="10", countersink="12 90")`.
+`cad_hole(scene="<scene attachment ID>", part="plate", face="base.end", points="0 0", diameter="10", countersink="12 90")`.
 A section through the axis should show a Ø10 bore, a Ø12 mouth on the selected face and a 1 mm deep cone.
 Its wall lies at 45° to the bore axis.
 

@@ -2,21 +2,20 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Разрешение аргументов-вложений перед созданием активности тула.
 
-Видимое имя ищется по родословной в пределах комнаты. Абсолютный путь к ленте проверяет модуль файлов.
-Остальные пути обрабатывает штатная подстановка read_binary_file.
+Полный ID выбирает бинарный чанк. Видимые имена сохраняются для текстовых чанков.
+Явные пути готовит read_binary_file при включённой настройке совместимости.
 """
 import dataclasses
 import functools
 import re
 
-from kernel.entities.chunks import Chunk, TextChunk
+from kernel.entities.chunks import BinaryChunk, Chunk, TextChunk, binary_attachment_reference_value
 from kernel.entities.predicates import ID_STARTS_WITH, MessagePredicate, SearchOptions
 from modules.recognizer import state, texts
 from modules.recognizer.detector import loose_json
 from modules.recognizer.detector.model import FAIL_BUDGET, FAIL_NESTING, ParseFailure, StepBudget
 
 PATH_SEPARATORS = ('/', '\\')
-FEED_DIRECTORY = '/mnt/attachments_in_feed_as_files'
 PENDING_PREFIX = '<SYSTEM-EDITED HISTORY: ATTACHMENT PENDING #'
 # Дополнительные поиски для неявного списка под замком. Явные списки этого бюджета не расходуют.
 _DELIMITED_LOOKUPS = 64
@@ -50,10 +49,19 @@ class AttachmentRefused(LookupError):
     def __init__(self, name):
         super().__init__(name)
         self.name = name
+        self.position = None
 
 
 class AttachmentNotFound(AttachmentRefused):
     """Вложение с таким именем не найдено в ленте и родословной внутри комнаты."""
+
+
+class MissingAttachmentId(AttachmentRefused):
+    """Указанный бинарный ID недоступен в области вызывающего."""
+
+
+class AmbiguousAttachmentId(AttachmentRefused):
+    """Разные канонические ID совпали без учёта регистра."""
 
 
 class AttachmentIsFile(AttachmentRefused):
@@ -130,6 +138,22 @@ def find_by_name(ctx, activity_id, name, identifier=None):
     return predicate.matching_chunk(found[1]) if found is not None else None
 
 
+def find_reference(ctx, activity_id, name, reference):
+    result = ctx.kernel_resolve_binary_chunk_atomic(activity_id, reference)
+    if result.ambiguous:
+        raise AmbiguousAttachmentId(reference)
+    if result.chunk is not None:
+        return result.chunk
+    # Ядро пока печатает и настоящие TextChunk по visible_name. Для безымянного текста
+    # оно совпадает с полной строкой ID. Только точное старое обращение к тому же тексту.
+    if name == reference:
+        identifier = reference.partition('.')[0]
+        chunk = find_by_name(ctx, activity_id, name, identifier)
+        if isinstance(chunk, TextChunk) and chunk.id.value == identifier:
+            return chunk
+    return None
+
+
 def _is_path(name):
     return any(separator in name for separator in PATH_SEPARATORS)
 
@@ -167,11 +191,6 @@ def _delimited(name, lookup, budget):
     return matches
 
 
-def _feed_path(name):
-    path = name.replace('\\', '/')
-    return path == FEED_DIRECTORY or path.startswith(FEED_DIRECTORY + '/')
-
-
 def _path_form(name):
     if not _is_path(name) or '://' in name or '\n' in name:
         return False
@@ -196,22 +215,23 @@ def prepare(ctx, activity_id, value, *, selected=None):
 
     @functools.cache
     def lookup(name, identifier=None):
-        if _feed_path(name):
-            chunk = None
-            if ctx.kernel_module_exists_atomic('files'):
-                chunk = ctx.kernel_call_module_function_atomic('files', 'feed_attachment', name, activity_id)
-            if chunk is None:
-                raise AttachmentNotFound(name)
-            return chunk
-        return find_by_name(ctx, activity_id, name, identifier) if '.' in name and not _is_path(name) else None
+        reference = binary_attachment_reference_value(name)
+        if reference is not None:
+            return find_reference(ctx, activity_id, name, reference)
+        chunk = find_by_name(ctx, activity_id, name, identifier) if '.' in name and not _is_path(name) else None
+        if isinstance(chunk, BinaryChunk):
+            raise MissingAttachmentId(name)
+        return chunk
 
     def element(raw, explicit):
         name = raw.strip()
         if not name:
             raise AmbiguousAttachment(raw)
-        if explicit and ('\n' in raw or '\r' in raw):
+        if explicit and ('\n' in raw or '\r' in raw) and binary_attachment_reference_value(name) is None:
             return Element(raw, TextChunk(raw), True)
         chunk = lookup(name)
+        if chunk is None and binary_attachment_reference_value(name) is not None:
+            raise MissingAttachmentId(name)
         if chunk is not None or _path_form(name):
             return Element(name, chunk)
         if _prose(name) or explicit and not re.search(r'[./\\]', name):
@@ -224,27 +244,57 @@ def prepare(ctx, activity_id, value, *, selected=None):
         if scalar or tuple(items) != tuple(source for source, _ in selected):
             raise AttachmentBadList(_text(value))
         parts = []
-        for source, identifier in selected:
+        for number, (source, identifier) in enumerate(selected, 1):
             if identifier is None:
                 parts.append(Element(source, TextChunk(source), True))
             else:
-                chunk = lookup(source, identifier)
-                if chunk is None or chunk.id.value != identifier:
-                    raise AttachmentNotFound(source)
+                try:
+                    chunk = lookup(source, identifier)
+                    if chunk is None or chunk.id.value != identifier:
+                        if binary_attachment_reference_value(source) is not None:
+                            raise MissingAttachmentId(source)
+                        raise AttachmentNotFound(source)
+                except AttachmentRefused as error:
+                    error.position = number
+                    raise
                 parts.append(Element(source, chunk))
         return tuple(parts)
     if not scalar:
-        return tuple(element(item, True) for item in items)
+        parts = []
+        for number, item in enumerate(items, 1):
+            try:
+                parts.append(element(item, True))
+            except AttachmentRefused as error:
+                error.position = number
+                raise
+        return tuple(parts)
     if not value.strip():
         return ()
     lines = value.splitlines()
     names = [line.strip() for line in lines if line.strip()]
-    if all(lookup(name) is not None for name in names):
-        return tuple(Element(name, lookup(name)) for name in names)
+    direct = []
+    for name in names:
+        try:
+            chunk = lookup(name)
+        except AttachmentRefused as error:
+            error.position = len(direct) + 1 if len(names) > 1 else None
+            raise
+        if chunk is None:
+            break
+        direct.append(Element(name, chunk))
+    else:
+        return tuple(direct)
     if len(lines) > 1 and (len(lines) > 8 or any(
             not line.strip() or line.startswith('#') or '  ' in line for line in lines)):
         raise AmbiguousAttachment(value)
     budget = StepBudget(_DELIMITED_LOOKUPS)
+    if len(names) > 1:
+        try:
+            joined = _delimited(value.strip(), lookup, budget)
+        except ParseFailure:
+            raise AttachmentListNeedsBoundaries(value) from None
+        if joined:
+            return tuple(Element(part, chunk) for part, chunk in joined)
     parts = []
     try:
         for name in names:
@@ -253,6 +303,9 @@ def prepare(ctx, activity_id, value, *, selected=None):
                 parts.extend(Element(part, chunk) for part, chunk in resolved)
             else:
                 parts.append(element(name, False))
+    except (MissingAttachmentId, AmbiguousAttachmentId) as error:
+        error.position = len(parts) + 1 if len(names) > 1 else None
+        raise
     except AmbiguousAttachment:
         try:
             joined = _delimited(value.strip(), lookup, budget) if len(names) > 1 else None

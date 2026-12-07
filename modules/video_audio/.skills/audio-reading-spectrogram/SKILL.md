@@ -15,7 +15,7 @@ Use `read_file` with the absolute skill folder returned by `load_skill`. Open a 
 Open [the atlas guide](references/atlas.md) when you need an example of a particular kind of event.
 
 Load `video-audio-basics` if the role allows it and you need a fresh `audio_spectrogram`, `audio_measure`,
-or a selected audio track from video. Use the visible name of the original attachment. A saved-source note
+or a selected audio track from video. Use the full ID of the original attachment. A saved-source note
 in compressed history may give that name. For a file, use its allowed `path`. Open a WAV in this skill folder
 through `read_file` to obtain an attachment before analyzing it.
 

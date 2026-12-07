@@ -9,8 +9,12 @@ LANGUAGE_VARIABLE = 'kernel_language'
 DEFAULT_LANGUAGE = 'en'
 
 TEXTS = {
-    'no_scene': {'ru': 'укажите сцену в scene: имя вложения (как имя файла) или путь к файлу.',
-                 'en': 'give the scene in scene: an attachment name (like a file name) or a file path.'},
+    'no_scene': {'ru': 'укажите сцену в scene: полный ID вложения, либо путь к файлу.',
+                 'en': 'give the scene in scene: a full attachment ID or a file path.'},
+    'missing_id': {'ru': 'вложение с ID {name} не найдено в доступной ленте.',
+                   'en': 'attachment ID {name} was not found in the accessible feed.'},
+    'ambiguous_id': {'ru': 'ID {name} соответствует нескольким вложениям.',
+                     'en': 'attachment ID {name} matches multiple attachments.'},
     'not_found': {'ru': 'вложения {name} нет ни в этой ленте, ни выше; путь к файлу пишется со слешем.',
                   'en': 'there is no attachment {name} in this feed or above it; a file path is written with a slash.'},
     'no_file': {'ru': 'файла {path} нет или он не читается ({error}).',
@@ -33,9 +37,9 @@ TEXTS = {
                         'frame) and try again.'},
     'failed': {'ru': 'не удалось: {error}', 'en': 'failed: {error}'},
     'created': {'ru': 'Сцена создана: {file} (пустая, {unit} м в единице сцены; ламп и камер нет — рендер возьмёт '
-                      'стандартный свет и ракурс 3/4). Для продолжения скопируйте имя вложения из этого ответа.',
+                      'стандартный свет и ракурс 3/4). Для продолжения скопируйте полный ID вложения из этого ответа.',
                 'en': 'Scene created: {file} (empty, {unit} m per scene unit; no lights or cameras — a render takes '
-                      'the default light and a 3/4 view). Use the attachment name on this reply to continue.'},
+                      'the default light and a 3/4 view). Copy the full attachment ID on this reply to continue.'},
     'shot': {'ru': 'Тестовый рендер {scene}: разметка {level}, {where}, {width}x{height}, {engine}.',
              'en': 'Test render of {scene}: {level} markup, {where}, {width}x{height}, {engine}.'},
     'shot_plain': {'ru': 'Тестовый рендер {scene}: нормальное качество, {where}, {width}x{height}, {engine}.',
@@ -125,9 +129,9 @@ TEXTS = {
                       'en': 'Execution deadline expired. {detail}\nCheck the input revision before retrying.'},
     'edit_refused': {'ru': 'Вход: {scene}. Новая версия сцены не приложена.\n{reason}',
                      'en': 'Input: {scene}. No new scene revision attached.\n{reason}'},
-    'changed': {'ru': 'Изменено: {scene} (вход). Для следующего шага возьмите точное имя вложения '
+    'changed': {'ru': 'Изменено: {scene} (вход). Для следующего шага возьмите полный ID вложения '
                       'новой сцены из этого ответа в вашей ленте.',
-                'en': 'Changed: {scene} (input). For the next step use the exact attachment name '
+                'en': 'Changed: {scene} (input). For the next step use the full attachment ID '
                       'of the updated scene on this reply in your feed.'},
     'analyzed': {'ru': 'Проверка и меры сцены {scene}:', 'en': 'Checks and measures of the scene {scene}:'},
     'exported': {'ru': 'Записано: {scene} → {files}.', 'en': 'Written: {scene} → {files}.'},

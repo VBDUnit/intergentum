@@ -17,7 +17,7 @@ and you need a new spectrogram or a numeric audio measurement.
 
 A native spectrogram has an audio header with time rows and frequency cells. A text rendering of a PNG shows the
 pixels of that image. If compressed history links to a saved audio attachment, request a native view from that source.
-Use the visible attachment name or an allowed audio file `path`.
+Pass the full attachment ID in the audio argument, or an allowed audio file path in `path`.
 
 ## Workflow
 

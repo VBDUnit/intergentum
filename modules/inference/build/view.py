@@ -3,14 +3,17 @@
 """Чтение снимка ленты для сборки (арх §7.1): мета сообщения — по имени ключа в любой видимой области (писатели ключей
 разные: `type` — глобальный, `answer` — полулокальный распознавателя, `inference.field` — полулокальный инференса);
 слот — канон 110 §1 в проекции инференса (0 чанков + `answer`); текст чанков — по формам политики конвертации
-(арх §7.3; `conversion/prepare.py`), без формы — текстовый как есть, бинарный видимой формой (010 §6).
+(арх §7.3; `conversion/prepare.py`), без формы — текстовый как есть, бинарный полной ссылкой.
 
 Содержимое реплики — строка, если вложений нет (запрос текстовой модели байт в байт прежний), иначе список частей:
 `{'type': 'text', 'text'}` и нативные вложения `{'type': <семейство типа — image, audio…>, 'media_type', 'data',
-'name'}`; соседние тексты склеиваются переводом строки."""
+'name', 'label'}`; соседние тексты склеиваются переводом строки."""
 
+from kernel.entities.chunks import BinaryChunk
+from kernel.entities.identifiers import custom_tail
+from kernel.entities.message import ChunkStub
 from kernel.entities.meta import AREA_SEMILOCAL
-from modules.inference.conversion.prepare import FORM_DROP, FORM_NATIVE
+from modules.inference.conversion.prepare import FORM_DROP, FORM_NATIVE, FORM_STUB, attachment_label
 
 ANSWER_KEY = 'answer'
 TYPE_KEY = 'type'
@@ -71,40 +74,52 @@ def is_slot(message, values=None):
     return not message.chunks and values.get(ANSWER_KEY) is True
 
 
-def chunk_text(chunk, forms=None):
-    """Текст чанка для модели: форма политики (нативное вложение здесь — видимым именем; подпись о конвертации —
-    строкой перед ним), без формы — текстовый как есть, бинарный видимым именем; выброшенный — `None`."""
+def _label(chunk, filename):
+    if not isinstance(chunk, (BinaryChunk, ChunkStub)):
+        return chunk.visible_name
+    label = attachment_label(chunk)
+    if filename and custom_tail(chunk.id) is not None:
+        return f'{label}\nfilename: {chunk.visible_name}'
+    return label
+
+
+def chunk_text(chunk, forms=None, *, filename=False):
+    """Текст в запросе строится по исходному чанку сообщения, даже если его преобразовали для доставки."""
     form = forms.get(str(chunk.id)) if forms else None
-    if form is not None:
-        if form.kind == FORM_DROP:
-            return None
-        text = form.name if form.kind == FORM_NATIVE else form.text
-        return form.note + '\n' + text if form.note else text
-    text = getattr(chunk, 'text', None)
-    return text if text is not None else chunk.visible_name
+    if form is None:
+        return _label(chunk, filename) if isinstance(chunk, (BinaryChunk, ChunkStub)) else chunk.text
+    if form.kind == FORM_DROP:
+        return None
+    if form.kind in (FORM_NATIVE, FORM_STUB):
+        text = _label(chunk, filename)
+    elif isinstance(chunk, (BinaryChunk, ChunkStub)):
+        text = '\n'.join(filter(None, (_label(chunk, filename), form.text)))
+    else:
+        text = form.text
+    return form.note + '\n' + text if form.note else text
 
 
 def plain_text(message, forms=None):
-    """Текст сообщения: чанки подряд, разделитель — перевод строки; нативные вложения — видимым именем."""
+    """Текст сообщения: чанки подряд, разделитель — перевод строки; нативные вложения — ссылкой."""
     return '\n'.join(text for text in (chunk_text(chunk, forms) for chunk in message.chunks) if text is not None)
 
 
-def content(message, forms=None):
+def content(message, forms=None, *, filenames=False):
     """Содержимое реплики «мира»: строка без нативных вложений, иначе список частей. Бинарный чанк в тексте — его
-    видимое имя на своём месте (арх §7.4, инвариант для всех семейств: имя ставит сборка, не адаптер); нативное
-    вложение — частью сразу за своим именем."""
+    ссылка на своём месте (арх §7.4, инвариант для всех семейств: имя ставит сборка, не адаптер); нативное
+    вложение — частью сразу за подписью."""
     parts = []
     texts = []
     for chunk in message.chunks:
         form = forms.get(str(chunk.id)) if forms else None
         if form is not None and form.kind == FORM_NATIVE:
-            texts.append(chunk_text(chunk, forms))
+            texts.append(chunk_text(chunk, forms, filename=filenames))
             parts.append({'type': 'text', 'text': '\n'.join(texts)})
             texts = []
             parts.append({'type': form.media_type.split('/', 1)[0], 'media_type': form.media_type, 'data': form.data,
-                          'name': form.name})
+                          'name': form.name, 'label': _label(chunk, filenames)})
             continue
-        text = chunk_text(chunk, forms)
+        text = chunk_text(chunk, forms, filename=filenames)
         if text is not None:
             texts.append(text)
     if not parts:
@@ -115,8 +130,8 @@ def content(message, forms=None):
 
 
 def split_attachments(content):
-    """Содержимое → `(текст, вложения)`: текст — тексты частей (имена вложений уже стоят на своих местах); вложения —
-    части той же формы «имя, затем вложение», что у `content` (арх §7.4: отдельное вложение помечено тем же именем).
+    """Содержимое → `(текст, вложения)`: текст — тексты частей (подписи вложений уже стоят на своих местах); вложения —
+    части той же формы «подпись, затем вложение», что у `content` (арх §7.4).
     Строка — `(строка, [])`."""
     if isinstance(content, str):
         return content, []
@@ -124,7 +139,7 @@ def split_attachments(content):
     attachments = []
     for part in content:
         if part['type'] != 'text':
-            attachments += [{'type': 'text', 'text': part['name']}, part]
+            attachments += [{'type': 'text', 'text': part['label']}, part]
     return text, attachments
 
 

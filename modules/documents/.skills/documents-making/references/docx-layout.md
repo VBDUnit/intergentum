@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # DOCX layout
 
-In a saved Documents script, use `doctools.create(output_dir + "/report.docx", html=markup)` with pseudo-HTML for a styled report, page furniture or a table
+In a saved Documents script, use `doctools.create(feed_attachments_dir + "/report.docx", html=markup)` with pseudo-HTML for a styled report, page furniture or a table
 that spans pages. Quote attribute values and close every tag. For an existing DOCX, keep its styles and use a
 targeted edit if that covers the request.
 
@@ -13,7 +13,7 @@ Run this as a saved script with the Documents package. The heading, link and foo
 ```python
 from docx import Document
 
-path = output_dir + "/report-sample.docx"
+path = feed_attachments_dir + "/report-sample.docx"
 markup = '''<document>
 <footer><p>Page <page/></p></footer>
 <h1 style="border-bottom:1pt solid #C8963E">Delivery update</h1>
@@ -103,7 +103,7 @@ to verify their labels and destinations.
   of a different page size. Add a page break when the reader needs it. Check the last paragraph before it.
 - To add an attached picture to a DOCX, use the Documents package in `run_python_file`. Open the document with
   `docx.Document(source_path)`, append the picture with `doc.add_picture(image_path)` and give it a caption in the
-  next paragraph. Save the result to `output_dir + "/report.docx"`. Use a native `<chart>` if the data must be
+  next paragraph. Save the result to `feed_attachments_dir + "/report.docx"`. Use a native `<chart>` if the data must be
   editable in Word.
 
 ## Sections and inherited formatting

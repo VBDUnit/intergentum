@@ -23,7 +23,7 @@ def _content_text(content):
     for part in content or ():
         if part.get('type') == 'text':
             out.append(part.get('text', ''))
-        else:
+        elif 'label' not in part:  # Normalized media already has its reference in the preceding text.
             name = part.get('name') or part.get('visible_name') or part.get('type') or 'attachment'
             out.append(f'[attachment: {name}]')
     return '\n'.join(out)

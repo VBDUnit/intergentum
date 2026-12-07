@@ -48,10 +48,129 @@ class PathsTest(RecognizerStandCase):
         call = json.dumps({'name': 'show', 'arguments': {'files': value}}, ensure_ascii=False)
         self.say(self.agent_id, f'<tool_call>{call}</tool_call>')
 
+    async def test_kernel_printed_chunks_roundtrip_with_exact_bytes(self):
+        with as_module(TESTER):
+            sources = [self.acts.kernel_create_binary_chunk_from_bytes_atomic(
+                data, extension='bin', identifier=new_identifier_with_custom_tail(ChunkId, 'sample'))
+                for data in (b'first', b'second')]
+            note = TextChunk('text content', identifier=new_identifier_with_custom_tail(ChunkId, 'notes'))
+            message_id = self.acts.kernel_add_message_atomic(self.agent_id, Message((*sources, note), author=self.root))
+            message = next(m for m in self.feed(self.agent_id) if m.id == message_id)
+            first, second, note = message.chunks
+            chosen = (second, note, first, second)
+            printed = self.kernel.kernel_generate_tool_call_text_atomic('show', (('files', chosen),))
+        self.say(self.agent_id, printed)
+        self.assertTrue(await self.wait_for(lambda: bool(self.got)))
+        received = self.got[0]['files']
+        self.assertEqual(received, chosen)
+        self.assertEqual([bytes(c.try_read_all()) for c in (received[0], received[2], received[3])],
+                         [b'second', b'first', b'second'])
+        self.assertEqual(received[1].text, 'text content')
+        self.assertFalse(self.reads())
+
+    async def test_full_ids_and_marker_preserve_order_and_bytes(self):
+        image = self.attach('image')
+        other = self.attach('other')
+        first = f'{image.id.value}.jpg'
+        second = f'{other.id.value}.jpg'
+        self.structured([first.swapcase(), f'attachment id={second}', 'some literal', first])
+        self.assertTrue(await self.wait_for(lambda: bool(self.got)))
+        parts = self.got[0]['files']
+        self.assertEqual(parts[:2], (image, other))
+        self.assertEqual(parts[2].text, 'some literal')
+        self.assertIs(parts[3], image)
+        self.assertFalse(self.reads())
+
+    async def test_full_ids_delimited_and_resumed_after_auto_read(self):
+        image, other = self.attach('image'), self.attach('second')
+        first, second = f'{image.id.value}.jpg', f'{other.id.value}.jpg'
+        self.structured(f'{first}; attachment id={second}')
+        self.assertTrue(await self.wait_for(lambda: len(self.got) == 1))
+        self.assertEqual(self.got[0]['files'], (image, other))
+        self.structured([f'attachment id={first.swapcase()}', './data.bin'])
+        binary = self.deliver(self.reads()[0])
+        self.assertTrue(await self.wait_for(lambda: len(self.got) == 2))
+        self.assertEqual(self.got[1]['files'], (image, binary))
+
+    def test_missing_id_is_terminal_in_both_modes(self):
+        missing = f'{ChunkId.generate().value}.pdf'
+        for auto in (True, False):
+            self.code('state').SETTINGS.attachments.allow_paths_instead_of_chunks = auto
+            for value in (missing, f'attachment id={missing}', ['./data.bin', missing]):
+                self.structured(value)
+                message = self.text_of(self.calls()[-1])
+                self.assertIn('show', message)
+                self.assertIn('files[2]' if isinstance(value, list) else 'files', message)
+                self.assertIn('full attachment ID', message)
+                self.assertFalse(self.reads())
+                self.assertFalse(self.got)
+
+    def test_distinct_canonical_ids_with_the_same_spelling_refuse(self):
+        head = ChunkId.generate().value
+        with as_module(TESTER):
+            chunks = tuple(self.acts.kernel_create_binary_chunk_from_bytes_atomic(
+                data, extension='bin', identifier=ChunkId(head + '__' + suffix))
+                for suffix, data in (('QUFB', b'one'), ('QUFb', b'two')))
+            self.acts.kernel_add_message_atomic(self.agent_id, Message(chunks, author=self.root))
+        self.structured(['a literal', f'{chunks[0].id.value}.bin'])
+        message = self.text_of(self.calls()[-1])
+        self.assertIn('multiple attachments', message)
+        self.assertIn('files[2]', message)
+        self.assertFalse(self.reads())
+        self.assertFalse(self.got)
+
+    async def test_full_id_has_priority_over_another_visible_name(self):
+        with as_module(TESTER):
+            first = self.acts.kernel_create_binary_chunk_from_bytes_atomic(b'first', extension='jpg')
+            self.acts.kernel_add_message_atomic(self.agent_id, Message((first,), author=self.root))
+        self.attach(first.id.value)
+        self.structured(first.id.value + '.jpg')
+        self.assertTrue(await self.wait_for(lambda: bool(self.got)))
+        self.assertEqual(self.got[0]['files'], (first,))
+
+    async def test_full_ids_in_yaml_keep_the_extension(self):
+        for extension in ('7z', '__missing_extension__', 'мой тип-1'):
+            with as_module(TESTER):
+                chunk = self.acts.kernel_create_binary_chunk_from_bytes_atomic(b'bytes', extension=extension)
+                self.acts.kernel_add_message_atomic(self.agent_id, Message((chunk,), author=self.root))
+            self.say(self.agent_id, f'tool: show\nfiles: ATTACHMENT ID={chunk.id.value}.{extension.upper()}')
+            self.assertTrue(await self.wait_for(lambda: self.got and self.got[-1]['files'] == (chunk,)))
+            self.assertFalse(self.reads())
+
+    def test_secret_missing_reference_redacts_the_source(self):
+        self.register_tool('private_input', arguments=(A('data', 'chunks', secret=True),))
+        self.right(self.agent_id, 'private_input')
+        missing = f'{ChunkId.generate().value}.secret'
+        self.say(self.agent_id, f'tool: private_input\ndata: attachment id={missing}')
+        self.assertIn('full attachment ID', self.text_of(self.calls()[-1]))
+        self.assertNotIn(missing, repr(self.calls()))
+        self.assertFalse(self.reads())
+
+    def test_short_binary_name_is_refused_in_both_modes(self):
+        chunk = self.attach('chunk_report')
+        for mode in (False, True):
+            self.code('state').SETTINGS.attachments.allow_paths_instead_of_chunks = mode
+            self.structured(chunk.visible_name)
+            self.assertIn('full attachment ID', self.text_of(self.calls()[-1]))
+        self.assertFalse(self.got)
+        self.assertFalse(self.reads())
+
+    async def test_text_chunk_legacy_name_and_binary_marker(self):
+        text = TextChunk('original')
+        with as_module(TESTER):
+            self.acts.kernel_add_message_atomic(self.agent_id, Message((text,), author=self.root))
+        self.structured(text.visible_name)
+        self.assertTrue(await self.wait_for(lambda: bool(self.got)))
+        self.assertEqual(self.got[0]['files'], (text,))
+        self.structured('attachment id=' + text.visible_name)
+        self.assertIn('full attachment ID', self.text_of(self.calls()[-1]))
+        self.assertEqual(len(self.got), 1)
+        self.assertFalse(self.reads())
+
     async def test_explicit_text_boundaries_and_mixed_read(self):
         image = self.attach('image')
         literal = '# Plan\n\n  Paragraph, with "quotes" and \\slashes.\n'
-        self.structured([literal, image.visible_name, './data.bin', literal])
+        self.structured([literal, image.attachment_reference, './data.bin', literal])
         self.assertEqual(len(self.reads()), 1)
         self.attach('image')  # одноимённое вложение появилось за время чтения
         binary = self.deliver(self.reads()[0])
@@ -113,7 +232,8 @@ class PathsTest(RecognizerStandCase):
             chunk = TextChunk('# Heading\n\n  Notes.\n')
             self.acts.kernel_add_message_atomic(self.agent_id, Message((chunk,), author=self.root))
         chunks.append(chunk)
-        self.structured('\n'.join(c.visible_name for c in chunks))
+        self.structured('\n'.join(c.attachment_reference if hasattr(c, 'attachment_reference') else c.visible_name
+                                    for c in chunks))
         self.assertTrue(await self.wait_for(lambda: bool(self.got)))
         self.assertEqual(self.got[0]['files'], tuple(chunks))
         self.assertFalse(self.reads())
@@ -166,10 +286,10 @@ class PathsTest(RecognizerStandCase):
     async def test_punctuated_lists_use_existing_chunks_in_both_modes(self):
         left, right = self.attach('photo-a'), self.attach('photo-b')
         for enabled, value in (
-                (True, 'photo-a.jpg; photo-b.jpg'),
-                (False, 'photo-a.jpg, photo-b.jpg'),
-                (True, '|-\n  photo-a.jpg,\n  photo-b.jpg'),
-                (False, '["photo-a.jpg", "photo-b.jpg"]')):
+                (True, f'{left.attachment_reference}; {right.attachment_reference}'),
+                (False, f'{left.attachment_reference}, {right.attachment_reference}'),
+                (True, f'|-\n  {left.attachment_reference},\n  {right.attachment_reference}'),
+                (False, f'["{left.attachment_reference}", "{right.attachment_reference}"]')):
             with self.subTest(enabled=enabled, value=value):
                 self.code('state').SETTINGS.attachments.allow_paths_instead_of_chunks = enabled
                 self.got.clear()
@@ -179,15 +299,15 @@ class PathsTest(RecognizerStandCase):
         self.assertEqual(self.reads(), [])
         self.assert_no_warnings(self.kernel)
 
-    async def test_whole_attachment_name_takes_precedence_and_lists_keep_boundaries(self):
+    async def test_full_reference_preserves_punctuation_in_the_original_filename(self):
         self.attach('photo-a')
         self.attach('photo-b')
         whole = self.attach('photo-a.jpg, photo-b')
         other = self.attach('photo-c')
-        self.say(self.agent_id, f'tool: show\nfiles: {whole.visible_name}')
+        self.say(self.agent_id, f'tool: show\nfiles: {whole.attachment_reference}')
         self.assertTrue(await self.wait_for(lambda: len(self.got) == 1))
         self.assertEqual(self.got[0]['files'], (whole,))
-        self.say(self.agent_id, f'tool: show\nfiles: ["{whole.visible_name}", "{other.visible_name}"]')
+        self.say(self.agent_id, f'tool: show\nfiles: ["{whole.attachment_reference}", "{other.attachment_reference}"]')
         self.assertTrue(await self.wait_for(lambda: len(self.got) == 2))
         self.assertEqual(self.got[1]['files'], (whole, other))
         self.assertEqual(self.reads(), [])
@@ -196,13 +316,13 @@ class PathsTest(RecognizerStandCase):
         for stem in ('a', 'b', 'c', 'a.jpg, b'):
             self.attach(stem)
         self.say(self.agent_id, 'tool: show\nfiles: a.jpg, b.jpg, c.jpg')
-        self.assertIn('cannot be separated reliably', self.text_of(self.calls()[-1]))
+        self.assertIn('full attachment ID', self.text_of(self.calls()[-1]))
         self.assertEqual(self.reads(), [])
         self.assertFalse(self.got)
 
     async def test_visible_list_and_punctuated_file_path_use_ordinary_autoread(self):
         left, right = self.attach('left'), self.attach('right')
-        self.say(self.agent_id, 'tool: show\nfiles: |-\n  left.jpg; right.jpg\n  /a, b.bin')
+        self.say(self.agent_id, f'tool: show\nfiles: |-\n  {left.attachment_reference}; {right.attachment_reference}\n  /a, b.bin')
         slots = self.reads()
         self.assertEqual(len(slots), 1)
         read_call = next(message for message in self.calls() if self.meta_of(message).get('recognizer.path_read'))
@@ -262,14 +382,20 @@ class PathsTest(RecognizerStandCase):
                 self.say(self.agent_id, f'tool: show\nfiles: ["/real.bin", "{stub}"]')
                 answer = self.calls()[-1]
                 self.assertTrue(self.meta_of(answer).get('recognizer.refused'))
-                self.assertIn('not a file path or attachment ID', self.text_of(answer))
+                self.assertIn('contains a system placeholder', self.text_of(answer))
         self.assertEqual(self.reads(), [])
         self.assertFalse(self.got)
         self.assert_no_warnings(self.kernel)
 
-    def test_virtual_missing_names_never_read_files(self):
-        self.say(self.agent_id, f'tool: show\nfiles: /mnt/attachments_in_feed_as_files/{self.agent_id.value}/missing.bin')
-        self.assertEqual(self.reads(), [])
+    def test_virtual_path_obeys_explicit_compatibility_setting(self):
+        path = f'/mnt/attachments_in_feed_as_files/{self.agent_id.value}/missing.bin'
+        self.code('state').SETTINGS.attachments.allow_paths_instead_of_chunks = False
+        self.say(self.agent_id, f'tool: show\nfiles: {path}')
+        self.assertFalse(self.reads())
+        self.assertIn('attachment', self.text_of(self.calls()[-1]))
+        self.code('state').SETTINGS.attachments.allow_paths_instead_of_chunks = True
+        self.say(self.agent_id, f'tool: show\nfiles: {path}')
+        self.assertEqual(len(self.reads()), 1)
 
     def test_snapshot_closes_pending_even_when_identifiers_survive(self):
         self.say(self.agent_id, 'tool: show\nfiles: /a.bin')

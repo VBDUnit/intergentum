@@ -107,11 +107,10 @@ class RenderSettings:
     tool_names_batch: str = 'More tools are available: {names}. Full descriptions — the unpacking tool.'
     continuation_instruction: str = ('Your previous answer was cut off. Continue it exactly from where it stopped, '
                                      'without repeating anything. The answer so far:\n\n{answer}')
-    inline_data_instruction: str = ('Use displayed attachment names such as report.png in tool arguments that '
-                                    'take attachments. File tools accept the explicit file path.')
+    inline_data_instruction: str = 'To pass a binary attachment, copy its full ID from the attachment id= line. Use a file path for a path argument.'
     preserved_attachments: dict[str, str] = dataclasses.field(default_factory=lambda: {
-        'ru': 'Сохранённые при сжатии оригиналы вложений доступны по прежним именам и путям.',
-        'en': 'Original attachments preserved during context compression are available under their previous names and paths.',
+        'ru': 'Сохранённые при сжатии оригиналы вложений доступны по указанным ID.',
+        'en': 'Original attachments preserved during context compression can be selected by their displayed IDs.',
     })
     tools_heading: str = 'Available tools:'
     tools_call_format: str = ('To call a tool, write the call by itself in your answer, exactly in this form: the line '

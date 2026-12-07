@@ -84,9 +84,11 @@ _DESCRIPTION = (
     'Read a declared value with `getattr(obj, name, default)`. Call methods with `obj.method(...)`. '
     'Declare the packages you use in `packages`. {{#if system_font_dir}}System fonts in {{system_font_dir}} are available for reading without a paths entry. {{/if}}Omit `paths` for permitted working-folder access when enabled. '
     'Write one path per line, ending in `r`, `w`, or `rw`. Keep spaces inside path names. '
-    '{{#if feed_files}}Pass attachments by their current visible names in `attachments`. Read them under '
-    'the path output_dir + "/" + name. For a workspace input use its permitted disk path. Save deliverables under `output_dir` '
-    'and editable drafts under `output_dir + "/temp/"`. For long work, save a checkpoint before the next stage. '
+    '{{#if feed_files}}In attachments pass full attachment IDs. In the script, attachment_filenames maps each '
+    'selected binary attachment ID to its actual filename, in selection order. For a single input use '
+    'list(attachment_filenames.values())[0]. Open feed_attachments_dir + "/" + filename. '
+    'Save deliverables in feed_attachments_dir and drafts in its temp/ subfolder. '
+    'output_dir is an alias for feed_attachments_dir. For a workspace input use its permitted disk path. '
     '{{/if}}Input data — the inputs argument (a YAML mapping): '
     'its keys arrive as variables. Import is allowed in module-level blocks, but not inside def (including '
     'eval/exec called there). Missing modules raise ModuleNotFoundError.\n'
@@ -421,11 +423,17 @@ def _answer_segments(script, result):
     return [texts.script_error(script, error.kind, error.position, error.mismatch, error.message)], False
 
 
-def _name_taken(values, declared):
-    """Ключ `inputs`, совпавший с именем точки входа объявленного пакета (библиотека такое отвергает: под одним именем
-    не бывает и данных, и объекта) → имя, иначе `None`."""
-    taken = {'output_dir'} | {alias for package in declared for alias, _ in package.entries}
-    return next((name for name in values if name in taken), None)
+FEED_VARIABLES = ('feed_attachments_dir', 'output_dir', 'attachment_filenames')
+
+
+def _name_taken(values, declared, projected):
+    aliases = {alias for package in declared for alias, _ in package.entries}
+    reserved = FEED_VARIABLES if projected else ('output_dir',)
+    collision = next((name for name in reserved if name in values or projected and name in aliases), None)
+    if collision is not None:
+        return texts.text('feed_name_taken', name=collision)
+    name = next((name for name in values if name in aliases), None)
+    return texts.text('inputs_name_taken', name=name) if name is not None else None
 
 
 async def run_python(script, packages=None, attachments=None, paths=None, inputs=None, context=None):
@@ -436,9 +444,10 @@ async def run_python(script, packages=None, attachments=None, paths=None, inputs
     declared, refusal = _packages(packages)
     if refusal is not None:
         return _imported([refusal])
-    taken = _name_taken(values_in or (), declared)
+    directories = access.feed_directories()
+    taken = _name_taken(values_in or (), declared, len(directories) > 1)
     if taken is not None:
-        return _imported([texts.text('refused', reason=texts.text('inputs_name_taken', name=taken))])
+        return _imported([texts.text('refused', reason=taken)])
     if attachments and len(attachments) > limits.max_attachments:
         return _imported([texts.text('refused', reason=texts.text(
             'too_many_attachments', count=len(attachments), limit=limits.max_attachments))])
@@ -451,7 +460,6 @@ async def run_python(script, packages=None, attachments=None, paths=None, inputs
     if paths is None and caller is not None and not wrapped and state.SETTINGS.scripts.auto_working_dir:
         args = dict(script=script, packages=packages, attachments=attachments, inputs=inputs, context=context)
         paths = await access.automatic_paths(((caller, 'run_python', args),))
-    directories = access.feed_directories()
     try:
         rules, base = access.rules_for(paths, directories)
     except (ParseError, DeclarationError) as error:
@@ -466,10 +474,17 @@ async def run_python(script, packages=None, attachments=None, paths=None, inputs
     values = [lib.create(type_name, as_=alias, facade=package.name)
               for package in declared for alias, type_name in package.entries]
     if len(directories) > 1:
-        if any(
-                alias == 'output_dir' for package in declared for alias, _ in package.entries):
-            return _imported([texts.text('refused', reason=texts.text('inputs_name_taken', name='output_dir'))])
-        values_in = dict(values_in or {}, output_dir=directories[1])
+        # A saved script receives the caller's references even if the intermediate activity renamed a copy.
+        sources = dict(parent.arguments).get('attachments') if wrapped else attachments
+        try:
+            files = access.projected_inputs(sources)
+        except access.AttachmentProjectionError as error:
+            return _imported([texts.text('refused', reason=str(error))])
+        names = {}
+        for original, _, filename in files:
+            names.setdefault(original.attachment_reference, filename)
+        values_in = dict(values_in or {}, output_dir=directories[1], feed_attachments_dir=directories[1],
+                         attachment_filenames=names)
     output = _Output(activity, limits.max_console_chars, limits.max_stop_console_chars)
     file_effects = channel.FileEffects()
 

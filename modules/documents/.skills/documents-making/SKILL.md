@@ -15,18 +15,18 @@ Start from the latest accepted file when revising. Choose the shortest operation
 - For a source or handout people will open on a phone, use `generate_qr(data=url)` for the image (also available on its own with the `documents-qr` skill) and keep the descriptive label clickable. For placement and scanning on slides see `references/pptx-layout.md`.
 - Use `search_document` or `read_document` to locate source material. For Markdown, TXT and other plain-text sources use the file tools below.
 
-Keep the exact visible name of each checked attachment. To undo an unsuccessful batch, pass the earlier name
+Keep the full ID of each checked binary attachment. To undo an unsuccessful batch, pass the earlier ID
 to the next edit or deliver that earlier attachment. In a script save a checkpoint to a fresh name under
-`output_dir`. A draft under `output_dir + "/temp/"` or a file overwritten on disk can lose its previous contents.
+`feed_attachments_dir`. A draft under `feed_attachments_dir + "/temp/"` or a file overwritten on disk can lose its previous contents.
 
 If the checked attachment only needs a name in the working folder, save it directly. Substitute the exact
-attachment name from the tool reply:
+binary ID from the attachment id= line in the tool reply:
 
 ```yaml
 tool: write_file
 path: report.docx
 mode: attachment
-content: <visible attachment name>
+content: <full attachment ID>
 ```
 
 ## Working on a script
@@ -48,10 +48,10 @@ content: <visible attachment name>
   ESKD frame and title block when you choose `standard="gost-2.105-eskd"`.
 - `edit_document` — return an edited copy. Use it to insert formatted content in Word, change values in Excel,
   add slides from an existing layout or change their order in PowerPoint, or replace text in any of the three formats.
-- `convert_document` — convert an Office document or build one from a Markdown, HTML or plain text file. For a
-  source on disk, use `convert_document(file_path="draft.md", to="docx")`. The working-directory path is read
-  automatically through `read_binary_file`. The `content` argument of `create_document` takes the markup itself.
-  Use `convert_document(file_path="draft.md", to="docx", standard="gost-7.32")` for a GOST draft from disk.
+- `convert_document` — convert an Office document or build one from a Markdown, HTML or plain text attachment.
+  For a source on disk, first load it with `read_binary_file(path="draft.md")` or `read_file(path="draft.md", mode="attachment")`.
+  Copy the resulting full ID into `convert_document(file_path="<attachment ID>", to="docx")`.
+  Add `standard="gost-7.32"` for a GOST draft. The `content` argument of `create_document` takes the markup itself.
   When the writer reports a warning, check the property and its location in the reply beside the attachment.
 - `merge_pdf`, `split_pdf` — join and cut pdf files.
 - `plot_chart`, `plot_3d`, `plot_stat` — a chart as a picture; `add_office_chart`, `add_office_shape` — a native
@@ -2435,22 +2435,23 @@ For detailed Word and PowerPoint examples, read `references/docx-layout.md` and 
 
 ## Revise a saved version
 
-For example, to update two cells in an existing workbook, pass its actual visible name in `attachments` and
-`Documents` in `packages` on your `run_python_file` call. In the script open that visible name under `output_dir`, and choose the sheet and addresses from the workbook:
+For example, to update two cells in an existing workbook, pass its full ID in `attachments` and
+`Documents` in `packages` on your `run_python_file` call. In the script obtain its filename from `attachment_filenames` and open it under `feed_attachments_dir`, and choose the sheet and addresses from the workbook:
 
 ```python
 from openpyxl import load_workbook
-book = load_workbook(output_dir + "/<visible name>")
+filename = list(attachment_filenames.values())[0]
+book = load_workbook(feed_attachments_dir + "/" + filename)
 sheet = book["Sales"]
 print("Opened Sales")
 sheet["B7"] = 125
 sheet["B8"] = 140
 print("Updated B7 and B8")
-book.save(output_dir + "/sales-revised.xlsx")
+book.save(feed_attachments_dir + "/sales-revised.xlsx")
 print("Saved sales-revised.xlsx")
 ```
 
-Use the new visible attachment name from the feed in `read_document` to verify both values on Sales.
+Use the new attachment ID from the feed in `read_document` to verify both values on Sales.
 For styles and merged cells see `describe_package` section `xlsx_more`.
 For Word, open the checked DOCX with `docx.Document(path)`, adjust the selected paragraphs and save a copy
 (see `docx_more` and the spacing example in `references/docx-layout.md`).
@@ -2479,7 +2480,7 @@ to every slide using that theme. To change one shape, set its own fill or text c
 | Excel | `doctools.append(source, output, "<table><tr><td>12</td></tr></table>", sheet="Totals")` | `openpyxl.load_workbook(output)["Totals"]["A1"].value` |
 
 Declare the actual source and picture paths for reading. Save to a fresh writable path or
-`output_dir`, inspect the returned warnings, then reopen. For a print footer, native table
+`feed_attachments_dir`, inspect the returned warnings, then reopen. For a print footer, native table
 or logo on the new worksheet, use the same HTML as `edit_document(at="add-sheet:…", …)`.
 For direct XML edits, `docx.oxml.OxmlElement`, `pptx.oxml.xmlchemy.OxmlElement` and
 `openpyxl.xml.functions.Element` construct elements. Word's `docx.oxml.ns.qn("w:val")`
@@ -2489,7 +2490,7 @@ For Excel markup, ordinary HTML cell text retains a leading `=`. When a Markdown
 
 ### Insert a picture
 
-Pass the picture in `objects` and put its exact visible name in the markup, including spaces and the extension.
+Pass the picture’s full ID in `objects` and put its exact displayed filename in the markup, including spaces and the extension.
 A path to an allowed file also works in `objects`. For example, with `objects` set to `Схема цеха.svg`, use
 `<img src="Схема цеха.svg" style="width:72pt;height:36pt"/>` in a Word paragraph or directly in an Excel sheet.
 For a PowerPoint slide, place the picture directly in `<slide>` and add

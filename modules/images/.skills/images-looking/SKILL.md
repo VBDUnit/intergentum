@@ -13,7 +13,7 @@ Use visible evidence to answer a content question or give a specific next edit o
 
 - `image_info` gives size, format and frame count.
 - `image_crop` and `image_crop_multi` isolate details, `image_resize` enlarges a crop, and `image_rotate` turns a sideways image upright.
-- `image_info` and `image_resize` take up to eight images and 256 MiB total. Give one attachment name per line. Output order matches the input order.
+- `image_info` and `image_resize` take up to eight images and 256 MiB total. Give one full attachment ID per line. Output order matches the input order.
 
 ```tool-grants
 tools:

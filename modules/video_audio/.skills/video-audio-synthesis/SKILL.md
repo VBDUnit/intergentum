@@ -18,7 +18,7 @@ Write your script once with `write_file` in the temporary folder your role permi
   package, request its overview, then the relevant named `section` for full API details.
 
 - `run_python_file` with `packages: "Pydub"` — renders the sound from a .py file containing the blocks from `references/blocks.md` followed by your
-  recipe; write WAV files under `output_dir`. Scripts are slow: one sound up to about 1 s per call.
+  recipe; write WAV files under `feed_attachments_dir`. Scripts are slow: one sound up to about 1 s per call.
 - `audio_measure` — numbers of one sound: `what=summary` first; then `envelope`, `pitch`, `partials`, `stereo`,
   `loudness` as needed. At most 20 s at a time.
 - `audio_compare` — your render against the sample, or two variants; aligned by the attack.
@@ -605,7 +605,7 @@ Copy this checklist and tick items as you go:
   250 Hz ±100 Hz, gate 45 ms, channels differ in modulation". Not "looks like".
 - [ ] 4. **Recipe.** Take the closest recipe from `references/recipes.md`, paste it under the blocks and set the
   numbers from your hypothesis. Save the script and its settings. Render the baseline and variants under
-  `output_dir`. Across variants change one parameter with the others fixed.
+  `feed_attachments_dir`. Across variants change one parameter with the others fixed.
 - [ ] 5. **Scene for frequent sounds.** If the sound repeats (typing, ticks, tokens), also render a scene of a dozen
   repeats at the real rate (the `typing` recipe shows how) and judge the scene, not the single sound.
 - [ ] 6. **Verify** (below). Change one knob per round.

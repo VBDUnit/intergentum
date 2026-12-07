@@ -221,6 +221,13 @@ class ExternalMcp(unittest.TestCase):
             self.check_attachment(send('tools/call', 4, echo))
             self.assertIn('snapshot loading', send('tools/call', 5, {'name': 'mcp_reload'})['error']['message'])
             self.check_attachment(send('tools/call', 6, echo))
+            other = base64.b64encode(b'other bytes').decode('ascii')
+            packed = send('tools/call', 14, {'name': 'mcp_echo_attachment',
+                                            'arguments': {'picture': [PNG, other, PNG]}})
+            text, first, second, third = packed['result']['content']
+            self.assertEqual(text['text'], 'received')
+            self.assertEqual((first['data'], second['resource']['blob'], third['data']), (PNG, other, PNG))
+            self.assertTrue(second['resource']['uri'].startswith('intergentum://attachment/chunk_'))
             self.assertEqual(send('prompts/list', 7)['result']['prompts'], [{'name': 'guide'}])
             messages = send('prompts/get', 8, {'name': 'guide'})['result']['messages']
             self.assertEqual(messages[0]['content']['text'], 'Test guide')

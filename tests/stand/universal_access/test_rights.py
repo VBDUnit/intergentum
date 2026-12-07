@@ -51,6 +51,16 @@ class ChildRights(AccessStandCase):
         self.assertIn('[UNTRUSTED EXTERNAL SOURCE', answer)
         self.assert_no_warnings(self.kernel)
 
+    async def test_reference_in_the_grant_reaches_only_that_source(self):
+        agent = self.agent()
+        chosen = self.attach(agent, b'permitted version', 'report', 'txt')
+        reference = 'attachment id=' + chosen.attachment_reference
+        self.say(agent, RIGHT.replace('notes.txt', reference), self.root)
+        self.call(agent, reference)
+        arrived = await self.wait_for(lambda: any('permitted version' in body for body in self.bodies(agent)), 120)
+        self.assertTrue(arrived, self.bodies(agent))
+        self.assert_no_warnings(self.kernel)
+
     async def test_without_a_right_on_fetch_nothing_starts(self):
         self.write(b'notes body', 'notes.txt')
         agent = self.agent()

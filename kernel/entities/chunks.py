@@ -34,6 +34,7 @@ READ_ALL_LIMIT = 256 * 1024 * 1024
 #: Расширения по умолчанию (арх 010 §6).
 TEXT_EXTENSION = 'txt'
 BINARY_EXTENSION = 'bin'
+ATTACHMENT_ID_MARKER = 'attachment id='
 #: Виды опознавательного знака тела (`body_token[0]`): блок ядра — знак долговечен (ключ блока одинаков между
 #: кадрами); отвязанное тело без ядра — знак живёт только в этом процессе и в записи кадра не едет (1.15г).
 BODY_TOKEN_BLOCK = 'body'
@@ -47,6 +48,19 @@ KEEP = type('Keep', (), {'__repr__': lambda self: 'KEEP', '__slots__': ()})()
 
 class ChunkFrozenError(AttributeError):
     """Попытка изменить содержимое чанка: нужен новый чанк."""
+
+
+def binary_attachment_reference_value(name):
+    """Явная подпись или полная форма якорного ID. Кодированный хвост сохраняет исходный регистр."""
+    if name.casefold().startswith(ATTACHMENT_ID_MARKER):
+        return name[len(ATTACHMENT_ID_MARKER):].strip()
+    if not name.lower().startswith('chunk_') or '/' in name or '\\' in name:
+        return None
+    stem = name.partition('.')[0]
+    head = stem.partition('__')[0]
+    if ChunkId.try_parse(head)[0]:
+        return name
+    return None
 
 
 def _check_extension(extension):
@@ -228,6 +242,11 @@ class BinaryChunk(_BodyReading, Chunk):
         object.__setattr__(self, '_block', block)
         object.__setattr__(self, '_blocks', blocks)
         super().__init__(type_hint=type_hint, extension=extension, identifier=identifier)
+
+    @property
+    def attachment_reference(self):
+        """Полная ссылка для передачи бинарного вложения в текстовом вызове тула."""
+        return f'{self.id.value}.{self.extension}'
 
     @property
     def size(self):

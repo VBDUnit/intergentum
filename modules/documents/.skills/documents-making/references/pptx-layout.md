@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # PPTX layout
 
-In a saved Documents script, use `doctools.create(output_dir + "/report.pptx", html=markup)` with a `<presentation>` containing `<slide>` elements. Use a
+In a saved Documents script, use `doctools.create(feed_attachments_dir + "/report.pptx", html=markup)` with a `<presentation>` containing `<slide>` elements. Use a
 heading and body for a text slide. For custom placement in markup, use a blank slide and give each positioned
 shape `left`, `top`, `width` and `height`. Quote attributes and close each tag. Check the returned markup warnings.
 
@@ -55,7 +55,7 @@ When sizes conflict with an explicit table width or height, the writer fits the 
 ## Slide with an image
 
 Use `run_python_file` with `packages="Documents"` to insert an attached PNG. Call `describe_package(package="Documents")`
-and read its PPTX section before using the package. Pass the visible PNG name in `attachments` and as `image_name` in `inputs`. For a local input file, declare its path for reading in
+and read its PPTX section before using the package. Pass the full PNG ID in `attachments` and as `image_id` in `inputs`. For a local input file, declare its path for reading in
 `paths`. The layout below uses a 2:1 image. Adapt the placement to the real image and pass only the width to keep
 its aspect ratio.
 
@@ -70,11 +70,11 @@ slide = presentation.slides.add_slide(presentation.slide_layouts[6])
 title = slide.shapes.add_textbox(Pt(48), Pt(24), Pt(864), Pt(60))
 title.text = "Delivery routes"
 title.text_frame.paragraphs[0].font.size = Pt(30)
-slide.shapes.add_picture(output_dir + "/" + image_name, Pt(48), Pt(104), width=Pt(560))
+slide.shapes.add_picture(feed_attachments_dir + "/" + attachment_filenames[image_id], Pt(48), Pt(104), width=Pt(560))
 caption = slide.shapes.add_textbox(Pt(48), Pt(396), Pt(560), Pt(38))
 caption.text = "North route, planned stops"
 caption.text_frame.paragraphs[0].font.size = Pt(17)
-presentation.save(output_dir + "/delivery.pptx")
+presentation.save(feed_attachments_dir + "/delivery.pptx")
 ```
 
 Give the slide a clear title and keep the caption close to the image. The same information in a text-only slide

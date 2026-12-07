@@ -29,6 +29,17 @@ class PathsFilesTest(RecognizerStandCase):
         self.right(self.agent_id, 'show')
         self.right(self.agent_id, 'read_binary_file')
 
+    async def test_unknown_reference_does_not_read_an_identically_named_file(self):
+        missing = f'{ChunkId.generate().value}.bin'
+        world.write_bytes(self.workspace + '/' + missing, b'disk copy')
+        for auto in (True, False):
+            self.code('state').SETTINGS.attachments.allow_paths_instead_of_chunks = auto
+            self.say(self.agent_id, f'tool: show\nfiles: {missing}')
+            answers = [m for m in self.feed(self.agent_id) if self.meta_of(m).get('answer')]
+            self.assertIn('full attachment ID', self.text_of(answers[-1]))
+            self.assertFalse(any(self.meta_of(m).get('recognizer.tool') == 'read_binary_file' for m in answers))
+            self.assertEqual(self.got, [])
+
     async def test_async_probe_matches_launch_with_relative_paths(self):
         async def collect(paths):
             self.got.append(paths)
@@ -96,7 +107,7 @@ class PathsFilesTest(RecognizerStandCase):
         self.assertTrue(await self.wait_for(lambda: bool(self.got)))
         self.assertEqual(self.got, [(b'from feed', b'from disk')])
         answers = [m for m in self.feed(self.agent_id) if self.meta_of(m).get('answer')]
-        self.assertEqual([self.meta_of(m)['recognizer.tool'] for m in answers], ['read_binary_file', 'show'])
+        self.assertEqual([self.meta_of(m)['recognizer.tool'] for m in answers], ['read_binary_file', 'read_binary_file', 'show'])
         self.assert_no_warnings(self.kernel)
 
     async def test_two_real_files_and_target_all_use_slots(self):
@@ -161,7 +172,7 @@ class PathsFilesTest(RecognizerStandCase):
             self.say(self.agent_id, f'tool: read_binary_file\npath: {value}')
             answer = self.feed(self.agent_id)[-1]
             self.assertTrue(self.meta_of(answer).get('recognizer.refused'))
-            self.assertIn('not a file path or attachment ID', self.text_of(answer))
+            self.assertIn('contains a system placeholder', self.text_of(answer))
             self.assertNotIn('OSError', self.text_of(answer))
         self.assert_no_warnings(self.kernel)
 

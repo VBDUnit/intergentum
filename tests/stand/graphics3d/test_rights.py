@@ -73,7 +73,9 @@ NAMES_BAD = ['', 'a/b', 'x\x00', 'x' * 4001, 'a|b']
 
 #: Вид аргумента → (пропускает, отвергает); строки «@…» — пути в рабочей папке.
 CASES = {
-    'path': (['@desk.m3d', '/mnt/attachments_in_feed_as_files/agent_fixture/desk.m3d', '@sub/a.glb', '@x.stl', '@picture.png', 'desk.m3d', 'desk (2).m3d'],
+    'path': (['@desk.m3d', '/mnt/attachments_in_feed_as_files/agent_fixture/desk.m3d', '@sub/a.glb', '@x.stl', '@picture.png', 'desk.m3d', 'desk (2).m3d',
+              'chunk_clerk_0522261432_v8p_keen_harness__U0tJTEw.m3d',
+              'attachment id=chunk_clerk_0522261432_v8p_keen_harness__U0tJTEw.m3d'],
              ['', '/etc/passwd', '@../out.m3d', ' /etc/x', 'a\x00b']),
     'name': (NAME_OK, NAME_BAD),
     'vector': (VECTOR_OK, VECTOR_BAD),

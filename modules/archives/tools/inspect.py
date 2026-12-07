@@ -12,8 +12,8 @@ from modules.archives.tools.common import (analysis_value, archive, argument_tex
                                            refusing, size_text, structure, unsafe_members)
 from modules.archives.tools.progress import Progress
 
-ARCHIVE = ToolArgument('archive_path', 'chunks', argument_text('архив вложением (имя файла из ленты)',
-                                                               'the archive as an attachment (its file name)'))
+ARCHIVE = ToolArgument('archive_path', 'chunks', argument_text('полный ID вложения архива',
+                                                               'the full ID of the archive attachment'))
 PASSWORD = ToolArgument('password', 'text', argument_text('пароль, если архив зашифрован',
                                                           'the password if the archive is encrypted'),
                         optional=True, secret=True)

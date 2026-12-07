@@ -20,6 +20,7 @@ import tempfile
 from unittest import mock
 
 from kernel.entities.chunks import TextChunk
+from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from tests.base import ROOT
 from tests._support.module_packages import load_modules
@@ -144,6 +145,12 @@ class PoliticsStandCase(InferenceStandCase):
             return content
         return '\n'.join(part['text'] for part in content if part['type'] == 'text')
 
+    def assert_preview_text(self, chunk, content):
+        self.assertIsInstance(content, str)
+        label = 'attachment id=' + chunk.attachment_reference
+        self.assertIn(label, content.splitlines())
+        self.assertGreater(len(content.partition(label + '\n')[2].strip()), 8, content)
+
     def loud(self, code):
         return [n.payload for n in self.notifications(self.kernel, code=code)]
 
@@ -163,8 +170,8 @@ class SeeingModelTest(PoliticsStandCase):
         self.assertIn('look at', self.text(content))
         self.assertNotIn(CONVERTED, self.text(content), 'тип не менялся — подписи нет')
 
-    async def test_the_visible_name_stands_in_place_of_the_attachment(self):
-        """Арх инференса §7.4 (инвариант для всех семейств): бинарный чанк в тексте — его видимое имя на том месте, где
+    async def test_each_attachment_has_its_own_reference(self):
+        """Арх инференса §7.4 (инвариант для всех семейств): бинарный чанк в тексте — полная ссылка на том месте, где
         он стоит в сообщении; само вложение едет следом. Имя ставит общая сборка, а не адаптер провайдера."""
         first, second = self.png_bytes(), self.png_bytes(color=(9, 5, 19, 255))
         a = self.binary(first, 'image/png', 'png')
@@ -172,7 +179,7 @@ class SeeingModelTest(PoliticsStandCase):
         content = await self.ask(a, b)
         kinds = [(part['type'], part.get('text', '').splitlines()[-1] if part['type'] == 'text' else None)
                  for part in content]
-        self.assertEqual(kinds, [('text', a.visible_name), ('image', None), ('text', b.visible_name), ('image', None)],
+        self.assertEqual(kinds, [('text', 'attachment id=' + a.attachment_reference), ('image', None), ('text', 'attachment id=' + b.attachment_reference), ('image', None)],
                          repr(content))
         self.assertIn('look at', content[0]['text'], 'текст до вложения — на своём месте')
 
@@ -199,46 +206,57 @@ class ToolResultAttachmentsTest(PoliticsStandCase):
     def _family(self):
         return importlib.import_module(f'modules.{MODULE}.providers.families.dummy').DummyFamily
 
-    async def _request_with_tool_image(self):
+    async def _request_with_tool_image(self, tool='draw'):
         self.register_tool('instant')
         author = self.launch(self.root, 'instant')
         agent = self.agent()
         with _support.as_module(_support.TESTER):
             self.acts.kernel_get_activity_atomic(agent).meta.set(AREA_GLOBAL, 'inference.disable', 1)
         self.add(agent, 'draw it')
-        call = TextChunk(self.kernel.kernel_generate_tool_call_text_atomic('draw', {'what': 'chart'}))
+        call = TextChunk(self.kernel.kernel_generate_tool_call_text_atomic(tool, {'what': 'chart'}))
         with _support.as_module('inference'):
             call.meta.set(AREA_SEMILOCAL, 'inference.field', 'tool_calls')
             call.meta.set(AREA_SEMILOCAL, 'inference.call_id', 'c1')
             call.meta.set(AREA_SEMILOCAL, 'inference.provider_stamp', 'dummy/dummy-model')
         self.add(agent, chunks=(call,), author=agent)
-        image = self.binary(self.png_bytes(), 'image/png', 'png')
-        self.put_slot(agent, author, tool='draw', call_id='c1', chunks=(TextChunk('done'), image))
+        image = self.acts.kernel_create_binary_chunk_from_bytes_atomic(
+            self.png_bytes(), type_hint='image/png', extension='png',
+            identifier=new_identifier_with_custom_tail(ChunkId, 'diagram'))
+        self.put_slot(agent, author, tool=tool, call_id='c1', chunks=(TextChunk('done'), image))
         with _support.as_module(_support.TESTER):
             self.acts.kernel_get_activity_atomic(agent).meta.delete(AREA_GLOBAL, 'inference.disable')
         self.add(agent, 'thanks')
         await self.settle(agent, seconds=30.0)
-        return self.request()['messages'], image.visible_name
+        return self.request()['messages'], image
 
     async def test_without_attachments_in_tool_results_they_follow_as_a_user_reply(self):
         self.assertIs(self._family().tool_result_attachments, False, 'дамми повторяет протокол Chat Completions')
-        messages, name = await self._request_with_tool_image()
+        messages, image = await self._request_with_tool_image()
         roles = [message['role'] for message in messages]
         tool = roles.index('tool')
-        self.assertEqual(messages[tool]['content'], f'done\n{name}', 'ответ тула — текст, имя на своём месте')
+        self.assertEqual(messages[tool]['content'], f'done\nattachment id={image.attachment_reference}', 'ответ тула — текст, имя на своём месте')
         follow = messages[tool + 1]
         self.assertEqual(follow['role'], 'user', repr(messages))
         self.assertEqual([part['type'] for part in follow['content'][:2]], ['text', 'image'], repr(follow))
-        self.assertEqual(follow['content'][0]['text'], name, 'вложение помечено тем же именем — общим правилом')
-        self.assertEqual(follow['content'][1]['name'], name)
+        self.assertEqual(follow['content'][0]['text'], 'attachment id=' + image.attachment_reference, 'вложение помечено тем же именем — общим правилом')
+        self.assertEqual(follow['content'][1]['name'], image.visible_name)
         self.assertIn('thanks', self.text(messages[-1]['content']), 'реплика после — на месте')
+
+    async def test_file_reader_shows_a_separate_filename_at_both_placements(self):
+        messages, image = await self._request_with_tool_image('read_binary_file')
+        tool = next(i for i, message in enumerate(messages) if message['role'] == 'tool')
+        label = f'attachment id={image.attachment_reference}\nfilename: diagram.png'
+        self.assertEqual(messages[tool]['content'], 'done\n' + label)
+        parts = messages[tool + 1]['content']
+        self.assertEqual(parts[0]['text'], label)
+        self.assertEqual(parts[1]['name'], 'diagram.png')
 
     async def test_with_attachments_in_tool_results_they_stay_in_place(self):
         with mock.patch.object(self._family(), 'tool_result_attachments', True):
-            messages, name = await self._request_with_tool_image()
+            messages, image = await self._request_with_tool_image()
         tool = next(message for message in messages if message['role'] == 'tool')
         self.assertEqual([part['type'] for part in tool['content']], ['text', 'image'], repr(tool))
-        self.assertEqual(tool['content'][0]['text'], f'done\n{name}')
+        self.assertEqual(tool['content'][0]['text'], f'done\nattachment id={image.attachment_reference}')
         self.assertEqual(sum(1 for m in messages if m['role'] == 'user' and not isinstance(m['content'], str)), 0,
                          'переносить нечего')
 
@@ -281,8 +299,7 @@ class BlindModelTest(PoliticsStandCase):
         chunk = self.binary(self.png_bytes(), 'image/png', 'png')
         content = await self.ask(chunk)
         self.assertIsInstance(content, str, 'слепой модели — только текст')
-        self.assertNotIn(chunk.visible_name, content, 'не заглушка, а набросок')
-        self.assertGreater(len(content.replace('look at', '').strip()), 8, repr(content))
+        self.assert_preview_text(chunk, content)
         self.assertIn(CONVERTED + ' (image/png)', content, 'агент знает, что картинку подменили текстом')
 
     async def test_unknown_binary_is_a_stub(self):
@@ -403,13 +420,12 @@ class NotExtensibleBlindTest(PoliticsStandCase):
         chunk = self.binary(self.png_bytes(), 'image/png', 'png')
         content = await self.ask(chunk)
         self.assertIsInstance(content, str)
-        self.assertNotIn(chunk.visible_name, content, 'маршрутизатор сам нашёл «картинка → ascii»')
-        self.assertGreater(len(content.replace('look at', '').strip()), 8)
+        self.assert_preview_text(chunk, content)
 
     async def test_bmp_without_rules_is_routed_too(self):
         chunk = self.binary(bmp_bytes(), 'image/bmp', 'bmp')
         content = await self.ask(chunk)
-        self.assertNotIn(chunk.visible_name, content)
+        self.assert_preview_text(chunk, content)
 
 
 class NotExtensibleRawTest(PoliticsStandCase):
@@ -420,8 +436,7 @@ class NotExtensibleRawTest(PoliticsStandCase):
         self.assertTrue(raw.type_hint.startswith('image/bgra'), raw.type_hint)
         content = await self.ask(raw)
         self.assertIsInstance(content, str)
-        self.assertNotIn(raw.visible_name, content)
-        self.assertGreater(len(content.replace('look at', '').strip()), 8)
+        self.assert_preview_text(raw, content)
 
 
 class NotExtensibleSeeingRawTest(PoliticsStandCase):

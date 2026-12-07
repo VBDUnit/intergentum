@@ -76,14 +76,22 @@ class FilesIoTest(ActionsCase):
     async def test_uploaded_utf8_text_keeps_cp1251_and_crlf(self):
         entry = await self.entry('legacy.txt', 'старый текст в windows-1251\r\n'.encode('cp1251'))
         read = await self.result_of('fs_read_text', id=entry)
-        raw = 'новый\nтекст\n'.encode('utf-8')
-        upload = (await self.done('upload_start', name='editor.txt', hint='text/plain', size=len(raw)))['upload']
-        await self.done('upload_part', upload=upload, offset=0, bytes=raw)
-        written = await self.result_of('fs_write_text', id=entry, upload=upload, expect=read['value']['expect'])
-        self.assertEqual(written['status'], 'done', written)
-        with open(os.path.join(self.workspace, 'legacy.txt'), 'rb') as stream:
-            self.assertEqual(stream.read(), 'новый\r\nтекст\r\n'.encode('cp1251'))
-        self.assertIn('mode: text', self.calls_of('write_file')[-1].chunks[0].text)
+        references = []
+        for new_text in ('новый\nтекст\n', 'другая\nверсия\n'):
+            raw = new_text.encode('utf-8')
+            upload = (await self.done('upload_start', name='edit.txt', hint='text/plain', size=len(raw)))['upload']
+            await self.done('upload_part', upload=upload, offset=0, bytes=raw)
+            written = await self.result_of('fs_write_text', id=entry, upload=upload, expect=read['value']['expect'])
+            self.assertEqual(written['status'], 'done', written)
+            with open(os.path.join(self.workspace, 'legacy.txt'), 'rb') as stream:
+                self.assertEqual(stream.read(), new_text.replace('\n', '\r\n').encode('cp1251'))
+            call = self.calls_of('write_file')[-1]
+            text, uploaded = call.chunks
+            self.assertIn('mode: text', text.text)
+            self.assertIn('content: ' + uploaded.attachment_reference, text.text)
+            references.append(uploaded.attachment_reference)
+            read = await self.result_of('fs_read_text', id=entry)
+        self.assertNotEqual(references[0], references[1])
 
     async def open_view(self, entry):
         opened = await self.result_of('view_file_open', id=entry)

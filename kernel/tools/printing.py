@@ -2,16 +2,17 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Эталонная печать вызова тула (арх 044 §5а, канон v26.55) — единственная в системе.
 
-Строгий YAML: `tool:` + аргументы; многострочные значения — блок-литералом; аргументы-вложения — видимые имена по
+Строгий YAML: `tool:` + аргументы; многострочные значения — блок-литералом; аргументы-вложения — ссылки по
 одному на строку; нагрузка тула высшего порядка (разобранный вызов `ToolLaunchParams`) — вторым документом после
 `---`, как её написала бы модель. Чистые функции: ленты и реестр не трогают, секреты не заглушают — это забота
 вызывающего. Внутри ядра зовутся напрямую; модулям — чистая утилита ядра `kernel_generate_tool_call_text_atomic`
 (ТЗ `TZ_kernel_tool_call_text`)."""
 
 from kernel.entities.activity import PAYLOAD_ARGUMENT, ToolLaunchParams, check_arguments
+from kernel.entities.chunks import BinaryChunk
 from kernel.lib import strict_yaml
 
-__all__ = ('split_payload', 'format_tool_call', 'call_chunks', 'check_call')
+__all__ = ('split_payload', 'format_tool_call', 'format_chunks', 'call_chunks', 'check_call')
 
 
 def split_payload(arguments):
@@ -51,13 +52,19 @@ def format_tool_call(tool_name, arguments, payload=None):
     return text + '\n' if text.endswith('\n') else text
 
 
+def format_chunks(chunks):
+    """Бинарные вложения по полным ссылкам, текстовые по видимым именам; порядок и повторы значимы."""
+    return '\n'.join(chunk.attachment_reference if isinstance(chunk, BinaryChunk) else chunk.visible_name
+                     for chunk in chunks)
+
+
 def _format(tool_name, arguments, payload):
     lines = [strict_yaml.format_pair('tool', tool_name)]
     for name, value in arguments:
         if isinstance(value, str):
             lines.append(strict_yaml.format_pair(name, value, typed=False))
         else:
-            lines.append(strict_yaml.format_pair(name, '\n'.join(chunk.visible_name for chunk in value), typed=False))
+            lines.append(strict_yaml.format_pair(name, format_chunks(value), typed=False))
     text = '\n'.join(lines)
     if payload is not None:
         inner_plain, inner_payload = split_payload(payload.arguments)

@@ -169,7 +169,9 @@ def build_descriptor():
     descriptor.update(name='run_python_file_full', description=dict.fromkeys(languages,
                       'Run a saved .py file with run_python_full. Pass the path and execution options. Omit internal '
                       'arguments. The script must be shorter than 199205 characters. '
-                      'Read a passed attachment with sfs.read_bytes(output_dir + "/" + name). '
+                      'Pass full IDs in attachments. Inspect sfs.listdir(output_dir) for the filenames of selected inputs, '
+                      'then read them with sfs.read_bytes(output_dir + "/" + name). '
+                      'Save results there and editable drafts under temp/. '
                       'Inspect errors with '
                       'read_file_lines, edit with apply_diff, and run the same path again.'),
                       arguments=(source, *descriptor['arguments'][1:], policy))

@@ -29,7 +29,8 @@ DECLARED = {
 BINARY = ('read_binary_file_pf', 'write_binary_file_pf', 'append_binary_file_pf', 'edit_binary_file_pf',
           'search_binary_file_pf', 'calculate_file_hash_pf', 'get_file_encoding_pf', 'check_binary_filled_pf',
           'detect_binary_content_type_pf')
-DECLARED.update({'feed_directories': FUNCTION_ATOMIC, 'feed_attachment': FUNCTION_ATOMIC})
+DECLARED.update({'feed_directories': FUNCTION_ATOMIC, 'feed_attachment': FUNCTION_ATOMIC,
+                 'feed_input_files': FUNCTION_NON_ATOMIC})
 DECLARED.update({name: FUNCTION_NON_ATOMIC for name in BINARY})
 DECLARED.update({name + '_async': FUNCTION_ASYNC for name in BINARY})
 DECLARED.update({'companion_file_plan': FUNCTION_ASYNC, 'allowed_working_directory': FUNCTION_ASYNC})

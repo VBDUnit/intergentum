@@ -67,8 +67,8 @@ INFO_DESCRIPTION = {
           'under each object with the same short names and colours as in reports and on the test render; cameras, '
           'lights, environment. For a file that is not .m3d, also what was skipped on reading. Read only.',
 }
-SCENE_HELP = {'ru': 'какая сцена: имя вложения (как имя файла) или путь к файлу',
-              'en': 'which scene: an attachment name (like a file name) or a file path'}
+SCENE_HELP = {'ru': 'какая сцена: полный ID вложения или путь к файлу',
+              'en': 'which scene: the full attachment ID or a file path'}
 FACES_HELP = {'ru': 'перечислять грани: true или false', 'en': 'list faces: true or false'}
 
 

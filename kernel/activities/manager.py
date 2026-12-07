@@ -42,11 +42,11 @@ from kernel.activities.model import (KEEP_META, MERGE_KEEP, MERGE_OVERWRITE, MER
                                      FEED_EDITED, FEED_INSERTED, FEED_REMOVED, FeedChange, MessageChangePayload,
                                      MetaChangePayload, ToolCreatePayload,
                                      MessagePayload, MessagesPayload, MetaMergeReport, CONTENT_COMPARISON,
-                                     ContentComparison, chunks_equal, first_message_parts)
+                                     BinaryChunkLookup, ContentComparison, chunks_equal, first_message_parts)
 from kernel.atomic import (GATE_ITERATIVE_SEARCH, assert_allowed_here, atomic_operation, check_deadline,
                            long_atomic_operation, tighten_deadline)
 from kernel.entities import epoch as world_epoch
-from kernel.entities.activity import (AGENT, ISOLATION_LOCAL, ISOLATIONS, ROOM, ROOM_CLASSES, SHELL_STATES, TOOL,
+from kernel.entities.activity import (AGENT, ISOLATION_LOCAL, ISOLATIONS, PAYLOAD_ARGUMENT, ROOM, ROOM_CLASSES, SHELL_STATES, TOOL,
                                       Activity, AgentActivity, AgentActivityParams, RemoteRoomActivity, RoomActivity,
                                       ToolActivity, ToolLaunchParams, check_meta_pairs)
 from kernel.entities.cas import CasOutcome, check_expected_generation
@@ -67,6 +67,7 @@ from kernel.notifications import SEVERITY_WARNING
 from kernel.registry import emit_registry_after, emit_registry_before
 from kernel.activities.run import RunHold
 from kernel.subsystem import KernelSubsystem
+from kernel.tools.printing import split_payload
 from kernel.tasks import schedule_or_defer_detached_kernel_task
 from sync.tasks import TaskHandle
 from sync import settings as sync_settings
@@ -862,11 +863,26 @@ class KernelActivityManager(KernelSubsystem):
                                       'полной сборки ядра')
         return self._kernel.tools
 
+    def _placed_arguments(self, feed, arguments, claims):
+        """Для печати первого сообщения выбрать имена в его ленте, включая вложенную нагрузку."""
+        plain, payload = split_payload(arguments)
+        placed = []
+        for name, value in plain:
+            if not isinstance(value, str):
+                value = tuple(self._unique_chunk(feed, chunk, claims) for chunk in value)
+            placed.append((name, value))
+        if payload is not None:
+            nested = self._placed_arguments(feed, payload.arguments, claims)
+            placed.append((PAYLOAD_ARGUMENT, dataclasses.replace(payload, arguments=nested)))
+        return tuple(placed)
+
     def _write_first_message(self, activity, tool, arguments):
         """Первое сообщение инструментальной активности пишет ядро — всегда, нейтрально, валидным строгим YAML
         (арх 020 §1; приложение к ТЗ 1.10 §6); секретные аргументы — заглушкой; вложения — чанками сразу за именем."""
         tools = self._tools
-        parts = first_message_parts(activity.tool_name, tools.masked_arguments(tool, arguments), tools.feed_texts())
+        masked = tools.masked_arguments(tool, arguments)
+        placed = self._placed_arguments(activity._feed, masked, _NameClaims(activity._feed))
+        parts = first_message_parts(activity.tool_name, placed, tools.feed_texts())
         chunks = tuple(TextChunk(part) if isinstance(part, str) else part for part in parts)
         message = Message(chunks, author=activity.id)
         self._place(activity, message, None)
@@ -1824,6 +1840,26 @@ class KernelActivityManager(KernelSubsystem):
         """Как `kernel_find_messages_atomic`, но восходяще по родословной в пределах комнаты."""
         found = self._ascend(activity_id, self._meta_key_predicate(meta_key, meta_value), SearchOptions(), first_only)
         return tuple((message.id, message) for _, message in found)
+
+    @atomic_operation('activities.resolve_binary_chunk')
+    def kernel_resolve_binary_chunk_atomic(self, start_activity_id, reference):
+        """Полный ID с расширением без учёта регистра. Область поиска та же, что у восходящего поиска."""
+        if not isinstance(reference, str):
+            raise TypeError('ссылка на бинарный чанк должна быть строкой')
+        key = reference.casefold()
+        found = None
+        for activity in self._trajectory(self._activity(start_activity_id), SearchOptions()):
+            for message in reversed(activity._feed.messages()):
+                for chunk in message.chunks_non_atomic():
+                    if not isinstance(chunk, BinaryChunk):
+                        continue
+                    if chunk.attachment_reference.casefold() != key:
+                        continue
+                    if found is None:
+                        found = chunk
+                    elif found.id != chunk.id:
+                        return BinaryChunkLookup(None, ambiguous=True)
+        return BinaryChunkLookup(found)
 
     @atomic_operation('activities.find_message_ascending')
     def kernel_find_message_ascending_atomic(self, start_activity_id, predicate, options):

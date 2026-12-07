@@ -58,6 +58,34 @@ class FilePathsTest(_ToolCalls):
         self.assertIn('triangles', text)
         self.assertEqual(chunks, ())
 
+    async def test_scene_id_and_marked_id_select_the_attached_scene(self):
+        chunk = self.attach('washer', self.encoded('stl'), hint='model/stl', extension='stl')
+        for reference in (chunk.attachment_reference, 'attachment id=' + chunk.attachment_reference.swapcase()):
+            text, chunks = await self.answer('get_scene_info', scene=reference, faces='false')
+            self.assertIn('triangles', text)
+            self.assertEqual(chunks, ())
+        text, results = await self.answer('import_model', filepath='attachment id=' + chunk.attachment_reference)
+        self.assertEqual([result.visible_name for result in results], ['washer.m3d'], text)
+        self.put('relative/has_scene.stl')
+        text, chunks = await self.answer('get_scene_info', scene='attachment id=./relative/has_scene.stl', faces='false')
+        self.assertIn('ID', text)
+        self.assertNotIn('triangles', text)
+        self.assertEqual(chunks, ())
+
+    async def test_ambiguous_scene_id_is_refused_before_decoding(self):
+        from kernel.entities.identifiers import ChunkId
+        from kernel.entities.message import Message
+        from tests._support.frames import as_module
+        head = ChunkId.generate().value
+        with as_module('tester'):
+            chunks = tuple(self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
+                data, extension='stl', identifier=ChunkId(head + '__' + suffix))
+                for suffix, data in (('QUFB', b'first'), ('QUFb', b'second')))
+            self.kernel.activities.kernel_add_message_atomic(self.root, Message(chunks, author=self.root))
+        text, result = await self.answer('get_scene_info', scene=chunks[0].attachment_reference, faces='false')
+        self.assertIn('matches multiple attachments', text)
+        self.assertEqual(result, ())
+
     async def test_relative_path_uses_the_working_directory(self):
         self.put('relative/model.stl')
         text, _chunks = await self.answer('get_scene_info', scene='relative/model.stl', faces='false')

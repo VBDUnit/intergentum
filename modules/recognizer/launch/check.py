@@ -196,10 +196,8 @@ async def evaluate(ctx, activity_id, links, context):
     try:
         for link in links:
             for name, right, rule, root, count in jobs(ctx, activity_id, link, variables):
-                if context.prospective and context.call_id is None and bodies.EXPORTS in rule.uses:
-                    tool = ctx.kernel_get_tool_info_atomic(link.tool)
-                    if dict(tool.meta).get(AUTO_EXPORT_MARK_KEY):
-                        return None, texts.text('probe.pending_export')
+                if _pending_auto_export(ctx, context, link, rule):
+                    return None, texts.text('probe.pending_export')
                 try:
                     result = await ctx.kernel_check_assertion_tree_async(rule.tree, root, context)
                 except ActNotAllowedError:
@@ -218,22 +216,32 @@ async def evaluate(ctx, activity_id, links, context):
     return True, ''
 
 
-def check_sync(ctx, activity_id, links, *, cached_only):
+def _pending_auto_export(ctx, context, link, rule):
+    if not context.prospective or context.call_id is not None or bodies.EXPORTS not in rule.uses:
+        return False
+    return dict(ctx.kernel_get_tool_info_atomic(link.tool).meta).get(AUTO_EXPORT_MARK_KEY)
+
+
+def check_sync(ctx, activity_id, links, *, cached_only, prospective=False):
     """Синхронная проверка аргументов звеньев теми же правилами (публичные функции): `(проверено, можно, текст)`.
     Не проверено — дерево с асинхронными узлами, а при `cached_only` (под замком) ещё и право не в кеше или дерево не
     объявлено синхронным: разбирать и гонять тяжёлое под замком нельзя. «Сейчас» — из грубых часов ядра (`_now_coarse`):
     публичные функции зовут и тулы без флага внешнего взаимодействия, акт времени им запрещён."""
-    context = CheckContext(now=_now_coarse(ctx), caller=_caller_id(activity_id))
+    context = CheckContext(now=_now_coarse(ctx), caller=_caller_id(activity_id), prospective=prospective)
     variables = {}
     try:
         for link in links:
             for name, right, rule, root, count in jobs(ctx, activity_id, link, variables, cached_only=cached_only):
                 tree = rule.tree
+                if _pending_auto_export(ctx, context, link, rule):
+                    return False, None, ''
                 if tree.has_async_nodes or (cached_only and not tree.is_sync_allowed):
                     return False, None, ''
                 try:
                     result = tree.check(root, context)
                 except AssertionCheckError as error:
+                    if prospective and isinstance(error, (AssertionContextError, AssertionUnavailableError)):
+                        return False, None, ''
                     raise _Refusal(texts.text('check.error', tool=link.tool, argument=name,
                                                           detail=_detail(ctx, link, name, rule, str(error))))
                 if result is not True:

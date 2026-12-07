@@ -262,13 +262,16 @@ def _prepare_chunks(turn, link):
         except attachments.AttachmentRefused as error:
             key, reason = _ATTACHMENT_REFUSALS[type(error)]
             hidden = link.hidden and name in link.hidden.secrets
-            return refuse(key, reason, argument=name, name=name if hidden else error.name[:120])
+            argument = name if error.position is None else f'{name}[{error.position}]'
+            return refuse(key, reason, argument=argument, name=name if hidden else error.name[:120])
         path = next((part.source for part in parts if part.chunk is None), None)
         if path is not None:
             if link.hidden and name in link.hidden.secrets:
                 return refuse('refused.secret_path', 'attachment_file', argument=name)
             if not state.SETTINGS.attachments.allow_paths_instead_of_chunks:
-                return refuse('refused.paths_disabled', 'attachment_file', argument=name, path=path)
+                from modules.recognizer.launch import path_hint
+                key, values = path_hint.for_disabled(turn, path)
+                return refuse(key, 'attachment_file', argument=name, **values)
             from modules.recognizer.launch.paths import READ_TOOL
             found = turn.ctx.kernel_find_tool_atomic(READ_TOOL, False)
             if found is None or not machine.decide(turn.ctx, found[0], turn.rights, turn.aliases).allowed:
@@ -467,6 +470,8 @@ def _answer(turn, chain, index):
 
 #: Отказ по вложению: вид → (ключ текста банка, причина для оповещения).
 _ATTACHMENT_REFUSALS = {
+    attachments.MissingAttachmentId: ('refused.attachment_id_missing', 'attachment_id_missing'),
+    attachments.AmbiguousAttachmentId: ('refused.attachment_id_collision', 'attachment_id_collision'),
     attachments.AmbiguousAttachment: ('refused.ambiguous_chunks', 'ambiguous_chunks'),
     attachments.AttachmentNotFound: ('refused.attachment', 'attachment'),
     attachments.AttachmentIsFile: ('refused.attachment_file', 'attachment_file'),

@@ -37,9 +37,9 @@ This skill grants ThreeD for run_python_file and describe_package, and blender f
 For linked edits with known inputs, use a short script, usually 2–5 scene changes and at most 10 per call.
 Count repeated edits inside loops. If the next instance depends on a measurement, stop and check the prototype first. Load the named input attachment in each fresh call, save a distinct .m3d and check the result.
 Stop the script where a measurement, a visual check or a tool report determines the next edit.
-Edited tool attachments reach inference by name and report. Request the views needed for the specific visual check.
-Reuse suitable geometry, materials, lights and cameras already in the scene. Keep the exact attachment name with one checked fact, e.g. “scene (2).m3d — the housing is closed”.
-If a call refuses the edit, retry the corrected operation on its original input. If it returns `scene (3).m3d` and inspection shows the bevel cuts through the thin wall, repeat the corrected bevel with `scene="scene (2).m3d"`, the input to that batch. In `run_python_file`, attach that same file and load it before editing.
+Edited tool attachments reach inference with their full ID and report. Request the views needed for the specific visual check.
+Reuse suitable geometry, materials, lights and cameras already in the scene. Keep the exact attachment ID with one checked fact, e.g. “scene (2).m3d — the housing is closed”.
+If a call refuses the edit, retry the corrected operation on its original input. If it returns `scene (3).m3d` and inspection shows the bevel cuts through the thin wall, repeat the corrected bevel with `scene="<scene attachment ID>"`, the input to that batch. In `run_python_file`, attach that same file and load it before editing.
 If the defect predates this batch, find the last revision where the affected feature passed its check.
 
 Group known profile and modifier settings. Inspect topology before choosing newly created edges. Resume the version before the modifier if that check fails.
@@ -945,21 +945,21 @@ deny: []
 
 ## Workflow
 
-**Short script.** On a saved mesh named Housing, set up one editable edge treatment. Save the example as a .py file and pass its path to `run_python_file` with `packages: ThreeD`. Attach the checked .m3d and bind `source` in `inputs` to its visible attachment name.
+**Short script.** On a saved mesh named Housing, set up one editable edge treatment. Save the example as a .py file and pass its path to `run_python_file` with `packages: ThreeD`. Attach the checked .m3d and bind `source` in `inputs` to its full attachment ID.
 
 ```python
 import bpy
-m3d.load(output_dir + "/" + source, replace=True)
+m3d.load(feed_attachments_dir + "/" + attachment_filenames[source], replace=True)
 bevel = bpy.data.objects["Housing"].modifiers.new("Edge finish", "BEVEL")
 bevel.width = 0.1
 bevel.segments = 1
-m3d.save(output_dir + "/edges.m3d")
+m3d.save(feed_attachments_dir + "/edges.m3d")
 ```
 
-**Separate tool.** Inspect the changed silhouette with `render_preview(scene="edges.m3d", objects="Housing", views="iso", level="SURFACE")`. Use the actual object scale to choose the bevel width. Choose newly created edges only after checking this revision.
+**Separate tool.** Inspect the changed silhouette with `render_preview(scene="<scene attachment ID>", objects="Housing", views="iso", level="SURFACE")`. Use the actual object scale to choose the bevel width. Choose newly created edges only after checking this revision.
 
 To bring a SAT body into the current scene, load `threed-modeling` and use
-`import_model(filepath="part.sat", scene="assembly.m3d")`. Use the returned `.m3d` for detail work.
+`import_model(filepath="part.sat", scene="<scene attachment ID>")`. Use the returned `.m3d` for detail work.
 
 ## Verify
 

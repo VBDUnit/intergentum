@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Общее у тулов трёхмерной графики (арх §7.0): какая сцена, имя результата, отказы текстом, вызов эффекторов.
 
-- **`scene` — текстом** (арх §7.0): без слеша — видимое имя вложения, его ищет восходящий поиск ядра по ленте тула и
+- **`scene` — текстом** (арх §7.0): полный ID указывает на конкретное вложение. Короткое видимое имя ищется по ленте тула и
   выше по родословной (`MessagePredicate(chunk_name=…)`, навык modules §6а; свежее раньше старого — то есть последняя
   версия сцены); со слешем — путь к файлу: публичной функцией модуля файлов по обязательной процедуре
   (навык modules, pitfalls §0в). Тип — по байтам, не по
@@ -14,7 +14,7 @@
   исключением (навык tools §15); исключение — поломка тела."""
 import functools
 
-from kernel.entities.chunks import BinaryChunk
+from kernel.entities.chunks import BinaryChunk, binary_attachment_reference_value
 from kernel.entities.identifiers import ChunkId, check_custom_tail, new_identifier_with_custom_tail
 from kernel.entities.predicates import MessagePredicate, SearchOptions
 from kernel.modules.model import FUNCTION_ASYNC
@@ -31,7 +31,7 @@ GROUP_IO = 'scene_io'
 DEFAULT_TIMEOUT = 120
 #: Общая инструкция семейства (навык tools §5, `additionalmessages`): цикл агента и оси — до работы, а не отказом.
 ADDITIONAL_MESSAGES = (
-    'Use the exact scene attachment name from the intended branch, or a file path. Chain dependent edits '
+    'Copy the full scene attachment ID from the intended branch, or supply an explicit file path. Chain dependent edits '
     'through their returned attachments. Edits from the same input produce independent versions. '
     'If unsure, inspect its inventory with get_scene_info (faces=false). Read the report and choose a '
     'measurement or view for the property you need to verify. Z is up, lengths are scene units, '
@@ -102,7 +102,7 @@ def choice(value, choices, argument):
 
 
 def is_path(text):
-    return '/' in text or '\\' in text
+    return ('/' in text or '\\' in text) and binary_attachment_reference_value(text) is None
 
 
 async def scene_chunk(scene, *, allow_exchange=False):
@@ -132,9 +132,17 @@ async def file_or_attachment(text):
 
 
 async def _attachment(name):
-    """Вложение по видимому имени — восходящим поиском ядра от ленты тула (ближайшее и свежее — первым)."""
+    """Вложение по полному ID или короткому видимому имени в области родословной тула."""
     ctx = state.CTX
     activity = ctx.kernel_get_current_activity_atomic()
+    reference = binary_attachment_reference_value(name)
+    if reference is not None:
+        result = ctx.kernel_resolve_binary_chunk_atomic(activity.id, reference)
+        if result.ambiguous:
+            raise Refusal(texts.text('ambiguous_id', name=name))
+        if result.chunk is None:
+            raise Refusal(texts.text('missing_id', name=name))
+        return result.chunk
     predicate = MessagePredicate(chunk_name=name)
     found = ctx.kernel_find_message_ascending_atomic(activity.id, predicate, SearchOptions())
     chunk = predicate.matching_chunk(found[1]) if found is not None else None

@@ -21,7 +21,7 @@ Write your script once with `write_file` in the temporary folder your role permi
   `images-vector`): info and colours, crop, rotate, resize, colour and curves, drawing, text, watermark, caption,
   paste, canvas, charts and diagrams. Pictures are attachments; sizes are capped by the module's limits (a refusal
   names the cap).
-- `image_info` and `image_resize` take up to eight images, up to 256 MiB total. Give attachment names one per
+- `image_info` and `image_resize` take up to eight images, up to 256 MiB total. Give full binary attachment IDs one per
   line in `image`. Resize uses the same size rule for every image and returns results in input order.
 - `run_python_file` with `packages: "Pillow"` — a Pillow script for creating or editing rasters, including a single crop or label
   (`from PIL import Image, ImageDraw`, `with Image.open(path) as img:`); everything is forbidden except what
@@ -2104,16 +2104,16 @@ path: temp/crop.py
 text: |
   import os
   from PIL import Image
-  with Image.open(os.path.join(output_dir, "source.png")) as source:
+  with Image.open(os.path.join(feed_attachments_dir, list(attachment_filenames.values())[0])) as source:
       width, height = source.size
-      source.crop((10, 0, width, height)).save(os.path.join(output_dir, "cropped.png"))
+      source.crop((10, 0, width, height)).save(os.path.join(feed_attachments_dir, "cropped.png"))
 ~~~
 
 ~~~yaml
 tool: run_python_file
 path: temp/crop.py
 packages: Pillow
-attachments: source.png
+attachments: <source attachment ID>
 ~~~
 
 Check the returned image with `image_info`. For a revised crop, patch the same script and run it with the original attachment.
@@ -2123,8 +2123,8 @@ Check the returned image with `image_info`. For a revised crop, patch the same s
 - **Read:** png, apng, jpeg, gif, bmp, dib, tga, qoi, pnm, pcx, ico, tiff, xbm, xpm, and typed raster RAW
   attachments. Use `images-vector` to render svg, emf and wmf.
 - A diagnostic render can arrive as a BGRA8 attachment with pixel format and dimensions in its metadata.
-  Pass the attachment name to `image_info` and read its actual dimensions. For PNG at the same size use
-  `image_resize(image="<RAW attachment name>", size="100%", filter="box")`. Use the original attachment so
+  Pass the full attachment ID to `image_info` and read its actual dimensions. For PNG at the same size use
+  `image_resize(image="<RAW attachment ID>", size="100%", filter="box")`. Use the original attachment so
   the tool receives its metadata. An arbitrary .raw file needs its own format and dimensions.
 - **Write:** png, apng, jpeg, gif — only these four.
 

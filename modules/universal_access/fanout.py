@@ -3,7 +3,7 @@
 """Веер по источникам (арх, справблок §1–§3; ТЗ §3.2–§3.5): классификация → добыча дочерними тулами → извлечение.
 
 Шаги пачки:
-1. **Форма строки** (`classify.by_form`): камера — честный отказ (модуля периферии нет); схема `…://` — адрес; голое
+1. **Форма строки** (`classify.by_form`): камера — честный отказ (модуля периферии нет); схема `…://` — адрес; полный ID или короткое
    видимое имя чанка беседы — вложение (тело — сам чанк из области родословной вызывающего).
 2. **Существует ли путь** — модуль файлов дочерними тулами `get_file_info` / `get_directory_info` (`format=yaml`:
    ответ данными, отказ — `{refused: …}`): файл, папка; нет — последнее имя пути как вложение; нет — «похоже на
@@ -20,7 +20,7 @@
 import asyncio
 import dataclasses
 
-from kernel.entities.chunks import BinaryChunk, TextChunk
+from kernel.entities.chunks import BinaryChunk, TextChunk, binary_attachment_reference_value
 from kernel.notifications import SEVERITY_WARNING
 from modules.universal_access import calls, classify, extract, sections, state, texts
 from modules.universal_access.assemble import Section
@@ -114,6 +114,17 @@ def _by_form(activity, job):
     job.address = job.text
     if job.kind == classify.KIND_CAMERA:
         job.fail(texts.text('camera'))
+    elif job.kind == classify.KIND_INLINE:
+        reference = binary_attachment_reference_value(job.text)
+        result = state.CTX.kernel_resolve_binary_chunk_atomic(activity.emitter_id or activity.id, reference)
+        if result.ambiguous:
+            job.fail(texts.text('ambiguous_id', name=reference))
+            return
+        job.chunk = result.chunk
+        if job.chunk is None and reference == job.text:
+            job.chunk = classify.find_inline(state.CTX, activity, job.text, text_id=reference.partition('.')[0])
+        if job.chunk is None:
+            job.fail(texts.text('missing_id', name=reference))
     elif job.kind == classify.KIND_PATH and not classify.has_path_separator(job.text):
         chunk = classify.find_inline(state.CTX, activity, job.text)
         if chunk is not None:

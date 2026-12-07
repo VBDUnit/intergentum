@@ -1,15 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Утверждение над текстом и его вложениями (арх модуля §11, канон v26.177; ТЗ «finish_task возвращает вложения» §1а):
-`recognizer.text_names_attached` — в тексте нет видимых имён вложений, которых нет среди приложенных.
+recognizer.text_names_attached — в тексте названы только приложенные доступные вложения.
 
-Корень — словарь `{value: текст, attachments: чанки}` (в праве — `uses: [attachments]`); аргумент `attachments` не
-передан — ключа нет, это пустой набор. Слова, похожие на имя вложения (без пробелов и слешей, с точкой и расширением;
-по краям отрезаются кавычки и знаки препинания), ищутся тем же поиском по видимому имени, что у аргументов-вложений
-(`launch.attachments.find_by_name`: лента вызывающего и его родословная в пределах комнаты). Не нашлось — не вложение,
-не помеха; нашлось и не приложено — провал с причиной, что делать. Синхронное: на слово — один атомарный восходящий
-поиск ядра, ленту целиком не перебирает."""
-from kernel.entities.chunks import Chunk
+Корень — словарь {value: текст, attachments: чанки} (в праве uses: [attachments]). Для полных ID
+используется тот же поиск бинарных чанков, что в аргументах тула. Короткие имена, распознанные в тексте,
+проверяются по видимому имени, явно указанные ID — по идентичности выбранного чанка.
+Обычные слова и файловые имена, для которых в этой области нет вложения, ограничение пропускает."""
+from kernel.entities.chunks import Chunk, binary_attachment_reference_value
 from modules.recognizer import state
 from modules.recognizer.launch import attachments as named
 
@@ -24,10 +22,14 @@ _EDGES = '`\'"«»“”„()[]{}<>,;:!?.'
 def _names_in(text):
     """Слова текста, похожие на имя вложения, в порядке появления, без повторов."""
     out = []
+    previous = ''
     for word in text.split():
         word = word.strip(_EDGES)
-        if _name_like(word) and word not in out:
+        if previous == 'attachment' and word.casefold().startswith('id='):
+            word = 'attachment ' + word
+        if (_name_like(word) or binary_attachment_reference_value(word) is not None) and word not in out:
             out.append(word)
+        previous = word.casefold()
     return out
 
 
@@ -40,12 +42,12 @@ def _name_like(word):
 
 
 def _attached(value):
-    """Видимые имена приложенного: один чанк, кортеж чанков или ничего."""
+    """Приложенные чанки из необязательного аргумента."""
     if isinstance(value, Chunk):
         value = (value,)
     if not isinstance(value, tuple):
-        return set()
-    return {chunk.visible_name for chunk in value if isinstance(chunk, Chunk)}
+        return ()
+    return tuple(chunk for chunk in value if isinstance(chunk, Chunk))
 
 
 def text_names_attached(argument, ctx):
@@ -56,11 +58,21 @@ def text_names_attached(argument, ctx):
         return ctx.text('нет вызывающего: вложения искать не у кого',
                         'there is no caller: there is no one to look for attachments at')
     attached = _attached(argument.get(ATTACHMENTS))
+    visible_names = {chunk.visible_name for chunk in attached}
+    identifiers = {chunk.id for chunk in attached}
     for name in _names_in(argument[VALUE]):
-        if name in attached:
-            continue
-        chunk = named.find_by_name(state.CTX, ctx.caller, name)
-        if chunk is not None and chunk.visible_name not in attached:
+        reference = binary_attachment_reference_value(name)
+        if reference is None:
+            if name in visible_names:
+                continue
+            chunk = named.find_by_name(state.CTX, ctx.caller, name)
+        else:
+            try:
+                chunk = named.find_reference(state.CTX, ctx.caller, name, reference)
+            except named.AmbiguousAttachmentId:
+                return ctx.text(f'текст ссылается на неоднозначный ID вложения {reference}',
+                                f'the text names an ambiguous attachment ID {reference}')
+        if chunk is not None and chunk.id not in identifiers:
             return ctx.text(f'файл {name} назван в тексте, но не приложен — положи его в attachments',
                             f'the file {name} is named in the text but not attached — put it into attachments')
     return True

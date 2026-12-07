@@ -220,6 +220,17 @@ def feed_directories():
     return (feed.ROOT, *(f'{feed.ROOT}/{activity.value}' for activity in visible))
 
 
+def feed_input_files():
+    """Бинарные чанки первого сообщения вызова и их реальные имена в собственной лентовой папке, по порядку."""
+    current = feed.current_activity()
+    if not feed.visible_activities(current):
+        return ()
+    # Projection names depend only on earlier files; later messages cannot change a selected input's name.
+    messages = state.CTX.kernel_get_feed_messages_non_atomic(current, max_count=1)
+    place = feed.Place(f'{feed.ROOT}/{current.value}', current)
+    return tuple((found.chunk, found.name) for found in feed.visible_files(place, current, messages))
+
+
 def feed_attachment(path, caller=None):
     """Проверить точный адрес вложения по ленте обрабатываемого вызова."""
     try:
@@ -231,7 +242,7 @@ def feed_attachment(path, caller=None):
     if place is None or place.name is None or place.activity not in feed.visible_activities(current):
         return None
     matches = state.CTX.kernel_collect_messages_ascending_atomic(
-        place.activity, MessagePredicate(kind=KIND_NON_EMPTY), SearchOptions(stop_at_start=True))
+        place.activity, MessagePredicate(kind=KIND_NON_EMPTY), SearchOptions(stop_at_start=True, backwards=False))
     messages = (message for _, message in matches)
     found = feed.find(place, place.activity, messages)
     return found.chunk if found is not None else None

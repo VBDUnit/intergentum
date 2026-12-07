@@ -30,7 +30,7 @@ Copy this checklist and tick items as you go.
 - [ ] Choose the input and result. Use `calculate` for standalone computation. Use `run_python_file`
   for a package or file operation. Start with one file, object or frame.
 - [ ] Find the exact input. For disk use the actual path and the smallest needed access mode. For
-  an attachment, pass its current visible name in `attachments` and open that name under the current script’s `output_dir`.
+  an attachment, pass its full ID in `attachments` and open `feed_attachments_dir + "/" + attachment_filenames[id]`.
   Files exposes your live feed and the live feed of your emitter in the same room. Prefer the copy
   visible in your own feed and supply its name in the call.
 - [ ] For a package, load the matching skill and read the package overview and relevant section
@@ -39,8 +39,8 @@ Copy this checklist and tick items as you go.
 - [ ] Check a small result. Print briefly before expensive work and after a stage completes. Save
   a checkpoint before the next expensive stage. For a render, check a small frame first, then
   change resolution or quality one at a time. Run each expensive variant from the same checkpoint.
-- [ ] Resume from the delivered attachment by its current visible name or from a permitted disk
-  path chosen for the checkpoint. Use the new call's own `output_dir` for its results.
+- [ ] Resume from the delivered attachment by its full ID or from a permitted disk
+  path chosen for the checkpoint. Use the new call's own `feed_attachments_dir` for its results.
 
 A calculation with input and one progress mark:
 
@@ -66,7 +66,7 @@ assert collect(*["alpha", "beta", "beta"]) == ("alpha", ("beta", "beta"))
 assert re.search(r"\d+", "edge 12").group() == "12"
 ```
 
-A short script that reads one text attachment. Replace both names in the example with the actual name and agent ID.
+A short script that reads one text attachment. Copy the input attachment ID into both attachment fields in the example.
 Load your file skill. Use your writable temporary folder in both calls and replace agent_example with your activity ID.
 
 ~~~yaml
@@ -74,7 +74,7 @@ tool: write_file
 path: temp/agent_example/counts.py
 text: |
   import os
-  with open(os.path.join(output_dir, source)) as stream:
+  with open(os.path.join(feed_attachments_dir, attachment_filenames[source])) as stream:
       rows = stream.read().splitlines()
   print("rows read", len(rows))
   sum(int(row) for row in rows if row.strip())
@@ -83,17 +83,17 @@ text: |
 ~~~yaml
 tool: run_python_file
 path: temp/agent_example/counts.py
-attachments: counts.txt
-inputs: "source: counts.txt"
+attachments: <counts attachment ID>
+inputs: "source: <counts attachment ID>"
 ~~~
 
 ## Verify
 
 - Check one sample against an expected value or inspect the delivered file.
-- With Files available, a file like `output_dir + "/checkpoint.m3d"` is delivered to the caller. Use
-  `output_dir + "/temp/preview.png"` for an editable draft. Obtain the current visible name of a
+- With Files available, a file like `feed_attachments_dir + "/checkpoint.m3d"` is delivered to the caller. Use
+  `feed_attachments_dir + "/temp/preview.png"` for an editable draft. Copy the full ID of a
   delivered file before using it again. The previous tool feed can disappear when its call ends.
-- Check the visible name again if the feed adds a suffix such as `(2)`.
+- The script receives `attachment_filenames`, mapping selected IDs to their actual filenames. `output_dir` is an alias for `feed_attachments_dir`.
 
 ## Edge cases
 
@@ -133,14 +133,14 @@ paths: temp_docx rw
 ## When a call is denied
 
 For a path refusal, check the entry named in the error and the access your role has. For a missing
-file, check the current visible name or disk path. For a stopped run or a package error, reduce the
+file, check the selected attachment ID or disk path. For a stopped run or a package error, reduce the
 next run to one small check or continue from a verified checkpoint. If a substantial inline script needs changes, save it once with `write_file`, edit the failing lines with
 `apply_diff` and use `run_python_file` for subsequent runs. If the required access is unavailable,
 report the blocked operation and the path or package needed.
 
 ## Report back
 
-Give the checked result, the visible names or paths of deliverables and the checkpoint to resume from.
+Give the checked result, the full IDs or paths of deliverables and the checkpoint to resume from.
 If a step is blocked, include the last completed stage and its output.
 
 ## Revise and rerun a saved script

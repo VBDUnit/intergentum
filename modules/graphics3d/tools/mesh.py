@@ -20,8 +20,8 @@ BOOLEAN_OPERATIONS = ('UNION', 'DIFFERENCE', 'INTERSECT')
 #: Таймаут булеана по умолчанию, секунды: точный булеан на плоскостях — секунды–минуты (арх §7.2).
 BOOLEAN_TIMEOUT = 600
 
-SCENE_HELP = {'ru': 'какая сцена: имя вложения (как имя файла) или путь к файлу',
-              'en': 'which scene: an attachment name (like a file name) or a file path'}
+SCENE_HELP = {'ru': 'какая сцена: полный ID вложения или путь к файлу',
+              'en': 'which scene: the full attachment ID or a file path'}
 OBJECT_HELP = {'ru': 'имя объекта в сцене', 'en': 'the name of the object in the scene'}
 FACES_HELP = {'ru': 'короткие имена граней через запятую — с картинки или из отчёта',
               'en': 'short face names through commas — from the picture or the report'}

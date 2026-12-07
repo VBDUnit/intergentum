@@ -200,7 +200,7 @@ class RepeatAsksTest(WithLoopGuardCase):
         self.register_tool('consume', arguments=(A('file', 'chunks'),))
         self.right(self.agent_id, 'wrap')
         self.right(self.agent_id, 'consume')
-        call = 'tool: wrap\n---\ntool: consume\nfile: report.bin'
+        call = 'tool: wrap\n---\ntool: consume\nfile: {}'
         identifiers = []
         attachment_message = None
         for count, data in enumerate((b'original', b'corrected'), 1):
@@ -214,11 +214,13 @@ class RepeatAsksTest(WithLoopGuardCase):
                     self.acts.kernel_replace_message_content_atomic(self.agent_id, attachment_message, attachment,
                                                                     'keep_meta')
             identifiers.append(identifier)
-            self.say(self.agent_id, call)
+            self.say(self.agent_id, call.format(chunk.attachment_reference))
             await self.ran(count)
         self.assertEqual(self.started, identifiers)
         self.assertEqual(self.questions(), [])
-        self.say(self.agent_id, call)
+        # Другая запись последнего бинарного объекта даёт тот же отпечаток подтверждения.
+        reference = f'{identifiers[-1].value}.bin'.swapcase()
+        self.say(self.agent_id, call.format(f'attachment id={reference}'))
         await wait_until_async(lambda: len(self.questions()) == 1)
         self.assertEqual(len(self.started), 2)
 

@@ -359,15 +359,15 @@ def tools(settings):
         (descriptor('convert_document', {
             'ru': 'Перевести документ в другой формат или выгрузить его в файл Markdown или HTML. Из Markdown и '
                   'TXT можно создать DOCX или PDF. Псевдо-HTML подходит также для XLSX и PPTX. Для источника '
-                  'укажите имя вложения или путь в рабочей папке, например draft.md. При переводе Office в PDF '
+                  'укажите полный ID вложения. Файл сначала загрузите через read_binary_file или read_file(mode=attachment). При переводе Office в PDF '
                   'сохраняется вид страницы и доступен поиск по тексту. При других переводах вёрстка упрощается. '
                   'Задайте standard для создания DOCX или PDF по ГОСТ из текстового файла.',
             'en': 'Convert a document or export it to a Markdown or HTML file. Make DOCX or PDF from Markdown '
-                  'or plain text. Pseudo-HTML also supports XLSX and PPTX. Give an attachment name or a '
-                  'working-directory path such as draft.md. Office to PDF preserves the page layout and searchable '
+                  'or plain text. Pseudo-HTML also supports XLSX and PPTX. Give the full ID of a document attachment. First load a workspace file with '
+                  'read_binary_file or read_file(mode=attachment). Office to PDF preserves the page layout and searchable '
                   'text. Other conversions simplify the layout. Set standard to make GOST DOCX or PDF from a text file.'},
-            (ToolArgument('file_path', 'chunks', argument_text('имя вложения или путь к документу или текстовому файлу',
-                                                              'an attachment name or path to a document or text file')),
+            (ToolArgument('file_path', 'chunks', argument_text('полный ID вложения документа или текстового файла',
+                                                              'the full ID of a document or text attachment')),
              ToolArgument('to', 'text', argument_text('markdown, html, docx, pptx, xlsx или pdf',
                                                       'markdown, html, docx, pptx, xlsx or pdf')),
              FORMULAS, ToolArgument('standard', 'text', STANDARD, optional=True))),

@@ -21,9 +21,9 @@ TEXTS = {
     'section_no_text': {'ru': 'извлекатель не вернул текст', 'en': 'the extractor returned no text'},
     'section_skipped': {'ru': '{location}: {reason}', 'en': '{location}: {reason}'},
     # --- отказы по вине вызвавшего ---
-    'no_sources': {'ru': 'источников нет: sources — источники через «;» (адрес, путь, папка, имя вложения, запрос).',
+    'no_sources': {'ru': 'источников нет: sources — источники через «;» (адрес, путь, папка, ID вложения, запрос).',
                    'en': 'there are no sources: sources are sources separated by «;» (an address, a path, a folder, '
-                         'an attachment name, a query).'},
+                         'an attachment ID or name, a query).'},
     'bad_number': {'ru': '{name} — целое число больше нуля, получено «{value}».',
                    'en': '{name} must be a whole number above zero, got «{value}».'},
     'bad_flag': {'ru': '{name} — true или false, получено «{value}».',
@@ -35,6 +35,8 @@ TEXTS = {
     'empty': {'ru': '(пусто)', 'en': '(empty)'},
 
     # --- почему источник не добыт ---
+    'missing_id': {'ru': 'вложение с ID «{name}» недоступно в беседе', 'en': 'attachment ID {name} is unavailable in this conversation'},
+    'ambiguous_id': {'ru': 'ID «{name}» соответствует нескольким вложениям', 'en': 'attachment ID {name} matches multiple attachments'},
     'no_such_path': {'ru': 'файла или папки «{path}» нет; это похоже на путь, поэтому в поиск строка не отправлена (адрес '
                            'сайта пишите со схемой: https://…)',
                      'en': 'there is no file or folder «{path}»; it looks like a path, so the string was not sent to the '

@@ -3,7 +3,7 @@
 """Read a saved program and publish the checked executor call in the tool feed."""
 import sys
 
-from kernel.entities.chunks import TextChunk
+from kernel.entities.chunks import BinaryChunk, TextChunk
 from kernel.entities.message import Message
 from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
 from kernel.tools import ToolArgument
@@ -34,8 +34,27 @@ def source_text(result):
 
 
 async def child(ctx, activity, tool, args):
+    attached = args.get('attachments') or ()
+    if attached and ctx.kernel_module_exists_atomic(access.FILES_MODULE):
+        try:
+            files = iter(access.projected_inputs(attached))
+        except access.AttachmentProjectionError as error:
+            raise FileRunError(str(error)) from error
+        selected = []
+        for source in attached:
+            if isinstance(source, BinaryChunk):
+                original, placed, _ = next(files)
+                if placed.id != original.id:
+                    lookup = ctx.kernel_resolve_binary_chunk_atomic(activity.id, original.attachment_reference)
+                    if lookup.ambiguous:
+                        raise FileRunError(f'Ambiguous attachment ID: {original.attachment_reference}')
+                    source = lookup.chunk if lookup.chunk is not None else placed
+            selected.append(source)
+        args = dict(args, attachments=tuple(selected))
+        # Selected binaries are already addressable in this activity or its ancestors.
+        attached = tuple(chunk for chunk in attached if not isinstance(chunk, BinaryChunk))
     call = ctx.kernel_generate_tool_call_text_atomic(tool, tuple(args.items()))
-    chunks = (TextChunk(call), *args.get('attachments', ()))
+    chunks = (TextChunk(call), *attached)
     request = activity.feed.add_message_atomic(Message(chunks, author=activity.id))
     messages = activity.feed.snapshot_non_atomic().messages
     index = next((i for i, item in enumerate(messages) if item.id == request), len(messages))
@@ -167,7 +186,7 @@ def build_descriptor():
     descriptor.update(name='run_python_file', description=dict.fromkeys(languages,
                       'Run a Python script from file. Pass its .py path. Supply packages, paths, attachments and inputs as needed. '
                       'Omit internal arguments. {{#if system_font_dir}}System fonts in {{system_font_dir}} are available for reading without a paths entry. {{/if}}The script must be shorter than 199205 characters. '
-                      'Pass the visible name in attachments and read output_dir + "/" + name in the script. For a workspace file use its permitted disk path. '
+                      'Pass full attachment IDs in attachments. Open files under feed_attachments_dir using the names in attachment_filenames.values(), in selection order. For a workspace file use its permitted disk path. '
                       'Write the script once in your writable temporary folder. Inspect failing lines with '
                       'read_file_lines, edit with apply_diff, and run the same path again.'),
                       arguments=(source, *descriptor['arguments'][1:], policy))

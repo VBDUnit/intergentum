@@ -180,6 +180,8 @@ def _public_functions(ctx):
          'Подобрать декларацию рабочей папки по проверкам вызовов; read_only ограничивает подбор чтением.', FUNCTION_ASYNC),
         ('feed_directories', api.feed_directories, 'Доступные папки вложений: корень, своя лента и лента эмиттера.',
          FUNCTION_ATOMIC),
+        ('feed_input_files', api.feed_input_files, 'Бинарные входы текущего вызова и их имена в файловой проекции.',
+         FUNCTION_NON_ATOMIC),
         ('feed_attachment', api.feed_attachment, 'Существующий бинарный чанк по абсолютному пути к вложению.',
          FUNCTION_ATOMIC),
         ('get_known_dir', api.get_known_dir, 'Путь известной папки ОС по виду (documents, user_home, temp, videos, '

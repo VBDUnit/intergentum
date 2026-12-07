@@ -16,6 +16,7 @@ ROLE_SYSTEM = 'system'
 ROLE_TOOL = 'tool'
 TYPE_TOOL = 'tool'
 TYPE_SYSTEM = 'system'
+FILE_READERS = ('read_file', 'read_binary_file')
 TYPE_NAMES_BATCH = 'tool_names_batch'
 REASON_EMPTY = 'empty'
 REASON_TRAILING = 'trailing_assistant'
@@ -31,7 +32,7 @@ def build(ctx, messages, agent_id, provider, model, quirks, info, settings, *, c
     ляжет ответ). `messages` — снимки сообщений ленты агента по порядку.
 
     `forms` — формы чанков по политике конвертации (`conversion/prepare.py`; арх §7.3), без них — текст как есть,
-    вложения видимой формой.
+    бинарные вложения по полному ID.
 
     `continuation` (политика ретрая, арх §17а): диапазон кончается оборванным ответом агента — запрос его доделывает
     (`request['continuation']` — способ карточки модели; якорь — сам полуответ, ответ пишется в него); способа нет —
@@ -220,8 +221,9 @@ def _assistant(ctx, messages, index, own_stamp, quirks, render, consumed, forms)
     ids = {str(call_id): call['id'] for (_, call_id, _), call in zip(calls, structured)}
     for position, answer, values in block:
         consumed.add(position)
+        content = view.content(answer, forms, filenames=values.get(view.RECOGNIZER_TOOL_KEY) in FILE_READERS)
         result = {'role': ROLE_TOOL, 'tool_call_id': ids[str(values.get(view.RECOGNIZER_CALL_ID_KEY))],
-                  'content': view.content(answer, forms)}
+                  'content': content}
         if values.get(view.RECOGNIZER_REFUSED_KEY) is True and quirks.tool_result_error_flag:
             result['is_error'] = True
         out.append(result)
@@ -232,7 +234,8 @@ def _text_result(message, values, words, forms):
     tool = values.get(view.RECOGNIZER_TOOL_KEY) or '?'
     args = values.get(view.RECOGNIZER_ARGS_KEY)
     prefix = words.text('tool_result_prefix').format(tool=tool, args=f' ({args})' if args else '')
-    return {'role': ROLE_USER, 'content': view.joined(prefix, view.content(message, forms), '\n')}
+    content = view.content(message, forms, filenames=tool in FILE_READERS)
+    return {'role': ROLE_USER, 'content': view.joined(prefix, content, '\n')}
 
 
 def _carry_tool_attachments(items):

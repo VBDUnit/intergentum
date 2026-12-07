@@ -40,10 +40,10 @@ This skill grants ThreeD for run_python_file and describe_package, and blender f
 For linked edits with known inputs, use a short script, usually 2–5 scene changes and at most 10 per call.
 Count repeated edits inside loops. If the next instance depends on a measurement, stop and check the prototype first. Load the named input attachment in each fresh call, save a distinct .m3d and check the result.
 Stop the script where a measurement, a visual check or a tool report determines the next edit.
-Edited tool attachments reach inference by name and report. Request the views needed for the specific visual check.
+Edited tool attachments reach inference with their full ID and report. Request the views needed for the specific visual check.
 For pixel processing, load images-basics and use a separate run_python_file call with packages="Pillow" on the saved frame.
-Reuse suitable geometry, materials, lights and cameras already in the scene. Keep the exact attachment name with one checked fact, e.g. “scene (2).m3d — both supports stand on the floor”.
-If a call refuses the edit, retry the corrected operation on its original input. If it returns `scene (3).m3d` and inspection shows the new crossbar intersects a support, repeat the corrected crossbar placement with `scene="scene (2).m3d"`, the input to that batch. In `run_python_file`, attach that same file and load it before editing.
+Reuse suitable geometry, materials, lights and cameras already in the scene. Keep the exact attachment ID with one checked fact, e.g. “scene (2).m3d — both supports stand on the floor”.
+If a call refuses the edit, retry the corrected operation on its original input. If it returns `scene (3).m3d` and inspection shows the new crossbar intersects a support, repeat the corrected crossbar placement with `scene="<scene attachment ID>"`, the input to that batch. In `run_python_file`, attach that same file and load it before editing.
 If the defect predates this batch, find the last revision where the affected feature passed its check.
 
 Keep one script focused on a testable group such as creating, placing and assigning a material to a component. Start the next group from its saved attachment. Use CAD when dimensions, construction history or solid exchange determine acceptance.
@@ -1427,10 +1427,10 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 for x in (-2, 2):
     bpy.ops.mesh.primitive_cube_add(size=1, location=(x, 0, 1))
     bpy.context.object.scale = (1, 1, 2)
-m3d.save(output_dir + "/supports.m3d")
+m3d.save(feed_attachments_dir + "/supports.m3d")
 ```
 
-**Separate tool.** Check the pair in one front view with `get_viewport_screenshot(scene="supports.m3d", views="front", markup="true")`. Check the gap and both feet before building anything that rests on them.
+**Separate tool.** Check the pair in one front view with `get_viewport_screenshot(scene="<scene attachment ID>", views="front", markup="true")`. Check the gap and both feet before building anything that rests on them.
 
 ### SAT exchange
 
@@ -1438,7 +1438,7 @@ Use `import_model(filepath="part.sat")` to open an exchange file as an editable 
 then inspect and measure the resulting bodies in the `.m3d`. ThreeD gives the same report through
 `m3d.import_file("part.sat")` and `m3d.report()`.
 
-If the recipient needs SAT, use `export_model(scene="part.m3d", format="sat", object_name="part")` or
+If the recipient needs SAT, use `export_model(scene="<scene attachment ID>", format="sat", object_name="part")` or
 `m3d.export("part.sat")` from ThreeD. Check the source scene units first, especially after STL import. Closed meshes
 with supported planar faces become faceted solids. For a round countersink or chamfer with two complete circular
 rims on the same axis, use `threed-cad` to exchange the analytic surface. Check the export report for open shells
@@ -1457,7 +1457,7 @@ For one critical cut between two existing meshes, use `boolean_operation(scene=s
 Use the automatic first look to orient yourself on the original attachment. After an edit, use the
 version name and report to continue the batch, then request a view of the saved version. For a small,
 thin or hidden feature (a frame corner, a hole, a joint), use a targeted view for that check:
-- `render_preview(scene="frame (5).m3d", objects="corner_left")` — the views frame that object close up;
+- `render_preview(scene="<scene attachment ID>", objects="corner_left")` — the views frame that object close up;
 - `views="SIDES_AND_CORNERS"` — 14 views; `views="front, iso_front_right_top"` — just these;
 - `projection="PERSP"` shows depth. `ORTHO` helps locate features and joints.
 - Use `level="SURFACE"` to identify surfaces and `POLYGON` for a narrow check of individual polygons. If
@@ -1472,12 +1472,12 @@ thin or hidden feature (a frame corner, a hole, a joint), use a targeted view fo
 Use small groups with a version you can return to. Request `describe_package(package="ThreeD")`, then its relevant
 section before choosing the `bpy`, `cadquery`, `trimesh` or `m3d` facade.
 - Give `run_python_file` the scene attachment and `packages="ThreeD"`. Resume the scene with `m3d.load(path, replace=True)` when the
-  chosen facade supports the planned edits on loaded objects. For a scene in your feed, pass its visible name in `attachments`,
-  for example `m3d.load(output_dir + "/bracket (4).m3d", replace=True)`. At the end of the batch
-  save the scene with `m3d.save(output_dir + "/checkpoint.m3d")`, then print the bounded summary from
+  chosen facade supports the planned edits on loaded objects. For a scene in your feed, pass its full ID in `attachments`,
+  for example `m3d.load(feed_attachments_dir + "/" + attachment_filenames[source], replace=True)`, with that ID also in `inputs.source`. At the end of the batch
+  save the scene with `m3d.save(feed_attachments_dir + "/checkpoint.m3d")`, then print the bounded summary from
   `m3d.report()`. For the full journal use `m3d.report(max_bytes=0)` and write it to a file. Check the relevant view
   on that attachment or end the script with
-  `m3d.views(n=6, mode="faces", renderer="projection", path=output_dir + "/batch-views.png")`.
+  `m3d.views(n=6, mode="faces", renderer="projection", path=feed_attachments_dir + "/batch-views.png")`.
   Inspect the returned collage or its ASCII representation before the next run.
 - If a procedural batch takes time, print a short marker after each major group. Save a usable scene before
   starting an expensive next group. Building, smoothing and assigning materials to many separate objects can
@@ -1510,9 +1510,9 @@ To render from a camera already in the scene, select it in `bpy` and omit `view`
 import bpy
 
 bpy.context.scene.camera = bpy.data.objects["Camera B"]
-m3d.save(output_dir + "/checkpoint.m3d")
-m3d.render(renderer="projection", size=(320, 240), path=output_dir + "/chosen.png")
-m3d.render(renderer="projection", view="iso", size=(320, 240), path=output_dir + "/iso.png")
+m3d.save(feed_attachments_dir + "/checkpoint.m3d")
+m3d.render(renderer="projection", size=(320, 240), path=feed_attachments_dir + "/chosen.png")
+m3d.render(renderer="projection", view="iso", size=(320, 240), path=feed_attachments_dir + "/iso.png")
 ```
 
 `m3d.svg` and `m3d.ascii` follow the same camera selection when you omit `view`. Pass a named view such as
@@ -1521,7 +1521,7 @@ m3d.render(renderer="projection", view="iso", size=(320, 240), path=output_dir +
 ```python
 import bpy
 
-m3d.load(output_dir + "/checkpoint.m3d", replace=True)
+m3d.load(feed_attachments_dir + "/" + list(attachment_filenames.values())[0], replace=True)
 print("Active camera", bpy.context.scene.camera.name)
 ```
 
@@ -1559,9 +1559,9 @@ text: |
   bpy.ops.object.camera_add(location=(0, 0, 4))
   bpy.context.object.name = "Panel camera"
   bpy.context.scene.camera = bpy.context.object
-  m3d.save(output_dir + "/panel.m3d")
+  m3d.save(feed_attachments_dir + "/panel.m3d")
   print("rendering the first preview")
-  m3d.render(renderer="projection", size=(160, 120), path=output_dir + "/panel-preview.png")
+  m3d.render(renderer="projection", size=(160, 120), path=feed_attachments_dir + "/panel-preview.png")
 ~~~
 
 ~~~yaml
@@ -1582,13 +1582,13 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 for i in range(4):
     bpy.ops.mesh.primitive_uv_sphere_add(segments=16, ring_count=8, radius=0.2 + 0.05 * i, location=(i, 0, 0))
 print("First row complete", len(bpy.data.objects))
-m3d.save(output_dir + "/row-a.m3d")
+m3d.save(feed_attachments_dir + "/row-a.m3d")
 print(m3d.report())
 ```
 
-Call `get_viewport_screenshot(scene="row-a.m3d", views="sides", level="OBJECT", markup="true")`.
+Call `get_viewport_screenshot(scene="<scene attachment ID>", views="sides", level="OBJECT", markup="true")`.
 Confirm the four spheres form a row in the top view and check their sizes separately. In a fresh run, start
-empty, load the checked attachment from `output_dir + "/row-a.m3d"`, and build
+empty, select the checked attachment by ID and load it using `feed_attachments_dir + "/" + attachment_filenames[id]`, and build
 the next row before saving to a new name.
 
 ## Verify

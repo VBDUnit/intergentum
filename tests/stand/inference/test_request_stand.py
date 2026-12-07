@@ -2,13 +2,16 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Сборка запроса на стенде (ТЗ 2.2 §2.7; арх инференса §7.1–§7.2 канона v26.55): авторство, скрытые, системные,
 права → объявления тулов (имя из YAML права, аргументы из реестра), «тул недоступен» — в поток, правило пар «нативная
-пара — когда полная, иначе текст», рассуждения вырезаются, вложения — видимым именем, префикс запроса стабилен.
+пара — когда полная, иначе текст», рассуждения вырезаются, бинарные вложения — по полному ID, префикс запроса стабилен.
 
 Ленту теста собирают под `inference.disable` (скоуп держателя — тест), затем снимают его и будят агента репликой
 собеседника: запрос — один, по всей ленте."""
+from kernel.entities.activity import AgentActivityParams
 from kernel.entities.chunks import TextChunk
+from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
+from tests._support.frames import as_activity
 from tests.stand.inference._support import A, InferenceStandCase, TESTER, as_module
 
 TYPE = 'type'
@@ -62,16 +65,83 @@ class AuthorshipTest(_FeedBuilder):
         self.assertIn('rule one', request['system'])
         self.assertNotIn('secret', repr(request))
 
-    async def test_binary_chunk_goes_by_its_visible_name(self):
+    async def test_binary_chunk_exposes_a_copyable_attachment_id(self):
         agent = self.quiet_agent()
         binary = self.acts.kernel_create_binary_chunk_from_bytes_atomic(b'\x89PNG\r\n\x1a\n' + bytes(32),
                                                                     type_hint='image/png', extension='png')
         self.add(agent, chunks=(TextChunk('look at'), binary))
+        from modules.inference.build import view
+        snapshot = self.acts.kernel_get_feed_snapshot_non_atomic(agent, light=True)
+        self.assertIn('attachment id=' + binary.attachment_reference, view.plain_text(snapshot.messages[-1]).splitlines())
         request = await self.wake(agent)
         content = request['messages'][0]['content']
         self.assertIn('look at', content)
-        self.assertIn(binary.visible_name, content, 'бинарный чанк — заглушкой в видимой форме (010 §6)')
+        self.assertIn('attachment id=' + binary.attachment_reference, content.splitlines())
         self.assertIn(f"You are agent {agent.value}.", request['system'])
+
+
+class SavedSourceTest(_FeedBuilder):
+    def make_snapshot_kernel(self, **overrides):
+        return super().make_snapshot_kernel(block_header_size=4096, **overrides)
+
+    def put_original(self, agent, data):
+        chunk = self.acts.kernel_create_binary_chunk_from_bytes_atomic(
+            data, extension='bin', identifier=new_identifier_with_custom_tail(ChunkId, 'sample'))
+        source = self.add(agent, chunks=(chunk,))
+        return chunk, {'source': source.value, 'chunk': chunk.id.value, 'name': chunk.visible_name}
+
+    def add_summary(self, agent, ref):
+        summary = TextChunk('shortened view')
+        with as_module('compress'):
+            summary.meta.set(AREA_SEMILOCAL, 'compress.original_attachment', ref)
+        self.add(agent, chunks=(summary,))
+
+    async def test_saved_original_beats_a_closer_namesake(self):
+        parent = self.quiet_agent()
+        original, ref = self.put_original(parent, b'original')
+        with as_activity(TESTER, parent, self.room_id):
+            agent = self.acts.kernel_create_agent_activity_atomic(
+                self.room_id, AgentActivityParams(meta=((AREA_GLOBAL, 'inference.disable', 1),)))
+        other, _ = self.put_original(agent, b'other')
+        self.assertEqual(original.visible_name, other.visible_name)
+        self.add_summary(agent, ref)
+        request = await self.wake(agent)
+        summary = next(m['content'] for m in request['messages'] if 'shortened view' in m['content'])
+        self.assertIn('[Saved source attachment]\nattachment id=' + original.attachment_reference, summary)
+        self.assertNotIn(other.attachment_reference, summary)
+        reference = next(line.removeprefix('attachment id=') for line in summary.splitlines()
+                         if line.startswith('attachment id='))
+        received = self.acts.kernel_resolve_binary_chunk_atomic(agent, reference).chunk
+        self.assertEqual(received.try_read_all(), b'original')
+
+    async def test_saved_source_checks_lineage_and_provenance(self):
+        agent = self.quiet_agent()
+        sibling = self.quiet_agent()
+        _, ref = self.put_original(sibling, b'outside')
+        _, local_ref = self.put_original(agent, b'inside')
+        for link in (ref, dict(local_ref, source=ref['source']), {'available': False}):
+            self.add_summary(agent, link)
+        request = await self.wake(agent)
+        summaries = [m['content'] for m in request['messages'] if 'shortened view' in m['content']]
+        self.assertEqual(len(summaries), 3)
+        for text in summaries:
+            self.assertIn('[Saved source attachment unavailable.]', text)
+            self.assertNotIn('attachment id=', text)
+
+
+    async def test_saved_id_with_case_collision_is_unavailable(self):
+        agent = self.quiet_agent()
+        head = ChunkId.generate().value
+        originals = [self.acts.kernel_create_binary_chunk_from_bytes_atomic(
+            data, extension='bin', identifier=ChunkId(head + '__' + suffix))
+            for data, suffix in ((b'first', 'QUFB'), (b'second', 'QUFb'))]
+        source = self.add(agent, chunks=tuple(originals))
+        first = originals[0]
+        self.add_summary(agent, {'source': source.value, 'chunk': first.id.value, 'name': first.visible_name})
+        request = await self.wake(agent)
+        summary = next(m['content'] for m in request['messages'] if 'shortened view' in m['content'])
+        self.assertIn('[Saved source attachment unavailable.]', summary)
+        self.assertNotIn('attachment id=', summary)
 
 
 class ToolsDeclarationTest(_FeedBuilder):

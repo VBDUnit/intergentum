@@ -161,8 +161,9 @@ def _expect():
 def descriptors():
     path = argument('path', PATH_RU, PATH_EN)
     return (
-        tool(read_binary_file, GROUP_BINARY, 'Прочитать один файл любого типа во вложение. Для большого файла '
-             'используй его путь.', 'Read one file of any type into an attachment. Use the path for a large file.',
+        tool(read_binary_file, GROUP_BINARY, 'Загрузить файл любого типа как бинарное вложение в ленту. Передай полученный полный ID аргументу тула, '
+             'который принимает вложения.', 'Load a file of any type as a binary attachment in the feed. Pass the '
+             'returned full ID to tool arguments that take attachments.',
              (path, context_argument()), reading=True, contract=RESTART),
         tool(write_binary_file, GROUP_BINARY, 'Записать вложение в файл: создать или перезаписать. Ответ — путь и '
              'число записанных байт.', 'Write an attachment to a file: create it or overwrite. The answer is the path '

@@ -18,8 +18,8 @@ from modules.graphics3d.tools.mesh import apply_steps
 
 GROUP_LOOK = 'scene_look'
 
-SCENE_HELP = {'ru': 'какая сцена: имя вложения (как имя файла) или путь к файлу',
-              'en': 'which scene: an attachment name (like a file name) or a file path'}
+SCENE_HELP = {'ru': 'какая сцена: полный ID вложения или путь к файлу',
+              'en': 'which scene: the full attachment ID or a file path'}
 OBJECT_HELP = {'ru': 'имя объекта в сцене', 'en': 'the name of the object in the scene'}
 OBJECTS_HELP = {'ru': 'имена объектов через запятую', 'en': 'object names through commas'}
 NAME_HELP = {'ru': 'имя', 'en': 'a name'}

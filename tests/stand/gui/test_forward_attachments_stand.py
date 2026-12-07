@@ -134,7 +134,7 @@ class FinishedAgentAttachmentsTest(ForwardAttachmentsCase):
             chunk = self.chunk(b'agent attachment')
             self.kernel.activities.kernel_add_message_atomic(agent_id, Message((chunk,), author=self.gui))
             text = self.kernel.kernel_generate_tool_call_text_atomic(
-                'finish_task', (('answer', 'Finished the task.'), ('attachments', chunk.visible_name)))
+                'finish_task', (('answer', 'Finished the task.'), ('attachments', chunk.attachment_reference)))
             self.kernel.activities.kernel_add_message_atomic(agent_id, Message((TextChunk(text),), author=agent_id))
         if not await self.wait_for(lambda: not self.kernel.activities.kernel_activity_exists_atomic(agent_id), 7):
             self.fail(self.texts(self.kernel, agent_id))

@@ -7,6 +7,8 @@ import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
+from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
+from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL
 from kernel.snapshots import CaptureSettings
 from kernel.tools import STOP_UNLOADED, TOOL_FINISHED
@@ -79,6 +81,69 @@ class StoppedOutputTest(RecognizerStandCase):
     def output(message, kind='stdout'):
         return [chunk.text for chunk in message.chunks
                 if chunk.meta.try_get(AREA_GLOBAL, 'script_output') == (True, kind)]
+
+    async def test_feed_inputs_bind_original_ids_to_the_placed_files(self):
+        with as_module('tester'):
+            files = [self.acts.kernel_create_binary_chunk_from_bytes_atomic(
+                data, extension='bin', identifier=new_identifier_with_custom_tail(ChunkId, 'scene'))
+                for data in (b'first', b'second')]
+        a, b = [item.attachment_reference for item in files]
+        script = (f'print(attachment_filenames[{a!r}]); print(attachment_filenames[{b!r}])\n'
+                  f'with open(feed_attachments_dir + "/" + attachment_filenames[{a!r}], "rb") as f:\n'
+                  '    print(f.read().decode())\n'
+                  f'with open(output_dir + "/" + attachment_filenames[{b!r}], "rb") as f:\n'
+                  '    print(f.read().decode())')
+        # A direct kernel call also accepts objects which have no previous message in the caller's lineage.
+        endings = self.collect(self.kernel, 'before_kernel_delete_activity_atomic', module='observe-inputs')
+        tool = self.launch(self.kernel, self.worker, TOOL, (('script', script), ('attachments', tuple(files))))
+        await self.wait_gone(self.kernel, tool)
+        answer = next(event.last_message for event in endings if event.activity_id == tool)
+        text = ''.join(c.text for c in answer.chunks_non_atomic() if hasattr(c, 'text'))
+        self.assertIn('scene.bin\nscene (2).bin\nfirst\nsecond', text)
+
+    async def test_later_message_cannot_steal_a_selected_projection_name(self):
+        def binary(stem, extension, data):
+            with as_module('tester'):
+                return self.acts.kernel_create_binary_chunk_from_bytes_atomic(
+                    data, extension=extension, identifier=new_identifier_with_custom_tail(ChunkId, stem))
+
+        first = binary('sample', 'md', b'first')
+        second = binary('sample.md', '__missing_extension__', b'selected')
+        later = binary('sample.md (2)', '__missing_extension__', b'later')
+        script = (f'name = attachment_filenames[{second.attachment_reference!r}]\n'
+                  'with open(feed_attachments_dir + "/" + name, "rb") as f:\n'
+                  '    print(name, f.read().decode())')
+        channel = importlib.import_module('modules.typhon_heavy.channel')
+        read = channel.OPERATIONS['read']
+        added = False
+
+        async def append_before_read(path, offset, size):
+            nonlocal added
+            if not added:
+                with as_module('tester'):
+                    self.acts.kernel_add_message_atomic(tool, Message((later,), author=self.worker))
+                added = True
+            return await read(path, offset, size)
+
+        channel.OPERATIONS['read'] = append_before_read
+        self.addCleanup(channel.OPERATIONS.__setitem__, 'read', read)
+        endings = self.collect(self.kernel, 'before_kernel_delete_activity_atomic', module='observe-inputs')
+        tool = self.launch(self.kernel, self.worker, TOOL, (('script', script), ('attachments', (first, second))))
+        await self.wait_gone(self.kernel, tool)
+        answer = next(event.last_message for event in endings if event.activity_id == tool)
+        text = ''.join(c.text for c in answer.chunks_non_atomic() if hasattr(c, 'text'))
+        self.assertTrue(added)
+        self.assertIn('sample.md (2) selected', text)
+
+    async def test_projected_variable_names_are_reserved(self):
+        runner = importlib.import_module('modules.typhon_heavy.tools.run_python')
+        for name in ('feed_attachments_dir', 'attachment_filenames', 'output_dir'):
+            slot = await self.launch_script('print("unexpected")', inputs=f'{name}: unusable')
+            answer = await self.answer(slot)
+            self.assertIn(name, self.text_of(answer))
+            self.assertFalse(self.output(answer))
+            package = SimpleNamespace(entries=((name, 'Class'),))
+            self.assertIn(name, runner._name_taken((), (package,), True))
 
     async def test_timeout_attaches_latest_complete_line_to_the_original_slot(self):
         self.heavy.SETTINGS.limits.max_console_chars = 32

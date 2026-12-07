@@ -418,6 +418,32 @@ class TextNamesAttachedTest(CheckCase):
         self.say(self.agent_id, call('deliver', args))
         await self.finished()
 
+    async def test_full_reference_in_answer_requires_the_identified_binary(self):
+        from kernel.entities.activity import AgentActivityParams
+        from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
+        from kernel.entities.message import Message
+        parent = self.agent_id
+        with as_activity(TESTER, parent, self.room_id):
+            self.agent_id = self.acts.kernel_create_agent_activity_atomic(self.room_id, AgentActivityParams(()))
+        self.grant(self.agent_id, 'deliver', argument('answer', self.ANSWER), argument('attachments', self.FILES))
+        with as_module(TESTER):
+            first, second = [self.acts.kernel_create_binary_chunk_from_bytes_atomic(
+                data, extension='jpg', identifier=new_identifier_with_custom_tail(ChunkId, 'photo'))
+                for data in (b'first', b'second')]
+            self.acts.kernel_add_message_atomic(parent, Message((first,), author=self.root))
+            self.acts.kernel_add_message_atomic(self.agent_id, Message((second,), author=self.root))
+        first_id = f'{first.id.value}.jpg'
+        second_id = f'{second.id.value}.jpg'
+        answer = f'Output: «attachment id={first_id.swapcase()}».'
+        await self.deliver('{"answer": "%s", "attachments": "%s"}' % (answer, second_id))
+        self.assertFalse(self.started)
+        self.assertIn('not attached', self.explained[0])
+        await self.deliver('{"answer": "%s", "attachments": "%s"}' % (answer, first_id))
+        self.assertEqual(self.started[0]['attachments'], (first,))
+        # У короткого имени в старом тексте достаточно присутствия файла с таким именем в приложенном наборе.
+        await self.deliver('{"answer": "Here is photo.jpg", "attachments": "%s"}' % first_id)
+        self.assertEqual(self.started[1]['attachments'], (first,))
+
     async def test_named_and_attached_passes(self):
         name = self.attach(self.agent_id)
         await self.deliver('{"answer": "готово: %s", "attachments": "%s"}' % (name, name))

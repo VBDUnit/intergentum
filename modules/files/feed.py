@@ -166,22 +166,32 @@ def _iter_files(place, activity, messages, name=None):
 def visible_files(place, activity, messages=None):
     if messages is None:
         messages = _messages(activity, place.path)
-    files = list(_iter_files(place, activity, messages))
-    if not place.draft and any(found.name == DRAFT_DIR for found in files):
-        occupied = {found.name for found in files}
-        suffix = 2
-        while (alias := f'{DRAFT_DIR} ({suffix})') in occupied:
-            suffix += 1
-        files = [dataclasses.replace(found, name=alias) if found.name == DRAFT_DIR else found for found in files]
-    return files
+    files = _iter_files(place, activity, messages)
+    if place.draft:
+        yield from files
+        return
+    # Assign in feed order: later messages cannot take a filename already given to a script.
+    seen = {DRAFT_DIR}
+    for found in files:
+        if found.name in seen:
+            ext = '' if found.chunk.extension == MISSING_EXTENSION else '.' + found.chunk.extension
+            stem = found.name.removesuffix(ext) if ext else found.name
+            number = 2
+            while (alias := f'{stem} ({number}){ext}') in seen:
+                number += 1
+            found = dataclasses.replace(found, name=alias)
+        seen.add(found.name)
+        yield found
 
 
 def find(place, activity, messages=None):
     if messages is None:
         messages = _messages(activity, place.path)
-    if not place.draft and place.name.startswith(DRAFT_DIR + ' ('):
-        # Выбор имени для вложения «temp» зависит от остальных имён каталога.
-        return next((found for found in visible_files(place, activity, messages) if found.name == place.name), None)
+    if not place.draft:
+        if place.name == DRAFT_DIR:
+            return None
+        if ' (' in place.name:
+            return next((found for found in visible_files(place, activity, messages) if found.name == place.name), None)
     return next(_iter_files(place, activity, messages, place.name), None)
 
 
