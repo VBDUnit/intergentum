@@ -11,8 +11,13 @@ import math
 from mathutils import Vector
 hero = bpy.data.objects["Hero"]
 # The teapot is grounded at its base. Aim above the origin at the middle of its body.
-target = Vector((0, 0, 0.025))
-radius = 0.29
+subject = bpy.data.objects["Subject"]
+unit = bpy.context.scene.unit_settings.scale_length
+target_point = subject.matrix_world @ Vector((0, 0, 0.025 / unit))
+bpy.ops.object.empty_add(location=target_point.to_tuple())
+pivot = bpy.context.object
+pivot.name = "Camera orbit"
+radius = 0.29 / unit
 elevation = math.radians(18)
 # Both cameras use the same height, target, distance, lens, light and materials.
 for name, degrees in [("EndOn", 0), ("Hero", -65)]:
@@ -24,8 +29,10 @@ for name, degrees in [("EndOn", 0), ("Hero", -65)]:
         camera.name = name
     azimuth = math.radians(degrees)
     direction = Vector((math.cos(elevation)*math.cos(azimuth), math.cos(elevation)*math.sin(azimuth), math.sin(elevation)))
-    camera.location = target + direction * radius
-    camera.rotation_euler = (target - camera.location).to_track_quat("-Z", "Y").to_euler()
+    # The orbit has world-aligned axes and unit scale. Both offsets use that same frame.
+    camera.parent = pivot
+    camera.location = direction * radius
+    camera.constraints.new(type="TRACK_TO").target = pivot
     camera.data.lens = 45
     camera.data.clip_start = 0.001
 bpy.context.scene.camera = hero

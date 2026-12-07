@@ -1,16 +1,20 @@
+<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+<!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Runnable threed-lighting examples
 
-Inspect the saved environment and light poses in the delivery camera. Compare the same camera view after each adjustment.
+Inspect the saved environment and light directions from the delivery camera. Save a manual-exposure control before comparing powers. Use the same camera, renderer and tone mapping for each test.
 
 Use ThreeD. Bind paths in `inputs` using one `name: path` line per variable. In `paths`, give the destination folder `w`, or `rw` when reading inputs from the same folder. Bind `source` to an existing .m3d or to the mounted path of its attachment. Code runs in a fresh interpreter.
 
-The studio fixture comes from `threed-rendering/scripts/prepare_studio_render_scene.py`. The plate comes from `threed-cad/scripts/extrude_dimensioned_profile.py`. Load the corresponding skill to read its fixture, or use your own named scene as described in the script.
+The studio fixture comes from `threed-rendering/scripts/prepare_studio_render_scene.py`. Load the corresponding skill to read its fixture, or use your own named scene as described in the script.
 
 - [fill_a_shadow_without_flattening.py](fill_a_shadow_without_flattening.py) — Add a broad, weak camera-side fill. Look for detail in the contact-side shadow.
 - [light_a_warm_room_with_cool_window.py](light_a_warm_room_with_cool_window.py) — Compare a warm practical with daylight from the other side of a tabletop.
 - [separate_a_dark_subject_with_rim.py](separate_a_dark_subject_with_rim.py) — Lift the silhouette on the right with a narrow edge light; retain the shadow side.
 - [shape_a_metal_highlight.py](shape_a_metal_highlight.py) — Turn a broad panel into a long reflection on metal. Compare the same camera.
 - [size_area_key_by_distance.py](size_area_key_by_distance.py) — Double distance and panel size while preserving incident light on the subject.
+- [light_a_room_scale_window.py](light_a_room_scale_window.py) — Reuse the Window in the seeded `3d/gallery.m3d`, calculate size and watts from its throw, and inspect Gallery.
+- [set_sun_direction_for_an_exterior.py](set_sun_direction_for_an_exterior.py) — Reuse the directional Sun and sky in `3d/street-pavilion.m3d`. Inspect the entrance shadows from Street.
 
 ## Visual comparison
 

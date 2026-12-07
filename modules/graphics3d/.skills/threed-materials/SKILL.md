@@ -6,14 +6,14 @@ description: Authors and checks 3D surface finishes, material assignments, proce
 ---
 # Materials and surface finishes
 
-Identify the exposed layer and the scale at which its features will be seen. Use a named material on a representative object, inspect it under a stable key, then verify the assignment on the final model.
+Identify the exposed layer and the scale at which its features will be seen. Preserve a supplied finish that already meets the brief. Use a named material on a representative object, inspect it under a stable key, then verify the assignment on the final model.
 
 ## Choosing an operation
 
 Use a dedicated tool when it completes the operation. For linked edits with known inputs, group 2–5 changes in a saved ThreeD script (at most 10). Inspect the result when the next decision depends on it. Check
 `describe_package(package="ThreeD", section="bpy_edit")` for supported calls and signatures.
 Omit `section` for the index when the relevant API is unclear. For a saved script, load `files` if you need workspace write access; run with `packages="ThreeD"` and omit `attachments` when there are none.
-Inspect one representative surface under stable light before sharing the finish. Use OBJECT markup to locate the subject, MATERIAL markup for assigned coverage, then a shaded view for the actual finish.
+Read back the assigned slot or face on the saved object and check mapping scale on a feature of known size before sharing a finish. MATERIAL markup shows assignment. Judge the finish on a shaded patch from the same camera. For a roughness, colour or UV comparison hold light, environment, white balance and manual exposure fixed across both versions.
 Chain edits that need one another through the exact returned attachments. Reads can share one revision. Two edits from that same input create separate branches. After an interruption check the candidate input with `get_scene_info(scene=source, faces="false")` (from `threed-looking`) or inspect the named object before resuming. If the expected subject is missing, recover its saved revision. If none is available, ask for the source or approval to rebuild it.
 
 ## Runnable examples

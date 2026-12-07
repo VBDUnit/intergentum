@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+<!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Runnable threed-rendering examples
 
 Prepare the camera and subject framing in a saved ThreeD script. For a final raster image, call `render_scene` separately with the saved scene and named cameras.
@@ -7,9 +9,9 @@ Use ThreeD. Bind paths in `inputs` using one `name: path` line per variable. In 
 The studio fixture comes from `threed-rendering/scripts/prepare_studio_render_scene.py`. The plate comes from `threed-cad/scripts/extrude_dimensioned_profile.py`. Load the corresponding skill to read its fixture, or use your own named scene as described in the script.
 
 - [export_hidden_line_drawing.py](export_hidden_line_drawing.py) — Export an isometric CAD plate to a hidden-line SVG.
-- [prepare_repeatable_render_pair.py](prepare_repeatable_render_pair.py) — Save a fixed camera and seed for one-variable comparisons.
+- [prepare_repeatable_render_pair.py](prepare_repeatable_render_pair.py) — Save the named camera and manual exposure as a common control. Pass the same seed to both render_scene calls.
 - [prepare_studio_render_scene.py](prepare_studio_render_scene.py) — Build the editable sphere, ground, Hero camera and area lights used by the studio exercises.
-- [preview_scene_lighting.py](preview_scene_lighting.py) — Write a small shaded PNG with the delivery camera and lamps.
+- [preview_scene_lighting.py](preview_scene_lighting.py) — Write a small scene-lit PNG for a script that needs pixels. Use the GPU viewport for visual inspection and render_scene for delivery.
 - [proof_material_assignments.py](proof_material_assignments.py) — Write a flat material-ID proof from the same camera. Check the boundary of each assignment.
 
 ![Shaded preview and material-ID proof of the same view](../assets/comparison.png)

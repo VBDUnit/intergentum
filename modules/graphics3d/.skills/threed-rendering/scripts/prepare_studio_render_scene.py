@@ -28,18 +28,22 @@ floor.name = "Ground"
 ground = bpy.data.materials.new("Slate")
 ground.diffuse_color = (0.055, 0.072, 0.095, 1)
 floor.active_material = ground
+# The studio aim stays fixed when a material study moves the sphere between samples.
+bpy.ops.object.empty_add(location=subject.matrix_world.to_translation().to_tuple())
+aim = bpy.context.object
+aim.name = "Studio aim"
 # Angle the panel across the shot so the reflection runs across the curved surface.
 bpy.ops.object.light_add(type="AREA", location=(-0.09, -0.07, 0.15))
 key = bpy.context.object
 key.name = "Key"
-key.rotation_euler = (subject.location - key.location).to_track_quat("-Z", "Y").to_euler()
+key.constraints.new(type="TRACK_TO").target = aim
 key.data.shape = "RECTANGLE"
 key.data.size, key.data.size_y, key.data.energy = 0.09, 0.06, 0.9
 # Aim the camera after positioning it. Store the active camera for the separate render tool.
 bpy.ops.object.camera_add(location=(0.13, -0.195, 0.102))
 hero = bpy.context.object
 hero.name = "Hero"
-hero.rotation_euler = (subject.location - hero.location).to_track_quat("-Z", "Y").to_euler()
+hero.constraints.new(type="TRACK_TO").target = aim
 hero.data.clip_start = 0.001
 hero.data.lens = 50
 bpy.context.scene.camera = hero

@@ -8,12 +8,17 @@ import bpy, m3d
 # Each run starts fresh. Restore the chosen revision before touching anything.
 m3d.load(source, replace=True)
 
-# Preserve the camera, environment and materials. Disable other lamps only in the saved copy.
+# The source may have auto exposure on. Make both test frames from the same manual
+# gain so the meter cannot brighten the key-only variant and conceal the fill.
+key = bpy.data.objects["Key"]
+bpy.context.scene.view_settings.auto_exposure = False
+m3d.save(destination + "/isolate_key_baseline.m3d")
+# Preserve camera, environment, material and key power. Only mute the other lamps.
 for obj in bpy.context.scene.objects:
     if obj.type == "LIGHT" and obj.name != "Key":
         obj.data.energy = 0
-print("Key watts:",bpy.data.objects["Key"].data.energy)
-# Compare against the source from Hero using get_viewport_screenshot(markup=false,hardware=false).
+print("Key watts:", key.data.energy)
+# Compare the two saved revisions from Hero with the same renderer and crop.
 
 # Keep the input revision available for comparison or recovery.
 m3d.save(destination + "/isolate_key_for_test_frame.m3d")

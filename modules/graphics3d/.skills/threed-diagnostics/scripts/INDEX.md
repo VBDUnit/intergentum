@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+<!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Runnable threed-diagnostics examples
 
 For a missing subject, use `analyze_model` from `threed-looking` with the subject and camera before changing the scene.
@@ -9,8 +11,8 @@ The key-isolation example starts from the lit copy produced by threed-lighting/s
 - [check_ground_contact.py](check_ground_contact.py) — Measure the vertical gap at a horizontal supporting plane. A positive gap means separation.
 - [compare_scene_revisions.py](compare_scene_revisions.py) — Compare a named lamp in two supplied revisions under the same camera.
 - [inspect_light_power_and_distance.py](inspect_light_power_and_distance.py) — Compare local lamp power at its distance from the subject; preserve scene units.
-- [isolate_key_for_test_frame.py](isolate_key_for_test_frame.py) — Create a diagnostic revision illuminated only by Key among the scene lamps.
-- [locate_subject_in_camera_frame.py](locate_subject_in_camera_frame.py) — Measure subject-centre depth and clip range. Use analyze_model for whole-object coverage.
+- [isolate_key_for_test_frame.py](isolate_key_for_test_frame.py) — Save a manual-exposure control and a matching key-only revision. Compare their shadows with the same renderer.
+- [locate_subject_in_camera_frame.py](locate_subject_in_camera_frame.py) — Read world position and camera clip settings. Check the evaluated camera for OFF_FRAME findings. Use analyze_model for signed depth and whole-object coverage.
 
 ## Visual comparison
 

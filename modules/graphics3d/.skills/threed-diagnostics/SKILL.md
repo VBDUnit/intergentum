@@ -21,7 +21,7 @@ Use GPU for fast viewport checks (`hardware=true`). Use scanline when GPU is una
 
 After switching interfaces or reconstructing geometry, measure one defining dimension of the saved object before adding the next feature. Compare the measured full span with the requested size in scene units.
 
-For unexpected low contrast, inspect the saved scene with `analyze_model` (from `threed-looking`) using the delivery camera and subject name. Check the framing, light positions and emitting sides before changing the engine. A focused accent or high-key look may be intentional.
+For a lighting defect, read the camera EV100 and auto/manual mode, world strength, light units, distance, cone or emitting side from `analyze_model` on the saved revision. Test one cause against an unchanged control. If opposite edits keep restoring the same symptom, return to the last useful revision and try a test that distinguishes the remaining causes.
 
 ## Runnable examples
 
@@ -333,8 +333,8 @@ if scene.camera:
 | --- | --- |
 | Proportions look wrong | Compare dimensions and two orthographic silhouettes against the reference. A mismatch in both points to geometry, scale or units. A mismatch confined to the delivery camera points to distance, angle or perspective. |
 | Bad angle, crop or empty image | Check whether the named feature is hidden behind the object, foreshortened, cut by the frame or outside the camera clip range. Compare a second azimuth or height with the same lens and light. Check the camera's target and clip planes when the entire part disappears. |
-| Blown highlights | A broad white patch loses transitions or material detail. Inspect at full size. Lower exposure for one control frame to see whether detail returns. A problem concentrated at one reflection calls for checking that source's power, shape and position. Small intentional specular glints can be bright. |
-| Crushed shadows or underexposure | Important features merge into black. Raise exposure for a control frame. If the key side loses detail while the feature stays dark, check fill, occlusion and light placement. |
+| Blown highlights | Measure a bright subject region, a shadow region and the background using `images-color-diagnostics`. Its `image_histogram` accepts `rect` for a crop. Both ends can be extreme while the frame average looks ordinary. On metal inspect the reflected source shape and dark surroundings. A high-key background or small glint can be intentional. |
+| Crushed shadows or underexposure | If the key side reads but a required recess disappears, check fill, occlusion and world reflections. To compare power, disable auto exposure on the control and derive the test from it. Keep camera, tone mapping and manual compensation fixed. |
 | Low contrast or flat light | The silhouette merges with the background or the surface changes little from the lit side to the shadow side. Look at the image small and in grayscale if available. Compare a key-only test to distinguish strong uniform fill from weak key placement. |
 | Weak specular highlight or wrong material | On a metallic surface, check where the key would reflect toward the camera. Compare a change in the source position with the same material. Check material assignment and roughness if the response still looks wrong. |
 | Object appears to float | Find the receiving surface, inspect the contact in profile or with a geometry report, and check that the light casts shadows and the ground receives them. If a real gap is visible, fix pose or support before adjusting light. |
@@ -343,7 +343,7 @@ if scene.camera:
 ## Verify
 
 - Give a location for each finding, such as the rear half of the bore or the shadow under the front edge. Tie the claim to a frame, a measurement or a control test.
-- Check the actual final frame before calling a visual task complete. Finishing the render and writing a file only establish that an image exists.
+- Check the actual final frame at delivery size against the brief. If an HDR warning reports a required correction, record it as a meter reading. Check whether the named surface is visible and whether the light reaches it before recommending a change.
 - If available, load `images-color-diagnostics`. Use its measurements to compare exposure, contrast and
   color balance in a plain camera frame against a control frame.
 - Mark a cause as unconfirmed if the available evidence does not distinguish it from another cause. On text-only input, report geometric findings and mark exposure, hue and specular quality as unverified.

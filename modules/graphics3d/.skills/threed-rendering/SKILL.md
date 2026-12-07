@@ -6,17 +6,16 @@ description: Produces final 3D renders with render_scene and sets up scene mater
 ---
 # Rendering a 3D scene
 
-For dedicated mesh editing tools, load `threed-modeling`. Every edit
-answers with a new version — pass the selected verified name in `scene`.
+Start from the supplied model when the task is visualization. Use its verified scene revision and select the camera or feature the viewer should see. Load `threed-modeling` when the task requires geometry edits.
 
 ## Choosing an operation
 
-When given a model to visualize, open it and inspect its units, subject, materials, lights and cameras. Reuse the setup that suits the brief. Load threed-camera or threed-lighting when changing the shot. Use `get_viewport_screenshot` from threed-looking with markup=false, the delivery camera and final aspect ratio for a small GPU preview (scanline fallback). Test an engine-specific effect with a small frame on that engine. Deliver final raster images with a separate `render_scene` call on the saved scene so the user sees progress. Auto exposure is enabled for shaded images.
+Inspect units, subject, materials, lights and cameras. Reuse what works. Load `threed-camera` to compose a shot and `threed-lighting` before setting up lights. Auto exposure is the default for shaded shots. For a power or material comparison, save a control with `bpy.context.scene.view_settings.auto_exposure = False` and one manual exposure, then make both versions from it.
 
 Use a dedicated tool when it completes the operation. For linked edits with known inputs, group 2–5 changes in a saved ThreeD script (at most 10). Inspect the result when the next decision depends on it. Check
 `describe_package(package="ThreeD", section="settings")` for supported calls and signatures.
 Omit `section` for the index when the relevant API is unclear. For a saved script, load `files` if you need workspace write access; run with `packages="ThreeD"` and omit `attachments` when there are none.
-Before an expensive final, identify what the viewer must be able to see. Check a small shaded frame from each delivery camera. If a part seems absent, use OBJECT markup from the same camera. Its pixel count measures visible coverage. Inspect the shaded detail for readability.
+Check a small shaded frame from each delivery camera at the final aspect ratio. Use `get_viewport_screenshot` from `threed-looking` with `markup=false` and scene lighting. If a feature disappears, OBJECT markup can establish coverage. Check reflections, transmission or bounce on the delivery engine when they matter. Once the intended detail reads, launch the final raster with a separate `render_scene` call on that saved revision so the user sees progress. Inspect its PNG.
 Chain edits that need one another through the exact returned attachments. Reads can share one revision. Two edits from that same input create separate branches. After an interruption check the candidate input with `get_scene_info(scene=source, faces="false")` (from `threed-looking`) or inspect the named object before resuming. If the expected subject is missing, recover its saved revision. If none is available, ask for the source or approval to rebuild it.
 Use GPU for fast viewport checks (`hardware=true`). Use scanline when GPU is unavailable or to compare a suspect GPU frame from the same view.
 

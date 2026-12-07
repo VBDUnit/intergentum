@@ -10,12 +10,12 @@ Choose a shot in which the intended feature reads first and the rest of the scen
 
 ## Choosing an operation
 
-Check the saved camera pose and lens. Compare candidate frames at the same aspect ratio and use a named camera for the render.
+Inspect the existing camera and identify the feature the shot must show. Set the position and a world target together. For a target object, use `camera.constraints.new(type="TRACK_TO").target = target_object`. For an offset feature choose a marker at that feature. On the saved revision use `analyze_model` from `threed-looking` for the named camera, depth range and framing at delivery aspect.
 
 Use a dedicated tool when it completes the operation. For linked edits with known inputs, group 2–5 changes in a saved ThreeD script (at most 10). Inspect the result when the next decision depends on it. Check
 `describe_package(package="ThreeD", section="bpy_view")` for supported calls and signatures.
 Omit `section` for the index when the relevant API is unclear. For a saved script, load `files` if you need workspace write access; run with `packages="ThreeD"` and omit `attachments` when there are none.
-Check framing from the named camera at delivery aspect. If the identifying feature is hidden, compare another angle. An OBJECT-marked view with the same camera reports visible pixels by object. For a feature on the same object, check the feature itself in the shaded or SURFACE view.
+A projected box can land in frame while foreground geometry hides the feature. If the identifying feature is hidden, compare another angle with light and lens held stable. An OBJECT-marked view with the same camera reports visible pixels by object. For a feature on the same object, check the feature itself in the shaded or SURFACE view.
 Chain edits that need one another through the exact returned attachments. Reads can share one revision. Two edits from that same input create separate branches. After an interruption check the candidate input with `get_scene_info(scene=source, faces="false")` (from `threed-looking`) or inspect the named object before resuming. If the expected subject is missing, recover its saved revision. If none is available, ask for the source or approval to rebuild it.
 Use GPU for fast viewport checks (`hardware=true`). Use scanline when GPU is unavailable or to compare a suspect GPU frame from the same view.
 
@@ -328,7 +328,7 @@ m3d.save(output_dir + "/top.m3d")
 
 ## Verify
 
-- The hero feature and its silhouette read at a glance. For a washer, check whether the chosen view shows the bore and enough of the side or top to convey thickness.
+- The identifying feature and silhouette read at delivery size. Check its visible surface from the named camera, including anything that can occlude it.
 - Compare apparent proportions against a known orthographic view. If the near end looks too large only in the camera frame, adjust the camera distance and lens.
 - After moving the camera, check `clip_start` and `clip_end` against the new depth of the subject. Check the named camera and the output aspect ratio before delivering the final render.
 - If the camera angle changes, recheck the key reflection and edge separation.

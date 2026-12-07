@@ -5,16 +5,21 @@
 # run_python_file • packages="ThreeD" • inputs: source = readable path to prepare_studio_render_scene.m3d (or your scene with the named subjects)
 # Bind destination to a writable workspace folder in inputs; grant that folder w in paths.
 import bpy, m3d
+from mathutils import Vector
 # Each run starts fresh. Restore the chosen revision before touching anything.
 m3d.load(source, replace=True)
 
 subject = bpy.data.objects["Subject"]
-bpy.ops.object.light_add(type="AREA", location=(0.08, -0.13, 0.09))
+# Offsets and panel sizes below are in metres. The new lamp is at scene root.
+unit = bpy.context.scene.unit_settings.scale_length
+target = subject.matrix_world.to_translation()
+position = target + Vector((0.08, -0.13, 0.06)) / unit
+bpy.ops.object.light_add(type="AREA", location=position.to_tuple())
 lamp = bpy.context.object
 lamp.name = "Fill"
-# A panel emits toward its local minus Z. Aim it after setting its position.
-lamp.rotation_euler = (subject.location-lamp.location).to_track_quat("-Z","Y").to_euler()
-lamp.data.size = 0.12
+# Track the subject origin in world space, including its parent transform.
+lamp.constraints.new(type="TRACK_TO").target = subject
+lamp.data.size = 0.12 / unit
 lamp.data.energy = 0.13
 lamp.data.color = (1, 0.96, 0.9)
 

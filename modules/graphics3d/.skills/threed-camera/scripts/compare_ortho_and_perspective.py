@@ -10,12 +10,18 @@ m3d.load(source, replace=True)
 
 subject, hero = bpy.data.objects["Subject"], bpy.data.objects["Hero"]
 
-bpy.ops.object.camera_add(location=hero.location.to_tuple(),rotation=hero.rotation_euler.to_tuple())
+# A child with an identity local pose shares Hero's evaluated pose, including a rig or TRACK_TO.
+bpy.ops.object.camera_add()
 technical = bpy.context.object
 technical.name = "Technical"
+technical.parent = hero
 technical.data.type = "ORTHO"
-technical.data.ortho_scale = subject.dimensions.x*1.65
-technical.data.clip_start = 0.001
+pose = subject.matrix_world
+centre = pose.to_translation()
+diameter = 2 * max([(pose @ v.co - centre).length for v in subject.data.vertices])
+technical.data.ortho_scale = diameter * 1.65
+technical.data.clip_start = hero.data.clip_start
+technical.data.clip_end = hero.data.clip_end
 # Keep the original as the active delivery camera. Inspect camera="Hero, Technical", layout="frames".
 bpy.context.scene.camera = hero
 

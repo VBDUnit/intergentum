@@ -10,13 +10,23 @@ m3d.load(source, replace=True)
 
 subject, hero = bpy.data.objects["Subject"], bpy.data.objects["Hero"]
 
-from mathutils import Vector
-# For a round subject the vertical field of view is the limiting axis of this landscape shot.
-radius = max(subject.dimensions)/2
-distance = radius*1.35*2*hero.data.lens/24 + radius
-direction = (hero.location-subject.location).normalized()
-hero.location = subject.location + direction*distance
-hero.rotation_euler = (subject.location-hero.location).to_track_quat("-Z","Y").to_euler()
+# Frame the named round mesh from its present camera position. Its origin is the centre.
+# Take world-space radii so a scaled or rotated parent is included in the fit.
+pose = subject.matrix_world
+centre = pose.to_translation()
+radius = max([(pose @ v.co - centre).length for v in subject.data.vertices])
+distance = (hero.matrix_world.to_translation() - centre).length
+if radius <= 0 or distance <= radius:
+    raise ValueError("A perspective fit needs a camera outside this subject. Use frame_objects to place it.")
 
-# Keep the input revision available for comparison or recovery.
+# Keep the viewpoint for perspective. Fit the shorter side with a 35% margin.
+aspect = bpy.context.scene.render.resolution_x / bpy.context.scene.render.resolution_y
+hero.data.type = "PERSP"
+hero.data.sensor_fit = "VERTICAL"
+gate = hero.data.sensor_height * min(1, aspect)
+hero.data.lens = gate * (distance - radius) / (2 * radius * 1.35)
+hero.data.shift_x, hero.data.shift_y = 0, 0
+hero.constraints.new(type="TRACK_TO").target = subject
+
+# Check Hero at this aspect ratio on the saved revision.
 m3d.save(destination + "/frame_subject_without_floor.m3d")

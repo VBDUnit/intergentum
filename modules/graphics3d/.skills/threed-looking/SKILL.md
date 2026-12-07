@@ -15,8 +15,8 @@ Use `get_viewport_screenshot` with a comma-separated view list for a contact she
 For scene measurements use the relevant inspection tool. For a scripted check, inspect
 `describe_package(package="ThreeD", section="bpy_view")` for supported calls and signatures.
 Omit `section` for the index when the relevant API is unclear. Use granted inspection tools for a read-only review. If you have a writable script folder, run a saved check with `packages="ThreeD"` and omit `attachments` when there are none.
-Choose evidence for the question. An inventory confirms the object exists, the bounds locate it, and an OBJECT-marked view counts its visible pixels in that shot. Inspect the full scene from the delivery camera to include occluders.
-Chain edits that need one another through the exact returned attachments. Reads can share one revision. Two edits from that same input create separate branches. After an interruption check the candidate input with `get_scene_info(scene=source, faces="false")` (from `threed-looking`) or inspect the named object before resuming. If the expected subject is missing, recover its saved revision. If none is available, ask for the source or approval to rebuild it.
+Choose evidence for the question and use the exact saved revision. An inventory answers presence, world bounds answer extent, and OBJECT markup counts visible pixels including occlusion from other objects. For lighting or finish use the same camera with scene materials and scene lights. For a dimension stop once the measurement answers it.
+When comparing two revisions, say which measurement or view belongs to each. If the subject is missing after an interruption, inspect the candidate input by name before continuing the review.
 At geometry milestones and before delivering a model, survey all six sides in one `get_viewport_screenshot(views="sides", …)` call. Check required symmetry and spacing in the revealing projection. Verify stated dimensions and intervals numerically and identify any measurement still unverified.
 Use GPU for fast viewport checks (`hardware=true`). Use scanline when GPU is unavailable or to compare a suspect GPU frame from the same view.
 

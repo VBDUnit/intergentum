@@ -15,12 +15,12 @@ vertices`).
 
 ## Choosing an operation
 
-A single primitive can be placed with its creation tool. For a regular pattern, keep spacing, count and orientation together in the script.
+Identify what the brief measures in the result. Inspect the supplied geometry and units first. A group can place a primitive and its related instances. Before repeating it, read back a world-space span or spacing from the saved model and compare it with the requested value.
 
 Use a dedicated tool when it completes the operation. For linked edits with known inputs, group 2–5 changes in a saved ThreeD script (at most 10). Inspect the result when the next decision depends on it. Check
 `describe_package(package="ThreeD", section="bpy_edit")` for supported calls and signatures.
 Omit `section` for the index when the relevant API is unclear. For a saved script, load `files` if you need workspace write access; run with `packages="ThreeD"` and omit `attachments` when there are none.
-Before building an array, verify one instance and one placement. Compute centres and orientations from the same origin and axes. Check the diameter, spacing or silhouette that defines the pattern before repeating it. For tool primitives read [object types and dimensions](references/object-types.md).
+For a regular pattern verify its first interval and orientation in a common coordinate frame. Object locations in different parent frames can look equal while their geometry is far apart. Use an end or side view if a measured span leaves alignment ambiguous. For tool primitives read [object types and dimensions](references/object-types.md).
 Chain edits that need one another through the exact returned attachments. Reads can share one revision. Two edits from that same input create separate branches. After an interruption check the candidate input with `get_scene_info(scene=source, faces="false")` (from `threed-looking`) or inspect the named object before resuming. If the expected subject is missing, recover its saved revision. If none is available, ask for the source or approval to rebuild it.
 At geometry milestones and before delivering a model, survey all six sides in one `get_viewport_screenshot(views="sides", …)` call. Check required symmetry and spacing in the revealing projection. Verify stated dimensions and intervals numerically and identify any measurement still unverified.
 

@@ -271,15 +271,82 @@ print("applied", label.data.font.name)
         self.assertIn('kept serif', answer)
         self.assertIn('applied sans', answer)
 
+    async def test_light_example_at_a_transformed_target_in_metres_and_millimetres(self):
+        from kernel.lib import yaml
+        from modules.files.tools.textfile import NUMBER_ARROW
+        from modules.graphics3d.lib.micro3d import decode_m3d
+        from modules.graphics3d.lib.micro3d_masks.blender import LightData
+
+        self.allow_loud('roles.grouping_overflow')
+        self.register(self.kernel, 'finish_task', arguments=(A('answer'), A('attachments', 'chunks', optional=True)))
+        self.register(self.kernel, 'set_my_name', arguments=(A('text'),))
+        worker = self.agent()
+        await self.call_module_async('roles', 'roles_set', worker, 'worker')
+        await self.wait_skill('threed-lighting')
+        await self.call_from_feed(worker, 'load_skill', skill_name='threed-lighting')
+        folder = Path(self.catalog().find('threed-lighting').folder)
+        workspace = Path(self.workspace)
+        example = workspace / 'fill.py'
+        shutil.copyfile(folder / 'scripts/fill_a_shadow_without_flattening.py', example)
+
+        # Execute the calculation printed in the reference through the ordinary worker role.
+        response = await self.call_from_feed(worker, 'read_file', path=str(folder / 'references/power-and-colour.md'))
+        displayed = '\n'.join(c.text for c in response.chunks if isinstance(c, TextChunk))
+        reference = '\n'.join(line.split(NUMBER_ARROW, 1)[-1] for line in displayed.splitlines())
+        self.assertIn('```yaml\n', reference)
+        call = yaml.load(reference.split('```yaml\n', 1)[1].split('```', 1)[0])
+        answer = await self.call_from_feed(worker, call['tool'], inputs=call['inputs'], expression=call['expression'])
+        self.assertIn('side_m=0.30 key_W=9.00 fill_W=2.25', ''.join(c.text for c in answer.chunks if isinstance(c, TextChunk)))
+
+        fixture = """import bpy, m3d
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.context.scene.unit_settings.scale_length = unit
+bpy.ops.object.empty_add(location=(1/unit, -0.5/unit, 0), rotation=(0, 0, 0.6))
+mount = bpy.context.object
+mount.scale = (-1, 1.5, 1.2)
+bpy.ops.mesh.primitive_cube_add(size=0.06/unit)
+subject = bpy.context.object
+subject.name = "Subject"
+subject.parent = mount
+subject.location = (0.12/unit, 0, 0.03/unit)
+m3d.save(source)
+"""
+        for unit in (1, 0.001):
+            with self.subTest(metres_per_unit=unit):
+                source = workspace / 'mounted.m3d'
+                await self.call_from_feed(worker, 'run_python', packages='ThreeD', script=fixture,
+                                          inputs=f'unit: {unit}\nsource: {source}', paths=f'{workspace} rw')
+                generated = workspace / 'fill_a_shadow_without_flattening.m3d'
+                generated.unlink(missing_ok=True)
+                answer = await self.call_from_feed(worker, 'run_python_file', path=str(example), packages='ThreeD',
+                                                   inputs=f'source: {source}\ndestination: {workspace}', paths=f'{workspace} rw')
+                self.assertTrue(generated.exists(), ''.join(c.text for c in answer.chunks if isinstance(c, TextChunk)))
+                scene = decode_m3d(generated.read_bytes()).scene
+                self.assertEqual(scene.unit, unit)
+                nodes = {node.name: node for node in scene.iter_nodes()}
+                matrix = nodes['Fill'].world_matrix()
+                lamp = matrix.transform_point(0, 0, 0)
+                target = nodes['Subject'].world_matrix().transform_point(0, 0, 0)
+                delta = tuple(t - p for t, p in zip(target, lamp))
+                self.assertAlmostEqual(math.hypot(*delta) * unit, math.hypot(0.08, -0.13, 0.06), places=6)
+                axis = matrix.transform_dir(0, 0, -1)
+                cosine = sum(a*d for a,d in zip(axis, delta)) / (math.hypot(*axis) * math.hypot(*delta))
+                self.assertAlmostEqual(cosine, 1.0, places=6)
+                data = LightData.from_lib(nodes['Fill'].payload, unit=unit)
+                self.assertAlmostEqual(data.size * unit, 0.12)
+                self.assertAlmostEqual(data.energy, 0.13)
+
     async def test_stock_workers_discover_read_and_execute_examples(self):
         from tests.base import ROOT
         from modules.graphics3d.lib.micro3d import CADBody, decode_m3d
+        from modules.graphics3d.lib.micro3d_masks.blender import LightData
         self.allow_loud('roles.grouping_overflow')
         self.register(self.kernel, 'finish_task', arguments=(A('answer'), A('attachments', 'chunks', optional=True)))
         self.register(self.kernel, 'set_my_name', arguments=(A('text'),))
         workspace = Path(self.workspace)
-        seed = Path(ROOT, 'modules/graphics3d/.workspace_seed/3d/teapot_studio.m3d')
-        shutil.copyfile(seed, workspace / seed.name)
+        seed_folder = Path(ROOT, 'modules/graphics3d/.workspace_seed/3d')
+        for name in ('teapot_studio.m3d', 'gallery.m3d', 'street-pavilion.m3d'):
+            shutil.copyfile(seed_folder / name, workspace / name)
         skills = ('cad', 'rendering', 'materials', 'lighting', 'modeling', 'detailing', 'looking', 'camera', 'diagnostics')
         for suffix in skills:
             name = 'threed-' + suffix
@@ -318,7 +385,9 @@ print("applied", label.data.font.name)
                         inputs.append(f'font_path: {workspace / "absent.ttf"}')
                     if 'm3d.load(comparison' in code:
                         inputs.append(f'comparison: {workspace / "shape_a_metal_highlight.m3d"}')
-                    result = await self.call_from_feed(worker, 'run_python', packages='ThreeD', script=code+'\nprint("example finished")',
+                    runnable = workspace / path.name
+                    runnable.write_text(code+'\nprint("example finished")', encoding='utf-8')
+                    result = await self.call_from_feed(worker, 'run_python_file', packages='ThreeD', path=str(runnable),
                                                        inputs='\n'.join(inputs), paths=f'{workspace} rw')
                     self.assertIn('example finished', text(result))
                     if 'm3d.save(' in code:
@@ -349,6 +418,34 @@ print("applied", label.data.font.name)
         self.assertEqual(text_node.payload.text, 'ОБЪЁМ')
         low, high = scene.measure(text_node).box
         self.assertAlmostEqual(high[2] - low[2], 0.003)
+
+        studio = output('prepare_studio_render_scene')
+        self.assertTrue(studio.auto_exposure)
+        control = output('isolate_key_baseline')
+        key_only = output('isolate_key_for_test_frame')
+        for locked in (control, key_only, output('prepare_repeatable_render_pair')):
+            self.assertFalse(locked.auto_exposure)
+            self.assertEqual(locked.exposure_compensation, studio.exposure_compensation)
+
+        def energies(scene):
+            return {node.name: LightData.from_lib(node.payload, scene.unit).energy for node in scene.lights()}
+        self.assertEqual(energies(control)['Key'], energies(key_only)['Key'])
+        self.assertGreater(energies(control)['Fill'], 0)
+        self.assertEqual(energies(key_only)['Fill'], 0)
+
+        def key_distance(scene):
+            nodes = {node.name: node for node in scene.iter_nodes()}
+            return math.dist(nodes['Key'].world_matrix().transform_point(0, 0, 0),
+                             nodes['Subject'].world_matrix().transform_point(0, 0, 0))
+
+        doubled = output('size_area_key_by_distance')
+        self.assertAlmostEqual(key_distance(doubled), 2 * key_distance(studio))
+        self.assertAlmostEqual(energies(doubled)['Key'], 4 * energies(studio)['Key'])
+        pair = {node.name: node for node in output('compare_ortho_and_perspective').cameras()}
+        for direction in ((1, 0, 0), (0, 1, 0), (0, 0, -1)):
+            a = pair['Technical'].world_matrix().transform_dir(*direction)
+            b = pair['Hero'].world_matrix().transform_dir(*direction)
+            self.assertLess(math.dist(a, b), 1e-6)
 
         cameras = {node.name: node for node in output('choose_three_quarter_view').cameras()}
         hero, end = cameras['Hero'], cameras['EndOn']

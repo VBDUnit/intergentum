@@ -9,10 +9,13 @@ m3d.load(source, replace=True)
 
 subject = bpy.data.objects["Subject"]
 unit = bpy.context.scene.unit_settings.scale_length
+# Measure to this subject's origin. For an offset feature choose a marker at the surface.
+target = subject.matrix_world.to_translation()
 for lamp in bpy.context.scene.objects:
     if lamp.type == "LIGHT":
         if lamp.data.type == "SUN":
-            print(lamp.name,lamp.data.energy,"W/m2")
+            print(lamp.name,lamp.data.energy,"W/m² (directional)")
         else:
-            metres = (lamp.location-subject.location).length*unit
+            metres = (lamp.matrix_world.to_translation() - target).length * unit
             print(lamp.name,lamp.data.energy,"W at",metres,"m")
+# analyze_model on the saved revision reports the emitting side or spot cone for the subject.

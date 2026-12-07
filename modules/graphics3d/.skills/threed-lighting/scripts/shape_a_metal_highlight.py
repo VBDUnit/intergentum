@@ -11,11 +11,11 @@ m3d.load(source, replace=True)
 key = bpy.data.objects["Key"]
 # Set RECTANGLE first; a square ignores the independent second dimension.
 key.data.shape = "RECTANGLE"
-key.data.size = 0.024
-key.data.size_y = 0.135
-# Keep the world subdued. The dark region beside the strip describes curvature.
-key.data.energy = 0.9
-print(key.name, key.data.size, key.data.size_y)
+unit = bpy.context.scene.unit_settings.scale_length
+key.data.size = 0.024 / unit
+key.data.size_y = 0.135 / unit
+# Hold the previous watts and world fixed to see the effect of redistributing the light.
+print(key.name, "strip in metres", key.data.size * unit, key.data.size_y * unit, "watts", key.data.energy)
 
 # Keep the input revision available for comparison or recovery.
 m3d.save(destination + "/shape_a_metal_highlight.m3d")

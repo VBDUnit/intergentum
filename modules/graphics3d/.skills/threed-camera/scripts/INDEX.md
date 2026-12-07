@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+<!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Runnable threed-camera examples
 
 Check the saved camera pose and lens. Compare candidate frames at the same aspect ratio and use a named camera for the render.
@@ -8,7 +10,7 @@ The studio fixture comes from `threed-rendering/scripts/prepare_studio_render_sc
 
 - [choose_three_quarter_view.py](choose_three_quarter_view.py) — Bind `source` to `3d/teapot_studio.m3d` from the seeded workspace. Render EndOn and Hero to see how azimuth separates the spout and handle.
 - [compare_ortho_and_perspective.py](compare_ortho_and_perspective.py) — Add an orthographic comparison camera at the Hero pose. Request both named cameras.
-- [frame_subject_without_floor.py](frame_subject_without_floor.py) — Set a safe subject-only frame for a sphere; the floor size has no influence.
+- [frame_subject_without_floor.py](frame_subject_without_floor.py) — Fit the lens to the round subject from the existing camera position, with room around its silhouette.
 - [place_subject_on_thirds.py](place_subject_on_thirds.py) — Shift the principal point to leave space beside the subject. Inspect its screen position.
 - [use_leading_lines_in_a_set.py](use_leading_lines_in_a_set.py) — Aim two thin stage rails toward the subject. Check the rails from the saved Hero camera.
 
