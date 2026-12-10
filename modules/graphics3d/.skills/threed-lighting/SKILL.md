@@ -9,8 +9,8 @@ description: Places and aims lights for outdoor, interior and studio shots. Use 
 Start from the supplied scene and delivery camera. Choose what the viewer should read — a face in window light,
 a silhouette at night, a finish on a studio stand. Inspect the existing sources, world, subject size and scene units.
 
-1. Choose a [lighting setup](references/lighting-setups.md) for the shot. Measure key-to-target distance in metres.
-   Use the worker's `calculate` tool with [measured starting points and a worked calculation](references/power-and-colour.md)
+1. Choose a [lighting setup](references/lighting-setups.md) for the shot. For local lights measure key-to-target distance in metres. For SUN choose direction, angular size and irradiance. For environment lighting inspect strength and the illumination or reflections reaching the subject.
+   For local source scaling use the worker's `calculate` tool with [measured starting points and a worked calculation](references/power-and-colour.md)
    for size, optical power and fill. Use the same arithmetic in a ThreeD script that already has the measurements.
 2. Place the source and give it an explicit target. After setting the position of a new AREA or SPOT, use
    `lamp.constraints.new(type="TRACK_TO").target = target_object`. This tracks the object's origin.

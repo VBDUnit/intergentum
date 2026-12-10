@@ -6,7 +6,7 @@ description: Composes 3D shots with camera placement, perspective, lens and fram
 ---
 # Camera and composition for a 3D scene
 
-Choose a shot in which the intended feature reads first and the rest of the scene supports it. Start with the aspect ratio of the final image.
+Choose a shot in which the intended feature reads first and the rest of the scene supports it. For a supplied viewpoint verify its subject and crop at delivery aspect. Follow the composition steps below when choosing a new shot. For comparable views keep subject scale and exposure consistent.
 
 ## Choosing an operation
 

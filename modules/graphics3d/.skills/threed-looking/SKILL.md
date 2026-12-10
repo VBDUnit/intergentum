@@ -17,7 +17,7 @@ For scene measurements use the relevant inspection tool. For a scripted check, i
 Omit `section` for the index when the relevant API is unclear. Use granted inspection tools for a read-only review. If you have a writable script folder, run a saved check with `packages="ThreeD"` and omit `attachments` when there are none.
 Choose evidence for the question and use the exact saved revision. An inventory answers presence, world bounds answer extent, and OBJECT markup counts visible pixels including occlusion from other objects. For lighting or finish use the same camera with scene materials and scene lights. For a dimension stop once the measurement answers it.
 When comparing two revisions, say which measurement or view belongs to each. If the subject is missing after an interruption, inspect the candidate input by name before continuing the review.
-At geometry milestones and before delivering a model, survey all six sides in one `get_viewport_screenshot(views="sides", …)` call. Check required symmetry and spacing in the revealing projection. Verify stated dimensions and intervals numerically and identify any measurement still unverified.
+At geometry milestones and before model delivery, inspect all six sides of the current revision. Use the existing overview when legible. If missing, request views="sides" in one viewport call. For an unresolved detail, inspect its section or a close-up. Check required symmetry and spacing in the revealing projection. Verify stated dimensions and intervals numerically and identify any measurement still unverified.
 Use GPU for fast viewport checks (`hardware=true`). Use scanline when GPU is unavailable or to compare a suspect GPU frame from the same view.
 
 ## Runnable examples
@@ -36,10 +36,10 @@ visibility, take one OBJECT-marked view with that camera and read the subject pi
 
 This skill grants ThreeD for run_python_file and describe_package, and blender for run_shell_command.
 For a review, load the named attachment and combine related observations in one short script.
-Print the relevant measurements. Report corrections to the task giver when reviewing. When assigned to edit, revise the saved script for one change or a small group (at most ten changes including loops), save a distinct .m3d and check it.
+Print the relevant measurements. Report corrections to the task giver when reviewing.
 Stop the script where a measurement, a visual check or a tool report determines the next edit.
 Edited tool attachments reach inference with their full ID and report. Request the views needed for the specific visual check.
-When reporting a defect, identify the exact attachment that still meets the requirement and what you checked there. For example, if the opening is visible in `scene (2).m3d` and the camera clips it in `scene (3).m3d`, report both names and identify (2) as the input for correcting the camera. Use the actual names from the feed. If a summary leaves the version uncertain, inspect that camera view.
+When reporting a defect, identify the exact attachment that still meets the requirement and what you checked there. For example, if the opening is visible in `scene (2).m3d` and the camera clips it in `scene (3).m3d`, report both names and identify (2) as the input for correcting the camera. Identify each revision by its full attachment ID. If a summary leaves the version uncertain, inspect that camera view.
 
 Choose one projection that answers the question. For a planar CAD face, pass its tag or selector to get_object_info and compare the part-local frame and UV ranges. Compare two named versions to locate the first change.
 
@@ -742,7 +742,7 @@ For a text-only view, request a targeted ASCII projection and read its legend al
   or the available geometry. State which dimension you confirmed when only bounds are available. For an
   STL without a known scale, report lengths in model units.
 - "Touches", "intersects", "inside" — only from `analyze_model`, never from eyes.
-- Every object you name is in the tree; every face you name carries its label on a picture you attached.
+- Identify measured objects and faces from the report. Attach a labelled view when the question requires visual identification.
 
 ## Edge cases
 

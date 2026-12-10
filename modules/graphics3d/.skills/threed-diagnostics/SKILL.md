@@ -47,7 +47,7 @@ For a review, load the named attachment and combine related observations in one 
 Print the relevant measurements. Report corrections to the task giver when reviewing. When assigned to edit, revise the saved script for one change or a small group (at most ten changes including loops), save a distinct .m3d and check it.
 Stop the script where a measurement, a visual check or a tool report determines the next edit.
 Edited tool attachments reach inference with their full ID and report. Request the views needed for the specific visual check.
-When reporting a defect, identify the exact attachment that still meets the requirement and what you checked there. For example, if the opening is visible in `scene (2).m3d` and the camera clips it in `scene (3).m3d`, report both names and identify (2) as the input for correcting the camera. Use the actual names from the feed. If a summary leaves the version uncertain, inspect that camera view.
+When reporting a defect, identify the exact attachment that still meets the requirement and what you checked there. For example, if the opening is visible in `scene (2).m3d` and the camera clips it in `scene (3).m3d`, report both names and identify (2) as the input for correcting the camera. Identify each revision by its full attachment ID. If a summary leaves the version uncertain, inspect that camera view.
 
 Compare the last accepted attachment with the suspect revision under the same view and settings. Identify the first defective change and name the exact scene to resume.
 
@@ -323,11 +323,11 @@ if scene.camera:
 
 **Separate tool.** With `threed-looking` loaded, request `get_viewport_screenshot(scene="<scene attachment ID>", camera="Cam", markup="false", max_size="480")` using the reported camera. Compare the cut edge against the delivery frame before prescribing a camera change.
 
-1. [ ] Establish what to check. Identify the subject, expected measurements or proportions, desired material and intended camera. Keep the original scene and a baseline image available for comparison.
-2. [ ] Check shape. Look at two labelled orthographic angles and compare bounds and important dimensions to the brief. Use `analyze_model` to check closure and contacts and `get_object_info` for pose, scale, materials or camera settings. On text input, use separate ASCII views for the silhouette and the reports for dimensions and topology.
-3. [ ] Check the delivery frame. Inspect it small for subject separation, balance and silhouette. Inspect the highlights, shadowed features, edges and contacts at full size. Use the actual engine and camera named by the result. A labelled geometry view is a control for form.
-4. [ ] Locate a symptom in the table. Run the smallest control that can separate its likely causes. Keep the other settings fixed. For example, compare the plain camera frame with an orthographic view to distinguish perspective from proportion errors.
-5. [ ] If the task authorizes a correction, change the most likely cause and rerender the same view. Verify the identified defect improved and check nearby details for regressions. If the task is a review, give the observed evidence and the next diagnostic check.
+Choose the check from the symptom and the available input.
+
+- Image alone: locate the affected region. Measure the displayed pixels for a tone or colour question. Report possible scene causes as hypotheses.
+- Scene alone: use bounds, topology, contacts or camera projection for the property in question. Request a shaded camera view when appearance or occlusion matters.
+- Scene and frame: match the revision, camera and engine. Choose one control from the table and keep the other settings fixed. If a repair is requested, repeat that check after the edit. For a review, finish once the evidence answers the question.
 
 | Symptom | How to identify it and test the cause |
 | --- | --- |

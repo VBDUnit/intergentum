@@ -9,7 +9,7 @@ description: Builds and edits 3D meshes and scenes and exchanges STL, GLB and SA
 Build a scene in small batches. After switching interfaces or reconstructing geometry, measure one defining dimension of the saved object before adding the next feature. Compare the measured full span with the requested size in scene units. Edits return a **report**, **contacts** and a **new scene version**. After each batch,
 verify the saved version using measurements or the views needed to check the change. Record what you saw before editing again or exporting.
 
-A scene is a `.m3d` attachment. Each successful tool edit attaches a new version. Copy its actual feed name into `scene` when continuing that edit. Axes are Blender's:
+A scene is a `.m3d` attachment. Each successful tool edit attaches a new version. Pass its full attachment ID in `scene` when continuing that edit. Axes are Blender's:
 Z is up, rotations are Euler XYZ in radians, names and parameters are Blender's (`CUBE size`, `CYLINDER radius depth
 vertices`).
 
@@ -22,7 +22,7 @@ Use a dedicated tool when it completes the operation. For linked edits with know
 Omit `section` for the index when the relevant API is unclear. For a saved script, load `files` if you need workspace write access; run with `packages="ThreeD"` and omit `attachments` when there are none.
 For a regular pattern verify its first interval and orientation in a common coordinate frame. Object locations in different parent frames can look equal while their geometry is far apart. Use an end or side view if a measured span leaves alignment ambiguous. For tool primitives read [object types and dimensions](references/object-types.md).
 Chain edits that need one another through the exact returned attachments. Reads can share one revision. Two edits from that same input create separate branches. After an interruption check the candidate input with `get_scene_info(scene=source, faces="false")` (from `threed-looking`) or inspect the named object before resuming. If the expected subject is missing, recover its saved revision. If none is available, ask for the source or approval to rebuild it.
-At geometry milestones and before delivering a model, survey all six sides in one `get_viewport_screenshot(views="sides", …)` call. Check required symmetry and spacing in the revealing projection. Verify stated dimensions and intervals numerically and identify any measurement still unverified.
+At geometry milestones and before model delivery, inspect all six sides of the current revision. Use the existing overview when legible. If missing, request views="sides" in one viewport call. For an unresolved detail, inspect its section or a close-up. Check required symmetry and spacing in the revealing projection. Verify stated dimensions and intervals numerically and identify any measurement still unverified.
 
 ## Runnable examples
 
@@ -1475,10 +1475,7 @@ section before choosing the `bpy`, `cadquery`, `trimesh` or `m3d` facade.
   chosen facade supports the planned edits on loaded objects. For a scene in your feed, pass its full ID in `attachments`,
   for example `m3d.load(feed_attachments_dir + "/" + attachment_filenames[source], replace=True)`, with that ID also in `inputs.source`. At the end of the batch
   save the scene with `m3d.save(feed_attachments_dir + "/checkpoint.m3d")`, then print the bounded summary from
-  `m3d.report()`. For the full journal use `m3d.report(max_bytes=0)` and write it to a file. Check the relevant view
-  on that attachment or end the script with
-  `m3d.views(n=6, mode="faces", renderer="projection", path=feed_attachments_dir + "/batch-views.png")`.
-  Inspect the returned collage or its ASCII representation before the next run.
+  `m3d.report()`. For the full journal use `m3d.report(max_bytes=0)` and write it to a file. Inspect the automatic overview of the attached checkpoint. Request another view only for a question it leaves open.
 - If a procedural batch takes time, print a short marker after each major group. Save a usable scene before
   starting an expensive next group. Building, smoothing and assigning materials to many separate objects can
   repeatedly trigger contact checks even in a script that never renders. Keep objects separate where you need
@@ -1494,102 +1491,7 @@ section before choosing the `bpy`, `cadquery`, `trimesh` or `m3d` facade.
   and has nonzero area before submitting the buffers. `modifier_apply` applies the whole stack.
 - The bundled `blender` command provides `--help` and `--version`. Use the ThreeD facade for Blender-style editing.
 
-With an active object selected, use its world matrix to convert a point from local to world coordinates.
-
-```python
-import bpy, mathutils
-
-obj = bpy.context.object
-point = mathutils.Vector((1, 2, 3))
-print((obj.matrix_world @ point).to_tuple())
-```
-
-To render from a camera already in the scene, select it in `bpy` and omit `view`:
-
-```python
-import bpy
-
-bpy.context.scene.camera = bpy.data.objects["Camera B"]
-m3d.save(feed_attachments_dir + "/checkpoint.m3d")
-m3d.render(renderer="projection", size=(320, 240), path=feed_attachments_dir + "/chosen.png")
-m3d.render(renderer="projection", view="iso", size=(320, 240), path=feed_attachments_dir + "/iso.png")
-```
-
-`m3d.svg` and `m3d.ascii` follow the same camera selection when you omit `view`. Pass a named view such as
-`"iso"` for a fixed angle. In a fresh run, restore and verify the selection:
-
-```python
-import bpy
-
-m3d.load(feed_attachments_dir + "/" + list(attachment_filenames.values())[0], replace=True)
-print("Active camera", bpy.context.scene.camera.name)
-```
-
-Assigning `None` clears the live `bpy` selection. The native active camera still determines the `m3d` angle
-and becomes the `bpy` selection again when a checkpoint replaces the scene.
-
-### Check a small custom mesh
-
-Read the `bpy_edit` section of `describe_package(package="ThreeD")`. Make a single face from distinct
-vertices and check its material and socket names before expanding the mesh.
-
-~~~yaml
-tool: write_file
-path: temp/panel.py
-text: |
-  import bpy
-
-  bpy.ops.wm.read_factory_settings(use_empty=True)
-  mesh = bpy.data.meshes.new("Panel mesh")
-  mesh.from_pydata([(-1, -1, 0), (1, -1, 0), (0, 1, 0)], [], [(0, 1, 2)])
-  panel = bpy.data.objects.new("Panel", mesh)
-  bpy.context.collection.objects.link(panel)
-  bpy.data.materials.new("Slate")
-  panel.data.materials.append(bpy.data.materials["Slate"])
-  assert len(panel.data.polygons) == 1
-  assert panel.data.materials[0].name == "Slate"
-  material = bpy.data.materials["Slate"]
-  material.use_nodes = True
-  node = material.node_tree.nodes.get("Principled BSDF")
-  inputs = list(node.inputs.keys())
-  outputs = list(node.outputs.keys())
-  assert "Base Color" in inputs and "BSDF" in outputs
-  print("panel checked", len(panel.data.polygons), material.name)
-
-  bpy.ops.object.camera_add(location=(0, 0, 4))
-  bpy.context.object.name = "Panel camera"
-  bpy.context.scene.camera = bpy.context.object
-  m3d.save(feed_attachments_dir + "/panel.m3d")
-  print("rendering the first preview")
-  m3d.render(renderer="projection", size=(160, 120), path=feed_attachments_dir + "/panel-preview.png")
-~~~
-
-~~~yaml
-tool: run_python_file
-path: temp/panel.py
-packages: ThreeD
-~~~
-
-Use the delivered `.m3d` for the next run in `threed-rendering`. Use `.glb` through the documented
-export and import operations when exchanging model geometry.
-
-For a repeated form with variable radii, start an empty scene and build one row:
-
-```python
-import bpy
-
-bpy.ops.wm.read_factory_settings(use_empty=True)
-for i in range(4):
-    bpy.ops.mesh.primitive_uv_sphere_add(segments=16, ring_count=8, radius=0.2 + 0.05 * i, location=(i, 0, 0))
-print("First row complete", len(bpy.data.objects))
-m3d.save(feed_attachments_dir + "/row-a.m3d")
-print(m3d.report())
-```
-
-Call `get_viewport_screenshot(scene="<scene attachment ID>", views="sides", level="OBJECT", markup="true")`.
-Confirm the four spheres form a row in the top view and check their sizes separately. In a fresh run, start
-empty, select the checked attachment by ID and load it using `feed_attachments_dir + "/" + attachment_filenames[id]`, and build
-the next row before saving to a new name.
+For custom topology adapt [the indexed mesh example](scripts/build_indexed_mesh.py). For a pattern use [the repeating assembly](scripts/assemble_repeating_bays.py). Check winding or world-space spacing on the saved revision before building on it.
 
 ## Verify
 

@@ -35,6 +35,8 @@ For a black metal surface test a broad reflected panel before changing the base 
 
 ## Tools you get
 
+Use `set_material` for a surface finish, `set_material_nodes` for a node graph or `set_texture` for a texture. In a script inspect `list(node.inputs.keys())` and `list(node.outputs.keys())` on the actual node before binding or linking an unfamiliar socket.
+
 Use ThreeD through `run_python_file` and `describe_package`, or the virtual `blender` command. Check the assignment and its visible coverage with a viewport proof.
 
 ```tool-grants

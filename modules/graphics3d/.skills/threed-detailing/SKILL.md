@@ -6,8 +6,7 @@ description: Adds curves and modifiers to 3D models and repairs meshes. Use to s
 ---
 # Detailing a 3D scene
 
-Curves, modifiers and mesh repair on top of `threed-modeling`: load that skill first; its workflow, version names
-and checks hold here. Every edit answers with a report, contacts and a new version — pass the selected verified name in `scene`.
+Continue the supplied mesh or curve from its verified revision. Load threed-modeling when the task also requires base geometry or import. Pass the exact attachment ID in scene for a tool edit.
 After a batch, check the feature the brief depends on in the evaluated stack. Use a labelled view when a report leaves its location or silhouette ambiguous.
 
 ## Choosing an operation
@@ -19,7 +18,7 @@ Use a dedicated tool when it completes the operation. For linked edits with know
 Omit `section` for the index when the relevant API is unclear. For a saved script, load `files` if you need workspace write access; run with `packages="ThreeD"` and omit `attachments` when there are none.
 Test one edge, face or path segment on the saved input. Read back the applied width or profile extent and check that nearby clearance survives the modifier. For a closed body verify topology after the repair. Repeat the treatment once the representative detail works at the intended scale.
 Chain edits that need one another through the exact returned attachments. Reads can share one revision. Two edits from that same input create separate branches. After an interruption check the candidate input with `get_scene_info(scene=source, faces="false")` (from `threed-looking`) or inspect the named object before resuming. If the expected subject is missing, recover its saved revision. If none is available, ask for the source or approval to rebuild it.
-At geometry milestones and before delivering a model, survey all six sides in one `get_viewport_screenshot(views="sides", …)` call (load `threed-looking`). Check required symmetry and spacing in the revealing projection. Verify stated dimensions and intervals numerically and identify any measurement still unverified.
+At geometry milestones and before model delivery, inspect all six sides of the current revision. Use the existing overview when legible. If missing, request views="sides" in one viewport call. For an unresolved detail, inspect its section or a close-up. Check required symmetry and spacing in the revealing projection. Verify stated dimensions and intervals numerically and identify any measurement still unverified.
 
 ## Runnable examples
 
@@ -964,8 +963,7 @@ To bring a SAT body into the current scene, load `threed-modeling` and use
 ## Verify
 
 - The curve lies where you meant: its points in the report, the picture of the version.
-- Check the body's line in `analyze_model` for a closed mesh and a finite positive volume. Inspect the rim
-  visually to confirm that the intended cavity is present.
+- For a closed solid, check the body's line in `analyze_model` for a closed mesh and a finite positive volume. For an open surface or curve, verify its intended boundaries or endpoints.
 - After `mesh_cleanup` the face count and the look are as expected.
 
 ## Edge cases

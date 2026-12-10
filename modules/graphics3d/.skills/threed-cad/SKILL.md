@@ -21,7 +21,7 @@ Use a dedicated tool when it completes the operation. For linked edits with know
 Omit `section` for the index when the relevant API is unclear. For a saved script, load `files` if you need workspace write access; run with `packages="ThreeD"` and omit `attachments` when there are none.
 Build one feature on the intended body. Before patterning it, check its workplane, sign, measured depth or exit in section, and whether the resulting solid is closed when required. An accepted feature can still cut the wrong side. Use `get_object_info(scene, object_name, face=…)` for the drilling origin, axes and UV limits. For a revolve, distinguish the profile radius from the sweep angle in degrees.
 Chain edits that need one another through the exact returned attachments. Reads can share one revision. Two edits from that same input create separate branches. After an interruption check the candidate input with `get_scene_info(scene=source, faces="false")` (from `threed-looking`) or inspect the named object before resuming. If the expected subject is missing, recover its saved revision. If none is available, ask for the source or approval to rebuild it.
-At geometry milestones and before delivering a model, survey all six sides in one `get_viewport_screenshot(views="sides", …)` call. Check required symmetry and spacing in the revealing projection. Verify stated dimensions and intervals numerically and identify any measurement still unverified.
+At geometry milestones and before model delivery, inspect all six sides of the current revision. Use the existing overview when legible. If missing, request views="sides" in one viewport call. For an unresolved detail, inspect its section or a close-up. Check required symmetry and spacing in the revealing projection. Verify stated dimensions and intervals numerically and identify any measurement still unverified.
 
 ## Runnable examples
 
@@ -1040,22 +1040,11 @@ Keep the checked .m3d with its feature history. Export a copy in the requested e
 
 ### SAT exchange
 
-- Export the checked solid with `export_model(scene="<scene attachment ID>", object_name="part", format="sat", name="part")`.
-  SAT 7.0 carries geometry in millimetres. It supports planar faces, cylindrical walls and full circular conical
-  bands. A round countersink or chamfer transfers as a cone when both rims are complete circles on the same axis.
-  A cone ending at an apex or trimmed to a sector can cause the whole body to be skipped. Read the report and
-  identify the bodies actually transferred before sending the file. For a requested faceted substitute, keep the
-  analytic `.m3d` and export a checked `ToPoly` copy.
-- To bring in a SAT file, load `threed-modeling` for `import_model(filepath="part.sat")`. Read the import report,
-  verify dimensions and closure on the returned `.m3d`, and use the imported body as the base for subsequent features.
-  The original CAD history stays in its source document.
-- For scripts, use ThreeD. Use `m3d.import_file("part.sat")` followed by `m3d.report()`
-  to read a file, or `m3d.export("part.sat")` to write an exchange file and get its report. To export a specific
-  CadQuery workplane or shape, use `cq.exporters.export(part, "part.sat")` and read its returned report.
+For a requested SAT, export the checked body with `export_model` and compare the transferred bodies, dimensions and closure with the source. For analytic surface limits, faceted copies or script export, read `references/inputs.md`. Load `threed-modeling` for SAT import.
 
 ## Verify
 
-- **Check the saved result after each batch.** Use the returned measurements when they settle the question. Choose a view or section when position, overlap or the exit of a cut still needs evidence. For a full survey call
+- **Check the saved result after each batch.** Use the returned measurements when they settle the question. Choose a view or section when position, overlap or the exit of a cut still needs evidence. If the saved revision still lacks a full survey, call
   `get_viewport_screenshot(scene="<scene attachment ID>", views="sides", level="SURFACE", markup="true")` on the
   current version. For a hidden or unclear feature use `views="sides_and_corners"` or a larger single view.
   If the render arrives as ASCII, inspect its silhouette and the scene's titled ASCII views. Use the viewport

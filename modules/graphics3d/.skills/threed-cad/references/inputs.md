@@ -155,3 +155,18 @@ existing design through a revised base profile, keep the previous version and re
   putting the slope into the base profile. Test the relevant change on one edge or cut.
 - Check the new faces and their dimensions in section, confirm that the solid is closed, and check that a cut
   removed the expected volume. Save the verified version before applying the operation to the remaining edges.
+
+## SAT exchange details
+
+- Export the checked solid with `export_model(scene="<scene attachment ID>", object_name="part", format="sat", name="part")`.
+  SAT 7.0 carries geometry in millimetres. It supports planar faces, cylindrical walls and full circular conical
+  bands. A round countersink or chamfer transfers as a cone when both rims are complete circles on the same axis.
+  A cone ending at an apex or trimmed to a sector can cause the whole body to be skipped. Read the report and
+  identify the bodies actually transferred before sending the file. For a requested faceted substitute, keep the
+  analytic `.m3d` and export a checked `ToPoly` copy.
+- To bring in a SAT file, load `threed-modeling` for `import_model(filepath="part.sat")`. Read the import report,
+  verify dimensions and closure on the returned `.m3d`, and use the imported body as the base for subsequent features.
+  The original CAD history stays in its source document.
+- For scripts, use ThreeD. Use `m3d.import_file("part.sat")` followed by `m3d.report()`
+  to read a file, or `m3d.export("part.sat")` to write an exchange file and get its report. To export a specific
+  CadQuery workplane or shape, use `cq.exporters.export(part, "part.sat")` and read its returned report.

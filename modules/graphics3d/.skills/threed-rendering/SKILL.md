@@ -6,7 +6,7 @@ description: Produces final 3D renders with render_scene and sets up scene mater
 ---
 # Rendering a 3D scene
 
-Start from the supplied model when the task is visualization. Use its verified scene revision and select the camera or feature the viewer should see. Load `threed-modeling` when the task requires geometry edits.
+For a ready scene and a specified camera, verify that frame at delivery aspect and render it. For a designed shot, choose the viewpoint and lighting the brief leaves open. For technical views choose the projection, line drawing or markup that shows the requested feature. Use its verified scene revision and select the camera or feature the viewer should see. Load `threed-modeling` when the task requires geometry edits.
 
 ## Choosing an operation
 
@@ -737,15 +737,10 @@ m3d.save(feed_attachments_dir + "/render-ready.m3d")
 **Separate tool.** Test the crop at the same aspect ratio, then launch the heavy final as its own `render_scene(scene="<scene attachment ID>", camera="Cam", engine="CYCLES", resolution_x="960", resolution_y="540", samples="4")`. Follow progress and inspect the delivered PNG.
 
 For a designed render, use `threed-lighting` and `threed-camera` to choose a light setup and shot.
-Use `threed-diagnostics` to check a test frame from the delivery camera before the expensive render.
+Load `threed-diagnostics` if a defect in the test frame needs investigation.
 For SAT input, use `import_model` from `threed-modeling` and set up materials and lighting in the returned `.m3d`.
 
-For a camera and two standard angles in one result, use
-`render_scene(scene="<scene attachment ID>", camera="Cam", views="front, iso", resolution_x="480", resolution_y="270")`.
-Each PNG is 480×270. Finished frames are attached to the same answer and are kept if a later frame times out.
-For standard views alone, `views="quad"` gives a contact sheet with front, right, top and iso. Add
-`layout="frames"` to get four separate files. Use `views='front, camera:"Detail, close", iso'` for a specific order
-and camera names containing commas.
+For contact sheets, separate frames or technical line drawings, read [view layouts and SVG](references/view-layouts-and-svg.md).
 
 ## Save the final image
 
@@ -769,32 +764,6 @@ A single expensive frame can hit the script deadline even after the scene is rea
    Use the reported reason and last progress update to decide what to change before retrying.
 
 For a pixel-processing script or a file-based integration test, the [pixel fixture](scripts/preview_scene_lighting.py) shows how to write a thumbnail from a named camera. ThreeD also provides `m3d.svg` for line art and `m3d.ascii` for a text view.
-
-## SVG line drawings
-
-Use `m3d.svg()` in `run_python_file` with `packages="ThreeD"`. Use `describe_package(package="ThreeD", section="bpy_view")` for the method.
-Load the scene first. `edges="feature"` selects shape edges, `hard` selects sharp edges, `silhouette`
-selects outlines, and `all` includes the mesh edges. `hidden_line=True` (the default) removes occluded parts
-of the selected edges. `False` draws the selected edges through the geometry. Pass `path` to save the SVG.
-
-On a small draft, compare explicit values at the same camera, size and edge selection.
-
-```python
-import m3d
-
-# With the scene loaded and a camera named Cam.
-through = m3d.svg(camera="Cam", size=(400, 300), edges="all", hidden_line=False)
-visible = m3d.svg(camera="Cam", size=(400, 300), edges="all", hidden_line=True)
-print("SVGs match:", through == visible)
-```
-
-If they match, inspect the drawing and compare one other angle where you expect an edge to be occluded.
-Report which scene and views you checked and which produced a difference.
-
-The built-in SVG output is line art. Filled vector faces and a dashed layer for occluded edges are unavailable.
-If a brief asks for those features, show the closest built-in result and ask the requester to choose between a
-vector line drawing and a shaded raster frame. When delegating, pass on the requested format and the same
-choice. Agree on the scope with the requester before assigning or writing a custom exporter.
 
 ### Inspect a saved camera and deliver its frame
 
