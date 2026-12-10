@@ -2,6 +2,8 @@
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 import { Texts } from '../l1/texts.js';
 
+export const trashIcon = new URL('../assets/trash.svg', import.meta.url);
+
 const label = value => typeof value === 'function' ? value() : value;
 
 // Подтверждение одно на документ. Его положение задаёт тот же видимый
@@ -97,7 +99,14 @@ export function makeMessageActions(bubble) {
         if (bar !== top) button.tabIndex = -1;
       }
       buttons.delete(action.id);
-      if (button.textContent !== action.icon) button.textContent = action.icon;
+      const image = action.icon instanceof URL;
+      const glyph = image ? '' : action.icon;
+      const mask = image ? `url(${JSON.stringify(action.icon.href)})` : '';
+      if (button.textContent !== glyph) button.textContent = glyph;
+      if (button.style.getPropertyValue('--msg-action-image') !== mask) {
+        button.style.setProperty('--msg-action-image', mask);
+      }
+      button.toggleAttribute('data-image', image);
       const title = label(action.label);
       if (button.title !== title) {
         button.title = title;

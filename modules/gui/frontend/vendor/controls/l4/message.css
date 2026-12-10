@@ -236,6 +236,17 @@
   font: var(--msg-action-fs)/1 var(--font-ui);
   cursor: pointer;
 }
+.ctrl-msg__op[data-image] {
+  display: grid;
+  place-items: center;
+}
+.ctrl-msg__op[data-image]::before {
+  content: '';
+  inline-size: var(--msg-action-fs);
+  block-size: var(--msg-action-fs);
+  background-color: currentColor;
+  mask: var(--msg-action-image) center / contain no-repeat;
+}
 .ctrl-msg__action-bar > button:hover {
   background: color-mix(in oklab, var(--bg-panel), var(--chunk-tone, var(--own-tone-strong)) 38%);
 }

@@ -38,6 +38,7 @@
    сообщением, серым, с припиской «(не отправлено…)». Такие сообщения — только у этого места показа, не в модели. */
 
 import { Feed } from '../../../vendor/controls/l4/feed.js';
+import { trashIcon } from '../../../vendor/controls/l4/message_actions.js';
 import { writeClipboardText } from '../../../vendor/controls/l1/clipboard.js';
 import { Lifecycle } from '../../../vendor/controls/l1/lifecycle.js';
 import { Ticker } from '../../../vendor/controls/l1/ticker.js';
@@ -199,7 +200,7 @@ export function createFeedView(models, { send = null, edit = null, remove = null
         disabled: !message.editable, run: id => feed.startEdit(id)});
     }
     if (remove && message.deletable) {
-      actions.push({id: 'delete', icon: '⌫', label: () => t(feedTexts.deleteMessage),
+      actions.push({id: 'delete', icon: trashIcon, label: () => t(feedTexts.deleteMessage),
         confirm: () => t(feedTexts.deleteConfirm), run: id => feed.deleteMessage(id)});
     }
     return actions;

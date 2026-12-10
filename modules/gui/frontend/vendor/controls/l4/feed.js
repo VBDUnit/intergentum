@@ -33,6 +33,7 @@ import {Scrollbar}    from './scrollbar.js';
 import {ChunkRegistry} from './chunk_host.js';
 import {TextChunk}    from './chunk_text.js';
 import {MessageRow, ServiceGroupRow, EditorRow} from './message.js';
+import {trashIcon} from './message_actions.js';
 import {Texts}        from '../l1/texts.js';
 import { deepEqual, showValue } from '../l1/value.js';
 
@@ -614,7 +615,7 @@ export class Feed {
     if (o.onReply) actions.push({id: 'reply', icon: '↰', label: () => Texts.t('message.reply'), run: id => o.onReply(id)});
     if (o.onForward) actions.push({id: 'forward', icon: '↱', label: () => Texts.t('message.forward'), run: id => o.onForward(id)});
     if (message.deletable && o.onDeleteCommit) {
-      actions.push({id: 'delete', icon: '⌫', label: () => Texts.t('message.delete'),
+      actions.push({id: 'delete', icon: trashIcon, label: () => Texts.t('message.delete'),
         confirm: () => Texts.t('message.deleteConfirm'), run: id => this.deleteMessage(id)});
     }
     return actions;
