@@ -2499,7 +2499,7 @@ critical = true
 "environment.py" = "12b9db88f68caae5ccd1f33e4713b5e0"
 "handlers/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "handlers/lifecycle.py" = "dd01451f6f4392a5421280410a48fd8d"
-"launch.py" = "0a0dcf5a22432d3164d613cdb209fc6e"
+"launch.py" = "31ec065785f3e3d663463e0276804819"
 "main.py" = "d1dc49ae0f7666d5e57a9c145f6e815c"
 "parser.py" = "aa597360c73221c5362719c14966a61a"
 "process_arguments.py" = "63aab4347382ac2476a0ad6178d5165b"
@@ -2512,7 +2512,7 @@ critical = true
 "texts/ru.toml" = "eff2f7b0f8e20f857ef3830863be65a0"
 "tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "tools/process.py" = "6e281c5c80702b70c1e5310a1a94ec09"
-"tools/run.py" = "09b6cb19926fbfdb4d0be503f9da691e"
+"tools/run.py" = "a719b704270778154f9d6a95205d7cfb"
 
 [skills]
 critical = true

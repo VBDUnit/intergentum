@@ -204,7 +204,7 @@ async def execute(argv, working_directory, stdin, subject, shell_kind):
                                  state.SETTINGS.limits.max_output_chars, stdin_data)
     async with state.GATE.held(state.alive):
         try:
-            if not await execution.start():
+            if not execution.start():
                 ctx.kernel_notify_atomic(SEVERITY_ERROR, 'shell_commands.process_crashed',
                                          {'command': subject, 'reason': execution.launch_error})
                 return answer([texts.text('launch_failed', reason=execution.launch_error)], None, shell_kind)
