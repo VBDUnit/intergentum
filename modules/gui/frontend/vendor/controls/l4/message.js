@@ -243,6 +243,43 @@ function factory() {
   const ctrl = {
     node, bubble, hdr, who, time, body, cap, slots, kind: 'msg',
 
+    // Закладка переживает возврат строки в пул и хранит идентификатор чанка с ориентиром его контрола.
+    revealFold(id, key) {
+      const slot = slots.find(s => s.kind === 'host' && s.ctrl.opts.chunk.id === id);
+      slot?.ctrl.inner?.revealFold?.(key);
+    },
+
+    capturePoint(localY, target) {
+      const row = node.getBoundingClientRect();
+      const scale = row.height / node.offsetHeight;
+      if (!(scale > 0) || !Number.isFinite(scale)) return null;
+      const y = row.top + localY * scale;
+      for (const {kind, ctrl} of slots) {
+        if (kind !== 'host') continue;
+        const root = ctrl.node, bounds = root.getBoundingClientRect();
+        if (target ? !root.contains(target) : y < bounds.top || y >= bounds.bottom) continue;
+        const chunk = ctrl.opts.chunk;
+        const point = {id: chunk.id, type: chunk.type, top: (bounds.top - row.top) / scale};
+        const inner = ctrl.inner;
+        point.detail = inner?.readingPoint?.(y, target);
+        const top = point.detail && inner.readingTop(point.detail);
+        if (Number.isFinite(top)) point.top = (top - row.top) / scale;
+        return point;
+      }
+      return null;
+    },
+
+    pointOffset(point) {
+      const slot = slots.find(s => s.kind === 'host' && s.ctrl.opts.chunk.id === point.id &&
+        s.ctrl.opts.chunk.type === point.type);
+      if (!slot) return null;
+      const root = slot.ctrl.node;
+      const top = point.detail ? slot.ctrl.inner?.readingTop?.(point.detail) : root.getBoundingClientRect().top;
+      if (!Number.isFinite(top)) return null;
+      const row = node.getBoundingClientRect();
+      return row.height ? (top - row.top) * node.offsetHeight / row.height : null;
+    },
+
     mount(host, opts) {
       host.appendChild(node);
       liveRows.add(this);
@@ -665,15 +702,10 @@ function svcFactory() {
   // setFolds; зовётся на каждой отрисовке и на смене языка — _relabel).
   // Служебная (title == null) — счётчик с множественным числом: «1 служебное
   // / 5 служебных»; явная подпись — шаблон с {n} или функция ({n}) → строка.
-  const titleOf = (t) => {
-    if (typeof t !== 'function') return String(t);
-    try { const v = t(); return v == null ? '' : String(v); }
-    catch (e) { console.error('[feed] title группы упал:', e); return ''; }
-  };
   const paint = (o) => {
     const n = o.count | 0;
     let s;
-    if (o.title != null) s = titleOf(o.title);
+    if (o.title != null) s = ServiceGroupRow.labelOf(o.title);
     else s = o.expanded
       ? labelOf(o.labelOpen, 'svc.hide', {n})
       : labelOf(o.label, 'svc.count', {n}, 'n');
@@ -730,6 +762,11 @@ export const MessageRow = {
 };
 
 export const ServiceGroupRow = {
+  labelOf(title) {
+    if (typeof title !== 'function') return title;
+    try { return String(title() ?? ''); }
+    catch (error) { console.error('[feed] title группы упал:', error); return ''; }
+  },
   lease() { return Pool.lease('msg-svc'); },
   release(c) { Pool.release('msg-svc', c); },
 };

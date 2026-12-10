@@ -129,5 +129,5 @@ export function attachTouchScroll(node, { scroll, horizontal, accepts, tap, cons
     if (speed) Ticker.request();
     else cancel();
   }
-  return { cancel, destroy() { cancel(); events.abort(); delete node.dataset.touchScroll; } };
+  return { get scrolling() { return press?.mode === 'pan' || speed !== 0; }, cancel, destroy() { cancel(); events.abort(); delete node.dataset.touchScroll; } };
 }

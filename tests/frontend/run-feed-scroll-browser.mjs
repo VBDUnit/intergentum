@@ -81,6 +81,24 @@ try {
     type, x, y, button: type === 'mouseMoved' && !held ? 'none' : 'left', buttons: type === 'mouseReleased' || !held ? 0 : 1,
     clickCount: 1
   }, sessionId);
+  const baseline = process.argv.includes('--baseline');
+  let reflow, streaming;
+  if (!baseline) {
+    const reading = await call('readingCase');
+    assert(reading.stayedMounted && !reading.following && reading.before !== null &&
+      reading.positions.every(y => y !== null && Math.abs(y - reading.before) <= 1),
+      'reading across a temporary service row and snapshot: ' + JSON.stringify(reading));
+    reflow = await call('reflowCase');
+    assert(Math.abs(reflow.growth - reflow.before) <= 1 && Math.abs(reflow.narrow - reflow.before) <= 42 &&
+      Math.abs(reflow.restored - reflow.before) <= 1, 'reading inside a resized message: ' + JSON.stringify(reflow));
+    streaming = await call('streamReadingCase');
+    assert(streaming.indicator && streaming.following && streaming.maxDrift <= 1,
+      'reading while a second view follows generation: ' + JSON.stringify(streaming));
+    const boundaries = await call('boundariesCase');
+    assert(boundaries.drift <= 1 && boundaries.result.every(v => v.n === 1 ?
+      v.exact && Math.abs(v.ratio - v.expected) < 0.01 : !v.exact && v.mounted < v.n && v.known < v.n),
+      'viewport-sized window and mixed mutations: ' + JSON.stringify(boundaries));
+  }
   const synthetic = await call('modelCases');
   const drag = [];
   for (const warm of [false, true]) {
@@ -104,7 +122,6 @@ try {
     const wheelEnd = await call('read');
     drag.push({warm, initial, steps, previewChange, released, wheelStart, wheelEnd});
   }
-  const baseline = process.argv.includes('--baseline');
   const structure = baseline ? null : await call('structureCases');
   const graph = baseline ? null : await call('graphCase');
   const waiting = await call('waitingBounds');
@@ -174,7 +191,7 @@ try {
     await input('touchEnd');
     assert.equal((await call('touchPosition')).holds, 1, 'swipe cancels the long press');
   }
-  console.log(JSON.stringify({ synthetic, drag, structure, graph, waiting, editor, plain, browser_errors: errors }));
+  console.log(JSON.stringify({ reflow, streaming, synthetic, drag, structure, graph, waiting, editor, plain, browser_errors: errors }));
   assert.deepEqual(errors, []);
   for (const run of drag) {
     assert(run.steps.every(s => s.pointer?.[4]), 'pointer captured throughout');
@@ -187,6 +204,7 @@ try {
       assert(ring[0] >= 0 && ring[1] >= 0 && ring[2] > 0, `waiting ring fits, ${side} at LOD ${lod}, width ${width}`);
     }
     assert.equal(synthetic.after.within, synthetic.before.within, 'same estimated fraction preserves intra-row position');
+    assert.equal(synthetic.tail.thumbY + synthetic.tail.thumbH, synthetic.tail.trackTop + synthetic.tail.trackH, 'thumb reaches track end');
     assert(synthetic.tail.winH >= synthetic.tail.vh, 'tail viewport covered under brakes');
     assert(Math.abs(synthetic.lastBottom - synthetic.tail.vh) <= 1, 'last row finishes above reserved inset');
     assert(structure.shortFits, 'short feed fits without scrollbar');
@@ -199,8 +217,10 @@ try {
     assert.equal(warm.previewChange.thumbY, before.thumbY, 'loading below viewport preserves capture point');
     assert.equal(warm.previewChange.thumbH, before.thumbH, 'loading below viewport preserves thumb height');
     assert.equal(warm.steps.at(-1).worldY, warm.released.worldY, 'release redraws thumb without scrolling');
-    assert(cold.steps[0].anchor === cold.initial.anchor && cold.steps[0].within > cold.initial.within &&
-      cold.steps[0].within - cold.initial.within < 40, 'first small cold drag keeps reading within the tall row');
+    const rankPerPixel = (cold.initial.count - cold.initial.rankSpan) / (cold.initial.trackH - cold.initial.thumbH);
+    assert(cold.steps[0].anchor === cold.initial.anchor &&
+      Math.abs(cold.steps[0].rank - cold.initial.rank - rankPerPixel) < 0.002,
+      'one cold drag pixel moves by one captured scale increment within the tall row');
     assert(after.worldY - before.worldY > 0 && after.worldY - before.worldY < 25, 'next pixel of drag does not reapply old motion');
   }
 } finally {

@@ -669,6 +669,13 @@ function scanFoldsFull(text) {
 // в ЛЮБОМ сообщении — развернул размышление здесь, открылся спойлер там.
 let instSeq = 0;
 
+function setExpanded(box, on) {
+  box.toggleAttribute('data-expanded', on);
+  box.querySelector('.md-fold__sum').setAttribute('aria-expanded', String(on));
+  if (on) ChunkState.set(box.dataset.foldKey, 'fold', true);
+  else ChunkState.clear(box.dataset.foldKey, 'fold');
+}
+
 function renderFold(seg, key, dyn) {
   const box = document.createElement('div');
   box.className = 'md-fold';
@@ -706,7 +713,7 @@ function factory() {
   let text = '';
   let onLink = null;
   let hlSeq = -1, hlChan = null, chan = GLOBAL_HL;
-  let chunkKey = 'c';
+  let chunkKey = 'c', foldKey = 'c';
   const instKey = 'inst' + (++instSeq);
   // Заголовки складок, которые переписываются при смене языка.
   let dynTitles = [];
@@ -730,15 +737,11 @@ function factory() {
     // Свёртка: клик по шапке переключает и запоминает в банке.
     const sum = e.target.closest && e.target.closest('.md-fold__sum');
     if (sum) {
+      sum.dispatchEvent(new Event('feed-fold-toggle', {bubbles: true}));
       const box = sum.parentNode;
       e.preventDefault();
       const on = !(box.dataset.expanded !== undefined);
-      if (on) box.dataset.expanded = ''; else delete box.dataset.expanded;
-      sum.setAttribute('aria-expanded', on ? 'true' : 'false');
-      // Свёрнуто — дефолт, значит запись в банке нужна только для развёрнутых:
-      // банк обязан оставаться разреженным.
-      if (on) ChunkState.set(box.dataset.foldKey, 'fold', true);
-      else ChunkState.clear(box.dataset.foldKey, 'fold');
+      setExpanded(box, on);
       return;
     }
     const href = hit(e);
@@ -759,6 +762,47 @@ function factory() {
   const ctrl = {
     node, kind: 'text',
 
+    revealFold(key) {
+      const box = node.querySelector('[data-fold-key="' + CSS.escape(key) + '"]');
+      if (box) setExpanded(box, true);
+    },
+
+    readingPoint(y, target) {
+      if (target) return {fold: target.closest('[data-fold-key]')?.dataset.foldKey};
+      const bounds = node.getBoundingClientRect();
+      const x = bounds.left + Math.min(bounds.width / 2, 8 * bounds.width / (node.offsetWidth || 1));
+      const caret = document.caretPositionFromPoint?.(x, y);
+      const range = caret ? null : document.caretRangeFromPoint?.(x, y);
+      let leaf = caret?.offsetNode ?? range?.startContainer;
+      if (leaf?.nodeType !== Node.TEXT_NODE || !leaf.length || !node.contains(leaf)) return null;
+      const offset = Math.min(caret?.offset ?? range.startOffset, leaf.length - 1);
+      const prefix = leaf.data.slice(Math.max(0, offset - 12), offset + 1);
+      const path = [];
+      while (leaf !== node) {
+        const parent = leaf.parentNode;
+        path.push(Array.prototype.indexOf.call(parent.childNodes, leaf));
+        leaf = parent;
+      }
+      return {path, offset, prefix};
+    },
+
+    readingTop(point) {
+      let rect;
+      if (point.fold != null) {
+        rect = node.querySelector('[data-fold-key="' + CSS.escape(point.fold) + '"] .md-fold__sum')?.getBoundingClientRect();
+      } else if (point.path) {
+        let leaf = node;
+        for (let i = point.path.length - 1; leaf && i >= 0; i--) leaf = leaf.childNodes[point.path[i]];
+        if (leaf?.nodeType !== Node.TEXT_NODE || leaf.data.slice(Math.max(0, point.offset - 12),
+            point.offset + 1) !== point.prefix) return null;
+        const range = document.createRange();
+        range.setStart(leaf, point.offset);
+        range.setEnd(leaf, point.offset + 1);
+        rect = range.getBoundingClientRect();
+      }
+      return rect?.height ? rect.top : null;
+    },
+
     mount(host, opts) {
       host.appendChild(node);
       hlMounted.add(this);
@@ -777,6 +821,7 @@ function factory() {
       const nextMode = ch.raw ? 'raw' : 'md';
       const nextText = ch.text || '';
       chunkKey = ch.id != null ? String(ch.id) : instKey;
+      foldKey = o.stateKey || chunkKey;
       if (ch.mono) node.dataset.mono = ''; else delete node.dataset.mono;
       onLink = o.onLink || null;
       chan = o.hl || GLOBAL_HL;
@@ -814,7 +859,7 @@ function factory() {
         const segs = scanFolds(t);
         let nf = 0;
         for (const s of segs) {
-          if (s.type === 'fold') node.appendChild(renderFold(s, chunkKey + '#' + (nf++), dynTitles));
+          if (s.type === 'fold') node.appendChild(renderFold(s, foldKey + '#' + (nf++), dynTitles));
           else for (const b of splitBlocks(s.text, s.base)) node.appendChild(renderBlock(b));
         }
         // Хвост — незакрытая складка: стрим дописывает в неё (appendText).
@@ -971,8 +1016,37 @@ export function findInText(text, opts) {
   return out;
 }
 
+const estimates = new WeakMap();
+
 export const TextChunk = {
   type: 'text',
+  estimateHeight(chunk, width, lod, tailLines, lineHeight = 20, charWidth = 8, stateKey = chunk.id) {
+    const columns = Math.max(1, Math.floor(width / charWidth));
+    const text = chunk.text || '';
+    let entry = estimates.get(chunk);
+    if (!entry || entry.text !== text || entry.folds !== FOLDS || entry.raw !== chunk.raw) {
+      const segments = chunk.raw ? [{type: 'plain', text}] : scanFolds(text);
+      entry = {text, folds: FOLDS, raw: chunk.raw, segments: segments.map(s => ({
+        fold: s.type === 'fold', pending: s.open, lines: (s.body ?? s.text).split('\n').map(l => l.length),
+      }))};
+      estimates.set(chunk, entry);
+    }
+    let count = 0, fold = 0;
+    for (const s of entry.segments) {
+      let limit = Infinity;
+      if (s.fold) {
+        count++;
+        if (!ChunkState.get(stateKey + '#' + fold++, 'fold')) limit = s.pending ? tailLines || 0 : 0;
+      }
+      let visible = 0;
+      if (limit) for (const length of s.lines) {
+        visible += Math.max(1, Math.ceil(length / columns));
+        if (visible >= limit) break;
+      }
+      count += Math.min(limit, visible);
+    }
+    return Math.max(1, count) * lineHeight;
+  },
   setFolds,
   findInText,
   // Подсветка — СОСТОЯНИЕ ПОИСКА, применяемое при отрисовке, а не разовая

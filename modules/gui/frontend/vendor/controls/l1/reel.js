@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 // Reel — виртуализация ленты по якорю и окну.
 // Фактическую позицию задаёт строка и её смещение внутри вьюпорта.
-// Для бегунка строится одна префиксная сумма: реальные измерения hpx,
-// для остальных строк — DEFAULT_ROW_PX. Оценка участвует и в сборке окна.
+// Для измеренного списка тумб использует сумму высот, для холодного —
+// индексы с долями внутри элементов.
 // Кэш высот переживает снятие DOM и сопровождает вставки/удаления.
 //
 // Фазовый контракт как у Virt: мутации в apply/relax, запись в write,
@@ -14,14 +14,13 @@ import {Brakes} from './brakes.js';
 import {IdSpringBank} from './id_spring_bank.js';
 import {bitFill, bitAdd, bitPrefix, bitFind} from './bit.js';
 
-// Добор высот целиком — только для коротких списков (см. _rebuildWindow).
-const PROBE_MAX = 32;
 const DEFAULT_ROW_PX = 40;           // первичная оценка высоты, пока ещё нечего мерить
 const RO_BORDER = {box: 'border-box'};
 
 export class Reel {
   constructor(opts) {
     this.opts       = opts;
+    this._estimate = opts.estimateHeight || (() => DEFAULT_ROW_PX);
     this.host       = opts.host;
     this.renderItem = opts.renderItem;   // (i, parent) → handle {node}
     this.releaseItem= opts.releaseItem;  // (handle) → void
@@ -50,7 +49,6 @@ export class Reel {
     this._hpxN   = 0;
     this.hknown  = 0;
     this._hpxTail = false;
-    this._probing = false;
     // Множитель запаса от клиента (LOD 1 — 0: в DOM только видимое).
     this._padScale = 1;
 
@@ -443,21 +441,64 @@ export class Reel {
 
   // Индексы прежних строк в новой проекции. Жители перемещаются вычислением
   // координат, с сохранением подключённых DOM-узлов.
-  reconcileRows(count, indices) {
+  reconcileRows(count, indices, dirty = new Set(), preferred) {
+    const moved = indices.some((next, old) => next !== old);
+    if (!moved && count === this.count && !dirty.size) return;
     const view = this.captureView();
-    const mounted = new Map();
-    for (const [i, handle] of this.mounted) {
-      const next = indices[i];
-      if (next === undefined) { this._rel(handle); continue; }
-      (handle.node || handle).dataset.ridx = String(next);
-      mounted.set(next, handle);
+    const fraction = this.fraction();
+    let next = preferred >= 0 ? preferred : indices[view.row], screenY = view.screenY;
+    if (moved && !view.stick && indices[view.row] === undefined) {
+      // Prefer a surviving visible neighbour at its own screen position.
+      const forward = indices.findIndex((i, old) => old >= view.row && i !== undefined);
+      if (!(next >= 0)) next = forward >= 0 ? indices[forward] :
+        indices.slice(0, view.row).reverse().find(i => i !== undefined);
+      const old = next === undefined ? -1 : indices.indexOf(next);
+      if (old >= this.first && old <= this.last && old >= 0) {
+        const k = old - this.first;
+        const y = this.offsets[k] - this.winY;
+        screenY = y < this._vh && y + this.heights[k] > 0 ? y : 0;
+      } else screenY = Math.max(0, Math.min(this._vh, screenY));
     }
-    this.mounted = mounted;
-    this.heights.fill(0);
-    this.forgetHeights();
-    this._measuredWin = false;
+    if (moved) {
+      const heights = new Float32Array(count);
+      const mounted = new Map();
+      for (let old = 0; old < indices.length; old++) {
+        const next = indices[old];
+        const h = this.mounted.get(old);
+        if (next === undefined) {
+          if (h) this._rel(h);
+        } else {
+          heights[next] = this.hpx[old];
+          if (h) {
+            (h.node || h).dataset.ridx = String(next);
+            mounted.set(next, h);
+          }
+        }
+      }
+      this.mounted = mounted;
+      this._hpxCap(count);
+      this.hpx.fill(0);
+      this.hpx.set(heights);
+      this._hpxN = count;
+      this._hpxRebuild();
+      this.first = 0;
+      this.last = -1;
+      this._cancelGlide();
+    }
+    this.expectTail();
     this.setCount(count);
-    this.restoreView({ ...view, row: Math.min(indices[view.row] ?? view.row, count - 1) });
+    for (const i of dirty) this.forgetRow(i);
+    if (!count) {
+      this._point = null;
+      this._rankPart = null;
+      return;
+    }
+    if (view.stick && (moved || this.last < 0 || this.last < count - 2)) {
+      this.scrollToEnd();
+    } else if (moved) {
+      if (next === undefined) this.scrollToRank(fraction * (count - 1));
+      else this.restoreView({...view, row: next, screenY, point: indices[view.row] === next ? view.point : null});
+    }
   }
 
   // Выгрузить/вернуть жителей. Состояние ленты (якорь, winY, высоты) живёт
@@ -642,6 +683,7 @@ export class Reel {
     if (ak >= 0 && ak < n) {
       this._anchorAlign = 'keep';
       this._anchorScreenY = screenY;
+      this._resolvePoint();
     }
     // Прижаты — снэп к хвосту без пружины (тот же флаг, что у заслонки).
     if (this.stick && !this.pauseStick && this.last >= this.count - 1) this._insetSnap = true;
@@ -686,7 +728,7 @@ export class Reel {
     Ticker.request();
   }
 
-  // Точность — диагностический признак. Формула и при частичном кэше та же.
+  // Полнота замеров определяет доступность пиксельной шкалы.
   isExact() { return this.count > 0 && this._hpxFull(); }
   _hpxFull() { return this._hpxN === this.count && this.hknown >= this.count; }
   _pxAbove() { return bitPrefix(this.htree, this.first - 1); }
@@ -696,9 +738,38 @@ export class Reel {
     return Math.max(0, Math.min(this._pxAbove() + this.winY, this.pxRange()));
   }
   pxRange() { return Math.max(0, this.pxTotal() - this._vh); }
+  // Logical position within the mounted window, including progress through a tall row.
+  rankAt(y) {
+    if (this.last < this.first) return 0;
+    if (y >= this.winH) return this.last + 1;
+    let lo = 0, hi = this.last - this.first;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (this.offsets[mid] <= y) lo = mid; else hi = mid - 1;
+    }
+    const within = Math.max(0, y - this.offsets[lo]);
+    return this.first + lo + Math.min(1, within / (this.heights[lo] || 1));
+  }
+
+  scrollMetrics(exact = this.isExact()) {
+    if (exact) return {total: this.pxTotal(), viewport: this._vh, value: this.pxPosition()};
+    const value = this.rankAt(this.winY);
+    return {total: this.count, viewport: this.rankAt(this.winY + this._vh) - value, value};
+  }
+
+  scrollToRank(value) {
+    if (!this.count) return;
+    const rank = Math.max(0, Math.min(this.count - 1e-8, value));
+    const i = Math.floor(rank);
+    const h = this.hpx[i] || this._estimate(i);
+    this.beginReading(i);
+    this.anchorAt(i, -(rank - i) * h);
+    this._rankPart = rank - i;
+  }
+
   fraction() {
-    const range = this.pxRange();
-    return range > 0 ? this.pxPosition() / range : 0;
+    const {total, viewport, value} = this.scrollMetrics();
+    return total > viewport ? value / (total - viewport) : 0;
   }
 
   _tr(what, extra) {
@@ -731,9 +802,20 @@ export class Reel {
   // ПЕРЕПРОЕЦИРОВАЛ модель (свернул/развернул группу) и индексы строк
   // сдвинулись: без этого якорь остался бы на прежнем индексе, где теперь
   // живёт другая строка.
+  beginReading(row, target) {
+    this._cancelGlide();
+    this.stick = false;
+    if (row >= this.first && row <= this.last) {
+      this.anchorAt(row, this.offsets[row - this.first] - this.winY);
+      if (target) this._point = this.mounted.get(row)?.capturePoint?.(0, target);
+    }
+  }
+
   anchorAt(k, screenY) {
     if (this.count === 0) return;
     if (k < 0) k = 0; else if (k > this.count - 1) k = this.count - 1;
+    this._point = null;
+    this._rankPart = null;
     this.anchor = k;
     this._anchorScreenY = screenY || 0;
     this._anchorAlign = 'keep';
@@ -748,10 +830,10 @@ export class Reel {
   captureView() {
     if (this.count === 0) return {row: 0, screenY: 0, stick: true};
     const k = this.anchor - this.first;
-    const screenY = (k >= 0 && k < this.offsets.length)
+    const screenY = (k >= 0 && k <= this.last - this.first)
       ? this.offsets[k] - this.winY
       : (this._anchorScreenY || 0);
-    return {row: this.anchor, screenY: +screenY.toFixed(1), stick: !!this.stick};
+    return {row: this.anchor, point: this._point && {...this._point}, screenY: +screenY.toFixed(1), stick: !!this.stick};
   }
 
   // Обратное: был прижат к хвосту — к хвосту, иначе строку на ту же высоту.
@@ -760,6 +842,7 @@ export class Reel {
     if (v.stick) { this.scrollToEnd(); return; }
     this.stick = false;
     this.anchorAt(v.row | 0, +v.screenY || 0);
+    this._point = v.point && {...v.point};
   }
 
   // Прервать доезд: пользователь взял управление. Позиция остаётся там,
@@ -842,7 +925,10 @@ export class Reel {
   }
 
   scrollToFraction(f) {
-    this.scrollToPixel(f * this.pxRange());
+    if (this.isExact()) { this.scrollToPixel(f * this.pxRange()); return; }
+    if (f >= 1) { this.scrollToEnd(); return; }
+    const {total, viewport} = this.scrollMetrics(false);
+    this.scrollToRank(f * Math.max(0, total - viewport));
   }
 
   // Обратное отображение той же суммы, что рисует бегунок. Пиксели
@@ -874,7 +960,11 @@ export class Reel {
   teleportTo(idx, align) {
     if (this.count === 0) return;
     if (idx < 0) idx = 0; else if (idx > this.count - 1) idx = this.count - 1;
+    this._point = null;
+    this._rankPart = null;
     this.anchor = idx;
+    this._cancelGlide();
+    this.stick = false;
     this._anchorAlign = align || 'start';
     this._anchorScreenY = undefined;
     this._structDirty = true;
@@ -883,8 +973,8 @@ export class Reel {
   }
 
   scrollToEnd() {
-    this.stick = true;
     this.teleportTo(this.count - 1, 'end');
+    this.stick = true;
   }
 
   _updateStick() {
@@ -902,7 +992,7 @@ export class Reel {
       this.stick = true;
       return;
     }
-    const atEnd = this.last >= this.count - 1 &&
+    const atEnd = this.count > 0 && this._awaiting.size === 0 && this.last === this.count - 1 &&
                   this.winY >= this.winH - this._vh - 2;
     this.stick = atEnd;
   }
@@ -911,6 +1001,8 @@ export class Reel {
   // к верхней кромке вьюпорта, а winY пересчитывается так, чтобы его
   // экранная Y не изменилась. Это тот же шов, что заморозка в дереве.
   _clampAndReanchor() {
+    this._point = null;
+    this._rankPart = null;
     const maxY = Math.max(0, this.winH - this._vh);
     let needStruct = false;
     if (this.winY < 0) {
@@ -1050,6 +1142,11 @@ export class Reel {
       const vh = Math.max(0, this._hostVh - this._insetT - this._insetB);
       if (vh !== this._vh) { this._vh = vh; this._structDirty = true; Ticker.request(); }
     }
+    if (!this.stick && this._point == null && this._rankPart == null &&
+        !this._structDirty && !this._winDirty && !this._pendingH.size && this._anchorScreenY < -1) {
+      const h = this.mounted.get(this.anchor);
+      this._point = h?.capturePoint?.(-this._anchorScreenY + 1) || false;
+    }
     if (this._pendingH.size === 0) {
       // Ничего не менялось. Окно считается измеренным, когда пришли
       // первые размеры всех жителей.
@@ -1070,6 +1167,7 @@ export class Reel {
       if ((mh.node || mh) !== node) continue;
       const k = i - this.first;
       if (k < 0 || k >= this.heights.length) continue;
+      if (i === this.anchor && this._resolvePoint()) changed = true;
       if (Math.abs(this.heights[k] - hh) > 0.05) { this.heights[k] = hh; changed = true; }
     }
     this._pendingH.clear();
@@ -1080,6 +1178,16 @@ export class Reel {
   }
 
   // Резервный путь: мерить всё окно. Только когда наблюдателя нет.
+  _resolvePoint() {
+    if (this.stick || !this._point) return;
+    const top = this.mounted.get(this.anchor)?.pointOffset?.(this._point);
+    if (!Number.isFinite(top)) { this._point = null; return; }
+    const delta = this._point.top - top;
+    this._anchorScreenY += delta;
+    this._point.top = top;
+    return Math.abs(delta) > 0.05;
+  }
+
   _measureAll() {
     this._hostVh = this.host.clientHeight;
     const vh = Math.max(0, this._hostVh - this._insetT - this._insetB);
@@ -1092,6 +1200,7 @@ export class Reel {
       this._nodeH.set(node, hh);
       const k = i - this.first;
       if (k < 0 || k >= this.heights.length) continue;
+      if (i === this.anchor && this._resolvePoint()) changed = true;
       if (Math.abs(this.heights[k] - hh) > 0.05) { this.heights[k] = hh; changed = true; }
     }
     if (changed) this._afterHeights();
@@ -1101,8 +1210,6 @@ export class Reel {
 
   _afterHeights() {
     this._recomputeOffsets();
-    // Добор закончен — кэш полон, лишних жителей отпустить.
-    if (this._probing && this._hpxFull()) { this._probing = false; this._structDirty = true; }
     // Пересборка границ — ТОЛЬКО когда окно перестало держать запас
     // вокруг вьюпорта. Безусловная пересборка на любое изменение высот
     // давала вечный 2-цикл: засев оценкой → замер факта → пересборка.
@@ -1117,7 +1224,7 @@ export class Reel {
     Ticker.request();
   }
 
-  _recomputeOffsets() {
+  _recomputeOffsets(previousAnchorOffset) {
     // Снэп к хвосту: были прижаты ДО пересчёта — останемся прижатыми
     // после. Стрим растит высоту последнего сообщения, и без этого хвост
     // уползал бы из-под кромки.
@@ -1127,7 +1234,8 @@ export class Reel {
     const glidingNow = this._gliding;
     const n = this.last - this.first + 1;
     const ak0 = this.anchor - this.first;
-    const anchorOffOld = (ak0 >= 0 && ak0 < n) ? this.offsets[ak0] : null;
+    const anchorOffOld = previousAnchorOffset === undefined
+      ? (ak0 >= 0 && ak0 < n ? this.offsets[ak0] : null) : previousAnchorOffset;
     let acc = 0;
     for (let k = 0; k < n; k++) { this.offsets[k] = acc; acc += this.heights[k]; }
     this.winH = acc;
@@ -1165,6 +1273,10 @@ export class Reel {
       this._seamIntentional = true;
       return;
     }
+    if (!this.stick && this._rankPart != null && ak >= 0 && ak < n) {
+      this._anchorScreenY = -this._rankPart * this.heights[ak];
+      if (this.hpx[this.anchor]) this._rankPart = null;
+    }
     if (this._anchorAlign === 'end') {
       this.winY = Math.max(0, this.winH - this._vh);
     } else if (this._anchorAlign === 'keep' && this._anchorScreenY !== undefined) {
@@ -1197,7 +1309,7 @@ export class Reel {
     // Без этого поправка терялась каждый кадр, и _seamError не сходился
     // к нулю никогда.
     this._seamIntentional = false;
-    if (Math.abs(this.winY - wanted) > 0.5) {
+    if (this._measuredWin && Math.abs(this.winY - wanted) > 0.5) {
       this._seamIntentional = true;
       let lo = 0, hi = n - 1, kk = 0;
       while (lo <= hi) {
@@ -1205,15 +1317,12 @@ export class Reel {
         if (this.offsets[mid] <= this.winY) { kk = mid; lo = mid + 1; }
         else hi = mid - 1;
       }
+      this._point = null;
+      this._rankPart = null;
       this.anchor = this.first + kk;
       this._anchorScreenY = this.offsets[kk] - this.winY;
       this._anchorAlign = 'keep';
     }
-    // Снэп пересчитывается ЗДЕСЬ, а не в путях ввода: через это место
-    // проходят все изменения позиции, включая телепорт — значит ни один
-    // путь его не забудет. Без этого прыжок в середину истории оставлял
-    // stick=true, и новое сообщение дёргало ленту к хвосту.
-    this._updateStick();
     // Как только окно измерено фактически — выравнивание «застывает» в keep,
     // чтобы дальнейшая прокрутка не возвращала к цели телепорта.
     if (this._measuredWin && this._anchorAlign !== 'keep' && ak >= 0 && ak < n) {
@@ -1272,16 +1381,19 @@ export class Reel {
     // ещё внутри него), значит last не двигается, maxY не растёт, и кламп
     // упирает ленту в невидимую стену — ровно то, что показала трасса:
     // пересборка выдавала то же окно [328..333] и тот же якорь 330.
-    // Высоту берём из того же кэша/оценки, что и для бегунка.
+    // Для границ окна используем измерения жителей, затем кэш и подсказку клиента.
     const heightAt = (i) => {
       const k = i - oldFirst;
       if (oldLast >= oldFirst && k >= 0 && k <= oldLast - oldFirst && this.heights[k] > 0) {
         return this.heights[k];
       }
       if (i < this._hpxN && this.hpx[i] > 0) return this.hpx[i];
-      return DEFAULT_ROW_PX;
+      return this._estimate(i);
     };
-    const CAP = 200;                      // предохранитель от мелких элементов
+    // За кадр можно добавить до 200 новых строк с каждой стороны. Уже
+    // смонтированные жители не расходуют бюджет следующего добора.
+    const capDown = Math.max(this.anchor, oldLast) + 200;
+    const capUp = Math.min(this.anchor, oldLast < oldFirst ? this.anchor : oldFirst) - 200;
     // ТОРМОЗА: запас окна — первое, чем можно пожертвовать под нагрузкой.
     // Он нужен, чтобы прокрутка не показывала пустоту на кромке, но когда кадр
     // и так не укладывается, лишние смонтированные строки — чистый убыток:
@@ -1295,31 +1407,18 @@ export class Reel {
     let top = alignAtEntry === 'end' ? anchorH - vh : -(this._anchorScreenY || 0);
     const needDown = top + vh + padPx;
     let last = this.anchor, accDown = anchorH;
-    while (last < this.count - 1 && accDown < needDown && (last - this.anchor) < CAP) {
+    while (last < this.count - 1 && accDown < needDown && last < capDown) {
       accDown += heightAt(++last);
     }
     if (last === this.count - 1) top = Math.min(top, accDown - vh);
     const needUp = padPx - top;
     let first = this.anchor, accUp = 0;
-    while (first > 0 && accUp < needUp && (this.anchor - first) < CAP) {
+    while (first > 0 && accUp < needUp && first > capUp) {
       first--;
       accUp += heightAt(first);
     }
     if (first < 0) first = 0;
     if (last > this.count - 1) last = this.count - 1;
-    // «Монтировать всё до exactMax строк» снято (Л-38): точному тумбу нужен не
-    // DOM, а известные высоты — их держит кэш hpx.
-    // ДОБОР: короткий список (≤ PROBE_MAX строк) с неизвестными высотами
-    // монтируется целиком ОДИН раз — замерить, — и после полного кэша окно
-    // ужимается обратно (_afterHeights). Иначе на 10 длинных сообщениях тумб
-    // был оценочным и прыгал в точный по ходу прокрутки. Длинные ленты не
-    // добираются: там цена кадра с десятками строк не стоит точности.
-    this._probing = false;
-    if (this.count <= PROBE_MAX && !this._hpxFull() && Brakes.level < 2) {
-      first = 0; last = this.count - 1;
-      this._probing = true;
-    }
-
     // Отпустить ушедших, смонтировать пришедших. Пул — у клиента.
     for (const [i, h] of this.mounted) {
       if (i < first || i > last) { this._rel(h); this.mounted.delete(i); }
@@ -1374,9 +1473,9 @@ export class Reel {
       const known = this._nodeH.get(node);
       if (known !== undefined) this.heights[i - first] = known;
       else if (i < this._hpxN && this.hpx[i] > 0) this.heights[i - first] = this.hpx[i];
-      else if (this.heights[i - first] === 0) this.heights[i - first] = DEFAULT_ROW_PX;
+      else if (this.heights[i - first] === 0) this.heights[i - first] = this._estimate(i);
     }
-    this._recomputeOffsets();
+    this._recomputeOffsets(seamBefore === null ? null : seamBefore + this.winY);
     // Шов: сравниваем в ОДНОМ кадре и только для 'keep': телепорт и
     // выравнивание к краю сдвигают якорь сознательно.
     const akNew = this.anchor - this.first;

@@ -33,6 +33,7 @@ ChunkRegistry.register('probe-content', {lease() {
       node.textContent = id;
       host.append(node); previews.set(id, {node, height: chunk.height});
     },
+    update() {},
     unmount() { previews.delete(id); node.remove(); }
   };
 }, release(c) { c.unmount(); }});
@@ -54,7 +55,7 @@ function rowY(i) {
 }
 function sample() {
   const r = feed.reel, thumb = feed.scrollbarRect()?.thumb;
-  return { first:r.first, last:r.last, anchor:r.anchor, row20Y:rowY(20), within:Math.round(r.winY-(r.offsets[r.anchor-r.first] || 0)),
+  return { rank:r.rankAt?.(r.winY), rankSpan:r.scrollMetrics?.(false).viewport, count:r.count, trackH:feed.scrollbarRect()?.track.height, trackTop:feed.scrollbarRect()?.track.top, first:r.first, last:r.last, anchor:r.anchor, row20Y:rowY(20), within:Math.round(r.winY-(r.offsets[r.anchor-r.first] || 0)),
     winH:Math.round(r.winH), vh:r._vh, f:+r.fraction().toFixed(5), exact:r.isExact(), measured:r.hknown, worldY:r.isExact() ? Math.round(r._pxAbove()+r.winY) : null,
     pointer, captureError, requested:feed._sb.thumb.hasAttribute('data-drag'), thumbY:thumb?.top, thumbH:thumb?.height, stick:r.stick };
 }
@@ -93,6 +94,142 @@ globalThis.feedProbe = {
     return { position: touchView ? touchView.virt.visualY : feed.reel.fraction(),
       taps, holds, focused: !!touchView?.ta && document.activeElement === touchView.ta };
   },
+  async readingCase() {
+    const reel = mount(140, i => i === 137 ? [3200, 3200] : [50, 50]);
+    reel.scrollToEnd();
+    await settle(12);
+    reel.scrollBy(-1100);
+    await settle();
+    const before = rowY(137);
+    const resident = previews.get('p137');
+    feed.opts.group = m => m.temporary ? {key: m.id} : null;
+    feed.insertAt(140, {id:'pending', temporary:true, chunks:[]});
+    const stayedMounted = previews.get('p137') === resident;
+    const positions = [];
+    for (let i = 0; i < 10; i++) { await frame(); positions.push(rowY(137)); }
+    feed.removeAt(140, 1);
+    feed.reconcileMessages(feed.msgs.slice());
+    await settle();
+    positions.push(rowY(137));
+    return {before, positions, stayedMounted, following:reel.stick};
+  },
+  async reflowCase() {
+    const { installChunkTypes } = await import("../../modules/gui/frontend/src/views/feed/chunk-types.js");
+    installChunkTypes({});
+    const r = mount(20, () => [40, 40]);
+    const paragraphs = Array.from({length: 80}, (_, k) => 'Paragraph ' + k + '. ' +
+      'A sentence which wraps more often in a narrow graph node. '.repeat(2)).join('\n\n');
+    const message = feed.msgs[12];
+    message.chunks.push({type: 'text', id: 'book', text: paragraphs});
+    feed.changed(message.id);
+    await teleport(r, 12, 'start');
+    r.scrollBy(900);
+    await settle(10);
+    const row = r.mounted.get(12).node;
+    const visible = Array.from(row.querySelectorAll('.md-p')).find(p =>
+      p.getBoundingClientRect().bottom > host.getBoundingClientRect().top + 8);
+    const rect = () => visible.getBoundingClientRect().top - host.getBoundingClientRect().top;
+    const before = rect();
+    previews.get('p12').node.style.height = '300px';
+    await settle(5);
+    const growth = rect();
+    host.style.width = '380px';
+    await settle(8);
+    const narrow = rect();
+    host.style.width = '';
+    await settle(8);
+    return {before, growth, narrow, restored: rect(), point: r.captureView().point};
+  },
+  async streamReadingCase() {
+    feed?.destroy();
+    feed = null;
+    const {createFeedView} = await import('../../modules/gui/frontend/src/views/feed/feed-view.js');
+    const {THINK_OPEN, THINK_CLOSE} = await import('../../modules/gui/frontend/src/views/feed/chunks.js');
+    const {defineLanguages} = await import('../../modules/gui/frontend/src/lang/index.js');
+    defineLanguages();
+    const paragraphs = Array.from({length: 58}, (_, i) =>
+      'Paragraph ' + i + '. ' + 'Some thoughts while working on a message. '.repeat(3)).join('\n\n');
+    const history = Array.from({length: 140}, (_, i) => ({
+      id: 'thought' + i, author: 'agent', chars: paragraphs.length,
+      chunks: [{type: 'text', id: 'reason' + i, text: THINK_OPEN + paragraphs + THINK_CLOSE}],
+    }));
+    const sinks = new Set(), listeners = new Set();
+    let phase = null;
+    const model = {ready: true, attach(sink) {
+      sinks.add(sink); sink.reset(history); return () => sinks.delete(sink);
+    }};
+    const models = {acquire: () => model, release() {}, who: () => ({nature: 'agent', name: 'Test'}),
+      watchActivity(id, fn) { listeners.add(fn); return () => listeners.delete(fn); },
+      phaseOf: () => phase, failureOf: () => null};
+    const reader = createFeedView(models), follower = createFeedView(models);
+    const panel = document.createElement('div');
+    panel.style.cssText = 'position:absolute;left:540px;top:0;width:320px;height:340px';
+    host.append(reader.el, panel); panel.append(follower.el);
+    try {
+      for (const [view, key] of [[reader, 'node'], [follower, 'panel']]) {
+        view.bind('agent'); view.onShow(key, {lod: 2});
+      }
+      const r = reader.feed.reel;
+      await settle(14);
+      const row = r.mounted.get(137).node;
+      row.querySelector('.md-fold__sum').click();
+      await settle(5);
+      r.scrollToEnd();
+      await settle(8);
+      r.scrollBy(-1100);
+      await settle(8);
+      const top = reader.feed.node.getBoundingClientRect().top;
+      const paragraph = [...row.querySelectorAll('.md-fold__body .md-p')].find(p =>
+        p.getBoundingClientRect().top > top + 2);
+      const base = paragraph.getBoundingClientRect().top;
+      let maxDrift = 0, following = true;
+      const checkFrame = () => {
+        if (!paragraph.isConnected || r.stick) throw Error('reading anchor lost');
+        maxDrift = Math.max(maxDrift, Math.abs(paragraph.getBoundingClientRect().top - base));
+        following &&= follower.feed.reel.stick;
+      };
+      phase = {phase: 'receiving'};
+      listeners.forEach(fn => fn());
+      const until = performance.now() + 1750;
+      do { await frame(); checkFrame(); } while (performance.now() < until);
+      const indicator = reader.feed.msgs.some(m => m.meta?.group?.[0] === 'writing');
+      const reply = {id: 'reply', author: 'agent', chars: 0, chunks: [{id: 'reply-text', type: 'text', text: ''}]};
+      sinks.forEach(s => s.append([reply]));
+      for (let i = 0; i < 30; i++) {
+        const delta = ' The agent continues writing.';
+        reply.chunks[0].text += delta; reply.chars += delta.length;
+        sinks.forEach(s => s.tail(reply.id, delta));
+        await frame(); checkFrame();
+      }
+      return {indicator, maxDrift, following};
+    } finally { reader.destroy(); follower.destroy(); panel.remove(); }
+  },
+  async boundariesCase() {
+    const sizes = [1, 31, 32, 33, 99, 100, 101, 2400], result = [];
+    for (const n of sizes) {
+      const r = mount(n, () => [2400, 2400]);
+      await settle(8);
+      const thumb = feed.scrollbarRect();
+      if (!thumb) throw Error('missing scrollbar ' + n + ' ' + JSON.stringify(feed.debugScroll()));
+      result.push({n, mounted: r.mounted.size, known: r.hknown, exact: r.isExact(),
+        ratio: thumb.thumb.height / thumb.track.height, expected: r.visibleHeight / r.pxTotal()});
+    }
+    const r = mount(140, i => [42 + (i % 7) * 9, 42 + (i % 7) * 9]);
+    await teleport(r, 69, 'start');
+    r.scrollBy(18); await settle(8);
+    const anchor = r.mounted.get(69).node, top = anchor.getBoundingClientRect().top;
+    let seed = 5381, drift = 0;
+    for (let k = 0; k < 60; k++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      const i = seed % feed.msgs.length;
+      if (seed % 3) feed.insertAt(i, {id: 'extra' + k, author: 'agent', chunks: []});
+      else if (feed.msgs[i].id !== 'm69') feed.removeAt(i);
+      await frame();
+      if (!anchor.isConnected || r.stick) throw Error('anchor lost in mixed packet sequence');
+      drift = Math.max(drift, Math.abs(anchor.getBoundingClientRect().top - top));
+    }
+    return {result, drift};
+  },
   async modelCases() {
     const r = mount(100, i => i === 20 ? [820,820] : [24,24]);
     await teleport(r,20,'start');
@@ -102,7 +239,7 @@ globalThis.feedProbe = {
     const after = sample();
     Object.defineProperty(Brakes, 'level', {get:()=>1});
     try {
-      r.scrollToEnd(); await settle();
+      r.scrollToEnd(); await settle(12);
       const tail = sample(), lastBottom = r.mounted.get(99).node.getBoundingClientRect().bottom-host.getBoundingClientRect().top;
       return {before, after, tail, lastBottom};
     } finally { Object.defineProperty(Brakes, 'level', level) }

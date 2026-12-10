@@ -163,22 +163,16 @@ export function createFeedModel({ open, who, now = () => performance.now(), onTy
     }
     if (tailFrom >= 0) emit('append', rows.slice(tailFrom));
     const out = new Set(changed.filter((id) => !fresh.has(id)));
-    const regroup = [];
     for (let i = 0; i < rows.length; i++) {
       const r = rows[i];
       if (!(r.meta.callOf || isSlot(r))) continue;
       const sig = sigOf(r);
       if (sigs.has(r.id) && sigs.get(r.id) !== sig && !fresh.has(r.id)) {
-        if (r.meta.callOf) regroup.push(i); else out.add(r.id);
+        out.add(r.id);
       }
       sigs.set(r.id, sig);
     }
     for (const id of out) emitRow('changed', id);
-    // Блок вызова сменил заголовок или состав (ответ пришёл — «…» снимается): лента либы группы на changed не
-    // пересчитывает (changed сообщения внутри свёрнутой группы — мимо, заголовок взят при раскладке строк). ВРЕМЕННО,
-    // до правки либы (письмо автору контролов 03.11): строку вызова — убрать и вставить на то же место: либа
-    // раскладывает строки заново, заголовок и состав блока — свежие.
-    for (const i of regroup) { emit('remove', i, 1); emit('insert', i, rows[i]); }
   }
   function resetRows(next, operation = 'reset') {
     rows = next;

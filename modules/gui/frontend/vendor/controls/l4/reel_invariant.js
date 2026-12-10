@@ -36,9 +36,7 @@ export const ReelInvariant = {
     };
     // Состояние между кадрами — для монотонности тумба и шва.
     let prevFraction = null;
-    let prevAnchor = null;
-    let prevAnchorY = null;
-    let prevWinY = null;
+    let prevRank = null, prevExact = null, prevCount = null;
 
     const fail = (kind, line) => {
       state.violations++;
@@ -52,7 +50,7 @@ export const ReelInvariant = {
       if (!reel.host || !reel.host.isConnected) return;
       if (reel.suspended) return;   // лента выгружена, геометрии нет
       const winRect = reel.win.getBoundingClientRect();
-      const hostRect = reel.host.getBoundingClientRect();
+      const scale = reel.host.getBoundingClientRect().width / reel.host.offsetWidth || 1;
       const t = Math.floor(performance.now());
 
       // ── И-Ф1 + И-Ф5 ──
@@ -77,10 +75,10 @@ export const ReelInvariant = {
                         (reel._pendingH && reel._pendingH.has(node));
         if (!pending) {
           state.checked++;
-          const expTop = winRect.top + reel.offsetsShown[k];
+          const expTop = winRect.top + reel.offsetsShown[k] * scale;
           const expH   = reel.heights[i - reel.first];
-          const dY = Math.abs(rect.top - expTop);
-          const dH = Math.abs(rect.height - expH);
+          const dY = Math.abs(rect.top - expTop) / scale;
+          const dH = Math.abs(rect.height / scale - expH);
           if (dY > 0.5 || dH > 0.5) {
             fail('badGeom', `t=${t} И-Ф1 i=${i} dY=${dY.toFixed(2)} dH=${dH.toFixed(2)}`);
           }
@@ -129,13 +127,11 @@ export const ReelInvariant = {
       if (f < -0.0001 || f > 1.0001) {
         fail('badThumb', `t=${t} И-Ф2 доля вне [0,1]: ${f.toFixed(4)}`);
       }
-      if (prevFraction !== null && prevWinY !== null && !reel._teleportGrace && !reel.gliding) {
-        const scrolledDown = reel.winY > prevWinY + 0.5;
-        const scrolledUp   = reel.winY < prevWinY - 0.5;
-        // Монотонность проверяется БЕЗ освобождения по смене якоря: доля
-        // считается от якоря и монотонна по построению, значит переякоривание
-        // больше не оправдание для шага назад. С освобождением инвариант
-        // не полицировал бы то, что обещано. Допуск 1e-4 на дроби.
+      const rank = reel.rankAt(reel.winY);
+      if (prevFraction !== null && prevCount === reel.count && prevExact === reel.isExact() &&
+          !reel._teleportGrace && !reel.gliding && reel._measuredWin) {
+        const scrolledDown = rank > prevRank + 0.0001;
+        const scrolledUp = rank < prevRank - 0.0001;
         if (scrolledDown && f < prevFraction - 1e-4) {
           fail('badThumb', `t=${t} И-Ф2 немонотонно вниз: ${prevFraction.toFixed(5)}→${f.toFixed(5)}`);
         }
@@ -148,18 +144,18 @@ export const ReelInvariant = {
         fail('badThumb', `t=${t} И-Ф2 верх не 0: ${f.toFixed(5)}`);
       }
       if (reel.last >= reel.count - 1 && reel.count > 0 &&
-          reel.winY >= reel.winH - reel._vh - 0.5 && f !== 1) {
+          reel.winH > reel._vh && reel.winY >= reel.winH - reel._vh && Math.abs(1 - f) > 1e-5) {
         fail('badThumb', `t=${t} И-Ф2 низ не 1: ${f.toFixed(5)}`);
       }
 
       prevFraction = f;
-      prevAnchor = reel.anchor;
-      prevWinY = reel.winY;
+      prevRank = rank;
+      prevCount = reel.count;
+      prevExact = reel.isExact();
       // Кадр доезда отработан: флаг снимает полиция, а не Reel — иначе
       // последний кадр пружины проверялся бы на монотонность уже без
       // индульгенции.
       reel.gliding = false;
-      void prevAnchorY; void hostRect;
     };
 
     state.unreg = Ticker.register('measure', check);

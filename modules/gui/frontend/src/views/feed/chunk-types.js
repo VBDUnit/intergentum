@@ -60,6 +60,11 @@ function contentComplex(bodies) {
     pending.clear();
   });
 
+  function geometryKey(chunk, width, lod) {
+    return lod === 2 && chunk.source && width > 0
+      ? JSON.stringify([bodies.worldGeneration ?? 0, chunk.source, chunk.ref?.version, Math.round(width), lod]) : null;
+  }
+
   function make() {
     const node = document.createElement('div');
     const presentation = document.createElement('div');
@@ -77,8 +82,7 @@ function contentComplex(bodies) {
     }
     function selectGeometry() {
       const width = opts?.width;
-      const next = opts?.lod === 2 && opts.chunk.source && width > 0
-        ? JSON.stringify([bodies.worldGeneration ?? 0, opts.chunk.source, opts.chunk.ref?.version, Math.round(width), opts.lod]) : null;
+      const next = opts ? geometryKey(opts.chunk, width, opts.lod) : null;
       if (next === key) return;
       key = next;
       saved = key ? geometry.get(key) || null : null;
@@ -206,7 +210,9 @@ function contentComplex(bodies) {
     };
     return control;
   }
-  return { type: CONTENT_TYPE, interactive: true, trust: 'iframe', lease: make, release: c => c.unmount() };
+  return { type: CONTENT_TYPE, interactive: true, trust: 'iframe',
+    estimateHeight: (chunk, width, lod) => geometry.get(geometryKey(chunk, width, lod))?.height || 72,
+    lease: make, release: c => c.unmount() };
 }
 
 // заголовок спойлера служебного по захвату «код|имя» (chunks.js); зовётся при отрисовке и сменой языка

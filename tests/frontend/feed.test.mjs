@@ -232,7 +232,7 @@ check(a.ops.includes('changed') && obj8.chars === 'начало второй т�
   s2.ops = []; s2.ids = [];
   fm2.delta({ change: [{ ...slot, chunks: [{ kind: 'text', id: null, text: 'содержимое' }] }] });
   check(model2.list[1].meta.group[3] === false, 'ответ пришёл — блок не ждёт');
-  check(s2.ops.includes('remove@0x1') && s2.ops.includes('insert@0') && s2.msgs[0] === L2[0], 'блок пересобран (строка вызова убрана и вставлена на место — либа раскладывает группы заново)', JSON.stringify(s2.ops));
+  check(s2.ids.includes(L2[0].id) && !s2.ops.includes('remove@0x1') && s2.msgs[0] === L2[0], 'изменение заголовка группы сохраняет строку вызова', JSON.stringify(s2.ops));
   // вызов полем модели: проза — в сообщении, вызов — своей строкой под ним, с первого токена
   const fm3 = fakeMirror();
   const model3 = createFeedModel({ open: fm3.open, who });

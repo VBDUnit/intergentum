@@ -82,6 +82,7 @@ export const ChunkRegistry = {
       interactive: !!complex.interactive,
       trust,
       render,
+      estimateHeight: complex.estimateHeight,
       preview: typeof complex.preview === 'function' ? complex.preview : null,
     });
   },

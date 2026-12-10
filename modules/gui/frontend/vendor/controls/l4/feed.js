@@ -21,11 +21,8 @@
 // только индексы сообщений и id; в Reel — только индексы строк. Перевод
 // живёт здесь и больше нигде.
 //
-// ПОЗИЦИЯ ДЛЯ ВОССТАНОВЛЕНИЯ — СМЫСЛОВАЯ, а не пиксельная (решение автора).
-// Запоминаем, КАКИЕ строки были видны, и среднюю экранную Y их центров.
-// Возвращаемся — ищем те же строки, считаем их среднюю заново и доматываем,
-// пока она не встанет на прежнюю высоту. Ничего не поменялось — попадаем
-// ровно туда же; поменялось — пользователь видит то, что читал.
+// Позиция принадлежит виду: ID сообщения, точка внутри и её экранная Y.
+// При скрытии сохраняются также координаты соседних видимых элементов.
 
 import { attachTouchScroll } from '../l1/touch_scroll.js';
 import {Ticker}       from '../l1/ticker.js';
@@ -33,10 +30,11 @@ import {DragSource}   from '../l1/drag_source.js';
 import {Reel} from '../l1/reel.js';
 import {ChunkState}   from '../l1/state_bank.js';
 import {Scrollbar}    from './scrollbar.js';
+import {ChunkRegistry} from './chunk_host.js';
 import {TextChunk}    from './chunk_text.js';
 import {MessageRow, ServiceGroupRow, EditorRow} from './message.js';
 import {Texts}        from '../l1/texts.js';
-import { showValue } from '../l1/value.js';
+import { deepEqual, showValue } from '../l1/value.js';
 
 // Опции-тексты: их смена переписывает подписи живых строк на месте, без
 // пересборки окна (иначе update({caption}) при смене языка перезагружал бы
@@ -54,8 +52,6 @@ const TEXT_OPTS = new Set(['forwardedLabel', 'waitLabel', 'svcLabel', 'svcLabelO
 
 // Дескриптор служебной группы (_bundleOf) — один на всё.
 const SVC_BUNDLE = Object.freeze({key: 'svc', title: null, service: true});
-
-const RESTORE_TRIES = 12;      // кадров на смысловое восстановление
 
 export class Feed {
   constructor(opts) {
@@ -140,14 +136,17 @@ export class Feed {
     this._hl = TextChunk.highlightChannel();   // подсветка поиска — своя у ленты        // ключ показа (договор жизненного цикла)
     this.lod = 2;
     this._hidden = false;
-    this._restore = null;       // смысловое восстановление в процессе
     this._lastW = 0;
+    this._textWidth = 0;
+    this._lineHeight = 20;
+    this._charWidth = 8;
     this.displayFraction = 0;
     this._dragInput = null;
 
     this.reel = new Reel({
       host: this.node,
       padScreens: o.padScreens,
+      estimateHeight: i => this._estimateHeight(i),
       input: o.input || {
         wheelMode: 'own',
         claimPointer: (e) => !(e.target && e.target.closest &&
@@ -176,6 +175,7 @@ export class Feed {
         const n = e.target, b = e.borderBoxSize && e.borderBoxSize[0];
         n.__lw = b ? b.inlineSize : e.contentRect.width;
         n.__lh = b ? b.blockSize : e.contentRect.height;
+        this._textWidth = Math.max(this._textWidth, n.__lw);
         if (this.lod === 1 && !n.__bar && n.__lh > 0) this._barQ.push(n);
       }
       if (this._barQ.length) Ticker.request();
@@ -198,6 +198,13 @@ export class Feed {
       this._finishEdit(id, this.opts.editOutside === 'commit' ? (this.drafts.get(id) || null) : null);
     };
     this.node.addEventListener('pointerdown', this._onDown, true);
+
+    this._onFold = e => {
+      const row = e.target.closest('[data-ridx]');
+      if (row && this.reel.mounted.get(+row.dataset.ridx)?.node === row)
+        this._readAt(+row.dataset.ridx, e.target);
+    };
+    this.node.addEventListener('feed-fold-toggle', this._onFold);
 
     // Л-35. Берётся строка-сообщение целиком (не служебная плашка, не правка), но
     // не с её кнопок, ссылок, полей и интерактивных чанков — их щелчок свой.
@@ -240,12 +247,14 @@ export class Feed {
     this._ro = new ResizeObserver(() => {
       const w = this.node.clientWidth;
       if (w === this._lastW) return;
-      const first = this._lastW === 0;
       this._lastW = w;
+      this._textWidth = 0;
+      const style = getComputedStyle(this.node);
+      this._lineHeight = parseFloat(style.getPropertyValue('--feed-line-h')) || 20;
+      this._charWidth = (parseFloat(style.fontSize) || 16) * 0.5;
       const wasNarrow = 'narrow' in this.node.dataset;
       const narrow = w < this.opts.narrowPx;
       if (narrow) this.node.dataset.narrow = ''; else delete this.node.dataset.narrow;
-      void first;
       // Л-17: строки остаются, переносятся по новой ширине в этом же кадре
       // (relayout). Ширина пузыря — тем строкам, у кого от неё зависит
       // раскладка (картинки); песочницы и прочее не трогаются.
@@ -256,10 +265,10 @@ export class Feed {
     this._ro.observe(this.node);
 
     this._offRelax = Ticker.register('relax', () => this._relax());
+    this._offMetrics = Ticker.register('measure', () => this._syncScrollbar());
     // Смена языка: тексты либы строки переписывают сами; подвалы — тексты
     // ХОЗЯИНА (caption), их пересчитывает лента.
     this._offTexts = Texts.onChange(() => this.refreshTexts());
-    this._push();
   }
 
   // ── Опции ───────────────────────────────────────────────────
@@ -274,6 +283,7 @@ export class Feed {
     if ('onDragStart' in p) this.opts.onDragStart = p.onDragStart;
     // Хвост складки — только CSS-переменная; высоты сменятся сами (наблюдатель).
     if ('foldTailLines' in p) { this.opts.foldTailLines = p.foldTailLines; this._setFoldTail(p.foldTailLines); }
+    if ('foldTailLines' in p) this.reel.forgetHeights();
     const keys = Object.keys(p).filter((k) => k !== 'dragLayer' && k !== 'draggable' && k !== 'onDragStart' && k !== 'foldTailLines');
     if (keys.length === 0) return;
     if ('ownSide' in p) normSide(p.ownSide);
@@ -286,6 +296,7 @@ export class Feed {
       return;
     }
     this.reel.invalidateAll();
+    this.reconcileMessages(this.msgs);
   }
 
   _sideOf(own) {
@@ -304,6 +315,7 @@ export class Feed {
   // заново — «сегодня → вчера», смена языка хозяина). Высоты, если сменились,
   // догонит наблюдатель размеров Reel.
   refreshTexts() {
+    this.reel.forgetHeights();
     const o = this.opts;
     for (const [k, h] of this.reel.mounted) {
       const r = this.rows[k];
@@ -339,26 +351,54 @@ export class Feed {
 
   // ── Модель ──────────────────────────────────────────────────
   setMessages(list) {
-    const view = this.reel.count ? this.captureView() : null;
-    this.msgs = (list || []).slice();
-    if (this.editId != null && !this.msgs.some(m => m && m.id === this.editId)) {
-      this.drafts.delete(this.editId); this.editId = null;
-    }
-    this.reel.invalidateAll();
-    this._push();
-    if (view) this.restoreView(view);
-    else this.reel.scrollToEnd();
+    this.reconcileMessages(list || []);
   }
 
-  reconcileMessages(list) {
+  reconcileMessages(list, changedId) {
+    const oldMsgs = this.msgs, before = this.rows;
     const key = (r, msgs) => r.kind === 'svc' ? r.key : r.kind + ':' + msgs[r.i].id;
-    const before = this.rows.map(r => key(r, this.msgs));
+    const anchorId = this.rowIdOf(this.reel.anchor);
     this.msgs = list.slice();
-    this._reproject();
+    if (this.editId != null && !this.msgs.some(m => m.id === this.editId)) {
+      this.drafts.delete(this.editId);
+      this.editId = null;
+      this.reel.pauseStick = false;
+    }
+    const members = new Map();
+    for (const r of before) {
+      if (r.kind !== 'svc' || !this.expanded.has(r.key)) continue;
+      for (let j = r.from; j < r.from + r.count; j++) members.set(oldMsgs[j].id, r.bundle);
+    }
+    this._reproject(members);
     const indices = new Map(this.rows.map((r, i) => [key(r, this.msgs), i]));
-    this.reel.reconcileRows(this.rows.length, before.map(k => indices.get(k)));
-    for (const [i, h] of this.reel.mounted) {
-      if (this.rows[i].kind === 'editor') continue;
+    const moved = before.map(r => indices.get(key(r, oldMsgs)));
+    const dirty = new Set();
+    const changedIndex = this._findIdx(changedId);
+    for (let k = 0; k < before.length; k++) {
+      const i = moved[k];
+      if (i === undefined) continue;
+      const prev = before[k], row = this.rows[i];
+      if (row.kind === 'svc') {
+        if (row.count !== prev.count || row.expanded !== prev.expanded || row.label !== prev.label ||
+            (changedIndex >= row.from && changedIndex < row.from + row.count)) dirty.add(i);
+        continue;
+      }
+      const m = this.msgs[row.i], old = oldMsgs[prev.i];
+      if (m.id === changedId || !deepEqual(old, m) || prev.grp !== row.grp ||
+          prev.svc !== row.svc || row.group !== prev.group ||
+          ((prev.i === oldMsgs.length - 1) !== (row.i === this.msgs.length - 1))) dirty.add(i);
+    }
+    let preferred = this.rowOfId(anchorId);
+    const oldAnchor = before[this.reel.anchor];
+    if (preferred < 0 && oldAnchor?.kind === 'svc') {
+      for (let i = oldAnchor.from; i < oldAnchor.from + oldAnchor.count && preferred < 0; i++)
+        preferred = this.rowOfId(oldMsgs[i].id);
+    }
+    this.reel.reconcileRows(this.rows.length, moved, dirty, preferred);
+    for (const i of dirty) {
+      const h = this.reel.mounted.get(i);
+      if (!h) continue;
+      if (h.kind === 'editor') { h.update({...this._rowOptions(i), setContent: false}); continue; }
       this._unwatchTxt(h);
       h.update({ ...this._rowOptions(i), reconcile: true });
       this._watchTxt(h);
@@ -366,86 +406,30 @@ export class Feed {
   }
 
   append(m) {
-    const list = Array.isArray(m) ? m : [m];
-    for (const x of list) this.msgs.push(x);
-    const prevLast = this.rows.length - 1;
-    this.reel.expectTail();
-    this._push();
-    // У прежнего хвоста мог смениться нижний сосед — для группы это не важно,
-    // но строка «последняя» могла держать особый вид.
-    if (prevLast >= 0) this.reel.invalidateRow(prevLast);
+    this.reconcileMessages(this.msgs.concat(m));
   }
 
   insertAt(i, m) {
-    i = Math.max(0, Math.min(this.msgs.length, i | 0));
-    const nBefore = this.rows.length;
-    this.msgs.splice(i, 0, m);
-    this._reproject();
-    const rowNew0 = this.rowOfMsg(i);
-    // Структурный сдвиг ДО setCount: иначе смонтированные строки остались
-    // бы со старыми индексами — чужой житель в слоте. Сдвиг — только когда
-    // вставка дала ровно одну новую строку-сообщение. Ушло в свёрнутую группу
-    // (строк столько же) — перерисовать плашку; иначе (группа разорвалась или
-    // склеилась) индексы сдвинулись не на один — окно заново (Л-39).
-    const plainIns = this.rows.length === nBefore + 1 && rowNew0 >= 0 && this.rows[rowNew0].kind !== 'svc';
-    if (plainIns) { if (rowNew0 < nBefore) this.reel.applyInsert(rowNew0, 1); else this.reel.expectTail(); }
-    this.reel.setCount(this.rows.length);
-    if (!plainIns) {
-      if (this.rows.length === nBefore && rowNew0 >= 0) this.reel.invalidateRow(rowNew0);
-      else this.reel.invalidateAll();
-    }
-    // У нижнего соседа сменился верхний — шапка могла появиться/исчезнуть.
-    const rowNew = this.rowOfMsg(i);
-    if (rowNew >= 0) this.reel.invalidateRow(rowNew + 1);
-    // Дописали в хвост развёрнутой группы — прежний «последний» стал серединой.
-    if (rowNew > 0 && this.rows[rowNew].grp) this.reel.invalidateRow(rowNew - 1);
+    const next = this.msgs.slice();
+    next.splice(Math.max(0, i | 0), 0, m);
+    this.reconcileMessages(next);
   }
 
-  removeAt(i, n) {
-    n = (n | 0) || 1;
+  removeAt(i, n = 1) {
     if (i < 0 || i >= this.msgs.length) return;
-    const r0 = this.rowOfMsg(i), r1 = this.rowOfMsg(Math.min(this.msgs.length - 1, i + n - 1));
-    // Удаляемые — целые строки подряд: сдвигаем окно. Иначе (внутри свёрнутой
-    // группы) меняется только счётчик плашки.
-    let plain = r0 >= 0 && r1 >= r0;
-    for (let k = r0; plain && k <= r1; k++) if (this.rows[k].kind === 'svc') plain = false;
-    for (let k = i; k < i + n && k < this.msgs.length; k++) {
-      if (this.msgs[k] && this.msgs[k].id === this.editId) { this.drafts.delete(this.editId); this.editId = null; }
-    }
-    const nBefore = this.rows.length;
-    this.msgs.splice(i, n);
-    if (plain) this.reel.applyRemove(r0, r1 - r0 + 1);
-    this._push();
-    // Окно сдвинуто на (plain ? r1 − r0 + 1 : 0) строк. Исчезло другое число —
-    // группа опустела (у развёрнутой уходит и житель, и плашка), исчезла или
-    // склеилась с соседней: индексы сдвинулись неизвестно как — окно заново.
-    // Без этой сверки в ветке plain плашка опустевшей развёрнутой группы
-    // оставалась смонтированной, и следующий append вставал под ней (письмо
-    // gui, 09.11.2026).
-    const shifted = plain ? r1 - r0 + 1 : 0;
-    if (this.rows.length !== nBefore - shifted) this.reel.invalidateAll();
-    else if (r0 >= 0) {
-      this.reel.invalidateRow(r0);
-      // Удалили последнего в развёрнутой группе — предыдущий стал последним.
-      if (r0 > 0 && this.rows[r0 - 1] && this.rows[r0 - 1].grp) this.reel.invalidateRow(r0 - 1);
+    const next = this.msgs.slice();
+    next.splice(i, n);
+    this.reconcileMessages(next);
+  }
+
+  refreshLiveness() {
+    for (const [i, h] of this.reel.mounted) {
+      if (h.kind === 'msg') h.update({...this._rowOptions(i), reconcile: true});
     }
   }
 
-  // Предикат живости зависит от чего-то вне ленты (ответ пришёл в другую
-  // ленту, вопрос отменён) — перерисовать окно. Смена «последнего» при
-  // append обрабатывается сама.
-  refreshLiveness() { this.reel.invalidateAll(); }
-
-  // Содержимое сообщения сменилось (правка снаружи).
   changed(id) {
-    const i = this._findIdx(id);
-    if (i == null) return;
-    const row = this.rowOfMsg(i);
-    if (row < 0 || this.rows[row].kind === 'svc') return;
-    // Вне окна — высота устарела, замера не будет: забыть. В окне — перемонтаж
-    // со старым замером до нового (без кадра оценки, Л-40).
-    this.reel.forgetRow(row);
-    this.reel.invalidateRow(row);
+    if (this._idx.has(id)) this.reconcileMessages(this.msgs, id);
   }
 
   // Стрим: хвост уже дописан в модель, здесь — дописать в DOM без пересборки.
@@ -495,7 +479,7 @@ export class Feed {
   }
   _findIdx(id) { return this._idx.get(id); }
 
-  _reproject() {
+  _reproject(expandedMembers) {
     const rows = [], msgs = this.msgs;
     this._idx.clear();
     for (let k = 0; k < msgs.length; k++) if (msgs[k]) this._idx.set(msgs[k].id, k);
@@ -518,17 +502,21 @@ export class Feed {
         if (!b2 || b2.key !== b.key) break;
       }
       const key = 'svc:' + msgs[from].id;
-      rows.push({kind: 'svc', key, from, count: i - from, title: b.title});
+      if (expandedMembers?.size && !this.expanded.has(key)) {
+        for (let k = from; k < i; k++) if (expandedMembers.get(msgs[k].id) === b.key) {
+          this.expanded.add(key);
+          break;
+        }
+      }
+      rows.push({kind: 'svc', key, from, count: i - from, title: b.title,
+        bundle: b.key, label: ServiceGroupRow.labelOf(b.title), expanded: this.expanded.has(key)});
       if (this.expanded.has(key)) for (let k = from; k < i; k++) {
         rows.push({kind: 'msg', i: k, svc: b.service, grp: k === i - 1 ? 'last' : 'mid'});
       }
     }
     this.rows = rows;
-  }
-
-  _push() {
-    this._reproject();
-    this.reel.setCount(this.rows.length);
+    for (let k = 0; k < rows.length; k++) if (rows[k].kind === 'msg') rows[k].group = this._groupOfRow(k);
+    if (this.expanded.size) this.expanded = new Set(rows.filter(r => r.expanded).map(r => r.key));
   }
 
   // Индекс сообщения → строка. Свёрнутое — строка своей плашки.
@@ -571,6 +559,21 @@ export class Feed {
   // Ширина пузыря — из ширины от наблюдателя. Никаких чтений при рендере
   // строки (Л-18: 222 принудительные раскладки на смене LOD). Пока ширина
   // неизвестна — 0; первый ответ наблюдателя раздаст её строкам (setWidth).
+  _estimateHeight(i) {
+    const row = this.rows[i];
+    if (!row || row.kind !== 'msg') return 40;
+    const width = this._bubbleW();
+    if (!(width > 0)) return 40;
+    let height = row.group === 'top' && !this._isOwn(this.msgs[row.i]) ? this._lineHeight * 2 : this._lineHeight;
+    for (const chunk of this.msgs[row.i].chunks || []) {
+      const complex = ChunkRegistry.get(chunk.type);
+      height += complex?.estimateHeight?.(chunk, chunk.type === 'text' && this._textWidth > 0 ? this._textWidth : width,
+        this.lod, this.opts.foldTailLines, this._lineHeight, this._charWidth,
+        this.viewKey && chunk.id ? this.viewKey + '/' + chunk.id : chunk.id) || 40;
+    }
+    return height;
+  }
+
   _bubbleW() { return Math.max(0, this._lastW * 0.78 - 20); }
 
   _bar(n) {
@@ -628,7 +631,7 @@ export class Feed {
     }
     return {
       msg: it, own, side, tone,
-      group: this._groupOfRow(k),
+      group: r.group,
       service: !!r.svc,
       inGroup: r.grp || null,
       bubbleW: this._bubbleW(),
@@ -684,37 +687,24 @@ export class Feed {
   }
 
   // Развернуть/свернуть группу. Плашка остаётся на своей Y.
-  // Структурно: жители вставляются/снимаются applyInsert/applyRemove сразу
-  // под плашкой — остальные строки окна не пересобираются, кэш высот цел
-  // (раньше — invalidateAll: перемонтаж всего окна и сброс кэша на каждый
-  // клик). Плашка обновляется на месте; её новую высоту (нижний зазор)
-  // подхватит наблюдатель размеров.
   toggleGroup(key) {
-    const r = this.reel, row = this.rowOfId(key);
-    const open = !this.expanded.has(key);
-    if (open) this.expanded.add(key); else this.expanded.delete(key);
-    if (row < 0 || this.rows[row].kind !== 'svc') { this._push(); return; }
-    const n = this.rows[row].count;
-    const screenY = (row >= r.first && row <= r.last) ? r.offsets[row - r.first] - r.winY : null;
-    this._reproject();
-    if (open) r.applyInsert(row + 1, n); else r.applyRemove(row + 1, n);
-    r.setCount(this.rows.length);
-    const h = r.mounted.get(row);
-    if (h && h.opts) { h.opts.expanded = open; h.update(h.opts); }
-    if (screenY != null) r.anchorAt(row, screenY);
-    Ticker.request();
+    const row = this.rowOfId(key);
+    if (row < 0) return;
+    this._readAt(row);
+    if (this.expanded.has(key)) this.expanded.delete(key);
+    else this.expanded.add(key);
+    this.reconcileMessages(this.msgs);
   }
 
-  // Удержать строку с этим id на её экранной Y через перепроекцию.
-  _keepInPlace(id, mutate) {
+  _readAt(row, target) {
     const r = this.reel;
-    const before = this.rowOfId(id);
-    const screenY = (before >= r.first && before <= r.last) ? r.offsets[before - r.first] - r.winY : null;
+    r.beginReading(row, target);
+  }
+
+  _keepInPlace(id, mutate) {
+    this._readAt(this.rowOfId(id));
     mutate();
-    this._push();
-    const after = this.rowOfId(id);
-    if (after >= 0 && screenY != null) r.anchorAt(after, screenY);
-    r.invalidateAll();
+    this.reconcileMessages(this.msgs);
   }
 
   // ── Правка ──────────────────────────────────────────────────
@@ -803,11 +793,17 @@ export class Feed {
     const i = this._findIdx(t.msgId);
     if (i == null) return false;
     const r0 = this.rowOfMsg(i);
-    if (r0 >= 0 && this.rows[r0].kind === 'svc') { this.expanded.add(this.rows[r0].key); this.reel.forgetHeights(); this._push(); }
-    if (t.fold != null && t.chunkId) ChunkState.set(t.chunkId + '#' + t.fold, 'fold', true);
+    if (r0 >= 0 && this.rows[r0].kind === 'svc') this.toggleGroup(this.rows[r0].key);
     const row = this.rowOfMsg(i);
     if (row < 0) return false;
     const r = this.reel;
+    if (t.fold != null && t.chunkId) {
+      const key = (this.viewKey ? this.viewKey + '/' : '') + t.chunkId + '#' + t.fold;
+      ChunkState.set(key, 'fold', true);
+      r.mounted.get(row)?.revealFold?.(t.chunkId, key);
+      r.forgetRow(row);
+    }
+    r.beginReading(row);
     if (row >= r.first && row <= r.last) {
       const k = row - r.first, top = r.offsets[k], h = r.heights[k] || 0, vh = r._vh || 0;
       // Целим в треть сверху: видно контекст вокруг найденного.
@@ -822,23 +818,22 @@ export class Feed {
   setHighlight(opts) { this._hl.set(opts); }
 
   // ── Смысловая позиция ───────────────────────────────────────
-  // {ids, mean, stick, frac, expanded, editId, draft}
+  // Each visible fallback carries its own local screen coordinate.
   captureView() {
     const r = this.reel, vh = r._vh || 0;
     const ids = [];
-    let sum = 0, anchorY;
+    const positions = [];
     for (let k = 0; k <= r.last - r.first; k++) {
       const top = r.offsets[k] - r.winY, h = r.heights[k] || 0;
       if (top + h <= 0 || top >= vh) continue;
       const id = this.rowIdOf(r.first + k);
       if (id == null) continue;
-      if (!ids.length) anchorY = top;
+      positions.push(top);
       ids.push(id);
-      sum += top + h / 2;
     }
     return {
-      ids, anchorY,
-      mean: ids.length ? +(sum / ids.length).toFixed(1) : 0,
+      ids, positions, anchorY: positions[0],
+      reading: {id: this.rowIdOf(r.anchor), ...r.captureView()},
       stick: !!r.stick,
       frac: +r.fraction().toFixed(5),
       expanded: Array.from(this.expanded),
@@ -855,49 +850,22 @@ export class Feed {
       if (s.draft) this.drafts.set(s.editId, s.draft);
       this.reel.pauseStick = true;
     }
-    this._push();
-    this.reel.invalidateAll();
-    if (s.stick && this.editId == null) { this._restore = null; this.reel.scrollToEnd(); return; }
-    const ids = (s.ids || []).filter(id => this.rowOfId(id) >= 0);
-    if (!ids.length) {
-      // Ничего из прочитанного не уцелело (сжатие контекста) — по доле тумба.
-      this._restore = null;
-      this.reel.stick = false;
-      this.reel.scrollToFraction(s.frac || 0);
+    this.reconcileMessages(this.msgs);
+    const r = this.reel;
+    if (s.stick && this.editId == null) { r.scrollToEnd(); return; }
+    const selected = this.rowOfId(s.reading?.id);
+    if (selected >= 0) {
+      r.restoreView({...s.reading, row: selected, stick: false});
       return;
     }
-    if (s.ids[0] === ids[0] && Number.isFinite(s.anchorY)) {
-      this.reel.stick = false;
-      this.reel.anchorAt(this.rowOfId(ids[0]), s.anchorY);
-      this._restore = null;
-      return;
-    }
-    // Шаг 1: якорь на первую уцелевшую строку примерно на нужной высоте —
-    // чтобы окно собралось вокруг прочитанного. Шаг 2 — в relax, по факту.
-    this.reel.stick = false;
-    this.reel.anchorAt(this.rowOfId(ids[0]), s.mean);
-    this._restore = {ids, mean: s.mean, tries: 0};
-  }
-
-  // Шаг 2: окно измерено — считаем среднюю тех же строк и доматываем.
-  _stepRestore() {
-    const st = this._restore, r = this.reel;
-    if (!st) return;
-    if (++st.tries > RESTORE_TRIES) { this._restore = null; return; }
-    if (!r._measuredWin) { Ticker.request(); return; }
-    let sum = 0, n = 0;
-    for (const id of st.ids) {
+    for (const [k, id] of (s.ids || []).entries()) {
       const row = this.rowOfId(id);
-      if (row < r.first || row > r.last) continue;
-      const k = row - r.first;
-      sum += r.offsets[k] - r.winY + (r.heights[k] || 0) / 2;
-      n++;
+      if (row >= 0) {
+        r.restoreView({row, screenY: s.positions?.[k] ?? s.anchorY ?? 0});
+        return;
+      }
     }
-    if (!n) { Ticker.request(); return; }
-    const delta = sum / n - st.mean;
-    if (Math.abs(delta) < 0.5) { this._restore = null; return; }
-    r.scrollBy(delta);
-    Ticker.request();
+    r.scrollToRank((s.frac || 0) * Math.max(0, r.count - 1));
   }
 
   // ── Договор жизненного цикла ────────────────────────────────
@@ -915,7 +883,6 @@ export class Feed {
     this._dragInput = null;
     const s = this.captureView();
     this._hidden = true;
-    this._restore = null;
     this.reel.setSuspended(true);   // жители — в пул, позиция — в модели
     return s;
   }
@@ -936,6 +903,7 @@ export class Feed {
     // Новые высоты — от наблюдателя в этом же кадре, позиция держится.
     // LOD 1: запаса окна нет — в DOM только видимое (Л-38). Перекладка разовая,
     // строки уходят в пул; высоты помнит кэш, прыжков нет.
+    if (was !== lod) this.reel.forgetHeights();
     this.reel.setPadScale(lod === 1 ? 0 : 1);
     if (!sleep && was !== lod && !woke) {
       this.reel.holdPosition();
@@ -958,39 +926,54 @@ export class Feed {
   // ── Скроллбар ───────────────────────────────────────────────
   _buildScrollbar() {
     const sb = this._sb = Scrollbar.lease();
+    this._exactScale = false;
     sb.mount(this.node, {
       claimPointer: (e) => this.reel.claims('pointer', e),
       onInput: (y) => {
-        this._restore = null;
-        this.reel.scrollToPixel(y);
+        if (y >= sb.opts.total - sb.opts.viewport) this.reel.scrollToEnd();
+        else if (this._exactScale) this.reel.scrollToPixel(y);
+        else this.reel.scrollToRank(y);
       },
       onDragDelta: (delta, edge) => {
-        this._restore = null;
-        const input = this._dragInput || (this._dragInput = { delta: 0, edge: 0 });
+        const input = this._dragInput || (this._dragInput = { delta: 0, edge: 0, exact: this._exactScale });
         input.delta += delta;
         input.edge = edge;
         Ticker.request();
       },
       onDragEnd: (cancelled) => { if (cancelled) this._dragInput = null; },
     });
-    this._onWheel = () => { sb.cancelDrag(); this._restore = null; };
+    this._onWheel = () => {
+      sb.cancelDrag();
+      clearTimeout(this._wheelTimer);
+      this._wheelTimer = setTimeout(() => { this._wheelTimer = 0; Ticker.request(); }, 160);
+    };
     this.node.addEventListener('wheel', this._onWheel, {passive: true});
   }
 
   _relax() {
     if (this._hidden) return;
-    if (this._restore) this._stepRestore();
     const r = this.reel;
     const input = this._dragInput;
     this._dragInput = null;
     if (input) {
       if (input.edge === 1) r.scrollToEnd();
-      else r.scrollToPixel(input.edge === -1 ? 0 : r.pxPosition() + input.delta);
+      else {
+        const value = input.edge === -1 ? 0 : r.scrollMetrics(input.exact).value + input.delta;
+        if (input.exact) r.scrollToPixel(value);
+        else r.scrollToRank(value);
+      }
     }
-    const glideActive = r.tickGlide();
-    this.displayFraction = r.fraction();
-    this._sb.update({total: r.pxTotal(), viewport: r.visibleHeight, value: r.pxPosition()});
-    if (glideActive) Ticker.request();
+    if (r.tickGlide()) Ticker.request();
+  }
+
+  _syncScrollbar() {
+    const r = this.reel;
+    if (this._hidden || r.suspended || (r.count && (r._awaiting.size || r.last < r.first))) return;
+    if (!this._wheelTimer && !this.touch.scrolling && !this._sb.thumb.hasAttribute('data-drag'))
+      this._exactScale = r.isExact();
+    const metrics = r.scrollMetrics(this._exactScale);
+    this.displayFraction = metrics.total > metrics.viewport ? metrics.value / (metrics.total - metrics.viewport) : 0;
+    this._sb.update(metrics);
   }
 
   // Диагностика тумба: снимок того, из чего он считается, и вердикт —
@@ -1024,7 +1007,10 @@ export class Feed {
   }
 
   destroy() {
+    this.node.removeEventListener('feed-fold-toggle', this._onFold);
+    clearTimeout(this._wheelTimer);
     this.touch.destroy();
+    this._offMetrics();
     if (this._offRelax) { this._offRelax(); this._offRelax = null; }
     if (this._offTexts) { this._offTexts(); this._offTexts = null; }
     if (this._ro) { this._ro.disconnect(); this._ro = null; }
