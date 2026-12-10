@@ -7,6 +7,12 @@ import { defineTexts } from '../../core/lang/index.js';
 export const feedTexts = defineTexts('feed', {
   loadPreview: { en: 'Load preview', ru: 'Загрузить просмотр' },
   placeholder: { en: 'Message…', ru: 'Сообщение…' },
+  copyMessage: { en: 'Copy message', ru: 'Копировать сообщение' },
+  editMessage: { en: 'Edit message', ru: 'Изменить сообщение' },
+  deleteMessage: { en: 'Delete message', ru: 'Удалить сообщение' },
+  deleteConfirm: { en: 'Delete this message?', ru: 'Удалить сообщение?' },
+  copyFailed: { en: 'The message was not copied: {reason}.', ru: 'Сообщение не скопировано: {reason}.' },
+  'reason.clipboard': { en: 'clipboard unavailable', ru: 'буфер обмена недоступен' },
   thinking: { en: 'Thinking', ru: 'Размышление' },   // заголовок складки размышлений модели
   // заголовки спойлеров служебного (chunks.js); {name} — имя роли, навыка, тула
   groupRole: { en: 'Role: {name}', ru: 'Роль: {name}' },

@@ -19,7 +19,8 @@
 .ctrl-msg {
   display: flex;
   box-sizing: border-box;
-  padding-bottom: var(--msg-gap);
+  --msg-row-gap: var(--msg-gap);
+  padding-bottom: var(--msg-row-gap);
   /* Горизонтальные отступы живут здесь, а не на контейнере ленты:
    * окно Reel абсолютное, а абсолютные смещения отсчитываются от
    * padding-box хоста — padding ленты на строки не влияет.
@@ -30,7 +31,7 @@
   padding-right: var(--feed-gutter);
 }
 /* Внутри группы одного автора зазор меньше — группа читается как блок. */
-.ctrl-msg[data-group='mid'] { padding-bottom: var(--msg-group-gap); }
+.ctrl-msg[data-group='mid'] { --msg-row-gap: var(--msg-group-gap); }
 
 /* Сторона end — прижато вправо, отступ слева; start — прижато влево,
  * отступ справа. Отступ стороны прибавляется К базовому, а не заменяет его;
@@ -174,14 +175,10 @@
    text-align: end даёт справа при LTR и слева при RTL автоматически — никакой
    логики направления в JS не нужно. Содержание — забота клиента: либа
    не знает ни про время, ни про локаль, ни про часовые пояса. */
-/* Подвал: подпись и кнопки действий в ОДНОМ ряду. Кнопки были absolute и
-   налезали и на время, и на текст; в потоке они разводятся сами,
-   без констант под ширину даты. */
 .ctrl-msg__foot {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: var(--msg-op-gap);
   margin-top: var(--msg-cap-gap);
 }
 .ctrl-msg__cap {
@@ -192,127 +189,96 @@
 }
 .ctrl-msg__cap[data-empty] { display: none; }
 
-/* Карандашик правки: в разметке всегда, виден только у editable-строки
-   под курсором. Стоит в углу пузыря, контент не сдвигает. */
-.ctrl-msg__pen {
+/* Два ряда используют одну проекцию действий. Лента задаёт отсечение
+   строки в локальных координатах, поэтому ряд перемещается вместе с
+   видимым участком при прокрутке. Абсолютный слой не участвует в замерах. */
+.ctrl-msg__actions {
+  --msg-action-bottom: max(0px, calc(var(--msg-action-clip-bottom, 0px) - var(--msg-row-gap)));
   position: absolute;
-  top: var(--msg-pen-inset);
-  right: var(--msg-pen-inset);
-  width: var(--msg-pen-sz);
-  height: var(--msg-pen-sz);
-  padding: 0;
-  border: none;
-  /* Цвет и форма — ОТ ПРИРОДЫ СООБЩЕНИЯ (--chunk-tone/-radius проброшены
-     пузырём), а не от оси своё/чужое: иначе в холодном квадратном
-     туловом пузыре сидел тёплый скруглённый карандаш. */
-  border-radius: var(--chunk-radius, var(--radius-sm));
-  background: color-mix(in oklab, var(--chunk-tone, var(--own-tone-strong)), transparent 78%);
-  /* Глиф — ЧЕРНИЛА из природы, а не сам тинт: тинт поверх своего же
-     разбелённого фона давал 1.6:1 при норме 3:1 для иконки-контрола,
-     а карандашик — единственная афордансность входа в правку. Hue остаётся
-     в глифе — природа узнаётся. */
-  color: color-mix(in oklab, var(--chunk-tone, var(--own-tone-strong)), var(--ink) 45%);
-  font-size: var(--sz-xs);
-  line-height: 1;
-  cursor: pointer;
-  opacity: 0;
+  inset-inline: 0;
+  top: var(--msg-action-clip-top, 0px);
+  bottom: var(--msg-action-bottom);
+  z-index: 1;
   pointer-events: none;
+  overflow: clip;
+  container: msg-actions / size;
 }
-.ctrl-msg[data-editable] .ctrl-msg__bubble:hover .ctrl-msg__pen,
-.ctrl-msg[data-editable] .ctrl-msg__pen:focus-visible {
-  opacity: 1;
-  pointer-events: auto;
-}
-.ctrl-msg__pen:hover {
-  background: color-mix(in oklab, var(--chunk-tone, var(--own-tone-strong)), transparent 60%);
-}
-
-/* Действия над сообщением: ответить и переслать. Правило то же, что
-   у карандаша: в разметке всегда, видны по наведению на пузырь, цвет и
-   форма — ОТ ПРИРОДЫ (--chunk-tone/-radius), не от оси своё/чужое.
-   Кнопка появляется только если клиент дал её обработчик. */
-.ctrl-msg__ops {
+.ctrl-msg__action-bar {
+  position: absolute;
+  inset-inline-end: var(--msg-action-inset);
+  max-inline-size: calc(100% - var(--msg-action-inset) * 2);
   display: flex;
-  gap: var(--msg-op-gap);
-}
-.ctrl-msg__op {
-  width: 0;
-  height: var(--msg-op-sz);
-  padding: 0;
-  overflow: hidden;
-  border: none;
-  border-radius: var(--chunk-radius, var(--radius-sm));
-  background: color-mix(in oklab, var(--chunk-tone, var(--own-tone-strong)), transparent 78%);
-  color: color-mix(in oklab, var(--chunk-tone, var(--own-tone-strong)), var(--ink) 45%);
-  font-size: var(--msg-op-fs);
-  line-height: 1;
-  cursor: pointer;
+  gap: var(--msg-action-gap);
   opacity: 0;
-  pointer-events: none;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.ctrl-msg__action-bar[data-edge='top'] { top: var(--msg-action-inset); }
+.ctrl-msg__action-bar[data-edge='bottom'] {
+  bottom: max(var(--msg-action-inset),
+    calc(var(--msg-pad-y) + var(--msg-cap-fs) + var(--msg-cap-gap) - var(--msg-action-bottom)));
+}
+.ctrl-msg__bubble:hover > .ctrl-msg__actions .ctrl-msg__action-bar,
+.ctrl-msg__actions:focus-within .ctrl-msg__action-bar,
+.ctrl-msg__actions[data-confirm] .ctrl-msg__confirm { opacity: 1; }
+.ctrl-msg__bubble:hover > .ctrl-msg__actions .ctrl-msg__action-bar > button,
+.ctrl-msg__actions:focus-within .ctrl-msg__action-bar > button,
+.ctrl-msg__actions[data-confirm] .ctrl-msg__confirm > button { pointer-events: auto; }
+.ctrl-msg__action-bar > button {
   flex: none;
-}
-/* Каждая кнопка независима: отвечать можно там, где пересылать нельзя.
-   Невидимые схлопываются по ширине, а не исчезают: иначе появление по
-   наведению дёргало бы подвал и сдвигало время. */
-.ctrl-msg:not([data-can-reply])   .ctrl-msg__op:nth-child(1),
-.ctrl-msg:not([data-can-forward]) .ctrl-msg__op:nth-child(2),
-.ctrl-msg:not([data-can-delete])  .ctrl-msg__op:nth-child(3) { display: none; }
-.ctrl-msg[data-can-reply]   .ctrl-msg__bubble:hover .ctrl-msg__op:nth-child(1),
-.ctrl-msg[data-can-forward] .ctrl-msg__bubble:hover .ctrl-msg__op:nth-child(2),
-.ctrl-msg[data-can-delete]  .ctrl-msg__bubble:hover .ctrl-msg__op:nth-child(3),
-.ctrl-msg__op:focus-visible {
-  width: var(--msg-op-sz);
-  opacity: 1;
-  pointer-events: auto;
-}
-.ctrl-msg__op:hover {
-  background: color-mix(in oklab, var(--chunk-tone, var(--own-tone-strong)), transparent 60%);
-}
-/* Нажатие: плотнее на шаг вдвое от наведения, без сдвига — ряд подвала
-   не шевелится. */
-.ctrl-msg__op:active {
-  background: color-mix(in oklab,
-    color-mix(in oklab, var(--chunk-tone, var(--own-tone-strong)), transparent 60%),
-    var(--press-ink) var(--press-mix));
-}
-.ctrl-msg__pen:active {
-  background: color-mix(in oklab,
-    color-mix(in oklab, var(--chunk-tone, var(--own-tone-strong)), transparent 60%),
-    var(--press-ink) var(--press-mix));
-}
-
-/* Удаление (Л-43). Подтверждение — одна полоса на документ (message.js),
-   встаёт в подвал на место кнопок, той же высоты: подвал не прыгает. */
-.ctrl-msg[data-confirm] .ctrl-msg__ops { display: none; }
-.ctrl-msg__confirm {
-  display: flex;
-  align-items: center;
-  gap: var(--msg-op-gap);
-  height: var(--msg-op-sz);
-  font-size: var(--sz-xs);
-  color: var(--ink-mut);
-  white-space: nowrap;
-}
-.ctrl-msg__confirm-btn {
-  height: var(--msg-op-sz);
-  padding: 0 var(--msg-op-gap);
+  inline-size: var(--msg-action-size);
+  block-size: var(--msg-action-size);
   border: none;
+  padding: 0;
   border-radius: var(--chunk-radius, var(--radius-sm));
-  background: color-mix(in oklab, var(--chunk-tone, var(--own-tone-strong)), transparent 78%);
+  background: color-mix(in oklab, var(--bg-panel), var(--chunk-tone, var(--own-tone-strong)) 21%);
   color: var(--ink);
-  font: inherit;
-  line-height: 1;
+  font: var(--msg-action-fs)/1 var(--font-ui);
   cursor: pointer;
 }
-.ctrl-msg__confirm-btn:hover { background: color-mix(in oklab, var(--chunk-tone, var(--own-tone-strong)), transparent 60%); }
-.ctrl-msg__confirm-btn[data-yes] { background: color-mix(in oklab, var(--danger, var(--ink)), transparent 75%); }
-.ctrl-msg__confirm-btn[data-yes]:hover { background: color-mix(in oklab, var(--danger, var(--ink)), transparent 60%); }
-.ctrl-msg__confirm-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
-/* «Уходящее» — ждёт бекенда: приглушено, без действий. Только opacity и
-   pointer-events на кнопках — раскладка та же. */
+.ctrl-msg__action-bar > button:hover {
+  background: color-mix(in oklab, var(--bg-panel), var(--chunk-tone, var(--own-tone-strong)) 38%);
+}
+.ctrl-msg__action-bar > button:focus-visible { outline: 1px solid var(--focus-ring); outline-offset: -2px; }
+.ctrl-msg__action-bar > button:disabled { color: var(--ink-dim); cursor: default; }
+.ctrl-msg__actions[hidden], .ctrl-msg__ops[hidden],
+.ctrl-msg__actions[data-confirm] .ctrl-msg__ops,
+.ctrl-msg[data-pending] .ctrl-msg__actions,
+.ctrl-msg[data-lod-view='1'] .ctrl-msg__actions { display: none; }
 .ctrl-msg[data-pending] .ctrl-msg__bubble { opacity: 0.5; }
-.ctrl-msg[data-pending] .ctrl-msg__ops,
-.ctrl-msg[data-pending] .ctrl-msg__pen { visibility: hidden; }
+
+.ctrl-msg__confirm {
+  align-items: center;
+  min-block-size: var(--msg-action-size);
+  box-sizing: border-box;
+  padding-inline: var(--msg-action-gap);
+  background: var(--bg-panel);
+  border-radius: var(--chunk-radius, var(--radius-sm));
+  color: var(--ink);
+  font-size: var(--sz-xs);
+}
+.ctrl-msg__confirm > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ctrl-msg__confirm > button {
+  inline-size: auto;
+  padding-inline: var(--msg-action-gap);
+  font: inherit;
+}
+.ctrl-msg__confirm > button[data-yes] {
+  background: color-mix(in oklab, var(--bg-panel), var(--danger) 30%);
+}
+
+/* Два ряда по 24 px, отступы и место для подписи у нижней кромки. */
+@container msg-actions (height < 76px) {
+  .ctrl-msg__ops[data-edge='bottom'] { display: none; }
+  .ctrl-msg__confirm[data-edge='bottom'] { top: var(--msg-action-inset); bottom: auto; }
+}
+.ctrl-msg__actions:not([data-two-bars]) .ctrl-msg__confirm[data-edge='bottom'] {
+  top: var(--msg-action-inset);
+  bottom: auto;
+}
+@container msg-actions (height < 27px) {
+  .ctrl-msg__action-bar { display: none; }
+}
 
 /* Цитата — на кого отвечаем. Одна строка с обрезкой: высота строки
    ленты обязана оставаться предсказуемой, а длинная цитата её бы раздула. */
@@ -546,6 +512,6 @@
 }
 
 @media (hover: none) and (pointer: coarse) {
-  .ctrl-msg[data-editable] .ctrl-msg__pen { opacity: 1; pointer-events: auto; }
-  .ctrl-msg__op { width: var(--msg-op-sz); opacity: 1; pointer-events: auto; }
+  .ctrl-msg__action-bar { opacity: 1; }
+  .ctrl-msg__action-bar > button { pointer-events: auto; }
 }

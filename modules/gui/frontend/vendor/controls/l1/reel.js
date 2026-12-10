@@ -251,6 +251,22 @@ export class Reel {
   get insets() { return {top: this._insetT, bottom: this._insetB}; }
   get visibleHeight() { return this._vh; }
 
+  // Отсечение строки видимой областью в локальных CSS-пикселях.
+  itemViewport(index) {
+    if (this._vh <= 0 || index < this.first || index > this.last) return null;
+    const k = index - this.first;
+    const rowHeight = this.heights[k];
+    const y = this.offsets[k] - this.winY;
+    if (y >= this._vh || y + rowHeight <= 0) return null;
+    return {
+      clipTop: Math.max(0, -y),
+      clipBottom: Math.max(0, y + rowHeight - this._vh),
+      rowHeight,
+      viewHeight: this._vh,
+    };
+  }
+
+
   // Масштаб от графа. Тот же канал, что у IframeHost.setViewport: лента
   // не читает чужую матрицу и не трогает layout — ей говорят.
   setScale(s) { this._scale = +s || 1; }
@@ -1334,6 +1350,7 @@ export class Reel {
 
   _pump() {
     if (this._structDirty) { this._structDirty = false; this._rebuildWindow(); }
+    const painted = this._posDirty || this._winDirty;
     // Единственный писатель transform жителей окна — здесь.
     if (this._posDirty) {
       this._posDirty = false;
@@ -1354,6 +1371,7 @@ export class Reel {
       this._winDirty = false;
       this.win.style.transform = 'translateY(' + (this._insetT - this.winY).toFixed(1) + 'px)';
     }
+    if (painted) this.opts.onViewportChange?.();
   }
 
   // Собрать окно вокруг якоря: экран запаса сверху и снизу.

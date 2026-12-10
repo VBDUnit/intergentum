@@ -21,10 +21,7 @@
    заменит её на { kind: 'upload', upload } после загрузки. Вложение, которое не узнать, — исключение (молча не
    теряем). */
 
-import { THINK_OPEN, THINK_CLOSE, FOLD_CLOSE } from './chunks.js';
-
-const FOLD_OPEN_RE = /intergentum-fold:[^]*/g;
-const stripFolds = (text) => text.replace(FOLD_OPEN_RE, '').split(FOLD_CLOSE).join('');
+import { THINK_OPEN, THINK_CLOSE, stripFolds } from './chunks.js';
 
 /* Текст редактора → участки [{ thinking, text }] по маркерам размышления. */
 export function splitThinking(text) {

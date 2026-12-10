@@ -99,6 +99,69 @@ try {
       v.exact && Math.abs(v.ratio - v.expected) < 0.01 : !v.exact && v.mounted < v.n && v.known < v.n),
       'viewport-sized window and mixed mutations: ' + JSON.stringify(boundaries));
   }
+  let messageActions;
+  if (!baseline) {
+    await call('startMessageActions');
+    try {
+      const hover = async id => {
+        const {bubble, viewport} = await call('rowActionInfo', id);
+        await mouse('mouseMoved', bubble.x, (Math.max(bubble.top, viewport.top) + Math.min(bubble.bottom, viewport.bottom)) / 2, false);
+        return call('rowActionInfo', id);
+      };
+      const click = async ({x, y}) => {
+        await mouse('mouseMoved', x, y, false);
+        await mouse('mousePressed', x, y);
+        await mouse('mouseReleased', x, y);
+        await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+      };
+      const ids = ['copy', 'edit', 'delete'];
+      const readClipboard = async expected => {
+        let value;
+        for (let i = 0; i < 10; i++) {
+          value = await evaluate('navigator.clipboard.readText()');
+          if (value === expected) break;
+          await new Promise(resolve => setTimeout(resolve, 25));
+        }
+        assert.equal(value, expected);
+      };
+      for (const [id, text] of [['operator', '**Operator message**'], ['agent', 'Reasoning\nAgent answer\nimage.png']]) {
+        const {bars} = await hover(id);
+        assert.equal(bars.length, 1);
+        assert.deepEqual(bars[0].actions.map(a => a.id), ids);
+        assert(bars[0].actions.every(a => a.hit), 'short bubble actions are reachable');
+        await click(bars[0].actions[0]);
+        await readClipboard(text);
+      }
+      const {bars} = await hover('operator');
+      await click(bars[0].actions[2]);
+      assert.equal((await call('rowActionInfo', 'operator')).confirmation?.edge, 'top');
+      await command('Input.dispatchKeyEvent', {type:'keyDown', key:'Escape', code:'Escape'}, sessionId);
+      assert.equal((await call('rowActionInfo', 'operator')).confirmation, null);
+      await click(bars[0].actions[1]);
+      assert(await evaluate('!!document.querySelector(".ctrl-msg--edit [contenteditable=true]")'));
+      await command('Input.dispatchKeyEvent', {type:'keyDown', key:'Escape', code:'Escape'}, sessionId);
+      await call('scrollIntoLongMessage');
+      const middle = await hover('long');
+      assert(middle.bubble.top < middle.viewport.top && middle.bubble.bottom > middle.viewport.bottom);
+      assert.deepEqual(middle.bars.map(b => b.actions.map(a => a.id)), [ids, ids]);
+      assert(middle.bars.every(b => b.opacity === 1 && b.actions.every(a =>
+        a.hit && a.top >= middle.viewport.top - 0.5 && a.bottom <= middle.viewport.bottom + 0.5)));
+      await click(middle.bars[1].actions[0]);
+      await readClipboard('Long message\nreport.txt');
+      await click(middle.bars[1].actions[2]);
+      let state = await call('rowActionInfo', 'long');
+      assert.equal(state.confirmation.edge, 'bottom');
+      assert.deepEqual(state.confirmed, []);
+      await click(state.confirmation.yes);
+      state = await call('rowActionInfo', 'long');
+      assert.deepEqual(state.confirmed, [['agent', 'long']]);
+      assert.equal(state.confirmation, null);
+      const changed = await call('updateMessageActions');
+      assert(changed.sameViewer);
+      assert.deepEqual(changed.info.bars.map(b => b.actions.map(a => a.id)), [['custom'], ['custom']]);
+      messageActions = {short: ids, clipped: middle.bars.map(b => b.edge), replacedInPlace: changed.sameViewer};
+    } finally { await call('endMessageActions'); }
+  }
   const synthetic = await call('modelCases');
   const drag = [];
   for (const warm of [false, true]) {
@@ -139,6 +202,17 @@ try {
       type, touchPoints: y == null ? [] : [{x, y, id: 1}],
     }, sessionId);
     const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+    await call('startMessageActions');
+    try {
+      const {bars} = await call('rowActionInfo', 'operator');
+      assert(bars[0].opacity === 1 && bars[0].actions.every(a => a.hit), 'touch actions need no hover');
+      const edit = bars[0].actions.find(a => a.id === 'edit');
+      await input('touchStart', edit.y, edit.x);
+      await input('touchEnd');
+      assert(await evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() =>
+        resolve(!!document.querySelector('.ctrl-msg--edit [contenteditable=true]')))))`), 'tap opens the editor');
+      messageActions.touch = true;
+    } finally { await call('endMessageActions'); }
     for (const kind of ['feed', 'tree', 'editor']) {
       await call('touchCase', kind);
       const initial = await call('touchPosition');
@@ -191,7 +265,7 @@ try {
     await input('touchEnd');
     assert.equal((await call('touchPosition')).holds, 1, 'swipe cancels the long press');
   }
-  console.log(JSON.stringify({ reflow, streaming, synthetic, drag, structure, graph, waiting, editor, plain, browser_errors: errors }));
+  console.log(JSON.stringify({ messageActions, reflow, streaming, synthetic, drag, structure, graph, waiting, editor, plain, browser_errors: errors }));
   assert.deepEqual(errors, []);
   for (const run of drag) {
     assert(run.steps.every(s => s.pointer?.[4]), 'pointer captured throughout');

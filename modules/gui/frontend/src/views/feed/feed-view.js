@@ -38,11 +38,12 @@
    сообщением, серым, с припиской «(не отправлено…)». Такие сообщения — только у этого места показа, не в модели. */
 
 import { Feed } from '../../../vendor/controls/l4/feed.js';
+import { writeClipboardText } from '../../../vendor/controls/l1/clipboard.js';
 import { Lifecycle } from '../../../vendor/controls/l1/lifecycle.js';
 import { Ticker } from '../../../vendor/controls/l1/ticker.js';
 import { format, bindAttr, bindText, t, Lang } from '../../core/lang/index.js';
 import { feedTexts } from './texts.js';
-import { isServiceMessage } from './chunks.js';
+import { isServiceMessage, messageClipboardText } from './chunks.js';
 import { editParts } from './message-edit.js';
 
 // группа ленты (Л-39) по lm.meta.group = [код, имя]: ключ — «код|имя», заголовок — на языке окна при отрисовке
@@ -129,12 +130,10 @@ export function createFeedView(models, { send = null, edit = null, remove = null
       const v = moduleViewers(), cid = chunk && chunk.ref && chunk.ref.cid;
       if (v && cid && v.match(chunk.mime)) v.openFeed(chunk.ref, { hint: chunk.mime, name: chunk.name, size: chunk.size });
     },
-    // Правка сообщения (решение владельца 12.11): ✎ при наведении у сообщения с editable (chunks.js) — есть edit
+    actionsFor: messageActions,
     editorRich: models.editorRich,
-    onEditCommit: edit ? (id, chunks) => commitEdit(id, chunks) : undefined,
-    // Удаление (Л-43): ⌫ при наведении, «Удалить? Да / Нет» на месте; после «Да» сообщение приглушено, пока бекенд не
-    // ответит: удалено — уйдёт из модели само, отказ — вернуть вид и причину своей строкой
-    onDeleteCommit: remove ? (id) => commitDelete(id) : undefined,
+    onEditCommit: edit ? commitEdit : undefined,
+    onDeleteCommit: remove ? commitDelete : undefined,
     // Хвост размышления (Л-43): пока складка не закрыта — две последние строки под шапкой
     foldTailLines: 2,
     // Колесо уже разрешил граф (canScroll ниже) — дошло до ленты, значит её.
@@ -185,6 +184,27 @@ export function createFeedView(models, { send = null, edit = null, remove = null
       chunks: [{ type: 'text', id: `editfail:${editSeq}#0`, text }], chars: text.length, meta: {} };
     tail.add(editNote);
   }
+  function messageActions(message) {
+    const actions = [];
+    const hasContent = !!message.chunks?.length;
+    if (hasContent || message.meta?.edit) {
+      actions.push({id: 'copy', icon: '⧉', label: () => t(feedTexts.copyMessage), disabled: !hasContent, run: async () => {
+        const target = act;
+        const copied = await writeClipboardText(messageClipboardText(message));
+        if (!copied && act === target) showEditFailure({reason: 'clipboard'}, feedTexts.copyFailed);
+      }});
+    }
+    if (edit && (message.editable || message.meta?.edit)) {
+      actions.push({id: 'edit', icon: '✎', label: () => t(feedTexts.editMessage),
+        disabled: !message.editable, run: id => feed.startEdit(id)});
+    }
+    if (remove && message.deletable) {
+      actions.push({id: 'delete', icon: '⌫', label: () => t(feedTexts.deleteMessage),
+        confirm: () => t(feedTexts.deleteConfirm), run: id => feed.deleteMessage(id)});
+    }
+    return actions;
+  }
+
   async function commitDelete(id) {
     const target = act;
     dropEditNote();

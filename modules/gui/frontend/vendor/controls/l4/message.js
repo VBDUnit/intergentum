@@ -26,6 +26,7 @@ import {Pool}   from '../l1/pool.js';
 import {ChunkHost, ChunkRegistry} from './chunk_host.js';
 import {Composer} from './composer.js';
 import {Spinner}  from './spinner.js';
+import {makeMessageActions} from './message_actions.js';
 import {Texts, liveSet, labelOf} from '../l1/texts.js';
 
 // Живые экземпляры каждого вида строки — для смены языка на лету (l1/texts.js).
@@ -44,13 +45,6 @@ function setTone(node, tone) {
   else { node.style.removeProperty('--msg-tone'); delete node.dataset.toned; }
 }
 
-// Подсказка кнопки-глифа: title для мыши, aria-label для чтения с экрана
-// (иначе читается сам глиф «✎»). Пишем только при отличии.
-function setTip(btn, s) {
-  if (btn.title !== s) btn.title = s;
-  if (btn.getAttribute('aria-label') !== s) btn.setAttribute('aria-label', s);
-}
-
 // Ближайший предок с data-lod. Именно БЛИЖАЙШИЙ: closest идёт снизу вверх,
 // так что вложенный контейнер перекрывает внешний — то, чего не умеет
 // CSS-селектор «потомка».
@@ -60,65 +54,6 @@ function inheritedLod(el) {
   const v = a ? +a.dataset.lod : 2;
   return (v === 0 || v === 1) ? v : 2;
 }
-
-// ── Подтверждение удаления (Л-43) ────────────────────────────────
-// Одна полоса «Удалить? Да / Нет» на весь документ: создаётся при первом
-// нажатии ⌫ и переезжает в подвал нажатой строки (на место кнопок — та же
-// высота, подвал не прыгает). Отмена — «Нет», Esc, уход мыши с пузыря,
-// нажатие мимо, уход строки в пул. Слушатели document — только пока полоса
-// стоит. Без модалки: окно многоагентное, блокировать его нельзя.
-const DelConfirm = {
-  node: null, yes: null, no: null, label: null,
-  row: null, foot: null, acts: null, fire: null, bubble: null,
-  _build() {
-    const n = document.createElement('div');
-    n.className = 'ctrl-msg__confirm';
-    n.setAttribute('role', 'group');
-    const l = document.createElement('span');
-    l.className = 'ctrl-msg__confirm-q';
-    const y = document.createElement('button');
-    y.type = 'button'; y.className = 'ctrl-msg__confirm-btn'; y.dataset.yes = '';
-    const no = document.createElement('button');
-    no.type = 'button'; no.className = 'ctrl-msg__confirm-btn';
-    n.append(l, y, no);
-    y.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); const f = this.fire; this.drop(); if (f) f(); });
-    no.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); this.drop(); });
-    this.node = n; this.yes = y; this.no = no; this.label = l;
-    this._onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); this.drop(); } };
-    this._onDown = (e) => { if (!this.node.contains(e.target)) this.drop(); };
-    this._onLeave = () => this.drop();
-    Texts.onChange(() => this._paint());
-  },
-  _paint() {
-    if (!this.node) return;
-    this.label.textContent = Texts.t('message.deleteConfirm');
-    this.yes.textContent = Texts.t('message.deleteYes');
-    this.no.textContent = Texts.t('message.deleteNo');
-  },
-  arm(row, foot, acts, fire) {
-    if (!this.node) this._build();
-    this.drop();
-    this._paint();
-    this.row = row; this.foot = foot; this.acts = acts; this.fire = fire;
-    this.bubble = row.bubble;
-    row.node.dataset.confirm = '';
-    foot.insertBefore(this.node, acts);
-    document.addEventListener('keydown', this._onKey, true);
-    document.addEventListener('pointerdown', this._onDown, true);
-    this.bubble.addEventListener('mouseleave', this._onLeave);
-    this.no.focus({preventScroll: true});
-  },
-  drop() {
-    if (!this.row) return;
-    delete this.row.node.dataset.confirm;
-    document.removeEventListener('keydown', this._onKey, true);
-    document.removeEventListener('pointerdown', this._onDown, true);
-    this.bubble.removeEventListener('mouseleave', this._onLeave);
-    if (this.node.parentNode) this.node.parentNode.removeChild(this.node);
-    this.row = this.foot = this.acts = this.fire = this.bubble = null;
-  },
-  dropFor(row) { if (this.row === row) this.drop(); },
-};
 
 function factory() {
   const node = document.createElement('div');
@@ -134,38 +69,6 @@ function factory() {
   hdr.append(who, time);
   const body = document.createElement('div');
   body.className = 'ctrl-msg__body';
-  // Карандашик правки. Лежит в разметке всегда, прячется каскадом —
-  // создавать его по наведению незачем: смонтированных строк десятки.
-  // Право на правку — флаг editable на сообщении: универсальный способ
-  // запретить стрим, вызов тула, пустой слот под ответ и прочее —
-  // без предикатов и без знания про роли и права.
-  const pen = document.createElement('button');
-  pen.className = 'ctrl-msg__pen';
-  pen.type = 'button';
-  pen.textContent = '✎';
-  // Действия над сообщением — по тому же правилу, что карандаш: в разметке
-  // всегда, видны по наведению, включаются КЛИЕНТОМ через onReply/onForward.
-  // Либа не решает, можно ли отвечать и куда пересылать — только сообщает
-  // о нажатии.
-  const acts = document.createElement('div');
-  acts.className = 'ctrl-msg__ops';
-  const reply = document.createElement('button');
-  reply.className = 'ctrl-msg__op';
-  reply.type = 'button';
-  reply.textContent = '↰';
-  const fwd = document.createElement('button');
-  fwd.className = 'ctrl-msg__op';
-  fwd.type = 'button';
-  fwd.textContent = '↱';
-  // Удаление (Л-43): флаг deletable на сообщении + onDelete от ленты.
-  // Подтверждение — ОДНА полоса на документ (DelConfirm ниже), приезжает в
-  // подвал нажатой строки; у строки своих узлов под неё нет.
-  const del = document.createElement('button');
-  del.className = 'ctrl-msg__op';
-  del.type = 'button';
-  del.dataset.op = 'del';
-  del.textContent = '⌫';
-  acts.append(reply, fwd, del);
   // Цитата над телом: на кого отвечаем. Клик — переход к оригиналу
   // (навигация уже есть — та же, что у поиска).
   const quote = document.createElement('div');
@@ -188,28 +91,13 @@ function factory() {
   cap.className = 'ctrl-msg__cap';
   const foot = document.createElement('div');
   foot.className = 'ctrl-msg__foot';
-  // Кнопки ПЕРЕД временем: иначе их появление по наведению отодвигало бы
-  // время влево. Ряд прижат к правому краю, поэтому растут они в свободное
-  // место слева, а время стоит.
-  foot.append(acts, cap);
-  bubble.append(fwdMark, hdr, quote, body, foot, pen);
+  foot.appendChild(cap);
+  bubble.append(fwdMark, hdr, quote, body, foot);
   node.appendChild(bubble);
 
-  let onEdit = null, onDelete = null;
-  let onReply = null, onForward = null, onQuote = null;
-  const fireDel = (e) => {
-    e.preventDefault(); e.stopPropagation();
-    if (onDelete) DelConfirm.arm(ctrl, foot, acts, onDelete);
-  };
-  const fireReply = (e) => { e.preventDefault(); e.stopPropagation(); if (onReply) onReply(); };
-  const fireFwd   = (e) => { e.preventDefault(); e.stopPropagation(); if (onForward) onForward(); };
+  let actions, onQuote = null;
   const fireQuote = (e) => { e.preventDefault(); e.stopPropagation(); if (onQuote) onQuote(); };
-  const quoteKey  = (e) => { if (e.key === 'Enter' || e.key === ' ') fireQuote(e); };
-  const fireEdit = (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (onEdit) onEdit();
-  };
+  const quoteKey = (e) => { if (e.key === 'Enter' || e.key === ' ') fireQuote(e); };
 
   // Живые чанк-слоты этой строки. Возвращаются в свои пулы при release.
   const slots = [];
@@ -217,12 +105,6 @@ function factory() {
   // ── Тексты либы в строке ──
   // Явная подпись (опция строки, у ленты — опция ленты) главнее словаря;
   // подпись ожидания из МОДЕЛИ сообщения главнее обеих — её дала система.
-  const paintOps = () => {
-    setTip(pen, Texts.t('message.edit'));
-    setTip(reply, Texts.t('message.reply'));
-    setTip(fwd, Texts.t('message.forward'));
-    setTip(del, Texts.t('message.delete'));
-  };
   const paintFwd = (m, o) => {
     const fw = m.forwardedFrom;
     if (fw) {
@@ -283,10 +165,6 @@ function factory() {
     mount(host, opts) {
       host.appendChild(node);
       liveRows.add(this);
-      pen.addEventListener('click', fireEdit);
-      reply.addEventListener('click', fireReply);
-      fwd.addEventListener('click', fireFwd);
-      del.addEventListener('click', fireDel);
       quote.addEventListener('click', fireQuote);
       quote.addEventListener('keydown', quoteKey);
       this.update(opts);
@@ -327,23 +205,8 @@ function factory() {
       // Признак снимает клиент после первого показа: иначе строка будет
       // проигрывать анимацию на каждом возврате в окно при прокрутке.
       if (o.fresh) node.dataset.fresh = ''; else delete node.dataset.fresh;
-      // Карандашик только там, где разрешено МОДЕЛЬЮ.
-      if (m.editable && o.onEdit) node.dataset.editable = '';
-      else delete node.dataset.editable;
-      onEdit = (m.editable && o.onEdit) ? () => o.onEdit(m.id) : null;
-      // Ответ и пересылка: кнопка видна, только если клиент дал обработчик.
-      // Каждая независима: отвечать можно там, где пересылать нельзя, и наоборот.
-      if (o.onReply)   node.dataset.canReply = '';   else delete node.dataset.canReply;
-      if (o.onForward) node.dataset.canForward = ''; else delete node.dataset.canForward;
-      onReply   = o.onReply   ? () => o.onReply(m.id)   : null;
-      onForward = o.onForward ? () => o.onForward(m.id) : null;
-      // Удаление: флаг модели И обработчик ленты. «Уходящее» (ждёт бекенда) —
-      // приглушено, кнопки действий не нужны.
-      const canDel = !!(m.deletable && o.onDelete);
-      if (canDel) node.dataset.canDelete = ''; else delete node.dataset.canDelete;
-      onDelete = canDel ? () => o.onDelete(m.id) : null;
-      if (o.pending) node.dataset.pending = ''; else delete node.dataset.pending;
-      if (!canDel || o.pending) DelConfirm.dropFor(ctrl);
+      node.toggleAttribute('data-pending', !!o.pending);
+      this.setActions(o.actions);
       // Цитата и отметка пересылки — из МОДЕЛИ сообщения, готовым текстом.
       // Либа НЕ ходит за оригиналом сама: его может не быть в ленте вовсе
       // (сжатие контекста его вымело), а цитата обязана показываться всё равно.
@@ -362,7 +225,6 @@ function factory() {
         qText.textContent = '';
         onQuote = null;
       }
-      paintOps();
       paintFwd(m, o);
       who.textContent = m.name || '';
       time.textContent = m.time || '';
@@ -379,10 +241,20 @@ function factory() {
       const o = this.opts;
       if (!o) return;
       const m = o.msg || {};
-      paintOps();
+      actions?.relabel();
       paintFwd(m, o);
       const w = waitText(m, o);
       for (const s of slots) if (s.kind === 'spin') s.ctrl.update({label: w});
+    },
+
+    setActions(items = []) {
+      this.hasActions = items.length > 0;
+      if (this.hasActions && !actions) actions = makeMessageActions(bubble);
+      actions?.update(items, this.opts?.msg?.id);
+    },
+
+    setActionViewport(viewport) {
+      actions?.setViewport(viewport);
     },
 
     // Сторона без пересборки (лента зовёт при смене ownSide).
@@ -517,11 +389,8 @@ function factory() {
     unmount() {
       liveRows.delete(this);
       this._releaseSlots();
-      pen.removeEventListener('click', fireEdit);
-      reply.removeEventListener('click', fireReply);
-      fwd.removeEventListener('click', fireFwd);
-      del.removeEventListener('click', fireDel);
-      DelConfirm.dropFor(ctrl);
+      actions?.reset();
+      this.hasActions = false;
       quote.removeEventListener('click', fireQuote);
       quote.removeEventListener('keydown', quoteKey);
       if (node.parentNode) node.parentNode.removeChild(node);
@@ -530,8 +399,7 @@ function factory() {
     reset() {
       this.unmount();
       this.opts = null;
-      onEdit = null; onDelete = null;
-      onReply = null; onForward = null; onQuote = null;
+      onQuote = null;
       qWho.textContent = ''; qText.textContent = ''; fwdMark.textContent = '';
       delete quote.dataset.live;
       node.removeAttribute('style');

@@ -7,7 +7,7 @@
 // свой скроллбар с демпфером ошибки, поиск по модели, договор жизненного
 // цикла (l1/lifecycle.js).
 //
-//   const feed = new Feed({host, selfId, isOwn?, ownSide, isService, group, caption, onEditCommit,
+//   const feed = new Feed({host, selfId, isOwn?, ownSide, isService, group, caption, actionsFor, onEditCommit,
 //                          onDeleteCommit, foldTailLines, …});
 //   feed.setPending(id, on)        // «уходящее» после «Да» (ждёт бекенда) / вернуть обычный вид
 //   feed.setMessages(list);        // вся модель (старт, сжатие контекста)
@@ -127,11 +127,6 @@ export class Feed {
     // приглушено. Снимает приложение — removeAt (бекенд согласен) или
     // setPending(id, false) (отказ).
     this._pending = new Set();
-    this._onDelete = (id) => {
-      this.setPending(id, true);
-      const cb = this.opts.onDeleteCommit;
-      if (cb) cb(id);
-    };
     this.viewKey = null;
     this._hl = TextChunk.highlightChannel();   // подсветка поиска — своя у ленты        // ключ показа (договор жизненного цикла)
     this.lod = 2;
@@ -155,6 +150,7 @@ export class Feed {
       dnd: !!o.dnd,
       onFilesDrop: o.onFilesDrop,
       renderItem: (k, parent) => this._renderRow(k, parent),
+      onViewportChange: () => this._paintActionViewports(),
       releaseItem: (h) => {
         if (h.kind === 'svc') ServiceGroupRow.release(h);
         else if (h.kind === 'editor') EditorRow.release(h);
@@ -272,9 +268,8 @@ export class Feed {
   }
 
   // ── Опции ───────────────────────────────────────────────────
-  // Сливает, как у атомов. Смена обработчиков меняет состав кнопок строк —
-  // окно пересобирается. Патч ТОЛЬКО из текстовых опций (TEXT_OPTS) окно не
-  // пересобирает: подписи переписываются на месте, песочницы живут.
+  // Подписи, сторона и набор действий меняются на смонтированных строках.
+  // Остальные опции могут изменить проекцию и требуют пересборки окна.
   update(patch) {
     const p = patch || {};
     // Перетаскивание — без пересборки окна.
@@ -290,8 +285,14 @@ export class Feed {
     Object.assign(this.opts, p);
     // Сторона меняет только прижатие и отступ — ширина пузыря та же, высоты
     // те же: переставляем живые строки на месте, песочницы не перезагружаются.
-    if (keys.every(k => TEXT_OPTS.has(k) || k === 'ownSide')) {
+    if (keys.every(k => TEXT_OPTS.has(k) || k === 'ownSide' || k === 'actionsFor')) {
       if ('ownSide' in p) this._resideMounted();
+      if ('actionsFor' in p) {
+        for (const [k, h] of this.reel.mounted) {
+          if (h.kind === 'msg') h.setActions(this._actionsFor(this.msgs[this.rows[k].i]));
+        }
+        this._paintActionViewports();
+      }
       if (keys.some(k => TEXT_OPTS.has(k))) this.refreshTexts();
       return;
     }
@@ -603,6 +604,28 @@ export class Feed {
     for (let k = 0; k < l.length; k++) this._txtRO.unobserve(l[k]);
   }
 
+  _actionsFor(message) {
+    const o = this.opts;
+    if (o.actionsFor) return o.actionsFor(message) || [];
+    const actions = [];
+    if (message.editable && o.onEditCommit) {
+      actions.push({id: 'edit', icon: '✎', label: () => Texts.t('message.edit'), run: id => this.startEdit(id)});
+    }
+    if (o.onReply) actions.push({id: 'reply', icon: '↰', label: () => Texts.t('message.reply'), run: id => o.onReply(id)});
+    if (o.onForward) actions.push({id: 'forward', icon: '↱', label: () => Texts.t('message.forward'), run: id => o.onForward(id)});
+    if (message.deletable && o.onDeleteCommit) {
+      actions.push({id: 'delete', icon: '⌫', label: () => Texts.t('message.delete'),
+        confirm: () => Texts.t('message.deleteConfirm'), run: id => this.deleteMessage(id)});
+    }
+    return actions;
+  }
+
+  _paintActionViewports() {
+    for (const [i, h] of this.reel.mounted) {
+      if (h.hasActions) h.setActionViewport(this.reel.itemViewport(i));
+    }
+  }
+
   _rowOptions(k) {
     const r = this.rows[k], o = this.opts;
     if (r.kind === 'svc') {
@@ -644,13 +667,7 @@ export class Feed {
       clickToLoadBytes: o.clickToLoadBytes,
       chunkState: o.chunkState ? (ch) => o.chunkState(it, ch, {isLast: r.i === this.msgs.length - 1}) : null,
       onChunkValue: o.onChunkValue || null,
-      // Правка включается наличием обработчика коммита: модель у приложения.
-      onEdit: o.onEditCommit ? (id) => this.startEdit(id) : null,
-      onReply: o.onReply || null,
-      onForward: o.onForward || null,
-      // Удаление: кнопка у deletable при наличии onDeleteCommit. Лента сама
-      // ничего не удаляет — помечает «уходящим» и сообщает приложению.
-      onDelete: o.onDeleteCommit ? this._onDelete : null,
+      actions: this._actionsFor(it),
       pending: this._pending.size > 0 && this._pending.has(it.id),
       onLink: o.onLink, onDownload: o.onDownload,
       onChunkOpen: o.onChunkOpen || null,
@@ -726,6 +743,12 @@ export class Feed {
   }
 
   get editing() { return this.editId != null; }
+
+  deleteMessage(id) {
+    if (!this.opts.onDeleteCommit || this._pending.has(id) || !this._idx.has(id)) return;
+    this.setPending(id, true);
+    this.opts.onDeleteCommit(id);
+  }
 
   // ── Навигация ───────────────────────────────────────────────
   scrollToEnd() { this.reel.scrollToEnd(); }

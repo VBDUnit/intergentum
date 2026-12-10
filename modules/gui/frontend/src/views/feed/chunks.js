@@ -46,6 +46,16 @@ export const THINK_CLOSE = '\uE000/intergentum-think\uE001';
 export const FOLD_OPEN = '\uE000intergentum-fold:*\uE001';
 export const FOLD_CLOSE = '\uE000/intergentum-fold\uE001';
 const foldOpen = (code, name) => FOLD_OPEN.replace('*', `${code}|${String(name || '').replace(/[\uE000\uE001|]/g, '')}`);
+const FOLD_OPEN_RE = /intergentum-fold:[^]*/g;
+export const stripFolds = (text) => text.replace(FOLD_OPEN_RE, '').split(FOLD_CLOSE).join('');
+
+// Копируется представление сообщения, которое уже есть в ленте:
+// текст с разметкой и имена вложений в исходном порядке.
+export function messageClipboardText(message) {
+  return (message.chunks || []).map(chunk => chunk.type === 'text'
+    ? stripFolds(chunk.text || '').replaceAll(THINK_OPEN, '').replaceAll(THINK_CLOSE, '')
+    : chunk.name || chunk.id || '').filter(Boolean).join('\n');
+}
 
 const metaValue = (m, name, owner) => {
   for (const e of m.meta || []) if (e.name === name && (owner === undefined || e.owner === owner)) return e.value;

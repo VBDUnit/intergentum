@@ -21,6 +21,7 @@ import {ChunkState} from '../l1/state_bank.js';
 import {Ticker} from '../l1/ticker.js';
 import {Texts}  from '../l1/texts.js';
 import {Tooltip} from './tooltip.js';
+import {writeClipboardText} from '../l1/clipboard.js';
 
 // ── Markdown: построчный блочный разбор + инлайны ─────────────────
 // Подмножество выбрано по принципу «что не ломает строчную модель»:
@@ -399,19 +400,7 @@ async function cpClick(e) {
   const pre = CP.pre;
   if (!pre) return;
   const code = pre.__code != null ? pre.__code : pre.textContent;
-  let ok = false;
-  try { await navigator.clipboard.writeText(code); ok = true; }
-  catch (_) {
-    // Запасной путь (нет разрешения / не secure context): один временный узел.
-    const ta = document.createElement('textarea');
-    ta.value = code;
-    ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
-    document.body.appendChild(ta);
-    ta.select();
-    try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
-    ta.remove();
-  }
-  if (!ok) return;
+  if (!await writeClipboardText(code) || CP.pre !== pre) return;
   CP.done = true;
   CP.top.dataset.done = ''; CP.bot.dataset.done = '';
   cpTip();

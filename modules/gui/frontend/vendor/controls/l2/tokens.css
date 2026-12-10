@@ -159,7 +159,8 @@
   /* Feed · MessageRow — пузырь сообщения (шаг 2). */
   --msg-max-w:      78%;    /* как в мессенджерах: по контенту, но не шире */
   --msg-min-w:      92px;   /* короткое сообщение не сжимается в полоску */
-  --msg-pad:        6px 10px;
+  --msg-pad-y:      6px;
+  --msg-pad:        var(--msg-pad-y) 10px;
   --msg-gap:        8px;    /* между группами */
   --msg-group-gap:  2px;    /* внутри группы одного автора */
   --msg-indent:     34px;   /* сдвиг «своего» на широкой ленте */
@@ -173,12 +174,10 @@
   --msg-grp-bg-hover: color-mix(in oklab, transparent, var(--ink) 9%);
   --msg-cap-gap:    2px;
   --msg-cap-fs:     6px;    /* подпись в подвале — вдвое мельче --sz-xs */
-  --msg-pen-sz:     16px;   /* карандашик правки */
-  --msg-pen-inset:  4px;
-  --msg-op-sz:      11px;   /* кнопки ответа/пересылки: мельче карандаша,
-                               чтобы сесть в подвал и не налезать на текст */
-  --msg-op-fs:      8px;
-  --msg-op-gap:     3px;
+  --msg-action-size: 24px;
+  --msg-action-inset: 3px;
+  --msg-action-fs: 15px;
+  --msg-action-gap: 3px;
   --msg-quote-bar:  2px;    /* полоска цитаты слева */
   --msg-quote-pad:  5px;
   --msg-act-gap:    6px;    /* «ок» / «отмена» в режиме правки */

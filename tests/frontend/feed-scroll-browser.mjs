@@ -63,8 +63,94 @@ async function teleport(r, idx, align) {
   r.teleportTo(idx, align);
   await settle();
 }
+let actionsView, deletions;
+function rowActionInfo(id) {
+  const view = actionsView.feed;
+  const row = view.reel.mounted.get(view.rowOfId(id))?.node;
+  if (!row) return null;
+  const coordinates = el => {
+    const rect = el.getBoundingClientRect();
+    const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+    return { top: rect.top, bottom: rect.bottom, x, y,
+      hit: document.elementFromPoint(x, y) === el };
+  };
+  const hostRect = view.node.getBoundingClientRect();
+  const bubble = row.querySelector('.ctrl-msg__bubble');
+  const confirm = row.querySelector('.ctrl-msg__confirm');
+  return {
+    bubble: coordinates(bubble),
+    viewport: { top: hostRect.top + view.insets.top, bottom: hostRect.bottom - view.insets.bottom },
+    bars: Array.from(row.querySelectorAll('.ctrl-msg__ops')).filter(el => el.getClientRects().length > 0).map(el => ({
+      edge: el.dataset.edge,
+      opacity: Number(getComputedStyle(el).opacity),
+      actions: Array.from(el.querySelectorAll('button'), b => ({
+        id: b.dataset.action, disabled: b.disabled, ...coordinates(b),
+      })),
+    })),
+    confirmed: deletions.slice(),
+    editing: !!actionsView.el.querySelector('.ctrl-msg--edit'),
+    confirmation: confirm ? {edge: confirm.dataset.edge, yes: coordinates(confirm.querySelector('[data-yes]'))} : null,
+  };
+}
 let touchView, taps, holds;
 globalThis.feedProbe = {
+  async startMessageActions() {
+    feed?.destroy();
+    feed = null;
+    const {createFeedView} = await import('../../modules/gui/frontend/src/views/feed/feed-view.js');
+    const {THINK_OPEN, THINK_CLOSE} = await import('../../modules/gui/frontend/src/views/feed/chunks.js');
+    const {installChunkTypes} = await import('../../modules/gui/frontend/src/views/feed/chunk-types.js');
+    const {defineLanguages} = await import('../../modules/gui/frontend/src/lang/index.js');
+    installChunkTypes({});
+    defineLanguages();
+    const msg = (id, author, text, attachments = []) => ({id, author, nature: 'agent', name: author,
+      chunks: [{type: 'text', id: id + '-text', text}, ...attachments], editable: true, deletable: true,
+      meta: {edit: {count: attachments.length + 1}} });
+    const data = [
+      msg('operator', 'gui', '**Operator message**'),
+      msg('agent', 'agent', THINK_OPEN + 'Reasoning' + THINK_CLOSE,
+        [{type: 'text', id: 'answer', text: 'Agent answer'},
+          {type: 'probe-content', id: 'attachment', name: 'image.png', placeholder: 24, height: 24}]),
+      msg('long', 'agent', 'Long message',
+        [{type: 'probe-content', id: 'long-preview', name: 'report.txt', placeholder: 2400, height: 2400}]),
+      msg('after', 'gui', 'After long message'),
+    ];
+    const model = {ready: true, attach(sink) { sink.reset(data); return () => {}; }};
+    const models = {acquire: () => model, release() {}, who: () => ({nature: 'agent', name: 'Test'}),
+      watchActivity: () => () => {}, phaseOf: () => null, failureOf: () => null};
+    deletions = [];
+    actionsView = createFeedView(models, {
+      edit: async () => ({status: 'done'}),
+      remove: async (target, {message}) => {
+        deletions.push([target, message]);
+        return {status: 'refused', reason: 'forbidden'};
+      },
+    });
+    host.appendChild(actionsView.el);
+    actionsView.bind('agent');
+    actionsView.onShow('message-actions', {lod: 2});
+    await settle(7);
+    await teleport(actionsView.feed.reel, 0, 'start');
+  },
+  rowActionInfo,
+  async scrollIntoLongMessage() {
+    const f = actionsView.feed;
+    f.setInsets({top: 30, bottom: 40});
+    await teleport(f.reel, f.rowOfId('long'), 'start');
+    f.reel.scrollBy(380);
+    await settle();
+  },
+  async updateMessageActions() {
+    const f = actionsView.feed;
+    const resident = previews.get('long-preview').node;
+    f.update({actionsFor: () => [{id: 'custom', icon: '+', label: 'Custom', run() {}}]});
+    await settle();
+    return {sameViewer: resident === previews.get('long-preview').node, info: rowActionInfo('long')};
+  },
+  endMessageActions() {
+    actionsView.destroy();
+    actionsView = null;
+  },
   async touchCase(kind) {
     touchView?.destroy();
     touchView = null;
