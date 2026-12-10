@@ -120,7 +120,7 @@ async def calculate(expression, inputs=None, context=None):
 
 DESCRIPTION_HEAD = (
     'Calculate an expression or run a short algorithm in Python. Everything is forbidden except: values, if/for/'
-    'while, comprehensions, f-strings, top-level `def` with defaults and keyword arguments, `dict(name=value)`, '
+    'while (including loop else), comprehensions, adjacent string literals, f-strings, top-level `def` with defaults and keyword arguments, `dict(name=value)`, '
     '`dir(obj)`, `hasattr(obj, name)`, `getattr(obj, name[, default])` for declared readable members, '
     '`try/except/else/finally`, `raise`, `assert`, `del`, the built-in functions, '
     '`math`, `re` (regular expressions), `tre` (compatibility), `import` of what is here, `print` and `exit(value)`. '
@@ -131,7 +131,8 @@ DESCRIPTION_HEAD = (
     'split them into small batches and pass each batch through `inputs` in a separate `calculate` call. '
     'Use `import re` at module level for regular expressions. In calls, `f(*items, **options)` expands positional '
     'arguments and named arguments from a dict with string keys. You can unpack items and dicts into collection '
-    'literals. A top-level `def f(*rest)` collects extra positional arguments in a tuple. '
+    'literals. Merge two dictionaries with `defaults | overrides`. Update in place with `d |= pairs`. Replace list slices with `a[1:3] = items`. '
+    'In `def draw(*points, color, **options)`, points is a tuple, color is required by name, and options holds other named arguments. '
     'Use `dir(obj)` to list declared members and `hasattr(obj, name)` to check a declaration. '
     'Read a declared value with `getattr(obj, name, default)`. Call methods with `obj.method(...)`. '
     'Input data — the inputs argument: its keys arrive as variables, for example `x: 21` for `x * 2`.'

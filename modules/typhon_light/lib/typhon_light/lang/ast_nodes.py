@@ -55,19 +55,20 @@ class If(Node):
     _fields = ("test", "body", "orelse")  # body, orelse — списки инструкций (orelse может быть пуст)
 
 class While(Node):
-    _fields = ("test", "body")
+    _fields = ("test", "body", "orelse")
 
 class For(Node):
-    _fields = ("target", "iter", "body")  # target — Name или Tuple имён
+    _fields = ("target", "iter", "body", "orelse")  # target — Name или Tuple имён
 
 class FunctionDef(Node):
     """Объявление подпрограммы.
 
-    `params` — фиксированные параметры, `vararg` — имя последнего `*rest` или None.
+    `params` — фиксированные параметры, `vararg` — имя `*rest` или None.
 
     Объявления бывают ТОЛЬКО на нулевом уровне — вложенных функций нет, поэтому нет и
     захвата переменных объемлющей функции: захватывать нечего."""
-    _fields = ("name", "params", "body", "defaults", "vararg")
+    # params[:positional_count] accept positions, remaining fixed parameters require names.
+    _fields = ("name", "params", "body", "defaults", "positional_count", "vararg", "kwarg")
 
 class Return(Node):
     """Возврат из подпрограммы. `value` может быть None — тогда функция вернёт `none`.

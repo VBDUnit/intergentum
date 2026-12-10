@@ -31,6 +31,7 @@
 
 import contextvars
 
+from ..config import depth_cost
 from ..errors import TyphonError, ErrorKind
 from .. import facade_kit as _kit
 from . import DANGER_handles as handles
@@ -138,10 +139,11 @@ def позвать(serotonin, handle, ключ, args=()):
 
 # ───────────────────────── вход: значение языка → фасад ─────────────────────────
 
-def _для_фасада(serotonin, registry, type_registry, значение, своя_пачка):
+def _для_фасада(serotonin, registry, type_registry, значение, своя_пачка, level=0):
     """Аргумент протокола. Срез индекса приходит питоновским `slice` — он рождается только
     внутри скобок индекса (`ops`), язык создать его не может. Границы — целые или None,
     гейт по разрядности до создания."""
+    serotonin.stress(depth_cost(level))
     if type(значение) is slice:
         части = []
         for граница in (значение.start, значение.stop, значение.step):
@@ -150,9 +152,10 @@ def _для_фасада(serotonin, registry, type_registry, значение, �
             части.append(граница)
         return slice(части[0], части[1], части[2])
     if type(значение) is tuple:
-        return tuple(_для_фасада(serotonin, registry, type_registry, э, своя_пачка)
+        serotonin.stress(len(значение))
+        return tuple(_для_фасада(serotonin, registry, type_registry, э, своя_пачка, level + 1)
                      for э in значение)
-    return calls.развернуть_значение(serotonin, registry, значение, 0, type_registry,
+    return calls.развернуть_значение(serotonin, registry, значение, level, type_registry,
                                      своя_пачка)
 
 

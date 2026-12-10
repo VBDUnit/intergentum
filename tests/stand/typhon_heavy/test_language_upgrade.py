@@ -135,7 +135,7 @@ parts
                 self.assertNotIn('Save deliverables under', text)
                 for feature in ('try/except/else/finally', 'dir(obj)', 'hasattr(obj, name)',
                                 'getattr(obj, name[, default])', 'dict(name=value)', '`import re`',
-                                'f(*items, **options)', 'def f(*rest)'):
+                                'f(*items, **options)', 'def draw(*points, color, **options)'):
                     self.assertIn(feature, text)
                 for obsolete in ('No try/except', 'Нет try/except', 'no dir()', 'there is no exception handling'):
                     self.assertNotIn(obsolete, text)

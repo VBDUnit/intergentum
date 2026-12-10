@@ -115,6 +115,12 @@ def new(serotonin, pairs=None):
     return TyphonDict(serotonin, pairs)
 
 
+def shallow_copy(d):
+    """The pair tuples are immutable. Replacements belong to the new pair array."""
+    d._serotonin.stress(1)
+    return new(d._serotonin, d._pairs)
+
+
 def length(d):
     """Число пар. Базовый стресс 1 — как у любой операции (меньше 1 стресса не бывает)."""
     d._serotonin.stress(1)
@@ -222,11 +228,12 @@ def __safe__set__(d, key, value):
         #
         # Сам шаг оплачен полом-в-единицу вызывающего, рост коллекции — надбавкой за размер
         # (size_surcharge), а копирование при перевыделении вложено в линейную цену.
+        # Complete metered registration before publishing the new pair.
+        if key_tag is not None:
+            d._index.register(d._serotonin, key_tag, len(d._pairs))
         d._pairs.append((key, value))
-        if key_tag is not None:               # индекс есть — новая позиция обязана в него попасть
-            d._index.register(d._serotonin, key_tag, len(d._pairs) - 1)
     else:
-        d._pairs[i] = (key, value)            # позиция не меняется → индекс остаётся верным
+        d._pairs[i] = (d._pairs[i][0], value)            # позиция не меняется → индекс остаётся верным
 
 
 def __safe__contains__(d, key):

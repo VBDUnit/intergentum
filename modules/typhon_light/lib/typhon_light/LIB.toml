@@ -3,7 +3,7 @@
 name = "typhon_light"
 version = "0.7.0"
 source_repo = "https://github.com/VBDUnit/TyphonLight"
-source_commit = "21a4f962877de887703e93d28b1022d7c768ce2c"
+source_commit = "d787e76f88e2af59b6291e6f63ac07161f112fc5"
 status = "ready"
 mirrors = []
 binary_paths = []

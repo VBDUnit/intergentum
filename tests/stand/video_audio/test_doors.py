@@ -183,6 +183,20 @@ class FacadeDoorTest(HeavyStandCase):
         _, answer = await self.call(script=script, packages='PyAV', paths=f'{self.work} r')
         self.assertIn('no audio track 1', self.text_of(answer))
 
+    async def test_cv2_slice_write_uses_the_package_protocol(self):
+        await self.catalog_ready()
+        from modules.video_audio.lib import microimg
+
+        frame = microimg.make_frame(4, 3, 'gray8', bytes(range(12)))
+        png = microimg.encode_png(frame)
+        script = ('import cv2\n'
+                  f'a = cv2.imdecode({png!r}, cv2.IMREAD_GRAYSCALE)\n'
+                  'a[1:2] = 90\n'
+                  'a[::2, 1:3] = 77\n'
+                  'print(a[0,0], a[0,1], a[1,0], a[2,2], a[2,3])')
+        _, answer = await self.call(script=script, packages='OpenCV')
+        self.assertIn('0 77 90 77 11', self.text_of(answer))
+
     async def test_cv2_mask_arithmetic_preserves_shape_and_rounds_the_sum(self):
         await self.catalog_ready()
         from modules.video_audio.lib import microimg

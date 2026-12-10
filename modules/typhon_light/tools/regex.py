@@ -188,42 +188,31 @@ PATTERNS = argument('patterns', 'шаблоны через «;»', 'patterns sep
 BASIC = (PATTERN, TEXT, FLAGS, CONTEXT_ARGUMENT)
 
 
-def _descriptor(body, ru, en, arguments=BASIC, *, engine_note=True):
+def _descriptor(body, en, arguments=BASIC, *, engine_note=True):
     note = ENGINE_NOTE if engine_note else ''
-    description = {'ru': ru + note, 'en': en + note}
+    description = dict.fromkeys(('en', 'ru'), en + note)
     return (dict(name=body.__name__, description=description, arguments=arguments, group='regex', external=True,
                  meta=META, required=False, default_timeout=DEFAULT_TIMEOUT), body)
 
 
 TOOLS = (
-    _descriptor(re_fullmatch, 'Проверить, соответствует ли текст шаблону целиком.',
-                'Check whether the text matches the pattern entirely.'),
-    _descriptor(re_search, 'Найти первое совпадение с шаблоном в тексте и его позицию.',
-                'Find the first match of the pattern in the text and its position.'),
-    _descriptor(re_extract_groups, 'Извлечь группы первого совпадения: номер или имя группы → значение.',
-                'Extract the groups of the first match: group number or name → value.'),
-    _descriptor(re_validate_extract, 'Проверить, что весь текст соответствует шаблону, и если да — извлечь группы.',
-                'Check that the whole text matches the pattern and, if so, extract the groups.'),
-    _descriptor(re_finditer, 'Найти все совпадения с позициями и их число.', 'Find all matches with positions and their count.'),
-    _descriptor(re_sub, 'Заменить совпадения строкой замены (ссылки на группы допустимы); вернуть новый текст и число замен.',
-                'Replace matches with the replacement string (group references allowed); return the new text and the count.',
+    _descriptor(re_fullmatch, 'Check whether the text matches the pattern entirely.'),
+    _descriptor(re_search, 'Find the first match of the pattern in the text and its position.'),
+    _descriptor(re_extract_groups, 'Extract the groups of the first match: group number or name → value.'),
+    _descriptor(re_validate_extract, 'Check that the whole text matches the pattern and, if so, extract the groups.'),
+    _descriptor(re_finditer, 'Find all matches with positions and their count.'),
+    _descriptor(re_sub, 'Replace matches with the replacement string (group references allowed); return the new text and the count.',
                 (PATTERN, REPLACEMENT, TEXT, COUNT, FLAGS, CONTEXT_ARGUMENT)),
-    _descriptor(re_transform_format, 'Преобразовать формат данных шаблоном и строкой замены — например дату dd-mm-yyyy '
-                'в yyyy/mm/dd: шаблон (\\d+)-(\\d+)-(\\d+), замена \\3/\\2/\\1.',
-                'Transform a data format with a pattern and a replacement — e.g. a date dd-mm-yyyy into yyyy/mm/dd: pattern '
+    _descriptor(re_transform_format, 'Transform a data format with a pattern and a replacement — e.g. a date dd-mm-yyyy into yyyy/mm/dd: pattern '
                 '(\\d+)-(\\d+)-(\\d+), replacement \\3/\\2/\\1.',
                 (PATTERN, REPLACEMENT, TEXT, COUNT, FLAGS, CONTEXT_ARGUMENT)),
-    _descriptor(re_split, 'Разбить текст по совпадениям шаблона.', 'Split the text at the matches of the pattern.',
+    _descriptor(re_split, 'Split the text at the matches of the pattern.',
                 (PATTERN, TEXT, MAXSPLIT, FLAGS, CONTEXT_ARGUMENT)),
-    _descriptor(re_filter_lines, 'Оставить строки текста, где есть совпадение с шаблоном (или наоборот — invert).',
-                'Keep the lines of the text that contain a match (or the opposite — invert).',
+    _descriptor(re_filter_lines, 'Keep the lines of the text that contain a match (or the opposite — invert).',
                 (PATTERN, TEXT, INVERT, FLAGS, CONTEXT_ARGUMENT)),
-    _descriptor(re_multipattern_search, 'Посчитать совпадения нескольких шаблонов сразу — сводка по каждому.',
-                'Count the matches of several patterns at once — a summary for each.',
+    _descriptor(re_multipattern_search, 'Count the matches of several patterns at once — a summary for each.',
                 (PATTERNS, TEXT, FLAGS, CONTEXT_ARGUMENT)),
-    _descriptor(re_check_syntax, 'Проверить корректность самого шаблона, не запуская его на данных. Ошибка в шаблоне — '
-                'самая частая ошибка с регулярками: дешевле проверить шаблон здесь, чем потратить попытку на данных.',
-                'Check that the pattern itself is valid without running it on data. A broken pattern is the most common '
+    _descriptor(re_check_syntax, 'Check that the pattern itself is valid without running it on data. A broken pattern is the most common '
                 'regex mistake: checking it here is cheaper than wasting an attempt on the data.',
                 (PATTERN, CONTEXT_ARGUMENT), engine_note=False),
 )

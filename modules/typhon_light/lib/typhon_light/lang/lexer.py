@@ -53,23 +53,25 @@ _SIMPLE_ESCAPES = {
 }
 
 
-def tokenize(serotonin, source):
+def tokenize(serotonin, source, *, origin=None):
     """Разобрать исходный текст в список токенов. Стресс за каждый символ и токен."""
-    return _Lexer(serotonin, source).run()
+    return _Lexer(serotonin, source, origin).run()
 
 
 class _Lexer:
 
-    def __init__(self, serotonin, source):
+    def __init__(self, serotonin, source, origin=None):
         if not isinstance(source, str):
             raise TyphonError(ErrorKind.INTERNAL, "source code must be a string", debug="лексеру нужен текст (str)")
         self.serotonin = serotonin
         # универсальные переводы строк: \r\n и одиночный \r -> \n (важно для Windows-исходников)
+        serotonin.stress(1)
+        serotonin.stress_magnitude(len(source), 25)
+        serotonin.stress(len(source))  # normalization scans the input before tokenization
         self.s = source.replace("\r\n", "\n").replace("\r", "\n")
         self.n = len(self.s)
         self.i = 0
-        self.line = 1
-        self.col = 1
+        self.line, self.col = origin or (1, 1)
         self.tokens = []
         self.indents = [""]       # стек строк-отступов; "" — нулевой уровень
         self.bracket = 0          # глубина открытых () [] {}
@@ -99,9 +101,9 @@ class _Lexer:
             self.col += 1
         return c
 
-    def _emit(self, type_, value, position):
+    def _emit(self, type_, value, position, body_position=None):
         self.serotonin.stress(1)            # стресс за токен
-        self.tokens.append(Token(type_, value, position))
+        self.tokens.append(Token(type_, value, position, body_position))
 
     def _error(self, message, position=None):
         raise TyphonError(ErrorKind.SYNTAX, message, position or self._pos(), guest_type="SyntaxError")
@@ -462,6 +464,7 @@ class _Lexer:
         """f-строка: захватываем СЫРОЙ шаблон между кавычками, отслеживая `{…}`, `{{`/`}}`
         и вложенные скобки/строки внутри подстановок, чтобы правильно найти конец. Разбор
         самих выражений `{…}` — задача парсера (слой 4)."""
+        body_position = self._pos()
         out = []
         while True:
             c = self._peek()
@@ -494,7 +497,7 @@ class _Lexer:
         # Позиция тела нужна для координат ошибок внутри подстановки.
         # Флаг сырой строки определяет, раскрывать ли escape в литеральных
         # кусках, решает парсер (слой 4). Для сырой строки (rf"…") он их НЕ раскрывает.
-        self._emit(Tok.FSTRING, (is_raw, "".join(out)), start)
+        self._emit(Tok.FSTRING, (is_raw, "".join(out)), start, body_position)
 
     def _capture_fstring_expr(self, out, triple, start):
         """Захватить подстановку `{…}` целиком (включая закрывающую `}`), отслеживая

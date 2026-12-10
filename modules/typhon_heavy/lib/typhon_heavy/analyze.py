@@ -111,6 +111,8 @@ class _NameWalker:
         if node is None:
             return
         if isinstance(node, list):
+            # Literal pieces and absent defaults are visited without entering an AST node.
+            self.serotonin.stress(len(node))
             for item in node:
                 self.walk(item, store, level)
             return
@@ -174,6 +176,8 @@ class _NameWalker:
             self.walk(node.iter, False, deeper)
             self.walk(node.target, True, deeper)
             self.walk(node.body, False, deeper)
+            if node.orelse:
+                self.walk(node.orelse, False, deeper)
             return
 
         if t == "ExceptHandler":
@@ -263,19 +267,30 @@ class _NameWalker:
         параметры плюс то, что тело присваивает; `global` уводит присваивание наружу; всё
         прочее читается из модуля.
         """
+        self.serotonin.stress(len(node.name))
         self.functions[node.name] = len(node.params)
         self.walk(node.defaults, False, level)
         вложенный = _NameWalker(self.serotonin)
         вложенный.walk(node.body, False, level)
         глобальные = вложенный.globals
+        self.serotonin.stress(len(node.params))
+        for name in node.params:
+            self.serotonin.stress(len(name))
+        self.serotonin.stress(len(вложенный.assigns))
         локальные = set(node.params) | (вложенный.assigns - глобальные)
-        if node.vararg is not None:
-            self.serotonin.stress(len(node.vararg))
-            локальные.add(node.vararg)
+        for collector in (node.vararg, node.kwarg):
+            if collector is not None:
+                self.serotonin.stress(len(collector))
+                локальные.add(collector)
+        self.serotonin.stress(len(локальные))
         self.locals |= локальные
+        self.serotonin.stress(len(вложенный.locals))
         self.locals |= (вложенный.locals - глобальные)
+        self.serotonin.stress(len(вложенный.functions))
         self.functions.update(вложенный.functions)
+        self.serotonin.stress(len(вложенный.reads))
         self.reads |= (вложенный.reads - локальные)
+        self.serotonin.stress(len(вложенный.assigns))
         self.assigns |= (вложенный.assigns & глобальные)
         self.uses_dynamic = self.uses_dynamic or вложенный.uses_dynamic
         self.dynamic_members = self.dynamic_members or вложенный.dynamic_members
@@ -286,6 +301,7 @@ class _NameWalker:
             else:
                 self._getattr_calls.update(вложенный._getattr_calls)
         for имя, члены in вложенный.member_calls.items():
+            self.serotonin.stress(len(члены))
             self.member_calls.setdefault(имя, set()).update(члены)
 
     def _note_member_call(self, call):

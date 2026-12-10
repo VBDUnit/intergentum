@@ -3,7 +3,7 @@
 name = "typhon_heavy"
 version = "0.13.1"
 source_repo = "https://github.com/VBDUnit/TyphonHeavy"
-source_commit = "e7a32bad62c75bc92ba7262fdc1b6d0bad219884"
+source_commit = "fa8a1acfd27609990f3b33adae8d46fea9f97833"
 status = "ready"
 mirrors = []
 binary_paths = []

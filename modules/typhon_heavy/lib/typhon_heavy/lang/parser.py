@@ -23,6 +23,8 @@
 
 import unicodedata
 
+from bisect import bisect_right
+
 from . import ast_nodes as ast
 from .tokens import Tok, KEYWORDS
 from .lexer import tokenize
@@ -193,6 +195,8 @@ _COMPARE_OPS = {"<", ">", "<=", ">=", "==", "!="}
 
 _AUG_OPS = {"+=", "-=", "*=", "/=", "//=", "%=", "**=", "&=", "|=", "^=", ">>=", "<<="}
 
+_LITERAL_TOKENS = (Tok.STRING, Tok.BYTES, Tok.FSTRING)
+
 _SIMPLE_ESCAPES = {
     "n": "\n", "t": "\t", "r": "\r", "\\": "\\", "'": "'", '"': '"',
     "a": "\a", "b": "\b", "f": "\f", "v": "\v",
@@ -224,6 +228,7 @@ class _Parser:
         self.toks = tokens
         self.i = 0
         self.depth = 0
+        self.loop_depth = 0
         # Уровень вложенности объявлений: `def` разрешён только когда он ноль.
         self._уровень_функции = 0
         # `del` разрешён флагом запуска (ставит `parse`); по умолчанию — прежний отказ.
@@ -417,15 +422,7 @@ class _Parser:
         if self._at_name("with"):
             out.append(self._parse_with()); return
         if self._at_name("elif") or self._at_name("else"):
-            # Если непосредственно перед этим разобран цикл — это `for...else` / `while...else`,
-            # а не потерянный `elif`. Прежнее сообщение уводило в сторону: говорило про `if`,
-            # которого пишущий не писал.
-            if out and isinstance(out[-1], (ast.While, ast.For)) and self._at_name("else"):
-                self._error(_отказ(
-                    "The `else` branch of a loop is blocked here. It runs when the loop ends "
-                    "without `break` — write the same thing with a flag variable set before "
-                    "the loop and cleared inside it."), mismatch="loop-else")
-            self._error("'%s' without a matching 'if'" % self._cur().value)
+            self._error("unmatched '%s'" % self._cur().value)
         out.append(self._parse_simple_stmt())
         while self._at_op(";"):
             self._advance()
@@ -471,10 +468,12 @@ class _Parser:
         # именем, и отказ даёт словарь отсутствующих конструкций — побайтно как в 0.9.x.
         if self._allow_del and self._at_name("del"):
             return self._parse_del()
-        if self._at_name("break"):
-            p = self._advance().position; return self._new(ast.Break, pos=p)
-        if self._at_name("continue"):
-            p = self._advance().position; return self._new(ast.Continue, pos=p)
+        if self._at_name("break") or self._at_name("continue"):
+            keyword = self._cur().value
+            if self.loop_depth == 0:
+                self._error("'%s' outside loop" % keyword)
+            pos = self._advance().position
+            return self._new(ast.Break if keyword == "break" else ast.Continue, pos=pos)
         if self._at_name("pass"):
             p = self._advance().position; return self._new(ast.Pass, pos=p)
         # ⚠ `import`/`from` — инструкция, только когда за словом идёт имя (`import math`,
@@ -739,10 +738,7 @@ class _Parser:
             et = self.parse_expr(); self._expect_op(":")
             eb = self._parse_suite()
             clauses.append((et, eb, ep))
-        orelse = []
-        if self._at_name("else"):
-            self._advance(); self._expect_op(":")
-            orelse = self._parse_suite()
+        orelse = self._parse_optional_else()
         node = None
         for test, body, cp in reversed(clauses):
             node = self._new(ast.If, test, body, orelse, pos=cp)
@@ -767,34 +763,7 @@ class _Parser:
             self._error("expected a function name after 'def'")
         имя = self._advance().value
         self._expect_op("(")
-        параметры = []
-        имена_параметров = set()
-        умолчания = []
-        есть_умолчание = False
-        vararg = None
-        while not self._at_op(")"):
-            if параметры:
-                self._expect_op(",")
-                if self._at_op(")"):
-                    break                                  # висячая запятая — норма
-            if self._at_op("*") or self._at_op("**"):
-                vararg = self._parse_vararg(имена_параметров)
-                break
-            имя_п = self._parse_parameter_name(имена_параметров)
-            if self._at_op(":"):
-                # Аннотация параметра — тот же отказ, что у `x: int = 5`. Было «expected ','».
-                # Помечается только полная форма: `def f(a:)` неверна и в Python.
-                полная = self._peek(1).type == Tok.NAME
-                self._error(_АННОТАЦИЯ_ТИПА, mismatch="annotation" if полная else None)
-            умолчание = None
-            if self._at_op("="):
-                self._advance()
-                умолчание = self.parse_expr()
-                есть_умолчание = True
-            elif есть_умолчание:
-                self._error("non-default argument follows default argument")
-            умолчания.append(умолчание)
-            параметры.append(имя_п)
+        params, defaults, positional_count, vararg, kwarg = self._parse_parameters()
         self._expect_op(")")
         стрелка = self._peek(1)
         if self._at_op("-") and стрелка.type == Tok.OP and стрелка.value == ">":
@@ -807,7 +776,7 @@ class _Parser:
             тело = self._parse_suite()
         finally:
             self._уровень_функции -= 1
-        return self._new(ast.FuncDef, имя, параметры, тело, умолчания, vararg, pos=p)
+        return self._new(ast.FuncDef, имя, params, тело, defaults, positional_count, vararg, kwarg, pos=p)
 
     def _parse_parameter_name(self, seen):
         token = self._cur()
@@ -818,33 +787,82 @@ class _Parser:
         if name in seen:
             self._error("duplicate argument '%s' in function definition" % name, token.position)
         seen.add(name)
+        if self._at_op(":"):
+            if self._peek(1).type == Tok.NAME:
+                self._error(_АННОТАЦИЯ_ТИПА, mismatch="annotation")
+            self._error("expected a type after ':'")
         return name
 
-    def _parse_vararg(self, seen):
-        token = self._advance()
-        if token.value == "**" and self._at_type(Tok.NAME):
-            self._error(_отказ("Use named parameters or a final `*rest`."),
-                        token.position, mismatch="star-args")
-        if self._at_op(",") and self._peek(1).type == Tok.NAME:
-            self._error(_отказ("Use named parameters or a final `*rest`."),
-                        token.position, mismatch="star-args")
-        name = self._parse_parameter_name(seen)
-        if self._at_op(":"):
-            self._error(_АННОТАЦИЯ_ТИПА, mismatch="annotation")
-        if self._at_op("="):
-            self._error("var-positional argument cannot have a default value")
-        if self._at_op(","):
+    def _parse_parameters(self):
+        params, defaults = [], []
+        seen = set()
+        positional_count = None
+        vararg = kwarg = None
+        seen_default = False
+        while not self._at_op(")"):
+            self.serotonin.stress(1)
+            token = self._cur()
+            if self._at_op("**"):
+                self._advance()
+                kwarg = self._parse_parameter_name(seen)
+                if self._at_op("="):
+                    self._error("var-keyword argument cannot have a default value")
+                if self._at_op(","):
+                    self._advance()
+                if not self._at_op(")"):
+                    self._error("no parameters may follow a var-keyword parameter")
+                break
+            if self._at_op("*"):
+                if positional_count is not None:
+                    self._error("only one * is allowed in a function signature", token.position)
+                positional_count = len(params)
+                self._advance()
+                if self._at_op(","):
+                    self._advance()
+                    if not self._at_type(Tok.NAME):
+                        self._error("named arguments must follow bare *", self._cur().position)
+                    continue
+                vararg = self._parse_parameter_name(seen)
+                if self._at_op("="):
+                    self._error("var-positional argument cannot have a default value")
+            else:
+                parameter = self._parse_parameter_name(seen)
+                default = None
+                if self._at_op("="):
+                    self._advance()
+                    default = self.parse_expr()
+                    seen_default = True
+                elif positional_count is None and seen_default:
+                    self._error("non-default argument follows default argument", token.position)
+                params.append(parameter)
+                defaults.append(default)
+            if not self._at_op(","):
+                break
             self._advance()
-        if not self._at_op(")"):
-            self._error(_отказ("`*rest` must be the last parameter here."),
-                        mismatch="star-args")
-        return name
+        if positional_count is None:
+            positional_count = len(params)
+        return params, defaults, positional_count, vararg, kwarg
+
+    def _parse_optional_else(self):
+        if not self._at_name("else"):
+            return []
+        self._advance()
+        self._expect_op(":")
+        return self._parse_suite()
+
+    def _parse_loop_suites(self):
+        self.loop_depth += 1
+        try:
+            body = self._parse_suite()
+        finally:
+            self.loop_depth -= 1
+        return body, self._parse_optional_else()
 
     def _parse_while(self):
         p = self._advance().position                      # 'while'
         test = self.parse_expr(); self._expect_op(":")
-        body = self._parse_suite()
-        return self._new(ast.While, test, body, pos=p)
+        body, orelse = self._parse_loop_suites()
+        return self._new(ast.While, test, body, orelse, pos=p)
 
     def _parse_for(self):
         p = self._advance().position                      # 'for'
@@ -852,8 +870,8 @@ class _Parser:
         self._check_target(target)
         self._expect_name("in")
         it = self.parse_expr(); self._expect_op(":")
-        body = self._parse_suite()
-        return self._new(ast.For, target, it, body, pos=p)
+        body, orelse = self._parse_loop_suites()
+        return self._new(ast.For, target, it, body, orelse, pos=p)
 
     def _parse_suite(self):
         """Тело блока: либо INDENT…DEDENT, либо простые инструкции на той же строке после ':'."""
@@ -1160,29 +1178,48 @@ class _Parser:
             return self._new(ast.Slice, lower, upper, step, pos=p)
         return lower
 
+    def _parse_literals(self):
+        """One atom for a run of text or byte literals on the same logical line."""
+        first = self._cur()
+        is_bytes = first.type == Tok.BYTES
+        if self._peek(1).type not in _LITERAL_TOKENS:
+            self._advance()
+            if first.type == Tok.FSTRING:
+                raw, template = first.value
+                return self._parse_fstring(raw, template, first.position, first.body_position)
+            return self._new(ast.Bytes if is_bytes else ast.Str, first.value, pos=first.position)
+        formatted = False
+        parts = []
+        while self._cur().type in _LITERAL_TOKENS:
+            token = self._advance()
+            self.serotonin.stress(1)
+            if (token.type == Tok.BYTES) != is_bytes:
+                self._error("cannot mix bytes and nonbytes literals", token.position)
+            if token.type == Tok.FSTRING:
+                formatted = True
+                raw, template = token.value
+                parsed = self._parse_fstring(raw, template, token.position, token.body_position)
+                self.serotonin.stress(len(parsed.parts))
+                parts.extend(parsed.parts)
+            else:
+                parts.append(token.value)
+        if formatted:
+            return self._new(ast.FString, parts, pos=first.position)
+        size = 0
+        for part in parts:
+            self.serotonin.stress(1)
+            size += len(part)
+        self.serotonin.stress_magnitude(size, 25)
+        self.serotonin.stress(size)
+        value = (b"" if is_bytes else "").join(parts)
+        return self._new(ast.Bytes if is_bytes else ast.Str, value, pos=first.position)
+
     def _parse_atom(self):
         t = self._cur()
         if t.type == Tok.NUMBER:
             self._advance(); return self._new(ast.Num, t.value, pos=t.position)
-        if t.type == Tok.STRING:
-            self._advance()
-            # ⚠ СКЛЕЙКА ЛИТЕРАЛОВ — питоновская форма, которой здесь нет.
-            #
-            # `"a" "b"` в Python даёт "ab". Здесь давало «ожидалось `)`» или «ожидался конец
-            # строки» — то есть указывало на скобку, которой не хватает, хотя причина в
-            # другом. Автор идёт искать пропущенную скобку и не находит.
-            if self._at_type(Tok.STRING) or self._at_type(Tok.BYTES):
-                self._error(_отказ(
-                    "implicit string concatenation is blocked here: `\"a\" \"b\"` does not join into "
-                    "one string here. Use `+` between them."),
-                    t.position, mismatch="implicit-concat")
-            return self._new(ast.Str, t.value, pos=t.position)
-        if t.type == Tok.BYTES:
-            self._advance(); return self._new(ast.Bytes, t.value, pos=t.position)
-        if t.type == Tok.FSTRING:
-            self._advance()
-            is_raw, template = t.value
-            return self._parse_fstring(is_raw, template, t.position)
+        if t.type in _LITERAL_TOKENS:
+            return self._parse_literals()
         if t.type == Tok.NAME:
             if t.value == "True":
                 self._advance(); return self._new(ast.Const, True, pos=t.position)
@@ -1331,7 +1368,24 @@ class _Parser:
 
     # ───────── f-строки ─────────
 
-    def _parse_fstring(self, is_raw, template, pos):
+    def _parse_fstring(self, is_raw, template, pos, body_position):
+        # Index physical lines once. Nested format fields can be parsed out of order.
+        self.serotonin.stress(1)
+        self.serotonin.stress_magnitude(len(template), 25)
+        self.serotonin.stress(len(template))
+        starts = [0]
+        for offset, char in enumerate(template):
+            if char == "\n":
+                self.serotonin.stress(1)
+                starts.append(offset + 1)
+
+        def position_at(offset):
+            self.serotonin.stress(len(starts).bit_length())
+            line = bisect_right(starts, offset) - 1
+            column = body_position.column if line == 0 else 1
+            return Position(body_position.line + line, column + offset - starts[line])
+
+        self.serotonin.stress(len(template))  # scan the template again to collect fields
         parts = []
         buf = []
         i = 0
@@ -1353,7 +1407,7 @@ class _Parser:
                     buf.append("{"); i += 2; continue
                 if buf:
                     parts.append(decode("".join(buf))); buf = []
-                field_parts, i = self._parse_fstring_field(template, i + 1, pos)
+                field_parts, i = self._parse_fstring_field(template, i + 1, pos, position_at)
                 parts.extend(field_parts)
                 continue
             if c == "}":
@@ -1365,18 +1419,20 @@ class _Parser:
             parts.append(decode("".join(buf)))
         return self._new(ast.FString, parts, pos=pos)
 
-    def _parse_fstring_field(self, template, start, pos):
+    def _parse_fstring_field(self, template, start, pos, position_at):
         """Разобрать поле `{ … }` ЧЕСТНО. Один проход с КОРРЕКТНЫМ пропуском строковых литералов
         (экранирование `\\<символ>` и тройные кавычки) и учётом скобок находит, где КОНЧАЕТСЯ
         выражение, — первый на глубине скобок 0 терминатор: ':' (формат), '!r/!s/!a' (преобразование),
         отладочный '=' формы `{expr=}` или закрывающая '}'. Дальше текст выражения отдаётся
         настоящему разборщику (`_parse_embedded_expr`), он же и проверяет корректность. Возвращает
         (список_частей, next_i): обычно [FormattedValue]; для `{expr=}` — [литерал-«expr=», FV]."""
+        pos = position_at(start - 1)
         n = len(template)
         i = start
         depth = 0
         expr_end = None
         while i < n:
+            self.serotonin.stress(1)
             c = template[i]
             if c == "'" or c == '"':
                 i = self._skip_string(template, i, n, pos)
@@ -1399,6 +1455,7 @@ class _Parser:
                         and (i == start or template[i - 1] not in "=!<>:")):
                     k = i + 1
                     while k < n and template[k] in " \t":
+                        self.serotonin.stress(1)
                         k += 1
                     if k < n and template[k] in "}:!":
                         expr_end = i; break                  # отладочный '=' формы {expr=}
@@ -1411,12 +1468,14 @@ class _Parser:
         if term == "=":                                      # отладочная форма {expr=}
             marker = expr_end + 1                            # первый непробельный после '='
             while marker < n and template[marker] in " \t":
+                self.serotonin.stress(1)
                 marker += 1
+            self.serotonin.stress(marker - start)
             debug_literal = template[start:marker]           # «expr=» с пробелами как в исходнике
-            conv, spec, j = self._read_conv_spec(template, marker, n, pos)
+            conv, spec, j = self._read_conv_spec(template, marker, n, pos, position_at)
             if conv is None and spec is None:
                 conv = "r"                                   # {x=} без формата → repr
-            value = self._parse_embedded_expr(template, start, expr_end, pos)
+            value = self._parse_embedded_expr(template, start, expr_end, pos, position_at)
             fv = self._new(ast.FormattedValue, value, conv, spec, pos=pos)
             return [debug_literal, fv], j
 
@@ -1427,10 +1486,10 @@ class _Parser:
             conv = template[j + 1]                           # r/s/a (проверено сканером)
             j += 2
         if j < n and template[j] == ":":
-            spec, j = self._read_fstring_spec(template, j + 1, pos)
+            spec, j = self._read_fstring_spec(template, j + 1, pos, position_at)
         if j >= n or template[j] != "}":
             self._error("f-string: expecting '}'", pos)
-        value = self._parse_embedded_expr(template, start, expr_end, pos)
+        value = self._parse_embedded_expr(template, start, expr_end, pos, position_at)
         return [self._new(ast.FormattedValue, value, conv, spec, pos=pos)], j + 1
 
     def _skip_string(self, template, i, n, pos):
@@ -1443,6 +1502,7 @@ class _Parser:
         if template[i + 1:i + 3] == q * 2:                   # тройная кавычка '''…''' / \"\"\"…\"\"\"
             j = i + 3
             while j < n:
+                self.serotonin.stress(1)
                 if template[j] == "\\":
                     j += 2; continue
                 if template[j:j + 3] == q * 3:
@@ -1451,6 +1511,7 @@ class _Parser:
             self._error("f-string: unterminated triple-quoted string", pos)
         j = i + 1                                            # одинарная/двойная
         while j < n:
+            self.serotonin.stress(1)
             cc = template[j]
             if cc == "\\":
                 j += 2; continue
@@ -1459,7 +1520,7 @@ class _Parser:
             j += 1
         self._error("f-string: unterminated string", pos)
 
-    def _read_conv_spec(self, template, k, n, pos):
+    def _read_conv_spec(self, template, k, n, pos, position_at):
         """После отладочного '=' прочитать необязательные !преобразование и :формат, затем '}'.
         Вернуть (conv|None, spec|None, индекс_после_'}')."""
         while k < n and template[k] in " \t":
@@ -1472,12 +1533,12 @@ class _Parser:
             conv = template[k + 1]
             k += 2
         if k < n and template[k] == ":":
-            spec, k = self._read_fstring_spec(template, k + 1, pos)
+            spec, k = self._read_fstring_spec(template, k + 1, pos, position_at)
         if k >= n or template[k] != "}":
             self._error("f-string: expecting '}'", pos)
         return conv, spec, k + 1
 
-    def _read_fstring_spec(self, template, start, pos):
+    def _read_fstring_spec(self, template, start, pos, position_at):
         """Прочитать указатель формата после ':' до ЗАКРЫВАЮЩЕЙ '}' поля. Указатель — мини-f-строка:
         он может содержать вложенные поля `{expr[!conv][:spec]}`, которые ВЫЧИСЛЯЮТСЯ во время работы и
         собирают итоговую строку указателя (например, `{x:{width}.{prec}f}`). Литеральные куски
@@ -1489,11 +1550,17 @@ class _Parser:
         i = start
         n = len(template)
         while i < n:
+            self.serotonin.stress(1)
             c = template[i]
             if c == "{":                                 # вложенное поле (без '{{'-экранирования:
                 if buf:                                  # литеральная '{' в указателе всё равно невалидна)
                     parts.append("".join(buf)); buf = []
-                field_parts, i = self._parse_fstring_field(template, i + 1, pos)
+                self.depth += 1
+                try:
+                    self.serotonin.stress(depth_cost(self.depth))
+                    field_parts, i = self._parse_fstring_field(template, i + 1, pos, position_at)
+                finally:
+                    self.depth -= 1
                 parts.extend(field_parts)
                 continue
             if c == "}":
@@ -1505,12 +1572,15 @@ class _Parser:
             return "".join(parts), i
         return self._new(ast.FString, parts, pos=pos), i  # иначе — мини-шаблон, соберётся при работе
 
-    def _parse_embedded_expr(self, template, start, end, pos):
+    def _parse_embedded_expr(self, template, start, end, pos, position_at):
+        self.serotonin.stress(end - start)
         raw = template[start:end]
         text = raw.strip()                           # ведущие/хвостовые пробелы поля {  x  } — не отступ
         if text == "":
             self._error("f-string: valid expression required before '}'", pos)
-        sub_tokens = tokenize(self.serotonin, text)
+        self.serotonin.stress(len(raw))
+        leading = len(raw) - len(raw.lstrip())
+        sub_tokens = tokenize(self.serotonin, text, origin=position_at(start + leading))
         sub = _Parser(self.serotonin, sub_tokens)
         sub.depth = self.depth                       # глубину продолжаем, не обнуляем
         sub._allow_del = self._allow_del             # и флаг `del` — тот же
@@ -1520,6 +1590,7 @@ class _Parser:
         """Раскрыть escape-последовательности в литеральной части f-строки (\\n, \\t, \\xHH…).
         Неизвестные escape оставляем как есть — это совпадает с поведением сырых строк для
         regex-подобных `\\d`, `\\w` и т.п."""
+        self.serotonin.stress(len(s))  # scan even when no escape needs decoding
         if "\\" not in s:
             return s
         out = []

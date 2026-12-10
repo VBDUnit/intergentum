@@ -23,6 +23,10 @@ SEROTONIN_CAP = 1_000_000_000
 # ops.resolve_member_* работают и без флага.
 EXPOSE_PROBE = False
 
+# Guest loops and streaming reductions often process hundreds of items. A longer
+# uninterrupted traversal pays progressively more per step, in addition to its body.
+ITERATION_BITS = 10
+
 # Серотонин по умолчанию, если вызывающий не указал свой.
 #
 # ⚠ **Дефолт — это не бюджет типичного скрипта, а граница, за которой честной работы уже не

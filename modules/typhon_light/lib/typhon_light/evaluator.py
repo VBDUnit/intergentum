@@ -27,7 +27,7 @@ from .values.DANGER_argbind import _АРГУМЕНТЫ_БИТ
 from .values import DANGER_render as render
 from .values import DANGER_convert as convert
 from .errors import TyphonError, ErrorKind
-from .config import depth_cost
+from .config import ITERATION_BITS, depth_cost
 from .values import DANGER_exceptions as exceptions
 from . import builtins
 
@@ -73,16 +73,11 @@ class _Функция(object):
     Хранится в отдельной таблице, а не в пространстве имён: имя функции нельзя положить в
     переменную, передать аргументом или вернуть — только вызвать. Держи мы её в `names`,
     `f` без скобок вернуло бы объект, и пришлось бы объяснять, что это за значение."""
-    __slots__ = ("имя", "параметры", "тело", "pos", "присваиваемые", "из_вложенного", "default_exprs", "defaults", "node")
+    __slots__ = ("node", "присваиваемые", "из_вложенного", "defaults")
 
-    def __init__(self, имя, параметры, тело, pos, из_вложенного=False):
-        self.default_exprs = []
+    def __init__(self, node, из_вложенного=False):
+        self.node = node
         self.defaults = None
-        self.node = None
-        self.имя = имя
-        self.параметры = параметры
-        self.тело = тело
-        self.pos = pos
         self.присваиваемые = None     # имена, которым тело присваивает; собираются один раз
         # Объявлена кодом из eval/exec: строки её тела считаются от начала вложенного текста,
         # и ошибке в теле строку даёт инструкция скрипта с вызовом.
@@ -211,17 +206,17 @@ class Evaluator:
 
     # ───────── выполнение инструкций ─────────
 
-    def _exec(self, stmt):
+    def _exec(self, stmt, iteration=0):
         self.serotonin.check_running()
         # стресс и глубина — как у выражений (одна общая «крутилка»). Тело цикла каждый проход
-        # выполняется на одной и той же глубине, поэтому цикл линеен, не экспонента.
+        # выполняется на одной и той же глубине, повторные проходы оплачиваются отдельно от глубины.
         self.depth += 1
         try:
             # Два страха — два списания, складывать нельзя.
             # Гейт по величине не нужен: `self.depth` — счётчик рекурсии САМОГО
             # интерпретатора, задан кодом, а не входом; длинным числом стать не может
             # (раньше кончатся и стек, и серотонин).
-            self.serotonin.stress(1)                            # пол: плата за сам шаг
+            self.serotonin.stress_magnitude(iteration, ITERATION_BITS)  # floor for a single visit
             self.serotonin.stress(depth_cost(self.depth))       # экспонента по глубине
             handler = self._stmt_handlers.get(type(stmt))
             if handler is None:
@@ -254,10 +249,7 @@ class Evaluator:
     def _объявить(self, stmt):
         self.serotonin.stress(_ЦЕНА_ОБЪЯВЛЕНИЯ)
         self.serotonin.stress(len(stmt.params))
-        self.функции[stmt.name] = _Функция(stmt.name, stmt.params, stmt.body, stmt.pos,
-                                           из_вложенного=self.вложенный_прогон > 0)
-        self.функции[stmt.name].default_exprs = stmt.defaults
-        self.функции[stmt.name].node = stmt
+        self.функции[stmt.name] = _Функция(stmt, из_вложенного=self.вложенный_прогон > 0)
 
     def _exec_funcdef(self, stmt):
         function = self.функции.get(stmt.name)
@@ -300,10 +292,7 @@ class Evaluator:
             container = self.eval_node(цель.value)
             index = цель.index
             if isinstance(index, ast.Slice):
-                start = self.eval_node(index.lower) if index.lower is not None else None
-                stop = self.eval_node(index.upper) if index.upper is not None else None
-                step = self.eval_node(index.step) if index.step is not None else None
-                ops.del_slice(self.serotonin, container, start, stop, step)
+                ops.del_slice(self.serotonin, container, *self._границы_среза(index))
                 return
             ops.del_item(self.serotonin, container, self.eval_node(index))
             return
@@ -384,23 +373,13 @@ class Evaluator:
         с лёгким, а раздельные счётчики эту разницу скрывали бы: каждый видел бы
         свою половину, а питоновский стек платит за произведение."""
         from .values.DANGER_argbind import bind_function
-        vararg = функция.node.vararg
-        аргументы, rest = bind_function(
-            self.serotonin, функция.имя, функция.параметры, функция.default_exprs,
-            функция.defaults, аргументы, kwargs or {}, variadic=vararg is not None)
-        self.serotonin.stress(1)                              # пол: плата за сам вызов
-        self.serotonin.stress(len(функция.параметры))         # раскладка аргументов по именам
-        локальные = dict(zip(функция.параметры, аргументы))
-        if vararg is not None:
-            self.serotonin.stress(1)
-            self.serotonin.stress(len(vararg))
-            локальные[vararg] = rest
+        локальные = bind_function(self.serotonin, функция.node, функция.defaults, аргументы, kwargs or {})
         # Имена, которым в теле ПРИСВАИВАЮТ, считаются локальными с самого начала — как в
         # Python, где это решает компилятор. Без предварительного сбора рецепт про `global`
         # не сработал бы: `_name` не знал бы, что имя присваивается ниже по телу, и выдал
         # бы обычное «имя не определено» вместо объяснения.
         if функция.присваиваемые is None:
-            функция.присваиваемые = frozenset(self._имена_присваиваемые(функция.тело))
+            функция.присваиваемые = frozenset(self._имена_присваиваемые(функция.node.body))
         присваиваемые = функция.присваиваемые
         # Множество локальных собирается заново на КАЖДЫЙ вызов, и его размер задан телом, а не
         # работой вызова: функция с тысячами присваиваний и `return` в первой строке иначе
@@ -419,7 +398,7 @@ class Evaluator:
         try:
             self.serotonin.stress(depth_cost(self.depth))
             результат = None
-            for stmt in функция.тело:
+            for stmt in функция.node.body:
                 значение = self._exec(stmt)
                 # Без `return` значением становится последнее ВЫРАЖЕНИЕ — как у скрипта
                 # целиком. Это уже конвенция языка, и функция ей следует.
@@ -484,8 +463,12 @@ class Evaluator:
                 elif isinstance(узел, ast.For):
                     self._collect_target_names(узел.target, найденные)
                     обойти(узел.body, level + 1)
+                    if узел.orelse:
+                        обойти(узел.orelse, level + 1)
                 elif isinstance(узел, ast.While):
                     обойти(узел.body, level + 1)
+                    if узел.orelse:
+                        обойти(узел.orelse, level + 1)
                 elif isinstance(узел, ast.If):
                     обойти(узел.body, level + 1); обойти(узел.orelse, level + 1)
                 elif isinstance(узел, ast.Try):
@@ -636,9 +619,9 @@ class Evaluator:
             else:
                 self._связать_импорт(target, member)
 
-    def _exec_block(self, body):
+    def _exec_block(self, body, iteration=0):
         for stmt in body:
-            self._exec(stmt)
+            self._exec(stmt, iteration)
 
     def _exec_expr(self, stmt):
         return self.eval_node(stmt.value)
@@ -660,25 +643,31 @@ class Evaluator:
         return None
 
     def _exec_while(self, stmt):
+        iteration = 0
         while ops.truthiness(self.serotonin, self.eval_node(stmt.test)):
+            iteration += 1
             try:
-                self._exec_block(stmt.body)
+                self._exec_block(stmt.body, iteration)
             except _Break:
                 break
             except _Continue:
                 continue
+        else:
+            self._exec_block(stmt.orelse)
         return None
 
     def _exec_for(self, stmt):
         items = ops.iter_stream(self.serotonin, self.eval_node(stmt.iter))  # поток: жадные — снимок, ленивые — поэлементно
-        for item in items:
+        for iteration, item in enumerate(items, 1):
             self._assign_to(stmt.target, item)    # цель — имя или кортеж (распаковка)
             try:
-                self._exec_block(stmt.body)
+                self._exec_block(stmt.body, iteration)
             except _Break:
                 break
             except _Continue:
                 continue
+        else:
+            self._exec_block(stmt.orelse)
         return None
 
     def _exec_assign(self, stmt):
@@ -688,33 +677,41 @@ class Evaluator:
         return None
 
     def _exec_augassign(self, stmt):
-        base = stmt.op[:-1]                        # "+=" → "+"
-        value = self.eval_node(stmt.value)
         target = stmt.target
         if isinstance(target, ast.Name):           # цель вычисляется ОДИН раз
             cur = self._name(target)
             # запись — как у обычного присваивания: внутри функции с `global` идёт наружу
-            self._assign_to(target, self._augment(base, cur, value))
+            self._assign_to(target, self._augmented_value(stmt, cur))
             return None
         if isinstance(target, ast.Subscript):
             container = self.eval_node(target.value)
             if isinstance(target.index, ast.Slice):
-                raise TyphonError(ErrorKind.TYPE,
-                                  "augmented slice assignment is restricted", target.pos)
-            key = self.eval_node(target.index)     # индекс — тоже один раз (читаем и пишем по нему)
+                bounds = self._границы_среза(target.index)
+                cur = ops.get_slice(self.serotonin, container, *bounds)
+                updated = self._augmented_value(stmt, cur)
+                ops.set_slice(self.serotonin, container, *bounds, updated)
+                return None
+            key = self.eval_node(target.index)
             cur = ops.get_item(self.serotonin, container, key)
-            ops.set_item(self.serotonin, container, key, self._augment(base, cur, value))
+            ops.set_item(self.serotonin, container, key, self._augmented_value(stmt, cur))
             return None
         if isinstance(target, ast.Attribute):
             obj = self.eval_node(target.value)                  # объект вычисляется ОДИН раз
             getter = ops.resolve_member_read(self.serotonin, obj, target.attr)   # нужен и читаемый,
             cur = getter(self.serotonin)
+            updated = self._augmented_value(stmt, cur)
             setter = ops.resolve_member_write(self.serotonin, obj, target.attr)  # и записываемый
-            setter(self.serotonin, self._augment(base, cur, value))
+            setter(self.serotonin, updated)
             return None
         raise TyphonError(ErrorKind.SYNTAX, "illegal expression for augmented assignment", target.pos)
 
-    def _augment(self, base, cur, value):
+    def _augmented_value(self, stmt, cur):
+        # The target has already been resolved and read. Evaluate the RHS exactly once.
+        self.serotonin.stress(1)
+        value = self.eval_node(stmt.value)
+        base = stmt.op[:-1]
+        if base == "|":
+            return ops.in_place_or(self.serotonin, cur, value)
         # выбор по СТРОКЕ оператора, не по типу значения; список-vs-нет решается внутри ops
         if base == "+":
             return ops.in_place_add(self.serotonin, cur, value)
@@ -748,7 +745,8 @@ class Evaluator:
         if isinstance(target, ast.Subscript):
             container = self.eval_node(target.value)
             if isinstance(target.index, ast.Slice):
-                raise TyphonError(ErrorKind.TYPE, "slice assignment is restricted", target.pos)
+                ops.set_slice(self.serotonin, container, *self._границы_среза(target.index), value)
+                return
             key = self.eval_node(target.index)
             ops.set_item(self.serotonin, container, key, value)
             return
@@ -847,6 +845,12 @@ class Evaluator:
                 pieces.append(part)
             else:                                      # FormattedValue
                 pieces.append(self._formatted_value(part))
+        size = 0
+        for piece in pieces:
+            self.serotonin.stress(1)
+            size += len(piece)
+        self.serotonin.stress_magnitude(size, 25)
+        self.serotonin.stress(size)
         return "".join(pieces)
 
     def _formatted_value(self, node):
@@ -856,7 +860,7 @@ class Evaluator:
         value = self.eval_node(node.value)
         spec = node.format_spec
         if isinstance(spec, ast.FString):              # вложенный указатель {x:{width}} — мини-шаблон
-            spec = self._fstring(spec)                 # вычисляем его поля и собираем строку указателя
+            spec = self.eval_node(spec)                 # вычисляем его поля и собираем строку указателя
         elif spec is None:
             spec = ""
         return render.render_field(self.serotonin, value, node.conversion, spec)
@@ -1101,14 +1105,18 @@ class Evaluator:
                 pairs.append((self.eval_node(key), self.eval_node(value)))
         return ops.make_dict(self.serotonin, pairs)
 
+    def _границы_среза(self, index):
+        self.serotonin.stress(1)
+        start = self.eval_node(index.lower) if index.lower is not None else None
+        stop = self.eval_node(index.upper) if index.upper is not None else None
+        step = self.eval_node(index.step) if index.step is not None else None
+        return start, stop, step
+
     def _subscript(self, node):
         container = self.eval_node(node.value)
         index = node.index
         if isinstance(index, ast.Slice):
-            start = self.eval_node(index.lower) if index.lower is not None else None
-            stop = self.eval_node(index.upper) if index.upper is not None else None
-            step = self.eval_node(index.step) if index.step is not None else None
-            return ops.get_slice(self.serotonin, container, start, stop, step)
+            return ops.get_slice(self.serotonin, container, *self._границы_среза(index))
         key = self.eval_node(index)
         return ops.get_item(self.serotonin, container, key)
 

@@ -79,7 +79,7 @@ rgb = (1, 0, 0)
             head = description[language].split('{{#lod}}')[0]
             for feature in ('try/except/else/finally', 'dir(obj)', 'hasattr(obj, name)',
                             'getattr(obj, name[, default])', 'dict(name=value)', '`import re`',
-                            'f(*items, **options)', 'def f(*rest)'):
+                            'f(*items, **options)', 'def draw(*points, color, **options)'):
                 self.assertIn(feature, head)
         final = await self.answer('calculate', expression='1')
         for feature in ('try/except/else/finally', 'dir(obj)', 'hasattr(obj, name)', 'getattr(obj, name[, default])',

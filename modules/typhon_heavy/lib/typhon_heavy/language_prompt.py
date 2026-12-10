@@ -68,16 +68,18 @@ the rule is stated.
 ## WHAT IS THERE
 
 ```
-values          int, float, str, bytes, bool, none, Decimal
+values          int, float, str, bytes, bool, None, Decimal
                 list, dict, set, tuple
-control         if / elif / else, for, while, break, continue, pass
+control         if / elif / else, for / else, while / else, break, continue, pass
+keywords        data.decode(encoding="utf-8", errors="replace"), items.sort(reverse=True),
+                min(items, default=None), max(items, default=None), enumerate(iterable=items, start=1)
                 ternary:  a if cond else b
 {DEL}
 operators       + - * / // % **, comparisons, and / or / not, in / not in
                 bitwise:  & | ^ ~ << >>
                 chained comparisons:  0 < x < 10
                 walrus:  if (n := len(xs)) > 3:
-                slicing:  s[1:5], s[::-1], s[::2]
+                slices: s[::-1], a[1:3] = items, a[::2] = matching_items
 comprehensions  [f(x) for x in xs if cond], and the dict/set forms, nested
                 generator expressions too -- sum(x * x for x in xs) -- computed at once,
                 like a list
@@ -150,12 +152,10 @@ Function declarations still belong at the top level, outside blocks.
 
 ### Argument and collection unpacking
 
-Use `f(*items, **options)` to supply positional and named arguments. Named argument
-keys are strings and each name may occur once. Use `[*items]`, `(*items,)`,
-`{*items}` and `{**options}` to build collections. A later dictionary entry replaces
-an earlier value for the same key.
-
-Use `a @ b` when the declared package documents that operation for those types.
+Call `f(*items, **options)` with unique string keyword names. Unpack into
+`[*items]`, `(*items,)`, `{*items}` or `{**options}`. Later values win on equal keys.
+`defaults | overrides` merges two dicts. `d |= changes` updates in place from a dict or pairs.
+Use `a @ b` for types whose package declares it.
 
 ### Subroutines: `def` works, with rules
 
@@ -175,6 +175,8 @@ area(3, 4)
 ```
 def name(a, b=1):   parameters may have defaults; call with f(2, b=3)
 def name(a, *rest): extra positional arguments are collected in rest, a tuple
+def draw(*, color, width=2): pass color by name; width is optional
+def draw(*points, color, **options): other named arguments form a fresh dict in call order
 return value       optional — without it, the LAST EXPRESSION is the value
 global name        write to an outer variable; without it, assignment makes a local one
 ```
@@ -197,7 +199,6 @@ What is forbidden in functions here:
 
 ```
 nested def         functions live only at the top level
-**kwargs in def    declare the named parameters explicitly
 f without ()       a function is not a value: it cannot be passed or stored
 decorators         none
 closures           none

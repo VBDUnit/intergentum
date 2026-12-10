@@ -16,6 +16,7 @@
 """
 
 
+from . import DANGER_argbind as _ab
 from . import DANGER_ops as ops
 from . import DANGER_dictionary as ddict
 from . import DANGER_set as sv
@@ -417,13 +418,12 @@ def _l_clear(serotonin, lst, *a):
 def _l_copy(serotonin, lst, *a):
     _need_args("copy", a, 0); ops.stress_traverse(serotonin, lst, 0); return list(lst)
 
-def _l_sort(serotonin, lst, *a):
-    if a:
-        raise TyphonError(ErrorKind.TYPE, "sort() arguments are restricted")
+def _l_sort(serotonin, lst, reverse=False, *, registry=None):
     serotonin.stress(1)
     serotonin.stress_magnitude(len(lst), _ДЛИНА_БИТ)
     serotonin.stress(len(lst))
-    lst[:] = _merge_sort(serotonin, lst)
+    descending = ops.truthiness(serotonin, reverse, registry)
+    lst[:] = _merge_sort(serotonin, lst, reverse=descending)
     return None
 
 
@@ -433,7 +433,7 @@ def _l_sort(serotonin, lst, *a):
 _MINRUN = 32
 
 
-def _merge_sort(serotonin, items):
+def _merge_sort(serotonin, items, *, reverse=False):
     """Устойчивая сортировка естественным слиянием; вернуть новый список.
 
     Своя, а не питоновский Timsort: число сравнений у Timsort меняется от версии Python к
@@ -455,7 +455,13 @@ def _merge_sort(serotonin, items):
     несравнимых значений ошибка называет ту же пару типов. При ошибке исходный список не
     тронут: результат собирается в новом списке."""
     n = len(items)
+    serotonin.stress(1)
+    serotonin.stress_magnitude(n, _ДЛИНА_БИТ)
+    serotonin.stress(n)
     src = list(items)
+    if reverse:
+        serotonin.stress(n)
+        src.reverse()
     runs = []                                        # границы серий: [начало, конец)
     i = 0
     while i < n:
@@ -465,7 +471,12 @@ def _merge_sort(serotonin, items):
             j += 1
             while j < n and ops._compare(serotonin, src[j], src[j - 1], 0) < 0:
                 j += 1
-            src[i:j] = src[i:j][::-1]                # строго убывающая — развернуть
+            serotonin.stress(j - i)
+            left, right = i, j - 1
+            while left < right:
+                src[left], src[right] = src[right], src[left]
+                left += 1
+                right -= 1
         else:
             if j < n:
                 j += 1
@@ -482,10 +493,10 @@ def _merge_sort(serotonin, items):
                     hi = m
                 else:
                     lo = m + 1
-            # Сдвиг хвоста серии (меньше _MINRUN позиций) отдельно не оплачивается — так же,
-            # как сдвиг внутри списка у `list.insert` и `list.pop(i)`.
-            del src[j]
-            src.insert(lo, x)
+            # Move only the insertion span, even near the start of a large list.
+            serotonin.stress(j - lo)
+            src[lo + 1:j + 1] = src[lo:j]
+            src[lo] = x
             j += 1
         runs.append((i, j))
         i = j
@@ -519,6 +530,9 @@ def _merge_sort(serotonin, items):
             merged.append((начало, len(dst)))
         src = dst
         runs = merged
+    if reverse:
+        serotonin.stress(n)
+        src.reverse()
     return src
 
 
@@ -580,20 +594,14 @@ def _d_update(serotonin, d, *a):
     if not a:
         return None                           # без аргументов — пустое обновление, как в Python
     _need_args("update", a, 1)
-    other = a[0]
-    if not isinstance(other, ddict.TyphonDict):
-        _type_error("update() argument must be dict, not %s" % ops.type_name(other))
-    for k, v in ddict.iter_pairs(other):
-        ops.check_dict_key(serotonin, k)
-        ops.stress_traverse(serotonin, v, 1)
-        ddict.__safe__set__(d, k, v)
+    ops.update_dict(serotonin, d, a[0])
     return None
 
 def _d_clear(serotonin, d, *a):
     _need_args("clear", a, 0); serotonin.stress(1); ddict.clear(d); return None
 
 def _d_copy(serotonin, d, *a):
-    _need_args("copy", a, 0); ops.stress_traverse(serotonin, d, 0); return ddict.new(serotonin, ddict.iter_pairs(d))
+    _need_args("copy", a, 0); ops.stress_traverse(serotonin, d, 0); return ddict.shallow_copy(d)
 
 def _d_setdefault(serotonin, d, *a):
     if len(a) not in (1, 2):
@@ -1772,6 +1780,12 @@ def _dec_is_snan(serotonin, d, *a):
     _need_args("is_snan", a, 0); serotonin.stress(1); return d.is_snan()
 
 
+_METHOD_PARAMETERS = {
+    _by_decode: (_ab.opt("encoding", "utf-8"), _ab.opt("errors", "strict")),
+    _l_sort: (_ab.kw_only("reverse", False),),
+}
+
+
 _INT_METHODS = {"bit_length": _i_bit_length, "as_integer_ratio": _i_as_integer_ratio}
 
 _FLOAT_METHODS = {"is_integer": _f_is_integer, "hex": _f_hex, "as_integer_ratio": _f_as_integer_ratio}
@@ -1785,7 +1799,7 @@ _DEC_METHODS = {
 # ИНВАРИАНТ ОТКРЫТИЯ (см. баннер над таблицами): добавляешь сюда новую ВЕТКУ ТИПА (новую таблицу
 # методов) — заведи ей ветку в tests/correctness/test_guardrail.py. Сторож сам новую поверхность НЕ
 # обнаружит (он принуждает полноту лишь ВНУТРИ известных таблиц).
-def lookup(value, name):
+def lookup(value, name, registry=None):
     """Найти реализацию метода `name` для значения `value` по белому списку.
     Возвращает обёртку bound(serotonin, args, kwargs) (связывание по спецификации) или None.
     bool проверяется отдельной веткой до int и получает таблицу int (bool — подтип int)."""
@@ -1808,11 +1822,12 @@ def lookup(value, name):
         return None
     if name in _RAW_METHODS:                       # format: сырые (args, kwargs) — нужны именованные поля
         return lambda serotonin, args, kwargs: impl(serotonin, value, args, kwargs)
-    # str/list/tuple/dict пока именованных аргументов не принимают (spec=None): связыватель отвергнет
-    # kwargs той же чистой ошибкой, а позиционные пропустит как есть. Включить их по имени — дело
-    # будущего шага (дать им спецификации), это уже не ломает контракт.
-    from . import DANGER_argbind as _ab
-    return lambda serotonin, args, kwargs: impl(serotonin, value, *_ab.bind(serotonin, name, None, args, kwargs))
+    spec = _METHOD_PARAMETERS.get(impl)
+    if impl is _l_sort:
+        return lambda serotonin, args, kwargs: impl(
+            serotonin, value, *_ab.bind(serotonin, name, spec, args, kwargs), registry=registry)
+    return lambda serotonin, args, kwargs: impl(serotonin, value, *_ab.bind(serotonin, name, spec, args, kwargs))
+
 
 
 def member_read_lookup(value, name):

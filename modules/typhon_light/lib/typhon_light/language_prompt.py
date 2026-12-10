@@ -135,15 +135,17 @@ listed below. As on any shared server, a run here gets a fixed share of time and
 ## WHAT IS THERE
 
 ```
-values          int, float, str, bytes, bool, none, Decimal
+values          int, float, str, bytes, bool, None, Decimal
                 list, dict, set, tuple
-control         if / elif / else, for, while, break, continue, pass
+control         if / elif / else, for / else, while / else, break, continue, pass
+keywords        data.decode(encoding="utf-8", errors="replace"), items.sort(reverse=True),
+                min(items, default=None), max(items, default=None), enumerate(iterable=items, start=1)
                 ternary:  a if cond else b
 operators       + - * / // % **, comparisons, and / or / not, in / not in
                 bitwise:  & | ^ ~ << >>
                 chained comparisons:  0 < x < 10
                 walrus:  if (n := len(xs)) > 3:
-                slicing:  s[1:5], s[::-1], s[::2]
+                slices: s[::-1], a[1:3] = items, a[::2] = matching_items
 del             del x, del xs[i], del xs[i:j], del d[k]
 comprehensions  [f(x) for x in xs if cond], and the dict/set forms, nested
 f-strings       f"{x}", f"{x:>10}", f"{x!r}", f"{x:05d}", f"{x:,}"
@@ -190,11 +192,14 @@ def other():
 global counter         inside a function: write to an outer variable
 ```
 
-Named subroutines support defaults, named arguments, and a final `*rest` that
-collects extra positional arguments as a tuple. For calls, use
+In `def f(a, *rest, width=2, color, **options)`, rest is a tuple, width and color
+are passed by name, and options collects other names in a fresh dict. Use a bare
+`*` to require names without collecting extra positions. For calls, use
 `f(*items, **options)`. Named argument keys are strings and each name may occur once.
 Build collections with `[*items]`, `(*items,)`, `{*items}` and `{**options}`.
 A later dictionary entry replaces an earlier value for the same key.
+Merge two dictionaries with `defaults | overrides`. To update the original, use
+`defaults |= changes`, where changes can also be an iterable of key/value pairs.
 Matrix multiplication with `@` is unavailable here.
 Defaults are evaluated once when def executes; a forward call must supply any defaults not yet initialized.
 `dict(color="red", width=2)` also accepts named items.

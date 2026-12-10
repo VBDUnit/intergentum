@@ -72,9 +72,7 @@ async def describe_package(package, section=None, context=None):
 def build_list_descriptor():
     return dict(
         name='list_packages',
-        description={'ru': 'Перечень пакетов для скриптов run_python: имя, что делает, из какого модуля пришёл.',
-                     'en': 'List the packages available to run_python scripts: name, what it does, which module '
-                           'brought it.'},
+        description=dict.fromkeys(('en', 'ru'), 'List packages for run_python and run_python_file, with their purpose and source module.'),
         arguments=(CONTEXT,), group=GROUP, external=False, meta=META, required=False,
         default_timeout=DEFAULT_TIMEOUT)
 
@@ -82,10 +80,7 @@ def build_list_descriptor():
 def build_describe_descriptor():
     return dict(
         name='describe_package',
-        description={'ru': 'Подробное описание пакета для скриптов run_python: типы, методы, свойства. Без раздела — '
-                           'обзор; с разделом — раздел целиком.',
-                     'en': 'Describe a run_python package in detail: types, methods, properties. Without a section — '
-                           'an overview; with a section — that section in full.'},
+        description=dict.fromkeys(('en', 'ru'), 'Describe a package for run_python and run_python_file. Omit section for the overview or select a section for its description and member signatures.'),
         arguments=(_argument('package', 'имя пакета из list_packages', 'package name from list_packages'),
                    _argument('section', 'раздел описания пакета', 'section of the package description', optional=True),
                    CONTEXT),

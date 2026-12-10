@@ -26,7 +26,7 @@ class Tok:
 
 
 # Токен: вид, значение, позиция (строка/столбец с 1).
-Token = namedtuple("Token", ["type", "value", "position"])
+Token = namedtuple("Token", ["type", "value", "position", "body_position"], defaults=[None])
 
 
 # Ключевые слова Typhon. Лексер выдаёт их как NAME; парсер различает по этому набору.

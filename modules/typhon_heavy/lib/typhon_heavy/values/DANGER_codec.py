@@ -29,6 +29,9 @@ _КОЭФФИЦИЕНТ_БИТ = 4
 # десятки МБ. Порог 25 бит (32 МБ) — на тяжёлом-честном.
 _ТЕКСТ_БИТ = 25
 
+# Codec and policy names normally occupy fewer than ten characters.
+_NAME_BITS = 7
+
 # имя кодировки → верхняя оценка байт на один символ строки (для предоплаты ДО кодирования)
 _ENCODINGS = {
     "utf-8": 4, "utf-8-sig": 4,
@@ -50,11 +53,18 @@ def _check(serotonin, encoding, errors):
     serotonin.stress(1)                              # самозаряд слоя (≥1) ДО любой работы
     if not isinstance(encoding, str):
         raise TyphonError(ErrorKind.TYPE, "encoding name must be a string", guest_type='TypeError')
+    serotonin.stress_magnitude(len(encoding), _NAME_BITS)
+    serotonin.stress(len(encoding))
     enc = _normalize(encoding)
     if enc not in _ENCODINGS:
+        serotonin.stress(len(encoding))  # rendering the rejected name
         raise TyphonError(ErrorKind.VALUE,
                           "unknown encoding: %r" % encoding, guest_type='ValueError')
-    if not isinstance(errors, str) or errors not in _ERRORS:
+    if not isinstance(errors, str):
+        raise TyphonError(ErrorKind.TYPE, "errors must be a string", guest_type='TypeError')
+    serotonin.stress_magnitude(len(errors), _NAME_BITS)
+    serotonin.stress(len(errors))
+    if errors not in _ERRORS:
         raise TyphonError(ErrorKind.VALUE,
                           "errors policy must be 'strict', 'replace' or 'ignore'", guest_type='ValueError')
     return enc

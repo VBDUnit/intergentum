@@ -65,7 +65,7 @@ BROKEN_KINDS = frozenset((lib.ErrorKind.PROTOCOL_VIOLATION, lib.ErrorKind.INTERN
 _DESCRIPTION = (
     'For the rare short, one-off check that needs no saved file, you can run code inline here. '
     'For scripts, save a .py file and use run_python_file. Everything is forbidden except: values (int, float, Decimal, str, bytes, bool, None, '
-    'list, dict, set, tuple), if/elif/else, for, while, comprehensions, f-strings, top-level `def` called by '
+    'list, dict, set, tuple), if/elif/else, for, while (including loop else), comprehensions, adjacent string literals, f-strings, top-level `def` called by '
     'name with defaults and keyword arguments, `dict(name=value)`, `dir(obj)`, `hasattr(obj, name)`, '
     '`getattr(obj, name[, default])` for declared readable members, '
     '`try/except/else/finally`, `raise`, `assert`, the built-in functions, `math`, `re` (regular expressions), '
@@ -78,7 +78,8 @@ _DESCRIPTION = (
     'split them into small batches and process each batch in a separate run of the saved script. '
     'Use `import re` at module level for regular expressions. In calls, `f(*items, **options)` expands positional '
     'arguments and named arguments from a dict with string keys. You can unpack items and dicts into collection '
-    'literals. A top-level `def f(*rest)` collects extra positional arguments in a tuple. Use `a @ b` when a '
+    'literals. Merge two dictionaries with `defaults | overrides`. Update in place with `d |= pairs`. Replace list slices with `a[1:3] = items`. '
+    'In `def draw(*points, color, **options)`, points is a tuple, color is required by name, and options holds other named arguments. Use `a @ b` when a '
     'declared package documents matrix multiplication for those types. '
     'Use `dir(obj)` to list declared members and `hasattr(obj, name)` to check a declaration. '
     'Read a declared value with `getattr(obj, name, default)`. Call methods with `obj.method(...)`. '
@@ -137,8 +138,8 @@ DESCRIPTION = dict.fromkeys(('en', 'ru'), _DESCRIPTION)
 
 ADDITIONAL_MESSAGES = (
     'In run_python scripts everything is forbidden except: values (int, float, Decimal, str, bytes, bool, None, '
-    'list, dict, set, tuple), if/elif/else, for, while, comprehensions, f-strings, top-level `def` called by name '
-    'with defaults and a final `*rest`, calls and collections with unpacking, `dict(name=value)`, '
+    'list, dict, set, tuple), if/elif/else, for, while (including loop else), comprehensions, adjacent string literals, f-strings, top-level `def` called by name '
+    'with defaults, keyword-only parameters, `*rest` and `**options`, dict union, list slice assignment, calls and collections with unpacking, `dict(name=value)`, '
     '`dir(obj)`, `hasattr(obj, name)`, '
     '`getattr(obj, name[, default])` for declared readable members, '
     '`try/except/else/finally`, `raise`, `assert`, the built-in functions, `math`, `import re` (or `tre` for '

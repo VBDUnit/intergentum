@@ -20,6 +20,7 @@ import struct
 from ..errors import TyphonError, ErrorKind
 from ..serotonin import stress_square
 from .. import errors as _errors
+from ..values import DANGER_argbind as _ab
 from ..values import DANGER_ops as ops
 from .. import config
 from ..values import DANGER_render as render
@@ -524,17 +525,7 @@ def _b_dict(ev, args, kwargs):
     s.stress(1)
     result = ops.make_dict(s, [])
     if args:
-        if isinstance(args[0], ddict.TyphonDict):
-            for key, value in ddict.iter_pairs(args[0]):
-                s.stress(1)
-                ddict.__safe__set__(result, key, value)
-        else:
-            for it in ops.iter_elements(s, args[0]):
-                s.stress(1)
-                kv = list(ops.iter_elements(s, it))
-                if len(kv) != 2:
-                    _value_err("dictionary update sequence element has length other than 2")
-                ddict.__safe__set__(result, kv[0], kv[1])
+        ops.update_dict(s, result, args[0])
     for key, value in kwargs.items():
         s.stress(1)
         s.stress(len(key))
@@ -585,16 +576,27 @@ def _b_divmod(ev, args, kwargs):
     return ops.make_tuple(ev.serotonin, [q, r])
 
 
-def _extremum(ev, args, name, want_max):
+_EXTREMUM_OPTIONS = (_ab.kw_only("default", None),)
+
+
+def _extremum(ev, args, kwargs, name, want_max):
+    ev.serotonin.stress(1)
     _arity(name, args, 1, None)
+    options = _ab.bind(ev.serotonin, name, _EXTREMUM_OPTIONS, (), kwargs)
     if len(args) == 1:
-        items = list(ops.iter_elements(ev.serotonin, args[0]))
-        if not items:
-            _value_err("%s() arg is an empty sequence" % name)
+        items = ops.iter_stream(ev.serotonin, args[0])
     else:
-        items = list(args)
-    best = items[0]
-    for x in items[1:]:
+        if options:
+            _type_err("Cannot specify a default for %s() with multiple positional arguments" % name)
+        items = iter(args)
+    try:
+        best = next(items)
+    except StopIteration:
+        if options:
+            return options[0]
+        _value_err("%s() arg is an empty sequence" % name)
+    for index, x in enumerate(items, 1):
+        ev.serotonin.stress_magnitude(index, config.ITERATION_BITS)
         swap = ops.gt(ev.serotonin, x, best) if want_max else ops.lt(ev.serotonin, x, best)
         if swap:
             best = x
@@ -602,11 +604,11 @@ def _extremum(ev, args, name, want_max):
 
 
 def _b_min(ev, args, kwargs):
-    _no_kwargs("min", kwargs); return _extremum(ev, args, "min", False)
+    return _extremum(ev, args, kwargs, "min", False)
 
 
 def _b_max(ev, args, kwargs):
-    _no_kwargs("max", kwargs); return _extremum(ev, args, "max", True)
+    return _extremum(ev, args, kwargs, "max", True)
 
 
 def _b_sum(ev, args, kwargs):
@@ -687,24 +689,9 @@ def _b_sorted(ev, args, kwargs):
             reverse = ops.truthiness(ev.serotonin, val, ev.registry)
         else:
             _type_err("%r is an invalid keyword argument for sorted()" % k)
-    items = list(ops.iter_elements(ev.serotonin, args[0]))
-    # ⚠ Та же сортировка, что у `list.sort` (`DANGER_methods._merge_sort`): устойчивая, каждое
-    # сравнение оплачено до выполнения, расход не зависит от версии Python. Было — вставками:
-    # результат тот же, но сравнений квадратично, и `sorted()` стоил на 2000 элементах в 33 раза
-    # дороже `list.sort()`.
-    #
-    # `reverse=True` у Python — устойчивая сортировка в обратном порядке: равные сохраняют
-    # исходный порядок. Это ровно «развернуть, отсортировать по возрастанию, развернуть».
+    items = ops.iter_elements(ev.serotonin, args[0])
     from ..values import DANGER_methods as _methods
-    if reverse:
-        ev.serotonin.stress(1)
-        ev.serotonin.stress(len(items))                  # разворот входа — до работы
-        items.reverse()
-    items = _methods._merge_sort(ev.serotonin, items)
-    if reverse:
-        ev.serotonin.stress(1)
-        ev.serotonin.stress(len(items))                  # разворот результата — до работы
-        items.reverse()
+    items = _methods._merge_sort(ev.serotonin, items, reverse=reverse)
     return ops.make_list(ev.serotonin, items)
 
 
@@ -1072,9 +1059,14 @@ def _b_enumerate(ev, args, kwargs):
     # 0.11.1: именованные `iterable=` и `start=`, как в Python (`enumerate(xs, start=1)` —
     # одна из самых частых форм у моделей).
     # Тексты отказов — дословно CPython 3.11–3.13 (сверено запуском).
+    ev.serotonin.stress(1)
+    ev.serotonin.stress(len(args))
+    ev.serotonin.stress(len(kwargs))
     if len(args) + len(kwargs) > 2:
         _type_err("enumerate() takes at most 2 arguments (%d given)"
                   % (len(args) + len(kwargs)))
+    for key in kwargs:
+        ev.serotonin.stress(len(key))
     args = list(args)
     # `iterable` разбирается первым: `enumerate(start=1, iterable=xs)` законно.
     for имя in sorted(kwargs, key=lambda и: и != "iterable"):
