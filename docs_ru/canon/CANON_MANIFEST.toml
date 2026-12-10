@@ -56,7 +56,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "25dc22a6e0a76023d90b40c228c264f4"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "3058129193195907dcaf84465af6566b"
-"docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "385e3f6742a587c73035473462b50d95"
+"docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "a12169ccffadb7ef1df6162f35688a24"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "a297ddd8f33cdcbafa7fdb571b607154"
 "docs_ru/canon/architecture/modules/architecture_module_gui.md" = "e0080921ad82a3454c52e8a6199b9851"
 "docs_ru/canon/architecture/modules/architecture_module_hardware.md" = "275443d57fbaecb65124d52b08e4a1a8"
@@ -1649,4 +1649,9 @@ files = 161
 [[history]]
 date = "2026-12-10"
 verdict = "owner-2026-12-10: шесть расширений языка TyphonLight и TyphonHeavy"
+files = 161
+
+[[history]]
+date = "2026-12-10"
+verdict = "owner-2026-12-10: проверка ревизий сцены в навыках graphics3d"
 files = 161
