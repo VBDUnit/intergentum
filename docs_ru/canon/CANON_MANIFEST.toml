@@ -58,7 +58,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "3058129193195907dcaf84465af6566b"
 "docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "385e3f6742a587c73035473462b50d95"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "a297ddd8f33cdcbafa7fdb571b607154"
-"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "07e787895c1957ddad7ef1c6e9136064"
+"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "6b391680e38cd3c374f7256b9ebfe469"
 "docs_ru/canon/architecture/modules/architecture_module_hardware.md" = "275443d57fbaecb65124d52b08e4a1a8"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "366889c7a68871cbae6e1866ea9db710"
@@ -1634,4 +1634,9 @@ files = 161
 [[history]]
 date = "2026-12-06"
 verdict = "owner-2026-12-06: права поисковых ролей на HTTP и сохранение ответа"
+files = 161
+
+[[history]]
+date = "2026-12-10"
+verdict = "owner-2026-12-10: позиция чтения и шкала прокрутки ленты GUI"
 files = 161
