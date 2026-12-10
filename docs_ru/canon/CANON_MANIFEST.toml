@@ -86,8 +86,8 @@
 "docs_ru/canon/architecture/modules/architecture_module_search.md" = "6f8579467f6ed44e931c0464450bc702"
 "docs_ru/canon/architecture/modules/architecture_module_shell_commands.md" = "077b460502eeed54d8829636a7d4c2b9"
 "docs_ru/canon/architecture/modules/architecture_module_skills.md" = "e278f43da1c07694507cf50f9e367eec"
-"docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "42f1aafbf3eb1af93ebce239fff341cd"
-"docs_ru/canon/architecture/modules/architecture_module_typhon_light.md" = "c21efcbe29be561765d8981c4cd20d5c"
+"docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "1c305d3cc24293bdad6c63928e01783e"
+"docs_ru/canon/architecture/modules/architecture_module_typhon_light.md" = "fd78daeca5f4c2557312870502a0829f"
 "docs_ru/canon/architecture/modules/architecture_module_universal_access.md" = "8f952bfa0261b5c6e024cd77c60bc6ae"
 "docs_ru/canon/architecture/modules/architecture_module_video_audio.md" = "b13b322f974629f1a2f744d7e75530da"
 "docs_ru/canon/canon.dontunpackthisinfrountedplease" = "b7e715b37f568f90f5beffde3f437c63"
@@ -160,8 +160,8 @@
 "docs_ru/canon/concept/modules/concept_module_skills.md" = "2bb0c5992634dca6a31f676b0964522c"
 "docs_ru/canon/concept/modules/concept_module_smoke.md" = "0dbfabf92c2dab3a3138e7673ee7513f"
 "docs_ru/canon/concept/modules/concept_module_spawn_guard.md" = "3081db7e0679f3c8f84e093949eb6ba7"
-"docs_ru/canon/concept/modules/concept_module_typhon_heavy.md" = "0239177576763b0009fc07ff860bf80e"
-"docs_ru/canon/concept/modules/concept_module_typhon_light.md" = "819f607b367da3d345a592219dcf924e"
+"docs_ru/canon/concept/modules/concept_module_typhon_heavy.md" = "1c793550b659f68a0ec7bf31110da4ee"
+"docs_ru/canon/concept/modules/concept_module_typhon_light.md" = "a7bef13e3fa2d25ab2c617dd61c72743"
 "docs_ru/canon/concept/modules/concept_module_universal_access.md" = "579391ae568a17a8ebf5e0dbe1b7680f"
 "docs_ru/canon/concept/modules/concept_module_video_audio.md" = "b967d921d58eee088b570bb244d172d2"
 "docs_ru/canon/concept/modules/concept_modules_external_streams.md" = "93fb0bd1c1ec6dfe469858606692f5e9"
@@ -1644,4 +1644,9 @@ files = 161
 [[history]]
 date = "2026-12-10"
 verdict = "owner-2026-12-10: действия над сообщением в ленте GUI"
+files = 161
+
+[[history]]
+date = "2026-12-10"
+verdict = "owner-2026-12-10: шесть расширений языка TyphonLight и TyphonHeavy"
 files = 161
