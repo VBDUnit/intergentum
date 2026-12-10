@@ -133,6 +133,30 @@ globalThis.feedProbe = {
     await teleport(actionsView.feed.reel, 0, 'start');
   },
   rowActionInfo,
+  async actionViewportSizes() {
+    const f = actionsView.feed;
+    const row = f.rowOfId('agent');
+    await teleport(f.reel, row, 'start');
+    const {height} = f.reel.mounted.get(row).bubble.getBoundingClientRect();
+    const hostHeight = f.node.clientHeight;
+    const insets = f.insets;
+    const result = [];
+    for (const available of [Math.ceil(height * 1.4), height, height - 1]) {
+      f.setInsets({top: 0, bottom: hostHeight - available});
+      await settle();
+      await teleport(f.reel, row, 'start');
+      result.push(rowActionInfo('agent').bars.map(b => b.edge));
+    }
+    f.setInsets({top: 0, bottom: hostHeight - height});
+    await settle();
+    await teleport(f.reel, row, 'start');
+    f.reel.scrollBy(16);
+    await settle();
+    const clipped = rowActionInfo('agent');
+    f.setInsets(insets);
+    return {result, clipped: clipped.bubble.top < clipped.viewport.top,
+      clippedBars: clipped.bars.map(b => b.edge)};
+  },
   async scrollIntoLongMessage() {
     const f = actionsView.feed;
     f.setInsets({top: 30, bottom: 40});

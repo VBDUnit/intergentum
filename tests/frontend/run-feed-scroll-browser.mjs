@@ -140,6 +140,11 @@ try {
       await click(bars[0].actions[1]);
       assert(await evaluate('!!document.querySelector(".ctrl-msg--edit [contenteditable=true]")'));
       await command('Input.dispatchKeyEvent', {type:'keyDown', key:'Escape', code:'Escape'}, sessionId);
+      const sizes = await call('actionViewportSizes');
+      assert.deepEqual(sizes.result, [['top'], ['top'], ['top', 'bottom']],
+        'only bubbles taller than the viewport get a bottom bar');
+      assert(sizes.clipped && sizes.clippedBars.length === 1,
+        'scrolling a fitting bubble keeps a single bar');
       await call('scrollIntoLongMessage');
       const middle = await hover('long');
       assert(middle.bubble.top < middle.viewport.top && middle.bubble.bottom > middle.viewport.bottom);

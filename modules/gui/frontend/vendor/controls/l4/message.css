@@ -190,14 +190,13 @@
 .ctrl-msg__cap[data-empty] { display: none; }
 
 /* Два ряда используют одну проекцию действий. Лента задаёт отсечение
-   строки в локальных координатах, поэтому ряд перемещается вместе с
+   пузыря в локальных координатах, поэтому ряд перемещается вместе с
    видимым участком при прокрутке. Абсолютный слой не участвует в замерах. */
 .ctrl-msg__actions {
-  --msg-action-bottom: max(0px, calc(var(--msg-action-clip-bottom, 0px) - var(--msg-row-gap)));
   position: absolute;
   inset-inline: 0;
   top: var(--msg-action-clip-top, 0px);
-  bottom: var(--msg-action-bottom);
+  bottom: var(--msg-action-clip-bottom, 0px);
   z-index: 1;
   pointer-events: none;
   overflow: clip;
@@ -216,7 +215,7 @@
 .ctrl-msg__action-bar[data-edge='top'] { top: var(--msg-action-inset); }
 .ctrl-msg__action-bar[data-edge='bottom'] {
   bottom: max(var(--msg-action-inset),
-    calc(var(--msg-pad-y) + var(--msg-cap-fs) + var(--msg-cap-gap) - var(--msg-action-bottom)));
+    calc(var(--msg-pad-y) + var(--msg-cap-fs) + var(--msg-cap-gap) - var(--msg-action-clip-bottom, 0px)));
 }
 .ctrl-msg__bubble:hover > .ctrl-msg__actions .ctrl-msg__action-bar,
 .ctrl-msg__actions:focus-within .ctrl-msg__action-bar,

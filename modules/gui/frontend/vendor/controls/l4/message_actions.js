@@ -154,9 +154,11 @@ export function makeMessageActions(bubble) {
     },
     setViewport(viewport) {
       const start = viewport?.clipTop ?? 0;
-      const end = viewport?.clipBottom ?? 0;
       const visible = !!viewport;
-      const two = visible && viewport.rowHeight > viewport.viewHeight / 2;
+      const contentHeight = viewport?.contentHeight;
+      const rowGap = contentHeight === undefined ? 0 : viewport.rowHeight - contentHeight;
+      const end = Math.max(0, (viewport?.clipBottom ?? 0) - rowGap);
+      const two = visible && contentHeight > viewport.viewHeight;
       if (start !== clipTop) node.style.setProperty('--msg-action-clip-top', (clipTop = start) + 'px');
       if (end !== clipBottom) node.style.setProperty('--msg-action-clip-bottom', (clipBottom = end) + 'px');
       if (presented !== visible) {

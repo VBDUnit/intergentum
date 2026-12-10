@@ -158,6 +158,7 @@ export class Reel {
     // (залипшее «И-Ф1 i=5 dH=60» после смены LOD). Высота принадлежит узлу —
     // при каждой пересборке ячейки восстанавливаются из узлов.
     this._nodeH = new WeakMap();
+    this._nodeBlockInset = new WeakMap(); // разница между border-box и content-box из того же замера
     this._awaiting = new Set();     // узлы, чей первый размер ещё не пришёл
     this._hostDirty = true;
     this._ro = (typeof ResizeObserver === 'function')
@@ -258,10 +259,14 @@ export class Reel {
     const rowHeight = this.heights[k];
     const y = this.offsets[k] - this.winY;
     if (y >= this._vh || y + rowHeight <= 0) return null;
+    const item = this.mounted.get(index);
+    const node = item?.node || item;
+    const blockInset = this._nodeBlockInset.get(node);
     return {
       clipTop: Math.max(0, -y),
       clipBottom: Math.max(0, y + rowHeight - this._vh),
       rowHeight,
+      contentHeight: blockInset === undefined ? undefined : this._nodeH.get(node) - blockInset,
       viewHeight: this._vh,
     };
   }
@@ -369,7 +374,10 @@ export class Reel {
     }
     // Узел уходит в пул и вернётся с ДРУГИМ содержимым — его прошлая высота
     // ничего не значит. Новый размер принесёт первое наблюдение.
-    if (node) this._nodeH.delete(node);
+    if (node) {
+      this._nodeH.delete(node);
+      this._nodeBlockInset.delete(node);
+    }
     this.releaseItem(h);
   }
 
@@ -399,13 +407,14 @@ export class Reel {
       const b = e.borderBoxSize && e.borderBoxSize[0];
       const hh = b ? b.blockSize : e.target.offsetHeight;
       this._pendingH.set(e.target, hh);
+      this._nodeBlockInset.set(e.target, Math.max(0, hh - e.contentRect.height));
       any = rows = true;
     }
     if (rows && !this.suspended) {
       this._measure();
       const sd = this._structDirty;
       this._structDirty = false;
-      this._pump();
+      this._pump(true);
       this._structDirty = sd;
     }
     if (any) Ticker.request();
@@ -1348,7 +1357,7 @@ export class Reel {
     this._winDirty = true;
   }
 
-  _pump() {
+  _pump(measuredRows = false) {
     if (this._structDirty) { this._structDirty = false; this._rebuildWindow(); }
     const painted = this._posDirty || this._winDirty;
     // Единственный писатель transform жителей окна — здесь.
@@ -1371,7 +1380,7 @@ export class Reel {
       this._winDirty = false;
       this.win.style.transform = 'translateY(' + (this._insetT - this.winY).toFixed(1) + 'px)';
     }
-    if (painted) this.opts.onViewportChange?.();
+    if (painted || measuredRows) this.opts.onViewportChange?.();
   }
 
   // Собрать окно вокруг якоря: экран запаса сверху и снизу.
