@@ -857,9 +857,17 @@ async function viewerLoading() {
   const [page, bridge] = await Promise.all(['index.html', 'bridge.js'].map(async file => (await fetch(base + file)).text()));
   const probe = `<script>
     addEventListener('message', event => {
-      if (event.data !== 'probeLoading') return;
+      if (event.data !== 'probeLoading' && event.data !== 'probeMenu') return;
+      let menu;
+      if (event.data === 'probeMenu') {
+        menu = document.getElementById('menu');
+        if (menu.hidden) document.getElementById('barCompact').click();
+      }
       parent.postMessage({probeLoading:true, placement:viewer.placement,
-        loading:!document.querySelector('#loading').hidden, tris:micro3dViewer.info()?.tris}, '*');
+        loading:!document.querySelector('#loading').hidden, tris:micro3dViewer.info()?.tris,
+        theme:document.documentElement.dataset.theme,
+        menu:menu && !menu.hidden && getComputedStyle(menu).borderImageSource.startsWith('url("data:image/png;base64,') &&
+          getComputedStyle(menu).boxShadow === 'none'}, '*');
     });
   <\/script>`;
   const srcdoc = page.replace('</body>', '<script>' + bridge + '<\/script>' + probe + '</body>');
@@ -867,6 +875,7 @@ async function viewerLoading() {
     const stage = document.createElement('div');
     stage.style.cssText = 'position:absolute;left:20px;top:20px;width:400px;height:240px';
     document.body.append(stage);
+    const root = document.documentElement, previousTheme = root.getAttribute('data-theme');
     let glb, last, calls = 0;
     IframeHost.setCallHandler(({op}) => {
       if (op !== 'glb') return {contentType:'struct', payload:{}};
@@ -894,8 +903,18 @@ async function viewerLoading() {
         return last?.tris === 2 && !last.loading;
       });
       check(calls === 1, `3D ${placement} finishes loading without refetching its model`);
+      for (const theme of ['dark', 'light']) {
+        root.setAttribute('data-theme', theme);
+        await until(() => {
+          stage.querySelector('iframe')?.contentWindow.postMessage('probeMenu', '*');
+          return last?.theme === theme && last.menu;
+        });
+        check(calls === 1, `3D ${placement} shows the ${theme} menu with an inline sprite`);
+      }
     } finally {
       removeEventListener('message', receive); IframeHost.release(host); stage.remove();
+      if (previousTheme === null) root.removeAttribute('data-theme');
+      else root.setAttribute('data-theme', previousTheme);
     }
   }
 }

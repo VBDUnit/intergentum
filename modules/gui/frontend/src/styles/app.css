@@ -749,8 +749,19 @@ html[data-carrying], html[data-carrying] * { cursor: grabbing !important; }
 .director-sub { position: absolute; bottom: 28px; z-index: 30; display: flex; justify-content: center; padding: 0 16px;
   pointer-events: none; opacity: 0; transform: translateY(6px); transition: opacity 420ms ease, transform 420ms ease; }
 .director-sub[data-on] { opacity: 1; transform: none; }
-.director-sub__text { max-width: 720px; padding: 6px 14px; border-radius: 10px; background: rgba(12, 12, 12, 0.62);
-  color: #f3efe6; font: 400 15px/1.35 var(--font-ui, system-ui); text-align: center; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5); }
+.director-sub__text { position: relative; isolation: isolate; max-width: 720px; padding: 6px 14px;
+  border-radius: 10px; background: rgba(12, 12, 12, 0.62); color: #f3efe6;
+  font: 400 15px/1.35 var(--font-ui, system-ui); text-align: center; }
+/* Кадр 32×9 из тёмного атласа, [0, 1960, 600, 344]. Пустой центр сохраняет прозрачность подложки. */
+.director-sub__text::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border: 1px solid transparent;
+  border-image: url('../assets/director/subtitle-shadow.png') 122 / 8px 10px 12px / 8px 10px 12px;
+}
 .director-sub__text:empty { display: none; }
 @media (prefers-reduced-motion: reduce) { .director-sub { transition: none; transform: none; } }
 /* склейка режиссёра (director-shots.js): короткое притемнение кадра — склейка читается как монтаж, а не как сбой */
