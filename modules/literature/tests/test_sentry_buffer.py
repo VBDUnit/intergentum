@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 import json
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, Mock

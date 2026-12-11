@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Bounded style hints for staged UTF-8 manuscript attachments."""
 import json
 import re

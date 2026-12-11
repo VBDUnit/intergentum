@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Литературная мастерская. Роли и навыки обнаруживаются из каталогов модуля."""
 
 

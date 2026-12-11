@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """RU/EN phrase catalogue adapted from the supplied slop_sentry.py."""
 import re
 
