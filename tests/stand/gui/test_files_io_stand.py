@@ -37,6 +37,11 @@ class FilesIoTest(ActionsCase):
     def calls_of(self, tool):
         return [message for message in self.calls() if message.chunks[0].text.startswith(f'tool: {tool}\n')]
 
+    async def test_files_menu_has_no_seal_actions(self):
+        groups = (await self.done('files_menu_groups'))['groups']
+        items = {item.get('id') for group in groups if group['module'] == 'files' for item in group['items']}
+        self.assertTrue(items.isdisjoint({'seal', 'unseal'}), items)
+
     async def test_read_and_write_text_with_stamp(self):
         entry = await self.entry('readme.md', TEXT.encode('utf-8'))
         path = os.path.join(self.workspace, 'readme.md')

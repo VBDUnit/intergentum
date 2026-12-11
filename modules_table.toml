@@ -489,7 +489,6 @@ critical = true
 
 [files.files]
 ".gui/about.toml" = "0774cad6116398e1bcbf046b6f062455"
-".gui/files_menu/folder.toml" = "b7fc233edcdbe12e5457c802efd80415"
 ".gui/rights/files.yaml" = "7e68a89b0bcaee0d88d6412a33d14e28"
 ".gui/subtitles/files.toml" = "0e9763cbb8e9a88483fd5f02f9234ad4"
 ".skills/files-read/SKILL.md" = "387e07c7c2c350923438daccf291109e"
@@ -560,14 +559,13 @@ critical = true
 "lib/vbdisk/standalone.py" = "12cce25c5eb220a1bdc5b2347ebcc78a"
 "lib/vbdisk/striped.py" = "4b875645059962b6c929e465867c3f48"
 "lib/vbdisk/vegetative.py" = "f3a4559290013899ae216d33223afaf4"
-"main.py" = "4e33b1322fd07a4174bced9ee25cb4f2"
+"main.py" = "e6313273ab7e5b41cd7ac83c88591cee"
 "markdown.py" = "1381e8cd1b867c6a50761da8053c4cb2"
 "os_errors.py" = "9c8147bf34dc5ac7ff0e76deab1de436"
 "public/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "public/api.py" = "14e3d52880dd4a96028a0241621ff4fe"
 "public/binary.py" = "d9d007f59f18ba87ede55213f349646b"
 "public/disks.py" = "4242a863bfb6fe89732108abb17ce7e0"
-"public/gui.py" = "51dcabffe533e77b5c873d150a991662"
 "router.py" = "fd9f98838efeea73ddbff0b28008fc40"
 "schema.py" = "a191e49b05c806624d0aae308819c1cc"
 "settings.toml" = "caf814726499cbb26c448f9575a6ab34"

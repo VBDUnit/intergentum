@@ -22,8 +22,6 @@ DECLARED = {
     'get_known_dir': FUNCTION_NON_ATOMIC,
     'set_working_directory_pf': FUNCTION_NON_ATOMIC,
     'get_tree_entry_path': FUNCTION_ATOMIC,
-    'gui_files_menu_state': FUNCTION_ASYNC,
-    'gui_files_menu_click': FUNCTION_ASYNC,
 }
 #: Бинарные (арх §8): синхронная форма — долгая, `_async` — асинхронная.
 BINARY = ('read_binary_file_pf', 'write_binary_file_pf', 'append_binary_file_pf', 'edit_binary_file_pf',
@@ -372,56 +370,4 @@ class DiskPublicFunctionsTest(FilesStandCase):
         value, error, _feed = await self.in_tool(read_both)
         self.assertIsNone(error, repr(error))
         self.assertEqual(value, [b'alpha', b'alpha'], 'приватные диски хозяина видны его тулу')
-
-
-class FilesMenuStand(FilesStandCase):
-    """Меню записи дерева в окне GUI (решение владельца 02.11): «запечатать / распечатать» — тулом write_file от
-    имени человека; значок в описании сохраняется."""
-
-    class Action:
-        def __init__(self):
-            self.calls = []
-
-        async def run_tool_async(self, tool, args):
-            self.calls.append((tool, args))
-            return {'status': 'done', 'text': '', 'activity': None}
-
-    async def call(self, name, *args, **kwargs):
-        with as_module('tester'):
-            return await self.kernel.modules.kernel_call_module_function_async(MODULE, name, *args, **kwargs)
-
-    async def test_state_offers_the_switch(self):
-        folder = {'kind': 'd', 'path': '/w/rec', 'sealed': False}
-        state = await self.call('gui_files_menu_state', folder, ['seal', 'unseal'], {'language': 'ru'})
-        self.assertTrue(state['items']['seal']['visible'])
-        self.assertFalse(state['items']['unseal']['visible'])
-        sealed = await self.call('gui_files_menu_state', dict(folder, sealed=True), ['seal', 'unseal'], {})
-        self.assertEqual((sealed['items']['seal']['visible'], sealed['items']['unseal']['visible']), (False, True))
-        file_ = await self.call('gui_files_menu_state', {'kind': 'f', 'path': '/w/a'}, ['seal'], {})
-        self.assertFalse(file_['items']['seal']['visible'])
-
-    async def test_click_updates_sealed_keeping_other_descriptor_keys_and_comments(self):
-        folder = os.path.join(self.workspace, 'menu_rec')
-        original = ('# Folder settings\n[folder]\nicon = "mark.svg"\nexclude_from_file_search = true\n'
-                    '\n[other]\nkey = "value"\n')
-        self.write('menu_rec/.folder.toml', original)
-        action = self.Action()
-        self.assertIsNone(await self.call('gui_files_menu_click', {'kind': 'd', 'path': folder}, 'seal', {},
-                                          action=action))
-        (tool, args), = action.calls
-        self.assertEqual(tool, 'write_file')
-        self.assertTrue(args['path'].endswith('.folder.toml'))
-        self.assertIn('expect', args)
-        self.assertEqual(args['text'], original.replace('\n\n[other]', '\nsealed = true\n\n[other]'))
-        self.write('menu_rec/.folder.toml', args['text'])
-        action = self.Action()
-        await self.call('gui_files_menu_click', {'kind': 'd', 'path': folder}, 'unseal', {}, action=action)
-        self.assertEqual(action.calls[0][1]['text'], original.replace('\n\n[other]', '\nsealed = false\n\n[other]'))
-        self.write('menu_rec/.folder.toml', '[folder\n')
-        action = self.Action()
-        self.assertIn('could not update .folder.toml', await self.call(
-            'gui_files_menu_click', {'kind': 'd', 'path': folder}, 'seal', {}, action=action))
-        self.assertEqual(action.calls, [])
-        self.assertIn('путь', await self.call('gui_files_menu_click', {'kind': 'd'}, 'seal', {'language': 'ru'},
-                                              action=self.Action()))
 
