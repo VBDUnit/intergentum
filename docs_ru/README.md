@@ -23,7 +23,8 @@ Intergentum — роевая агентная операционная сист�
 - [Написать модуль и дать агенту инструмент](guides/modules-and-tools.md)
 - [Добавить, заменить или отключить поддержку формата](guides/content-formats.md)
 - [Настроить интерфейс и разобраться в его расширениях](guides/interface.md)
-- [Подключить Intergentum к своей программе](guides/service.md)
+- [Запустить Intergentum как библиотеку в своём процессе Python](guides/library-api.md)
+- [Подключить Intergentum как отдельный сервис](guides/service.md)
 - [Как записать сеанс и найти последнее сообщение агента](guides/traces.md)
 
 ## Документация
