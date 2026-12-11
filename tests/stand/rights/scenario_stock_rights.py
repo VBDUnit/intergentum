@@ -224,6 +224,31 @@ CASES = {
                               ['', 'msg_', 'agent_x_1992', 'msg_x y', 'msg_' + 'x' * 117, 'msg_x/../y', 'MSG_1992']),
 }
 
+# Примеры для аргументов с разным назначением у разных тулов одной роли.
+LINE_NUMBERS = (['1', '2', '450', '2147483646', '2147483647'],
+                ['0', '-1', '2147483648', '1.5', '１', ''])
+REVIEW_STAMPS = (['0:0', '1:0', '-62135596800000000:10', '1700000000000000:42:0123456789ab', ' 1:0 '],
+                 ['002:7', '-0:5', '3:-4', '1:02', '3:3:0123', '1:0:0123456789AB'])
+REVIEW_ENCODING = (['utf-8', 'utf8', 'utf-8-sig', 'UTF8_BOM', ' UTF-8 '],
+                   ['cp1251', 'latin-1', 'utf-16', 'base64', 'rot13', ''])
+CASES.update({
+    ('list_dir', 'max_line_length'): (['64', '65', '4096', '999999', '1000000'],
+                                     ['63', '1000001', '1e6', '+512', '１２８', '']),
+    ('read_file_lines', 'start_line'): LINE_NUMBERS,
+    ('read_file_lines', 'end_line'): LINE_NUMBERS,
+    ('read_file_lines', 'context'): (['сверить строку', 'why', '?', ' подпись ', 'x' * 512],
+                                     ['', '  ', 'a\nb', 'b\x00', 'a\u2028b', 'x' * 513]),
+    ('run_python_file', 'hidden_script'): CASES[('*', 'script')],
+    ('reviewer', 'write_file', 'format'): CASES[('skill_author', 'format')],
+    ('reviewer', 'write_file', 'expect'): (REVIEW_STAMPS[0], ['', *REVIEW_STAMPS[1]]),
+    ('reviewer', 'apply_diff', 'expect'): (['', *REVIEW_STAMPS[0]], [' ', *REVIEW_STAMPS[1]]),
+    ('reviewer', 'write_file', 'encoding'): REVIEW_ENCODING,
+    ('reviewer', 'apply_diff', 'encoding'): REVIEW_ENCODING,
+    ('reviewer', 'write_file', 'mode'): (['auto', 'text', 'AUTO', 'Text'],
+                                         ['attachment', 'binary', 'yaml', 'utf-8', '']),
+})
+
+
 #: Закрытые перечни, где законных значений меньше пяти по построению: пропускаются все — список целиком.
 CLOSED = {'isolation', 'reminder_scope', 'reminder_operation', 'list_format', 'one_chunk', 'packages', 'package',
           'write_mode', 'read_mode'}
@@ -290,15 +315,17 @@ def _who(rel):
     return os.path.splitext(os.path.basename(rel))[0]
 
 
-def _rights(path):
-    with open(path, encoding='utf-8') as stream:
-        text = stream.read()
-    if path.endswith('.md'):
-        return loads(text.split('\n---', 1)[0][3:])[0]['tools']
-    return loads(text)[0]
-
-
 class StockRightsTest(SnapshotsAsyncContractCase):
+    def _rights(self, path):
+        with open(path, encoding='utf-8') as stream:
+            text = stream.read()
+        if path.endswith('.md'):
+            declared = loads(text.split('\n---', 1)[0][3:])[0]['tools']
+            with as_module('tester'):
+                return self.kernel.modules.kernel_call_module_function_non_atomic(
+                    'roles', 'roles_prepare_rights', declared)
+        return loads(text)[0]
+
     async def asyncSetUp(self):
         await super().asyncSetUp()
         folder = tempfile.mkdtemp(prefix='rights-')
@@ -364,7 +391,7 @@ class StockRightsTest(SnapshotsAsyncContractCase):
 
     def samples(self, who, tool, argument):
         kind = KIND.get((tool, argument), argument)
-        for key in ((who, kind), ('*', kind)):
+        for key in ((who, tool, argument), (tool, argument), (who, kind), ('*', kind)):
             if key in CASES:
                 return CASES[key]
         self.fail(f'нет примеров для {who}/{tool}.{argument} (вид {kind})')
@@ -428,7 +455,7 @@ class StockRightsTest(SnapshotsAsyncContractCase):
         manual = f'{system}/docs_local/manual'
         for role in ('concierge', 'consultant'):
             rights = {r['tool']: r.get('arguments', {}) for r in
-                      _rights(os.path.join(ROOT, 'modules', 'roles', '.roles', role + '.md'))}
+                      self._rights(os.path.join(ROOT, 'modules', 'roles', '.roles', role + '.md'))}
             cases = {
                 ('list_dir', 'path'): ([docs], [system, f'{system}/modules', f'{docs}/README.md']),
                 ('search_files', 'scope'): (
@@ -478,7 +505,7 @@ class StockRightsTest(SnapshotsAsyncContractCase):
         for role, relative, heading in (
                 ('concierge', 'guides/interface.md', 'Как устроено окно'),
                 ('consultant', 'canon/concept/kernel/concept_020_activity.md', '# Активность')):
-            rights = {r['tool']: r for r in _rights(os.path.join(system, 'modules', 'roles', '.roles', role + '.md'))}
+            rights = {r['tool']: r for r in self._rights(os.path.join(system, 'modules', 'roles', '.roles', role + '.md'))}
             path = os.path.join(system, 'docs_ru', *relative.split('/'))
             for tool, args in (
                     ('search_files', dict(path=os.path.dirname(path), query=os.path.basename(path))),
@@ -556,7 +583,7 @@ class StockRightsTest(SnapshotsAsyncContractCase):
         await self.wait_gone(self.kernel, author)
 
     async def test_concierge_checks_decoded_ask_user_choices(self):
-        role = _rights(os.path.join(ROOT, 'modules', 'roles/.roles/concierge.md'))
+        role = self._rights(os.path.join(ROOT, 'modules', 'roles/.roles/concierge.md'))
         right = next(r for r in role if r['tool'] == 'ask_user')
         with as_module('tester'):
             tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(
@@ -574,7 +601,7 @@ class StockRightsTest(SnapshotsAsyncContractCase):
         (`gui.user_confirmed`). Окна на стенде нет: такие вызовы отвергаются («спросить некого»), а дешёвые роли
         проходят без вопроса — ветка с вопросом в «или» не вычисляется."""
         rights = {right['tool']: right.get('arguments') or {}
-                  for right in _rights(os.path.join(ROOT, 'modules', 'roles/.roles/concierge.md'))}
+                  for right in self._rights(os.path.join(ROOT, 'modules', 'roles/.roles/concierge.md'))}
         role = rights['create_agent']['role']['constraint']
         self.assertNotIn('finish_task', rights)
         self.assertIn(CONFIRM, role)
@@ -591,11 +618,11 @@ class StockRightsTest(SnapshotsAsyncContractCase):
 
     async def test_coder_execution_rights(self):
         role = os.path.join(ROOT, 'modules', 'roles', '.roles', 'coder.md')
-        rights = {right['tool']: right for right in _rights(role)}
+        rights = {right['tool']: right for right in self._rights(role)}
         shell = 'run_shell_command_full'
         python = 'run_python_full'
         self.assertEqual(set(rights[shell]['arguments']), {'command', 'working_directory', 'context'})
-        self.assertEqual(set(rights[python]['arguments']), {'script', 'context'})
+        self.assertEqual(set(rights[python]['arguments']), {'script', 'context', 'inputs', 'attachments'})
         self.assertNotIn('create_agent', rights)
         self.assertTrue(all(dict(self.tool(name).meta)['only_direct_resolution'] for name in (shell, python)))
         with as_module('tester'):
@@ -629,6 +656,35 @@ class StockRightsTest(SnapshotsAsyncContractCase):
                         check = await self.check(tree, value)
                         self.assertEqual(check is True, expected, check)
 
+    async def test_searcher_can_send_evidence_only_to_its_parent(self):
+        modules = self.kernel.modules
+        with as_module('tester'):
+            await modules.kernel_call_module_function_async('roles', 'roles_set', self.caller,
+                                                            'universal_access.research.large.searcher')
+            chunk = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(b'control image')
+            for target, chunks, allowed in ((self.root, (chunk,), True), (self.descendant, (chunk,), False),
+                                            (self.descendant, (), True), (self.root, (chunk,) * 5, False)):
+                args = {'target_activity_id': target.value, 'text': 'Source found.', 'chunks': chunks}
+                verdict = await modules.kernel_call_module_function_async(
+                    'recognizer', 'recognizer_check_tool_call_async', self.caller, 'send_message', args)
+                self.assertTrue(verdict['checked'], verdict)
+                self.assertEqual(verdict['allowed'], allowed, verdict)
+
+    async def test_coder_script_inputs_inline_and_from_file(self):
+        role = os.path.join(ROOT, 'modules', 'roles', '.roles', 'coder.md')
+        arguments = {right['tool']: right['arguments'] for right in self._rights(role) if 'arguments' in right}
+        expected = {'run_python_full': {'script', 'context', 'inputs', 'attachments'},
+                    'run_python_file_full': {'path', 'context', 'hidden_script', 'inputs', 'attachments'}}
+        for name, fields in expected.items():
+            self.assertEqual(set(arguments[name]), fields)
+            with as_module('tester'):
+                tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(
+                    arguments[name]['inputs']['constraint'], 'yaml', strict=True)
+            for value in ('count: 2', 'label: test', 'enabled: true'):
+                self.assertIs(await self.check(tree, value), True, (name, value))
+            for value in ('[]', '{}', 'class: x', 'output_dir: x', 'sfs: x', 'arg: [nested]'):
+                self.assertIsNot(await self.check(tree, value), True, (name, value))
+
     async def test_coder_web_denials_override_skill_grants(self):
         tools = ('web_search', 'open', 'fetch', 'download', 'download_async', 'download_inline',
                  'get_info', 'get_size', 'get_type', 'get_creation_date', 'get_change_date', 'get_hash')
@@ -657,7 +713,7 @@ class StockRightsTest(SnapshotsAsyncContractCase):
 
     async def test_concierge_graph_rejects_coder_roles(self):
         role = os.path.join(ROOT, 'modules', 'roles', '.roles', 'concierge.md')
-        right = next(right for right in _rights(role) if right['tool'] == 'static_graph')
+        right = next(right for right in self._rights(role) if right['tool'] == 'static_graph')
         with as_module('tester'):
             graph = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(
                 right['arguments']['graph']['constraint'], 'yaml', strict=True)
@@ -685,7 +741,7 @@ class StockRightsTest(SnapshotsAsyncContractCase):
     async def test_the_interface_window_may_do_everything(self):
         problems = []
         for rel in WINDOW_FILES:
-            for right in _rights(os.path.join(ROOT, 'modules', rel)):
+            for right in self._rights(os.path.join(ROOT, 'modules', rel)):
                 info = self.tool(right['tool'])
                 arguments = right.get('arguments') or {}
                 missing = [argument.name for argument in info.arguments if argument.name not in arguments]
@@ -708,7 +764,7 @@ class StockRightsTest(SnapshotsAsyncContractCase):
         checked = 0
         for rel in FILES:
             who = _who(rel)
-            for right in _rights(os.path.join(ROOT, 'modules', rel)):
+            for right in self._rights(os.path.join(ROOT, 'modules', rel)):
                 info = self.tool(right['tool'])
                 defaults = {argument.name: argument.default for argument in info.arguments}
                 for argument, spec in (right.get('arguments') or {}).items():

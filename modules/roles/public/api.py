@@ -44,14 +44,19 @@ async def roles_build_rights(rights, strong=True):
     """Права в формате секции `tools:` файла роли → свободные сообщения-права, ничего не ставя (решение 23.10 по письму
     GUI §3): кладёт их в свою ленту сам вызывающий — доверенный код инструментальной активности (110 §4). Сильные —
     без `extended_tool`; не список прав или битое право — `ValueError` с причиной."""
-    if not isinstance(rights, (list, tuple)):
-        raise ValueError(f'права — список прав в формате секции tools: файла роли, получено {type(rights).__name__}')
     try:
-        checked = [rolefile.check_right(right, index) for index, right in enumerate(rights)]
+        checked = roles_prepare_rights(rights)
     except rolefile.RoleFileError as error:
         raise ValueError(str(error)) from None
     built = await assemble.extra_rights_async(state.CTX, checked, strong=bool(strong), source='build_rights')
     return built.messages
+
+
+def roles_prepare_rights(rights):
+    """Проверить форму деклараций и исключить аргументы с grant: none до выдачи или расширения."""
+    if not isinstance(rights, (list, tuple)):
+        raise ValueError(f'права — список прав в формате секции tools: файла роли, получено {type(rights).__name__}')
+    return tuple(rolefile.check_right(state.CTX, right, index) for index, right in enumerate(rights))
 
 
 def roles_check_rights(rights, deny=()):
@@ -105,6 +110,8 @@ FUNCTIONS = (
      'Собрать сообщения-права из списка прав в формате секции tools: файла роли (тул, ограничения аргументов, '
      'taboo_kept), ничего не ставя: кладёт их в свою ленту сам вызывающий (доверенный код инструментальной '
      'активности); strong — сильные (по умолчанию), иначе слабые extended_tool.'),
+    ('roles_prepare_rights', roles_prepare_rights, FUNCTION_NON_ATOMIC,
+     'Подготовить декларации прав к выдаче: проверить формат и убрать авторские отметки grant: none.'),
     ('roles_check_rights', roles_check_rights, FUNCTION_NON_ATOMIC,
      'Проверить права в формате секции tools: файла роли и запреты (имена тулов), ничего не собирая: кортеж изъянов '
      'по-английски (форма, нет тула, обязательный аргумент без ограничения, дерево не загружается, нет аргумента), '

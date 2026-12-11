@@ -256,6 +256,51 @@ class LoadTest(SkillsStandCase):
         self.assertEqual({grant.tool for grant in denies}, {'delete_file', 'read_binary_file'})
         self.assertEqual({grant.markers.get('skill_name') for grant in denies}, {'writer'})
 
+    async def test_optional_marker_composes_with_role_and_skill_constraints(self):
+        for role_tree, skill_tree in ((False, False), (True, False), (False, True), (True, True)):
+            with self.subTest(role_tree=role_tree, skill_tree=skill_tree):
+                agent = self.agent()
+                role_format = ({'constraint': 'assert: str.value_in\nvalues: [text]\n'}
+                               if role_tree else {'grant': 'none'})
+                await self.grant(agent, {'tool': 'write_file', 'arguments': {
+                    'path': {'constraint': 'assert: str.starts_with\nprefix: /data\n'},
+                    'text': {'constraint': 'assert: str.length_in_range\nmin: 1\nmax: 32\n'},
+                    'format': role_format}})
+                name = 'yaml-format' if skill_tree else 'keep-format'
+                field = ('        constraint: |\n          assert: str.value_in\n          values: [yaml, text]\n'
+                         if skill_tree else '        grant: none\n')
+                self.put_skill(name, skill_text(name, grants=WRITE_GRANT.replace('deny:', '      format:\n' + field + 'deny:')))
+                await self.wait_skill(name)
+                await self.load(name, agent)
+                await self.load(name, agent)
+                args = {'path': '/reports/file', 'text': 'x'}
+                self.assertTrue(self.allowed(agent, 'write_file', args))
+                self.assertEqual(self.allowed(agent, 'write_file', dict(args, format='yaml')), skill_tree)
+                self.assertEqual(self.allowed(agent, 'write_file', dict(args, format='text')), role_tree or skill_tree)
+                self.assertFalse(self.allowed(agent, 'write_file', dict(args, format='json')))
+                if not role_tree and not skill_tree:
+                    right = next(g for g in self.grants_of(agent) if g.tool == 'write_file')
+                    self.assertNotIn('format', right.arguments)
+
+    async def test_marker_and_legacy_omission_emit_identical_right_text(self):
+        required = {'path': {'constraint': 'assert: str.starts_with\nprefix: /reports'}}
+        async def message(arguments):
+            messages = await self.call_module_async('roles', 'roles_build_rights',
+                                                    [{'tool': 'write_file', 'arguments': arguments}])
+            return tuple(chunk.text for msg in messages for chunk in msg.chunks_non_atomic())
+        self.assertEqual(await message(required), await message(dict(required, format={'grant': 'none'})))
+
+    async def test_invalid_marker_prevents_partial_extension(self):
+        await self.grant(self.agent_id, {'tool': 'write_file', 'arguments': {
+            'path': {'constraint': 'assert: str.starts_with\nprefix: /data\n'},
+            'text': {'constraint': 'assert: str.length_in_range\nmin: 1\nmax: 32\n'}}})
+        block = WRITE_GRANT.replace('deny:', '      format:\n        grant: none\n        uses: [path]\ndeny:')
+        self.put_skill('broken-marker', skill_text('broken-marker', grants=block))
+        await self.wait_skill('broken-marker')
+        answer = await self.load('broken-marker')
+        self.assertIn('grant: none', answer.text)
+        self.assertFalse(self.allowed(self.agent_id, 'write_file', {'path': '/reports/file', 'text': 'x'}))
+
     async def test_a_new_right_and_the_folder_right(self):
         self.put_skill('writer', skill_text('writer', grants=WRITE_GRANT))
         folder = os.path.join(self.shelf, 'writer')
@@ -381,6 +426,19 @@ class FilesSkillTest(SkillsStandCase):
             answer = await self.recognize(agent, batch + outside.as_posix())
             self.assertIn('refused by the pre-launch check', answer)
             self.assertNotIn('second file', answer)
+
+    async def test_write_file_accepts_explicit_text_format(self):
+        agent = self.agent()
+        loaded = await self.tool(agent, 'load_skill', (('skill_name', 'files'),))
+        self.assertIn('Skill files loaded', loaded.text)
+        saved = Path(self.workspace, 'build_lit_pptx.py')
+        answer = await self.recognize(agent, 'tool: write_file\npath: build_lit_pptx.py\n'
+                                             'text: print(42)\nformat: text')
+        self.assertIn(saved.name, answer)
+        self.assertEqual(saved.read_bytes(), b'print(42)')
+        refused = await self.recognize(agent, 'tool: write_file\npath: build_lit_pptx.py\ntext: changed\nformat: json')
+        self.assertIn('refused by the pre-launch check', refused)
+        self.assertEqual(saved.read_bytes(), b'print(42)')
 
     async def test_apply_diff_expect_with_stock_grant(self):
         agent = self.agent()
@@ -652,6 +710,20 @@ class DynamicSkillReplacementTest(DynamicSkillsCase):
         self.put_skill('dynamic-writer', skill_text('dynamic-writer', body='{{skill.instructions}}\n',
                                                    grants='{{skill.grants}}',
                                                    head='metadata:\n  grant_mode: replace'))
+
+    async def test_marker_in_replacement_is_omitted_and_bad_marker_preserves_previous_pack(self):
+        self.declare('/before')
+        spec = {'tool': 'write_file', 'arguments': {
+            'path': {'constraint': 'assert: str.starts_with\nprefix: /reports'},
+            'text': {'constraint': 'assert: str.length_in_range\nmin: 1\nmax: 32'},
+            'format': {'grant': 'none'}}}
+        self.provider.SKILL_VALUES['grants']['tools'].append(spec)
+        self.assertIn('Skill dynamic-writer loaded', (await self.load()).text)
+        right = next(g for g in self.grants_of(self.pupil) if g.tool == 'write_file')
+        self.assertNotIn('format', right.arguments)
+        spec['arguments']['path'] = {'grant': 'none'}
+        self.assertIn('could not be loaded', (await self.load()).text)
+        self.assertTrue(self.allowed(self.pupil, 'write_file', {'path': '/reports/file', 'text': 'x'}))
 
     async def test_reload_replaces_only_recipient_pack_even_when_the_prose_is_the_same(self):
         self.declare('/before')

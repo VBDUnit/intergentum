@@ -39,6 +39,26 @@ class RoleFileTest(RolesStandCase):
         self.assertEqual(role.deny, ('run_shell',))
         self.assertEqual(role.prose, 'You write Python.\n')
 
+    async def test_marker_tracks_conditional_signature_without_granting_values(self):
+        from types import SimpleNamespace
+        tool = SimpleNamespace(arguments=(), meta=(('roles.conditional_optional_arguments', ('shell',)),
+                                                   ('roles.required_grant_constraints', ('attachments',))))
+        ctx = SimpleNamespace(kernel_find_tool_atomic=lambda name, aliases: (tool, None))
+        parser = self.code('rolefile')
+        def prepare(name, field):
+            return parser.check_right(ctx, {'tool': 'example', 'arguments': {name: field}}, 0)
+
+        self.assertEqual(prepare('shell', {'grant': 'none'})['arguments'], {})
+        tool.arguments = tuple(SimpleNamespace(name=name, optional=optional)
+                               for name, optional in [('shell', True), ('command', False), ('attachments', True)])
+        self.assertEqual(prepare('shell', {'grant': 'none'})['arguments'], {})
+        for name in ('command', 'typo', 'attachments'):
+            with self.subTest(name=name), self.assertRaises(parser.RoleFileError):
+                prepare(name, {'grant': 'none'})
+        for field in ({'grant': False}, {'grant': 'none', 'uses': []}, {'grant': 'none', 'constraint': 'a'}):
+            with self.subTest(field=field), self.assertRaises(parser.RoleFileError):
+                prepare('shell', field)
+
     async def test_minimal_role_has_no_rights(self):
         role = self.parse(role_text('coding'))
         self.assertEqual((role.tools, role.deny), ((), ()))

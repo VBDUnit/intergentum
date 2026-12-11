@@ -30,6 +30,7 @@ deny:
 
 - `tools:` — a list of rights; each has `tool` and `arguments`.
 - `arguments:` — every argument the agent may pass gets `constraint:`, an assertion tree as a block text (`|`).
+- Review each optional argument. When this grant does not authorize passing it, use `grant: none` as its only field. Another grant can authorize it. Required arguments and arguments for which the tool requires a grant constraint must have a tree.
 - `deny:` — tool names the agent must not call after loading the skill. A denial only narrows, it is always allowed.
 - One block per skill. Two blocks, or a block that is not strict YAML, and the skill grants nothing.
 - No other keys: no `description` (the tool describes itself).

@@ -809,6 +809,11 @@ tools:
           max: 1992
   - tool: run_python_file
     arguments:
+      hidden_script:
+        constraint: |
+          assert: "str.length_in_range"
+          min: 1
+          max: 60000
       path:
         constraint: |
           assert: bool.at_least_n

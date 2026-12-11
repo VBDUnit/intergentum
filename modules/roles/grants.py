@@ -214,7 +214,7 @@ async def _text_async(ctx, tool_name, grant_spec, extended):
         return f'tool: {found[0].name}\ndeny: true\n'
     spec['tool'] = found[0].name
     try:
-        right = rolefile.check_right(spec, 0)
+        right = rolefile.check_right(ctx, spec, 0)
     except rolefile.RoleFileError as error:
         raise GrantError(str(error)) from None
     built = await assemble.extra_rights_async(ctx, [right], strong=not extended, source='grant_api')

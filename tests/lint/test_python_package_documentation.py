@@ -69,6 +69,13 @@ class PythonDocumentationTest(RulesContractCase):
         self.write([run(enum('Pillow')), describe(sections=enum('filters'))])
         self.assertIn('Pillow/animation', self.found()[0])
 
+    def test_optional_marker_contributes_no_package_bound(self):
+        omitted = {'tool': 'run_python', 'arguments': {'packages': {'grant': 'none'}}}
+        self.write([omitted, describe()])
+        self.assertEqual(self.found(), [])
+        self.write([omitted, run(enum('Pillow')), describe(enum('Documents'))])
+        self.assertIn('Pillow', self.found()[0])
+
     def test_section_length_is_checked_against_real_section_names(self):
         self.write([run(enum('Pillow')), describe(sections='assert: str.length_in_range\nmin: 1\nmax: 3')])
         self.assertIn('Pillow/filters', self.found()[0])

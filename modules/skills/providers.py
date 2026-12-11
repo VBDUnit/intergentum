@@ -50,6 +50,26 @@ def _check_required_constraints(ctx, tools):
                 raise ProviderError(f'{spec["tool"]}: invalid arguments.{name}.constraint ({error})') from error
 
 
+def _prepare_marked(ctx, entry):
+    tools = entry.file.tools
+    arguments = (spec.get('arguments') for spec in tools)
+    marked = any(isinstance(rule, dict) and 'grant' in rule
+                 for mapping in arguments if isinstance(mapping, dict) for rule in mapping.values())
+    if not marked:
+        return entry
+    if not ctx.kernel_module_exists_atomic(grants.ROLES):
+        return entry  # Права не выдаются без Grant-API, инструкция навыка остаётся доступной.
+    functions = ctx.kernel_get_module_public_functions_atomic(grants.ROLES)
+    name = 'roles_prepare_rights'
+    if not any(item.name == name and item.function_class == FUNCTION_NON_ATOMIC for item in functions):
+        raise ProviderError(f'{grants.ROLES}.{name} is unavailable')
+    try:
+        prepared = ctx.kernel_call_module_function_non_atomic(grants.ROLES, name, tools)
+    except ValueError as error:
+        raise ProviderError(str(error)) from error
+    return dataclasses.replace(entry, file=dataclasses.replace(entry.file, tools=prepared))
+
+
 def _declaration(ctx, entry, value):
     tools, deny = skillfile.grant_lists(value)
     _check_required_constraints(ctx, tools)
@@ -83,6 +103,8 @@ async def resolve(ctx, entry, body, target_id):
         raise ProviderError('«skill.granted_tools» requires a dynamic tool-grants block')
     provider_keys = tuple(key for key in prose_keys if key != GRANTED_TOOLS)
     keys = provider_keys + ((GRANTS,) if entry.file.dynamic_grants else ())
+    if not entry.file.dynamic_grants:
+        entry = _prepare_marked(ctx, entry)
     if not keys:
         return entry, body, False
     if not ctx.kernel_module_exists_atomic(entry.module):
@@ -104,7 +126,7 @@ async def resolve(ctx, entry, body, target_id):
             raise ProviderError(f'«{entry.module}.{PROVIDER}» must return text for «{key}»')
     try:
         if entry.file.dynamic_grants:
-            entry = _declaration(ctx, entry, values[GRANTS])
+            entry = _prepare_marked(ctx, _declaration(ctx, entry, values[GRANTS]))
         if prose_keys:
             data = {PREFIX + key: values[key] for key in provider_keys}
             if listing:

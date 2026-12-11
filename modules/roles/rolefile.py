@@ -61,8 +61,8 @@ def _strings(value, what):
     return tuple(value)
 
 
-def check_right(right, index):
-    """Право в формате файла роли (`tool`, `taboo_kept`, `arguments`) → оно же; иначе `RoleFileError` с причиной."""
+def check_right(ctx, right, index):
+    """Право в формате файла роли (`tool`, `taboo_kept`, `arguments`) → исполняемая декларация без grant: none; иначе `RoleFileError` с причиной."""
     where = f'право №{index + 1} в «tools»'
     if not isinstance(right, dict):
         raise RoleFileError(f'{where} — отображение')
@@ -77,14 +77,32 @@ def check_right(right, index):
     arguments = right.get('arguments', {})
     if not isinstance(arguments, dict):
         raise RoleFileError(f'{where}: «arguments» — отображение «имя аргумента → ограничение»')
+    omitted = set()
     for argument, spec in arguments.items():
-        if not isinstance(spec, dict) or set(spec) - ARGUMENT_KEYS:
+        if isinstance(spec, dict) and 'grant' in spec:
+            if spec != {'grant': 'none'}:
+                raise RoleFileError(f'{where}: {argument}: grant: none должно быть единственным полем')
+            omitted.add(argument)
+            continue
+        if not isinstance(spec, dict) or not spec or set(spec) - ARGUMENT_KEYS:
             raise RoleFileError(f'{where}: аргумент «{argument}» — отображение с ключами constraint и uses')
         if 'constraint' in spec and not isinstance(spec['constraint'], str):
             raise RoleFileError(f'{where}: ограничение аргумента «{argument}» — дерево текстом блок-литералом')
         if 'uses' in spec:
             _strings(spec['uses'], f'{where}: «uses» аргумента «{argument}»')
-    return right
+    if not omitted:
+        return right
+    found = ctx.kernel_find_tool_atomic(right['tool'], True)
+    if found is not None:
+        info = found[0]
+        meta = dict(info.meta)
+        optional = {arg.name for arg in info.arguments if arg.optional}
+        absent = set(meta.get('roles.conditional_optional_arguments', ())) - {arg.name for arg in info.arguments}
+        invalid = omitted - (optional | absent)
+        invalid.update(omitted.intersection(meta.get('roles.required_grant_constraints', ())))
+        if invalid:
+            raise RoleFileError(f'{where}: {right["tool"]}: grant: none недопустимо для {", ".join(sorted(invalid))}')
+    return {**right, 'arguments': {name: spec for name, spec in arguments.items() if name not in omitted}}
 
 
 def parse(ctx, text):
@@ -117,4 +135,4 @@ def parse(ctx, text):
         raise RoleFileError('«tools» — блочный список прав')
     deny = _strings(header['deny'], '«deny»') if 'deny' in header else ()
     return RoleFile(name, _languages(header, 'titles'), _languages(header, 'description'), task_in_prose,
-                    tuple(check_right(right, index) for index, right in enumerate(tools)), deny, prose, standalone)
+                    tuple(check_right(ctx, right, index) for index, right in enumerate(tools)), deny, prose, standalone)

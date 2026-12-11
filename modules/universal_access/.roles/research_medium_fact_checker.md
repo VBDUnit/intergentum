@@ -17,6 +17,11 @@ description:
 tools:
   - tool: web_search
     arguments:
+      attachments:
+        constraint: |
+          assert: "list.size_in_range"
+          min: 0
+          max: 0
       query:
         constraint: |
           assert: bool.all
@@ -220,6 +225,11 @@ tools:
           max: 1992
   - tool: count_tokens
     arguments:
+      attachments:
+        constraint: |
+          assert: "list.size_in_range"
+          min: 0
+          max: 0
       text:
         constraint: |
           assert: str.length_in_range
@@ -244,6 +254,17 @@ tools:
           case_sensitive: false
   - tool: send_message
     arguments:
+      variants:
+        grant: none
+      chunks:
+        constraint: |
+          assert: "chunk.each_asserts"
+          min: 0
+          max: 4
+          inner:
+            assert: "chunk.is_binary_with_size_in_range"
+            min: 0
+            max: 16777216
       target_activity_id:
         constraint: |
           assert: activity.is_nearest_parent_agent_of_caller

@@ -96,6 +96,13 @@ tools:
               dir: "{{global.working_dir}}"
   - tool: write_file
     arguments:
+      content:
+        grant: none
+      format:
+        constraint: |
+          assert: "str.value_in"
+          values: ["text"]
+          case_sensitive: false
       mode:
         constraint: |
           assert: str.value_in

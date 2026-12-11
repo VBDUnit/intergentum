@@ -19,6 +19,20 @@ description:
 tools:
   - tool: list_dir
     arguments:
+      max_line_length:
+        constraint: |
+          assert: "bool.all"
+          inners:
+            - assert: "str.length_in_range"
+              min: 1
+              max: 7
+            - assert: "str.chars_only_from"
+              chars: "0123456789"
+            - assert: "str.as_number"
+              inner:
+                assert: "num.in_range"
+                min: 64
+                max: 1000000
       path:
         constraint: |
           assert: bool.all
@@ -179,6 +193,48 @@ tools:
           case_sensitive: false
   - tool: read_file_lines
     arguments:
+      context:
+        constraint: |
+          assert: "bool.all"
+          inners:
+            - assert: "str.length_in_range"
+              min: 1
+              max: 512
+            - assert: "str.contains_none_of_chars"
+              chars: "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f\u007f\u0080\u0081\u0082\u0083\u0084\u0085\u0086\u0087\u0088\u0089\u008a\u008b\u008c\u008d\u008e\u008f\u0090\u0091\u0092\u0093\u0094\u0095\u0096\u0097\u0098\u0099\u009a\u009b\u009c\u009d\u009e\u009f\u2028\u2029"
+            - assert: "str.norm.trimmed"
+              inner:
+                assert: "str.length_in_range"
+                min: 1
+                max: 512
+      start_line:
+        constraint: |
+          assert: "bool.all"
+          inners:
+            - assert: "str.length_in_range"
+              min: 1
+              max: 10
+            - assert: "str.chars_only_from"
+              chars: "0123456789"
+            - assert: "str.as_number"
+              inner:
+                assert: "num.in_range"
+                min: 1
+                max: 2147483647
+      end_line:
+        constraint: |
+          assert: "bool.all"
+          inners:
+            - assert: "str.length_in_range"
+              min: 1
+              max: 10
+            - assert: "str.chars_only_from"
+              chars: "0123456789"
+            - assert: "str.as_number"
+              inner:
+                assert: "num.in_range"
+                min: 1
+                max: 2147483647
       path:
         constraint: |
           assert: bool.all
@@ -573,6 +629,14 @@ tools:
                   assert: any.is_provided
   - tool: create_agent
     arguments:
+      additional_roles:
+        grant: none
+      generation_params:
+        grant: none
+      model:
+        grant: none
+      provider:
+        grant: none
       role:
         constraint: |
           assert: bool.at_least_n
@@ -688,6 +752,11 @@ tools:
           max: 1992
   - tool: run_python_file
     arguments:
+      hidden_script:
+        constraint: |
+          assert: "str.length_in_range"
+          min: 1
+          max: 60000
       path:
         constraint: |
           assert: bool.at_least_n

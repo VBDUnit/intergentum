@@ -18,6 +18,11 @@ description:
 tools:
   - tool: web_search
     arguments:
+      attachments:
+        constraint: |
+          assert: "list.size_in_range"
+          min: 0
+          max: 0
       query:
         constraint: |
           assert: bool.all
@@ -252,6 +257,11 @@ tools:
           max: 1992
   - tool: count_tokens
     arguments:
+      attachments:
+        constraint: |
+          assert: "list.size_in_range"
+          min: 0
+          max: 0
       text:
         constraint: |
           assert: str.length_in_range
@@ -276,6 +286,46 @@ tools:
           case_sensitive: false
   - tool: send_message
     arguments:
+      variants:
+        constraint: |
+          assert: "str.norm.trimmed"
+          inner:
+            assert: "bool.all"
+            inners:
+              - assert: "str.length_in_range"
+                min: 3
+                max: 648
+              - assert: "str.contains_none_of_chars"
+                chars: "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\u000b\f\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f\u007f\u0080\u0081\u0082\u0083\u0084\u0085\u0086\u0087\u0088\u0089\u008a\u008b\u008c\u008d\u008e\u008f\u0090\u0091\u0092\u0093\u0094\u0095\u0096\u0097\u0098\u0099\u009a\u009b\u009c\u009d\u009e\u009f\u2028\u2029"
+              - assert: "str.split_at_least_n"
+                separators: ["\r\n", "\n", "\r"]
+                n: 2
+                inner:
+                  assert: "any.is_provided"
+              - assert: "bool.not"
+                inner:
+                  assert: "str.split_at_least_n"
+                  separators: ["\r\n", "\n", "\r"]
+                  n: 5
+                  inner:
+                    assert: "any.is_provided"
+              - assert: "str.split_each"
+                separators: ["\r\n", "\n", "\r"]
+                inner:
+                  assert: "str.norm.trimmed"
+                  inner:
+                    assert: "str.length_in_range"
+                    min: 1
+                    max: 160
+      chunks:
+        constraint: |
+          assert: "chunk.each_asserts"
+          min: 0
+          max: 4
+          inner:
+            assert: "chunk.is_binary_with_size_in_range"
+            min: 0
+            max: 16777216
       target_activity_id:
         constraint: |
           assert: activity.is_nearest_parent_agent_of_caller

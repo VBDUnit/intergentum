@@ -67,7 +67,7 @@ def problems(ctx, rights_list, deny):
     out = []
     for index, right in enumerate(rights_list):
         try:
-            rolefile.check_right(right, index)
+            right = rolefile.check_right(ctx, right, index)
         except rolefile.RoleFileError as error:
             out.append(str(error))
             continue

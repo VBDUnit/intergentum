@@ -30,7 +30,8 @@ NAME = 'run_shell_command_full'
 GROUP = 'executable'
 MODULE = 'shell_commands'
 MARKS = ('external_code', 'filesystem')
-META = (('only_direct_resolution', True), ('auto_export_mark', MARKS), ('auto_import_mark', MARKS))
+META = (('only_direct_resolution', True), ('auto_export_mark', MARKS), ('auto_import_mark', MARKS),
+        ('roles.conditional_optional_arguments', ('shell',)))
 IMPORT_KEY = 'import'
 EXIT_CODE_KEY = 'shell_commands.exit_code'
 SHELL_KEY = 'shell_commands.shell'

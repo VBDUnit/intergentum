@@ -542,11 +542,10 @@ RULE_ATTACHMENTS = Rule('attachment_constraint_in_grant', 'решение вла
 _ATTACHMENT_TOOLS = frozenset(('create_agent', 'spawn_agent', 'finish_task'))
 
 
-def _has_attachment_tree(right):
-    arguments = right.get('arguments')
-    spec = arguments.get('attachments') if isinstance(arguments, dict) else None
+def has_constraint_tree(spec):
+    """В описании аргумента есть текст одного дерева с корневым утверждением."""
     source = spec.get('constraint') if isinstance(spec, dict) else None
-    if not isinstance(source, str):
+    if not isinstance(source, str) or not source.strip():
         return False
     try:
         roots = loads(source)
@@ -582,7 +581,9 @@ def check_attachment_constraints(root, units):
                 for index, right in enumerate(doc['tools']):
                     if not isinstance(right, dict) or str(right.get('tool')).casefold() not in _ATTACHMENT_TOOLS:
                         continue
-                    if not _has_attachment_tree(right):
+                    arguments = right.get('arguments')
+                    spec = arguments.get('attachments') if isinstance(arguments, dict) else None
+                    if not has_constraint_tree(spec):
                         line = rows[index][0] if index < len(rows) and rows[index][1] == right['tool'] else part[0][0]
                         out.append(Violation(rel, line, 0, RULE_ATTACHMENTS,
                                              f'право №{index + 1} на {right["tool"]}: требуется дерево утверждения '

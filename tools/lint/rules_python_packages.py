@@ -146,8 +146,7 @@ def coverage(kernel, document, catalog):
     bounds = []
     for right in run:
         spec = (right.get('arguments') or {}).get('packages')
-        if spec is None:  # необязательный аргумент без права передавать его: вычислитель без пакетов
-            bounds.append(set())
+        if spec is None or spec == {'grant': 'none'}:
             continue
         if spec.get('uses'):
             raise Unchecked('run_python.packages зависит от uses')
@@ -157,7 +156,7 @@ def coverage(kernel, document, catalog):
         if bound is None:
             raise Unchecked('не доказана конечная верхняя граница run_python.packages')
         bounds.append(bound)
-    packages = set.intersection(*bounds)
+    packages = set.intersection(*bounds) if bounds else set()
     errors = []
     for name in sorted(packages):
         if name not in catalog:
@@ -168,13 +167,14 @@ def coverage(kernel, document, catalog):
             arguments = {'package': canonical}
             if section is not None:
                 arguments['section'] = section
-            for right in describe:  # несколько прав в файле пересекаются по И
-                specs = right.get('arguments') or {}
-                if not _allows(kernel, specs.get('package'), canonical, arguments):
-                    errors.append(f'describe_package.package не покрывает пакет {canonical}')
-                    break
-                if section is not None and not _allows(kernel, specs.get('section'), section, arguments):
-                    errors.append(f'describe_package.section не покрывает {canonical}/{section}')
+            for arg, value in arguments.items():
+                fields = [(right.get('arguments') or {}).get(arg) for right in describe]
+                rules = [spec for spec in fields if spec is not None and spec != {'grant': 'none'}]
+                if not rules:
+                    raise Unchecked(f'нет ограничения describe_package.{arg}')
+                if not all(_allows(kernel, spec, value, arguments) for spec in rules):
+                    subject = f'пакет {canonical}' if arg == 'package' else f'{canonical}/{section}'
+                    errors.append(f'describe_package.{arg} не покрывает {subject}')
                     break
     return list(dict.fromkeys(errors))
 

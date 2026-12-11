@@ -90,7 +90,7 @@ def parse_extra_rights(ctx, text):
     if len(documents) != 1 or not isinstance(documents[0], list):
         return None, 'it is a YAML list of rights, one «- tool: name» per right'
     try:
-        return [rolefile.check_right(right, index) for index, right in enumerate(documents[0])], None
+        return [rolefile.check_right(ctx, right, index) for index, right in enumerate(documents[0])], None
     except rolefile.RoleFileError as error:
         return None, str(error)
 

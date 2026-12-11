@@ -17,6 +17,136 @@ description:
 tools:
   - tool: write_file
     arguments:
+      content:
+        grant: none
+      expect:
+        constraint: |
+          assert: "str.norm.trimmed"
+          inner:
+            assert: "bool.all"
+            inners:
+              - assert: "str.split_nth_asserts"
+                separators: [":"]
+                n: 1
+                inner:
+                  assert: "bool.at_least_n"
+                  n: 1
+                  inners:
+                    - assert: "bool.all"
+                      inners:
+                        - assert: "str.length_in_range"
+                          min: 1
+                          max: 18
+                        - assert: "str.chars_only_from"
+                          chars: "0123456789"
+                        - assert: "bool.at_least_n"
+                          n: 1
+                          inners:
+                            - assert: "str.value_in"
+                              values: ["0"]
+                              case_sensitive: false
+                            - assert: "bool.not"
+                              inner:
+                                assert: "str.starts_with"
+                                prefix: "0"
+                    - assert: "bool.all"
+                      inners:
+                        - assert: "str.starts_with"
+                          prefix: "-"
+                        - assert: "str.length_in_range"
+                          min: 2
+                          max: 19
+                        - assert: "str.chars_only_from"
+                          chars: "-0123456789"
+                        - assert: "bool.not"
+                          inner:
+                            assert: "str.starts_with"
+                            prefix: "-0"
+                        - assert: "str.as_number"
+                          inner:
+                            assert: "num.in_range"
+                            min: -999999999999999999
+                            max: -1
+              - assert: "str.split_nth_asserts"
+                separators: [":"]
+                n: 2
+                inner:
+                  assert: "bool.all"
+                  inners:
+                    - assert: "str.length_in_range"
+                      min: 1
+                      max: 19
+                    - assert: "str.chars_only_from"
+                      chars: "0123456789"
+                    - assert: "bool.at_least_n"
+                      n: 1
+                      inners:
+                        - assert: "str.value_in"
+                          values: ["0"]
+                          case_sensitive: false
+                        - assert: "bool.not"
+                          inner:
+                            assert: "str.starts_with"
+                            prefix: "0"
+              - assert: "bool.at_least_n"
+                n: 1
+                inners:
+                  - assert: "bool.all"
+                    inners:
+                      - assert: "str.split_at_least_n"
+                        separators: [":"]
+                        n: 2
+                        inner:
+                          assert: "any.is_provided"
+                      - assert: "bool.not"
+                        inner:
+                          assert: "str.split_at_least_n"
+                          separators: [":"]
+                          n: 3
+                          inner:
+                            assert: "any.is_provided"
+                  - assert: "bool.all"
+                    inners:
+                      - assert: "str.split_at_least_n"
+                        separators: [":"]
+                        n: 3
+                        inner:
+                          assert: "any.is_provided"
+                      - assert: "bool.not"
+                        inner:
+                          assert: "str.split_at_least_n"
+                          separators: [":"]
+                          n: 4
+                          inner:
+                            assert: "any.is_provided"
+                      - assert: "str.split_nth_asserts"
+                        separators: [":"]
+                        n: 3
+                        inner:
+                          assert: "bool.all"
+                          inners:
+                            - assert: "str.length_in_range"
+                              min: 12
+                              max: 12
+                            - assert: "str.chars_only_from"
+                              chars: "0123456789abcdef"
+      encoding:
+        constraint: |
+          assert: "str.norm.trimmed"
+          inner:
+            assert: "str.value_in"
+            values: ["utf-8", "utf8", "utf-8-sig", "utf8_bom"]
+            case_sensitive: false
+      format:
+        constraint: |
+          assert: "str.value_in"
+          values: ["text"]
+          case_sensitive: false
+      mode:
+        constraint: |
+          assert: "str.value_in"
+          values: ["auto", "text"]
+          case_sensitive: false
       path:
         constraint: |
           assert: path.canonical_assert
@@ -42,6 +172,135 @@ tools:
           max: 199204
   - tool: apply_diff
     arguments:
+      dry_run:
+        constraint: |
+          assert: "str.value_in"
+          values: ["true", "false"]
+          case_sensitive: false
+      expect:
+        constraint: |
+          assert: "bool.at_least_n"
+          n: 1
+          inners:
+            - assert: "str.value_in"
+              values: [""]
+              case_sensitive: false
+            - assert: "str.norm.trimmed"
+              inner:
+                assert: "bool.all"
+                inners:
+                  - assert: "str.split_nth_asserts"
+                    separators: [":"]
+                    n: 1
+                    inner:
+                      assert: "bool.at_least_n"
+                      n: 1
+                      inners:
+                        - assert: "bool.all"
+                          inners:
+                            - assert: "str.length_in_range"
+                              min: 1
+                              max: 18
+                            - assert: "str.chars_only_from"
+                              chars: "0123456789"
+                            - assert: "bool.at_least_n"
+                              n: 1
+                              inners:
+                                - assert: "str.value_in"
+                                  values: ["0"]
+                                  case_sensitive: false
+                                - assert: "bool.not"
+                                  inner:
+                                    assert: "str.starts_with"
+                                    prefix: "0"
+                        - assert: "bool.all"
+                          inners:
+                            - assert: "str.starts_with"
+                              prefix: "-"
+                            - assert: "str.length_in_range"
+                              min: 2
+                              max: 19
+                            - assert: "str.chars_only_from"
+                              chars: "-0123456789"
+                            - assert: "bool.not"
+                              inner:
+                                assert: "str.starts_with"
+                                prefix: "-0"
+                            - assert: "str.as_number"
+                              inner:
+                                assert: "num.in_range"
+                                min: -999999999999999999
+                                max: -1
+                  - assert: "str.split_nth_asserts"
+                    separators: [":"]
+                    n: 2
+                    inner:
+                      assert: "bool.all"
+                      inners:
+                        - assert: "str.length_in_range"
+                          min: 1
+                          max: 19
+                        - assert: "str.chars_only_from"
+                          chars: "0123456789"
+                        - assert: "bool.at_least_n"
+                          n: 1
+                          inners:
+                            - assert: "str.value_in"
+                              values: ["0"]
+                              case_sensitive: false
+                            - assert: "bool.not"
+                              inner:
+                                assert: "str.starts_with"
+                                prefix: "0"
+                  - assert: "bool.at_least_n"
+                    n: 1
+                    inners:
+                      - assert: "bool.all"
+                        inners:
+                          - assert: "str.split_at_least_n"
+                            separators: [":"]
+                            n: 2
+                            inner:
+                              assert: "any.is_provided"
+                          - assert: "bool.not"
+                            inner:
+                              assert: "str.split_at_least_n"
+                              separators: [":"]
+                              n: 3
+                              inner:
+                                assert: "any.is_provided"
+                      - assert: "bool.all"
+                        inners:
+                          - assert: "str.split_at_least_n"
+                            separators: [":"]
+                            n: 3
+                            inner:
+                              assert: "any.is_provided"
+                          - assert: "bool.not"
+                            inner:
+                              assert: "str.split_at_least_n"
+                              separators: [":"]
+                              n: 4
+                              inner:
+                                assert: "any.is_provided"
+                          - assert: "str.split_nth_asserts"
+                            separators: [":"]
+                            n: 3
+                            inner:
+                              assert: "bool.all"
+                              inners:
+                                - assert: "str.length_in_range"
+                                  min: 12
+                                  max: 12
+                                - assert: "str.chars_only_from"
+                                  chars: "0123456789abcdef"
+      encoding:
+        constraint: |
+          assert: "str.norm.trimmed"
+          inner:
+            assert: "str.value_in"
+            values: ["utf-8", "utf8", "utf-8-sig", "utf8_bom"]
+            case_sensitive: false
       path:
         constraint: |
           assert: path.canonical_assert
@@ -189,6 +448,11 @@ tools:
           max: 1992
   - tool: run_python_file
     arguments:
+      hidden_script:
+        constraint: |
+          assert: "str.length_in_range"
+          min: 1
+          max: 60000
       path:
         constraint: |
           assert: bool.at_least_n
