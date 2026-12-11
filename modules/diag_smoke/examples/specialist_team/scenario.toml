@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+name = "specialist_team"
+title = "A coordinator connects an illustrator and a slide editor"
+timeout_sec = 120
+
+[root]
+kind = "agent"
+role = "orchestrator"
+
+[expect]
+files = ["guide.pptx"]
+last_answer_contains = "TEAM DELIVERED"

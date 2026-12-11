@@ -524,6 +524,107 @@ class StockRightsTest(SnapshotsAsyncContractCase):
                     await self.wait_gone(self.kernel, activity)
                     self.assertIn(os.path.basename(path) if tool == 'search_files' else heading, found[activity])
 
+    async def test_specialist_team_permissions_and_soft_limits(self):
+        modules = self.kernel.modules
+
+        async def install(agent, role):
+            with as_module('tester'):
+                await modules.kernel_call_module_function_async('roles', 'roles_set', agent, role)
+
+        async def permitted(agent, tool, **arguments):
+            with as_module('tester'):
+                result = await modules.kernel_call_module_function_async(
+                    'recognizer', 'recognizer_check_tool_call_async', agent, tool, arguments)
+            self.assertTrue(result['checked'], result)
+            return result['allowed']
+
+        async def recruit(agent, role, **args):
+            return await permitted(agent, 'create_agent', role=role, task='Return the checked work.', **args)
+
+        await install(self.root, 'concierge')
+        with as_module('tester'):
+            attachment = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(b'brief')
+        for role in ('orchestrator', 'images.artist', 'documents.editor', 'graphics3d.artist'):
+            self.assertTrue(await recruit(self.root, role, attachments=(attachment,)), role)
+        await install(self.caller, 'orchestrator')
+        await install(self.descendant, 'orchestrator')
+        self.assertTrue(await recruit(self.caller, 'orchestrator'))
+        self.assertFalse(await recruit(self.descendant, 'Orchestrator'))
+        self.assertTrue(await recruit(self.descendant, 'images.artist'))
+        for role in ('concierge', 'coder', 'universal_access.research.medium', 'worker'):
+            self.assertFalse(await recruit(self.caller, role), role)
+        self.assertFalse(await recruit(self.caller, 'images.artist', additional_roles='coder'))
+        self.assertTrue(await recruit(self.caller, 'universal_access.research.tiny'))
+
+        for role, skill, outside in (('images.artist', 'images-vector', 'documents-making'),
+                                     ('documents.editor', 'documents-making', 'threed-cad'),
+                                     ('graphics3d.artist', 'threed-cad', 'video-audio-synthesis')):
+            await install(self.grand, role)
+            for name in (skill, 'files', 'archives-basics', 'images-looking'):
+                self.assertTrue(await permitted(self.grand, 'load_skill', skill_name=name), (role, name))
+            self.assertFalse(await permitted(self.grand, 'load_skill', skill_name=outside))
+            self.assertFalse(await recruit(self.grand, role))
+            self.assertTrue(await permitted(self.grand, 'send_message', target_activity_id=self.descendant.value,
+                                            text='preview', chunks=(attachment,)))
+            self.assertTrue(await permitted(self.grand, 'finish_task', answer='Final', attachments=(attachment,)))
+
+        peer = self.agent(self.caller, self.room_id)
+        for tool in ('graph_add_edge', 'graph_remove_edge'):
+            args = {'direction': 'both'}
+            if tool == 'graph_add_edge':
+                args['description'] = 'Exchange intermediate artwork.'
+            for first, last, expected in ((peer, self.grand, True), (self.root, peer, False),
+                                          (peer, self.stranger, False), (self.stranger, peer, False)):
+                self.assertEqual(await permitted(self.caller, tool, from_activity_id=first.value,
+                                                 to_activity_id=last.value, **args), expected)
+            self.assertFalse(await permitted(self.descendant, tool, from_activity_id=peer.value,
+                                             to_activity_id=self.grand.value, **args))
+
+        await install(peer, 'images.artist')
+
+        def link_tool(name, arguments):
+            call = f'tool: {name}\nfrom_activity_id: {peer.value}\nto_activity_id: {self.grand.value}\n' + arguments
+            with as_module('tester'):
+                self.kernel.activities.kernel_add_message_atomic(self.caller, Message((TextChunk(call),),
+                                                                                     author=self.caller))
+
+        async def can_exchange():
+            return await permitted(peer, 'send_message', target_activity_id=self.grand.value,
+                                   text='A proof', chunks=(attachment,))
+
+        self.assertFalse(await can_exchange())
+        link_tool('graph_add_edge', 'direction: both\ndescription: Supply a proof.')
+        self.assertTrue(await self.wait_for(lambda: any(
+            'may write now' in c.text for m in self.kernel.activities.kernel_get_feed_messages_non_atomic(self.caller)
+            for c in m.chunks_non_atomic() if isinstance(c, TextChunk))))
+        self.assertTrue(await can_exchange())
+
+        # Grow two branches independently; intermediate tools and the foreign room do not take seats.
+        for _ in range(4):
+            self.agent(self.caller, self.room_id)
+        self.assertTrue(await recruit(self.caller, 'documents.editor'))  # six direct
+        self.agent(self.caller, self.room_id)
+        self.assertFalse(await recruit(self.caller, 'documents.editor'))
+        for _ in range(20):
+            self.agent(peer, self.room_id)
+        self.assertTrue(await recruit(self.descendant, 'documents.editor'))  # 29 including the leader
+        last = self.agent(peer, self.room_id)
+        self.assertFalse(await recruit(self.descendant, 'documents.editor'))
+        frame = self.snapshot_i(self.kernel)
+        await self.load_world(self.kernel, frame)
+        self.assertTrue(await can_exchange())
+        self.assertFalse(await recruit(self.descendant, 'documents.editor'))
+        link_tool('graph_remove_edge', 'direction: both')
+        self.assertTrue(await self.wait_for(lambda: any(
+            'may not write any' in c.text for m in self.kernel.activities.kernel_get_feed_messages_non_atomic(self.caller)
+            for c in m.chunks_non_atomic() if isinstance(c, TextChunk))))
+        self.assertFalse(await can_exchange())
+        self.assertTrue(await permitted(peer, 'send_message', target_activity_id=self.caller.value,
+                                        text='Still in contact with my manager', chunks=(attachment,)))
+        with as_module('tester'):
+            self.kernel.activities.kernel_delete_activity_atomic(last)
+        self.assertTrue(await recruit(self.descendant, 'documents.editor'))
+
     async def test_literature_handoff_with_a_manuscript(self):
         acts = self.kernel.activities
         with as_module('tester'):
@@ -567,7 +668,10 @@ class StockRightsTest(SnapshotsAsyncContractCase):
             child, = children()
             return child
 
+        coordinator = await create(self.caller, 'orchestrator')
+        await create(coordinator, 'images.artist')
         author = await create(self.caller, 'literature.author')
+        await create(author, 'documents.editor')
         adviser = await create(author, 'literature.adviser')
         self.assertTrue(await allowed(adviser, 'finish_task', answer='Finished.'))
         with as_module('tester'):

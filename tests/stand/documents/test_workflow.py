@@ -357,6 +357,19 @@ print(r.text, r.bold, r.element.find(docx.oxml.ns.qn('w:rPr')).partname)
         refused, = await self._say(agent, call.format('./unopened.md'), 'convert_document')
         self.assertTrue(all(isinstance(chunk, TextChunk) for chunk in refused))
 
+    async def test_editor_combines_document_and_image_skills_in_either_order(self):
+        self.allow_loud('roles.unknown_tool_in_role')  # This stand omits inference, which supplies finish_task.
+        for first, second in (('documents-reading', 'images-basics'), ('images-basics', 'documents-reading')):
+            agent = self.agent()
+            await self.call_module_async('roles', 'roles_set', agent, 'documents.editor')
+            await self._load(agent, first)
+            await self._load(agent, second)
+            arguments = {'script': '1', 'packages': 'Documents; Pillow'}
+            verdict = await self.allowed_async(agent, 'run_python', arguments)
+            self.assertTrue(verdict['allowed'], verdict)
+            arguments['packages'] = 'Documents; NoSuchPackage'
+            self.assertFalse(self.allowed(agent, 'run_python', arguments))
+
     async def test_worker_can_combine_document_and_image_packages(self):
         for skills in (('documents-reading', 'images-basics'), ('images-basics', 'documents-reading')):
             agent = await self._role('worker')

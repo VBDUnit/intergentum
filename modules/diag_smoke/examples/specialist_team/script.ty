@@ -1,0 +1,119 @@
+# SPDX-License-Identifier: CC-BY-4.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+
+def attachment(request, extension):
+    for line in reversed(request.splitlines()):
+        if "attachment id=" in line:
+            ref = line.split("attachment id=")[-1].strip()
+            end = ref.find(extension)
+            if ref.startswith("chunk_") and end >= 0:
+                return ref[:end + len(extension)]
+    return ""
+
+def child(request, role):
+    for line in request.splitlines():
+        if "with the role " + role + "." in line and "Agent " in line:
+            return line.split("Agent ")[-1].split()[0]
+    return ""
+
+def call(marker, tool, args):
+    return marker + "\ntool: " + tool + "\n" + args
+
+def start(marker, role, task, source):
+    return call(marker, "create_agent", "role: " + role + "\ntask: " + task + "\nattachments: " + source)
+
+def finish(marker, text, ref):
+    return call(marker, "finish_task", "answer: " + text + "\nattachments: " + ref)
+
+def senior(r):
+    if "ROOT.LOAD" not in r:
+        return call("ROOT.LOAD", "load_skill", "skill_name: files-read")
+    if "ROOT.READ" not in r:
+        return call("ROOT.READ", "read_binary_file", "path: brief.txt")
+    if "ROOT.START" not in r:
+        return start("ROOT.START", "orchestrator", "Produce the illustrated slide.", attachment(r, ".txt"))
+    if "Please use the revised title" in r and "ROOT.UPDATE" not in r:
+        return call("ROOT.UPDATE", "send_message", "target_activity_id: " + child(r, "orchestrator") +
+                    "\ntext: The human requested the new title Harbour at dusk.")
+    if "Final slide accepted" in r:
+        ref = attachment(r, ".pptx")
+        if ref:
+            return finish("ROOT.DONE", "TEAM DELIVERED", ref)
+    return "Waiting for the completed slide."
+
+def coordinator(r):
+    if not attachment(r, ".txt"):
+        return "Missing the initial attached brief."
+    if "MANAGER.ART" not in r:
+        return start("MANAGER.ART", "images.artist", "Prepare the swatch for the slide editor.", attachment(r, ".txt"))
+    if "MANAGER.EDIT" not in r:
+        return start("MANAGER.EDIT", "documents.editor", "Assemble one slide with the supplied swatch.", attachment(r, ".txt"))
+    if "MANAGER.LINK" not in r:
+        return call("MANAGER.LINK", "graph_add_edge", "from_activity_id: " + child(r, "images.artist") +
+                    "\nto_activity_id: " + child(r, "documents.editor") + "\ndirection: both\ndescription: Supply the swatch.")
+    if "The human requested the new title" in r and "MANAGER.UPDATE" not in r:
+        return call("MANAGER.UPDATE", "send_message", "target_activity_id: " + child(r, "documents.editor") +
+                    "\ntext: The human requested the new title Harbour at dusk.")
+    if "Verified slide edition" in r and "Swatch delivered" in r:
+        return finish("MANAGER.DONE", "Final slide accepted with the title requested by the human.", attachment(r, ".pptx"))
+    return "Waiting for the two reports."
+
+def artist(r):
+    if not attachment(r, ".txt"):
+        return "Missing the illustrator brief."
+    if "ART.LOAD" not in r:
+        return call("ART.LOAD", "load_skill", "skill_name: images-basics")
+    if "ART.MAKE" not in r:
+        return call("ART.MAKE", "image_create_canvas", "width: 23\nheight: 11\ncolor: blue")
+    for line in r.splitlines():
+        if ": Supply the swatch." in line and "— " in line and "ART.SEND" not in r:
+            peer = line.split("— ")[-1].split(":")[0]
+            return call("ART.SEND", "send_message", "target_activity_id: " + peer + "\ntext: Here is the swatch.\nchunks: " + attachment(r, ".png"))
+    if "Swatch received by editor" in r:
+        return finish("ART.DONE", "Swatch delivered", attachment(r, ".png"))
+    return "Ready for the editor link."
+
+def editor(r):
+    if not attachment(r, ".txt"):
+        return "Missing the editor brief."
+    if "DOC.LOAD" not in r:
+        return call("DOC.LOAD", "load_skill", "skill_name: documents-making")
+    if "Here is the swatch." not in r:
+        return "Waiting for the swatch."
+    if "DOC.ACK" not in r:
+        for line in r.splitlines():
+            if ": Supply the swatch." in line and "— " in line:
+                peer = line.split("— ")[-1].split(":")[0]
+                return call("DOC.ACK", "send_message", "target_activity_id: " + peer + "\ntext: Swatch received by editor")
+    if "The human requested the new title" not in r:
+        return "Waiting for final copy."
+    if "DOC.MAKE" not in r:
+        markup = '<presentation><slide><p>Harbour at dusk</p><img src="canvas.png" style="position:absolute;left:24pt;top:40pt;width:72pt;height:36pt"/></slide></presentation>'
+        return call("DOC.MAKE", "create_document", "format: pptx\ncontent: " + markup + "\nobjects: " + attachment(r, ".png"))
+    if "DOC.PROOF" not in r:
+        return call("DOC.PROOF", "render_page", "file_path: " + attachment(r, ".pptx") + "\npage: 1\nformat: layout")
+    if "DOC.FILES" not in r:
+        return call("DOC.FILES", "load_skill", "skill_name: files")
+    if "DOC.SAVE" not in r:
+        return call("DOC.SAVE", "write_file", "path: guide.pptx\nmode: attachment\ncontent: " + attachment(r, ".pptx"))
+    return finish("DOC.DONE", "Verified slide edition with the title requested by the human.", attachment(r, ".pptx"))
+
+def agent(request):
+    if "Coordinate a team for one deliverable." in request:
+        if "Produce the illustrated slide." in request and "ROOT.START" not in request:
+            return coordinator(request)
+        return senior(request)
+    if "You are the team's image artist." in request:
+        return artist(request)
+    if "You are the team's document editor." in request:
+        return editor(request)
+    return "Unexpected role"
+
+def human(conversation):
+    if conversation == "":
+        return "Make the illustrated slide described in brief.txt."
+    if "Waiting for the completed slide." in conversation and "Please use the revised title" not in conversation:
+        return "Please use the revised title Harbour at dusk."
+    if "TEAM DELIVERED" in conversation:
+        return "CLOSE"
+    return "WAIT"

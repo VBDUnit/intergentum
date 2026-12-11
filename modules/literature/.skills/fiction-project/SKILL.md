@@ -25,7 +25,7 @@ A practical long-form layout:
 
 Mark facts as established in the manuscript, author decision awaiting dramatization, or proposal. Record whose belief a claim represents. Preserve the distinction when a narrator lies. Maintain one author as sole committer of shared canon. After accepting a scene, update the event record, cast snapshots and the resume note. If a run stopped between writes, use the last accepted event ID, the chapter text and the pending note to reconcile them before continuing. Do not regenerate unaffected chapters. Share backstage files only if requested or needed by the author's project brief.
 
-For complete works also keep notes/author-private.md for the fictional artistic lens and press/ for the final typesetting handoff. Only publication-order manuscript files, manifest and a public design brief go into press/. Save the finished DOCX at the project root and record its exact path in notes/resume.md. Before handing off, verify all numbered chapters are present exactly once. A first reader receives only reading pages. A document worker receives the press path; this separation is a briefing convention, not an access-control boundary.
+For complete works also keep notes/author-private.md for the fictional artistic lens and press/ for the final typesetting handoff. Only publication-order manuscript files, manifest and a public design brief go into press/. Save the finished DOCX at the project root and record its exact path in notes/resume.md. Before handing off, verify all numbered chapters are present exactly once. A first reader receives only reading pages. The document editor receives the press path; this separation is a briefing convention, not an access-control boundary.
 
 ```tool-grants
 tools:

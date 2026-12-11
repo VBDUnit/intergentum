@@ -18,6 +18,7 @@
 сборка (`build.providers`). Не по праву: список — карта, не разрешение (оговорка каркаса про ограничения аргумента
 `provider`). Число — числом: оно идёт в условие `{{#iif}}` (060). Данных нет — «провайдер один»: блок методологии под
 условием «больше одного» не рисуется."""
+from kernel.rules import AssertionContextError
 from modules.roles import state
 
 ANNOUNCES = 'role_announces'
@@ -34,7 +35,11 @@ NO_PROVIDERS_TEXT = 'No providers are available to name.'
 def _allowed(entry, tree):
     if tree is None or tree.has_async_nodes:
         return True
-    return tree.check(entry.address) is True
+    try:
+        return tree.check(entry.address) is True
+    except AssertionContextError:
+        # Role messages are built before their recipient exists. Check again on the actual call.
+        return True
 
 
 def announces(constraints):
