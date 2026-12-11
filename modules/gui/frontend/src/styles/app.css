@@ -10,10 +10,14 @@
 :root, [data-theme='dark'] {
   --app-bg: #141414;
   --app-bar-line: rgba(255, 255, 255, 0.07);
+  --popup-shadow-atlas: url('../../vendor/engine/assets/shadow/shadow_dark_atlas.png');
+  --popup-shadow-opacity: .38;
 }
 [data-theme='light'] {
   --app-bg: #f1ece2;
   --app-bar-line: rgba(40, 30, 10, 0.10);
+  --popup-shadow-atlas: url('../../vendor/engine/assets/shadow/shadow_light_atlas.png');
+  --popup-shadow-opacity: .72;
 }
 /* Не только на корне: всплывающее (меню, выпадашки, палитра цвета) живёт в body со своим data-theme — там токены
    библиотеки объявлены заново, и без этих правил оно было бы тёплым (коричневый фон, бежевый текст). */
@@ -758,7 +762,38 @@ html[data-carrying], html[data-carrying] * { cursor: grabbing !important; }
 /* ── ПОДСКАЗКИ (app/tips.js; механика — подсказка либы, один элемент на всё приложение) ──
    Крупнее и читаемее стандартной (владелец, 21.10.2026): шрифт как у основного текста, шире, мягкая тень, скругление. */
 .ctrl-tooltip { max-width: 360px; padding: 7px 11px; font-size: var(--sz-sm); line-height: 1.45; border-radius: 8px;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28), 0 1px 3px rgba(0, 0, 0, 0.2); }
+  --popup-surface: var(--ink);
+  /* 32×9, кадр y=1960 h=344 в атласе высотой 2304. */
+  --popup-shadow-frame: 0 100% / 100% 669.767%;
+  --popup-shadow-inset: -100% -34%; }
+
+/* Кадр выбираем по форме поверхности, края совмещаем с ядром спрайта. */
+:is(.ctrl-tooltip, .sound-pop, .ctrl-cpick__pop) { isolation: isolate; background: transparent; }
+:is(.ctrl-tooltip, .sound-pop, .ctrl-cpick__pop)::before,
+:is(.ctrl-tooltip, .sound-pop, .ctrl-cpick__pop)::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+}
+:is(.ctrl-tooltip, .sound-pop, .ctrl-cpick__pop)::before {
+  inset: var(--popup-shadow-inset);
+  z-index: -2;
+  background: var(--popup-shadow-atlas) var(--popup-shadow-frame) no-repeat;
+  opacity: var(--popup-shadow-opacity);
+  transform: translateY(3px);
+}
+:is(.ctrl-tooltip, .sound-pop, .ctrl-cpick__pop)::after {
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--popup-surface);
+}
+.ctrl-cpick__pop {
+  --popup-surface: var(--bg-elev);
+  /* 4×3, кадр y=602 h=511. */
+  --popup-shadow-frame: 0 33.575% / 100% 450.881%;
+  --popup-shadow-inset: -46% -34%;
+}
 
 /* вид ноды тула (views/graph/tool-views.js): вид модуля и запасной чат, переключатель в углу */
 .tview { position: absolute; inset: 0; display: flex; flex-direction: column; }
@@ -773,8 +808,12 @@ html[data-carrying], html[data-carrying] * { cursor: grabbing !important; }
 .tview__host[data-lod="0"] ~ .tview__toggle, .tview__host[data-lod="1"] ~ .tview__toggle { display: none; }
 
 /* ручка звука (app/sound-control.js): плашка под кнопкой с ползунком громкости */
-.sound-pop { box-sizing: border-box; padding: 10px 12px 10px; border-radius: 10px; background: var(--app-bg);
-  color: var(--ink); border: 1px solid var(--line); box-shadow: 0 6px 24px #0005; font-size: 12px; }
+.sound-pop { box-sizing: border-box; padding: 10px 12px 10px; border-radius: 10px;
+  color: var(--ink); border: 1px solid var(--line); font-size: 12px;
+  --popup-surface: var(--app-bg);
+  /* 1×1, кадр y=0 h=600. */
+  --popup-shadow-frame: 0 0 / 100% 384%;
+  --popup-shadow-inset: -34%; }
 .sound-pop__head { display: flex; justify-content: space-between; margin-bottom: 6px; }
 .sound-pop__value { opacity: .8; font-variant-numeric: tabular-nums; }
 .sound-pop__sets { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; }

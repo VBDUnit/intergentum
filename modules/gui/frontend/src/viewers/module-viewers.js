@@ -251,7 +251,7 @@ export function createModuleViewers(mirror, commands) {
 
   let requestSeq = 0;
   async function call(id, source, op, args, signal, scope) {
-    if (op !== 'gui.preview') {
+    if (op !== 'gui.preview' && op !== 'gui.asset') {
       const desc = await scope.describe(async () => (await call(id, source, 'gui.preview', {}, signal, scope)).payload);
       if (desc.decoded_bytes != null && op !== 'preview_info' && op !== 'gui.info') {
         try { await scope.waitForMemory(desc.decoded_bytes, signal, true); }
@@ -294,6 +294,13 @@ export function createModuleViewers(mirror, commands) {
   IframeHost.setCallHandler(async ({ chunk, op, args, signal }) => {
     if (!chunk || chunk.type !== VIEWER_CHUNK || !chunk.viewer || !chunk.source) throw failure('no-backend');
     try {
+      if (op === 'gui.asset') {
+        // Ресурс самого просмотрщика проходит обычный бюджет передач в отдельной аренде.
+        // Отказ в ресурсе не переводит содержимое текущего предпросмотра в состояние лимита.
+        const scope = previews.scope(chunk.source);
+        try { return await call(chunk.viewer, chunk.source, op, args, signal, scope); }
+        finally { await scope.close(); }
+      }
       if (op === 'gui.stream.release') {
         chunk.previewScope.releasePart(args.part);
         return { contentType: STRUCT_TYPE, payload: { ok: true } };

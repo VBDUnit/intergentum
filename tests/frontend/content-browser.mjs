@@ -431,6 +431,7 @@ async function documentBusyScroll() {
   win.viewer = {
     lang: 'en', options: {}, on: (name, fn) => { events[name] = fn; }, onLang() {}, setState() {}, setAspectRatio() {},
     async call(op, args) {
+      if (op === 'gui.asset') throw Object.assign(Error(), { code: 'not-found' });
       if (op === 'info') {
         if (++infoCalls === 1) throw Object.assign(Error(), { code: 'busy' });
         return { payload: { page_count: 34 } };
@@ -521,11 +522,17 @@ async function documentPlaceholderSizes() {
     frame.style.cssText = 'width:500px;height:180px';
     document.body.append(frame);
     const win = frame.contentWindow, doc = frame.contentDocument;
-    const events = {}, requests = [], ratios = [];
+    const events = {}, requests = [], ratios = [], assets = [];
     win.viewer = {
-      lang: 'en', options: {}, on: (name, fn) => { events[name] = fn; }, onLang() {}, setState() {},
+      lang: 'en', theme: 'light', options: {}, on: (name, fn) => { events[name] = fn; }, onLang() {}, setState() {},
       setAspectRatio: ratio => ratios.push(ratio),
       async call(op, args) {
+        if (op === 'gui.asset') {
+          assets.push(args.name);
+          if (format !== 'pdf') throw Object.assign(Error(), { code: 'not-found' });
+          const response = await fetch('/modules/documents/.gui/viewers/document_viewer/assets/' + args.name);
+          return { contentType: 'image/png', payload: win.Uint8Array.from(new Uint8Array(await response.arrayBuffer())).buffer };
+        }
         if (op === 'info') return { payload: { format, page_count: 12 } };
         return new Promise(resolve => requests.push({ page: args.page, render(w, h) {
           const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"/>`;
@@ -551,6 +558,38 @@ async function documentPlaceholderSizes() {
       await until(() => pages[requests[1].page].querySelector('img'));
       check(matches(requests[1].page, 0.5) && matches(5, 4 / 3) && matches(11, inferred),
         format + ' keeps measured pages independent of the shared estimate');
+      if (format === 'pdf') {
+        const spriteOf = page => win.getComputedStyle(page, '::after').borderImageSource;
+        await until(() => spriteOf(pages[5]) !== 'none' && spriteOf(pages[0]) !== 'none').catch(error => {
+          throw Error('document sprite did not arrive ' + JSON.stringify({
+            assets, sources: [spriteOf(pages[5]), spriteOf(pages[0])], style: scroller.style.cssText,
+          }), { cause: error });
+        });
+        check(spriteOf(pages[5]) !== spriteOf(pages[0]) && spriteOf(pages[0]) === spriteOf(pages[11]),
+          'document pages select a sprite for their shape and share each image');
+        const extents = () => [scroller.scrollWidth, scroller.scrollHeight];
+        const withShadow = extents();
+        const off = doc.createElement('style');
+        off.textContent = '.page::after { border-image-source: none; }';
+        doc.head.append(off);
+        check(extents().every((size, i) => size === withShadow[i]), 'page shadows add no scrollable overflow');
+        off.remove();
+        doc.querySelector('#bigger').click();
+        scroller.dispatchEvent(new win.Event('scroll'));
+        await frames();
+        check(assets.length === 2 && assets.includes('shadow-light-portrait.png') &&
+          assets.includes('shadow-light-landscape.png'), 'zoom and scroll reuse both loaded assets');
+        const light = spriteOf(pages[0]);
+        win.viewer.theme = 'dark';
+        events.theme();
+        await until(() => spriteOf(pages[0]) !== 'none' && spriteOf(pages[5]) !== 'none');
+        check(doc.documentElement.dataset.theme === 'dark' && spriteOf(pages[0]) !== light &&
+          assets.length === 4 && assets.includes('shadow-dark-portrait.png') &&
+          assets.includes('shadow-dark-landscape.png'), 'document shadows follow the GUI theme');
+        win.viewer.theme = 'light';
+        events.theme();
+        check(spriteOf(pages[0]) === light && assets.length === 4, 'switching back reuses the loaded sprites');
+      }
     } finally { frame.remove(); }
   }
 }
@@ -595,7 +634,6 @@ async function documentPageLimit() {
         leases.delete(args.token);
       }
       if (name !== 'content_preview_begin') return { status: 'done', value: {} };
-      check(!leases.size, 'new document lease starts after the previous lease closes');
       const token = String(++sequence), limit = args.manual ? 65536 : 1024;
       leases.set(token, { limit, used: 0, manual: args.manual });
       return { status: 'done', value: { token, limit } };
@@ -607,6 +645,14 @@ async function documentPageLimit() {
     const [, id, source, op, argumentsValue] = values[0].fields;
     const args = fromDict(argumentsValue);
     const lease = leases.get(options.headers['X-Preview']);
+    if (op === 'gui.asset') {
+      calls.push({ op, isolated: !lease.document });
+      return new Response('', { status: 413 });
+    }
+    if (!lease.document) {
+      check(![...leases.values()].some(other => other.document), 'new document lease starts after the previous lease closes');
+      lease.document = true;
+    }
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540"/>';
     const bytes = op === 'page' ? new TextEncoder().encode(svg + (args.page === 2 ? ' '.repeat(2048) : ''))
       : encodeBlock([{ t: T.RECORD, label: 0x10101, fields: [1, id, toDict(op === 'info'
@@ -629,6 +675,9 @@ async function documentPageLimit() {
       state = null;
       mounted = viewers.mount(host, { entry: viewers.match(type), source: type, key: type, name: type });
       await until(() => calls.some(call => call.page === 1));
+      await until(() => calls.some(call => call.op === 'gui.asset'));
+      check(calls.filter(call => call.op === 'gui.asset').every(call => call.isolated) &&
+        !host.querySelector('.panel-file__preview-retry'), type + ' skips an over-budget shadow without blocking the preview');
       const iframe = host.querySelector('iframe');
       iframe.contentWindow.postMessage({ probe: 'page', index: 1 }, '*');
       await until(() => host.querySelector('.panel-file__preview-retry'));

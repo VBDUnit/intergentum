@@ -38,6 +38,56 @@
   let hold = null;
   let shown = false, active = false, wanted = [], timer = null, retryAt = 0, delay = 1000;
 
+  const darkTheme = matchMedia("(prefers-color-scheme: dark)");
+  const shadowShapes = new Set();
+  const shadowImages = new Map();
+  let theme;
+
+  function applyShadow(shape) {
+    const url = shadowImages.get(theme + "-" + shape);
+    pagesBox.style.setProperty("--page-shadow-" + shape, url ? `url("${url}")` : "none");
+  }
+
+  async function loadShadow(requestedTheme, shape) {
+    const key = requestedTheme + "-" + shape;
+    if (shadowImages.has(key)) return;
+    shadowImages.set(key, null); // Кадр запрошен. Постоянный отказ тоже кешируется.
+    try {
+      const { bytes, contentType } = await ViewerBridge.call("gui.asset", { name: "shadow-" + key + ".png" });
+      if (!bytes || contentType !== "image/png") return;
+      // Один URL на кадр внутри документа. При выгрузке iframe браузер освобождает его.
+      shadowImages.set(key, URL.createObjectURL(new Blob([bytes], { type: contentType })));
+      if (requestedTheme === theme) applyShadow(shape);
+    } catch (error) {
+      // Декоративный ресурс можно запросить при следующем показе после заморозки.
+      if (["frozen", "busy", "cancelled"].includes(error?.code)) shadowImages.delete(key);
+    }
+  }
+
+  function syncShadows() {
+    for (const shape of shadowShapes) {
+      applyShadow(shape);
+      if (shown) loadShadow(theme, shape);
+    }
+  }
+
+  function syncTheme() {
+    const hostTheme = ViewerBridge.theme();
+    const next = hostTheme || (darkTheme.matches ? "dark" : "light");
+    if (next === theme) return;
+    theme = next;
+    document.documentElement.dataset.theme = theme;
+    syncShadows();
+  }
+
+  function setShadowShape(element, ratio) {
+    const shape = ratio < 1 ? "portrait" : "landscape";
+    element.dataset.shadowShape = shape;
+    if (shadowShapes.has(shape)) return;
+    shadowShapes.add(shape);
+    syncShadows();
+  }
+
   async function pump() {
     if (!shown || active || timer !== null || documentError) return;
     const slot = wanted.find(item => item.state === "waiting");
@@ -93,6 +143,7 @@
 
   function setPlaceholderRatio(ratio) {
     pagesBox.style.setProperty("--placeholder-ratio", String(ratio));
+    setShadowShape(pagesBox, ratio);
     ViewerBridge.setAspectRatio(ratio);
   }
 
@@ -114,6 +165,7 @@
         // A restored/scrolled view may render its first page well into the document.
         const anchor = inferPageRatio && pagesBox.scrollTop > 0 && anchorAt(pagesBox.clientWidth / 2, 0);
         slot.box.style.aspectRatio = String(ratio);
+        setShadowShape(slot.box, ratio);
         if (inferPageRatio) {
           inferPageRatio = false;
           setPlaceholderRatio(ratio);
@@ -365,7 +417,10 @@
     restored = state;
     if (slots.length) applyState();
   });
-  ViewerBridge.on("show", () => { shown = true; visible(); });
+  syncTheme();
+  darkTheme.addEventListener("change", syncTheme);
+  ViewerBridge.on("theme", syncTheme);
+  ViewerBridge.on("show", () => { shown = true; visible(); syncShadows(); });
   ViewerBridge.on("hide", () => {
     shown = false;
     stopHold();

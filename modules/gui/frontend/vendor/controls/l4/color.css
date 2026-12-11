@@ -120,6 +120,5 @@
   padding: 8px; box-sizing: border-box;
   background: var(--bg-elev); color: var(--ink);
   border: var(--line-w) solid var(--line); border-radius: var(--radius-sm);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
 }
 .ctrl-cpick__pop .ctrl-tabs__body { padding-top: 8px; }
