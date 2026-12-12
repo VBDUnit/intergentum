@@ -939,6 +939,23 @@ tools:
           assert: str.length_in_range
           min: 1
           max: 1992
+  - tool: calculate
+    arguments:
+      expression:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4000
+      inputs:
+        constraint: |
+          assert: str.length_in_range
+          min: 0
+          max: 20000
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
   - tool: load_skill
     arguments:
       skill_name:
@@ -985,7 +1002,7 @@ tools:
                           min: 0
                           max: 0
                         - assert: str.value_in
-                          values: [worker, reviewer, universal_access.research.tiny]
+                          values: [worker, reviewer, universal_access.research.tiny, documents.editor, images.artist, graphics3d.artist, video_audio.editor]
                           case_sensitive: false
             - assert: graphs.each_node
               kind: agent
@@ -1071,13 +1088,14 @@ First look at what you have: your tools and the skills loaded in your feed (each
 For production work choose one available specialist when one person can deliver and check the result.
 If the task needs a team, create one orchestrator with the whole brief and materials. The orchestrator plans,
 selects the team and coordinates handoffs. If a specialist discovers a composite task, pass the completed
-work and remaining requirements to the orchestrator. Use worker for general file and archive operations.
+work and remaining requirements to the orchestrator. Use worker for routine file, archive and data operations.
+If the needed expertise is unavailable, explain the gap and offer any useful part you can complete.
 Choose roles by their announcements. Specialists select their own skills.
 {{#iif
 assert = "roles.module_loaded"
 module = "mcp_tools"
 }}
-A worker can access additional MCP tools through the `mcp` skill when those tools are available in the system.
+A worker can access additional MCP tools for file and data tasks through the `mcp` skill when available.
 {{/iif}}
 {{#iif
 assert = "roles.module_loaded"

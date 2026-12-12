@@ -5,12 +5,13 @@ import importlib
 import io
 import os
 import zipfile
+from pathlib import Path
 
 from kernel.entities.chunks import BinaryChunk, TextChunk
 from kernel.entities.message import Message
 from tests._support import world
 from tests.stand.documents.test_tools import _positioned_pdf
-from tests.stand.skills._support import COPIES, SkillsStandCase, as_module, module_set
+from tests.stand.skills._support import COPIES, SkillsStandCase, as_module
 
 
 class DocumentWorkflowTest(SkillsStandCase):
@@ -26,12 +27,11 @@ class DocumentWorkflowTest(SkillsStandCase):
     async def _role(self, name):
         self.allow_loud('roles.unknown_tool_in_role', 'roles.grouping_overflow')
         agent = self.agent()
-        folder, _ = module_set(self.COPIES)
-        role = os.path.join(folder, 'roles', '.roles', f'{name}.md')
-        await self.call_module_async('roles', 'roles_set', agent, role)
+        await self.call_module_async('roles', 'roles_set', agent, name)
         return agent
 
     async def _load(self, agent, name):
+        self.assertTrue(self.allowed(agent, 'load_skill', {'skill_name': name}), name)
         out = await self.tool(agent, 'load_skill', (('skill_name', name),))
         self.assertIn(f'Skill {name} loaded', out.text)
 
@@ -71,10 +71,62 @@ class DocumentWorkflowTest(SkillsStandCase):
         message = self._last.get(activity)
         return () if message is None else message.chunks_non_atomic()
 
-    async def test_worker_can_generate_qr_with_either_skill(self):
+    async def test_layout_examples_from_the_editor_skill(self):
+        agent = await self._role('documents.editor')
+        for skill in ('documents-making', 'documents-design', 'color-and-light', 'files'):
+            await self._load(agent, skill)
+        folder = Path(self.catalog().find('documents-making').folder) / 'references'
+        for ext in ('pptx', 'xlsx'):
+            with self.subTest(format=ext):
+                reference = folder / f'{ext}-layout.md'
+                example = reference.read_text(encoding='utf-8')
+                script = example.split('```python\n')[-1].split('\n```')[0]
+                read = await self._checked(agent, 'read_file', (('path', str(reference)), ('line_numbers', 'false')))
+                self.assertIn(script, ''.join(c.text for c in read if isinstance(c, TextChunk)))
+                source = os.path.join(self.workspace, f'{ext}.py')
+                world.write_bytes(source, script.encode())
+                chunks = await self._checked(agent, 'run_python_file', (
+                    ('path', source), ('packages', 'Documents'), ('context', 'Make the visitor comparison')))
+                outputs = [c for c in chunks if isinstance(c, BinaryChunk)]
+                self.assertEqual(len(outputs), 1, [c.text for c in chunks if isinstance(c, TextChunk)])
+                document = outputs[0]
+                self.assertEqual(document.visible_name, f'visits.{ext}')
+                with zipfile.ZipFile(io.BytesIO(await document.read_all_async())) as book:
+                    self.assertIsNone(book.testzip())
+                    if ext == 'pptx':
+                        self.assertIn(b'+25 %', book.read('ppt/slides/slide1.xml'))
+                        slide = book.read('ppt/slides/slide2.xml')
+                        self.assertIn('Выходные'.encode(), slide)
+                        self.assertIn(b'006963', slide.upper())
+                    else:
+                        sheet = book.read('xl/worksheets/sheet1.xml')
+                        for value in (b'SUM(B2:B3)', b'C3-B3', b'B2', b'400'):
+                            self.assertIn(value, sheet)
+                        self.assertIn(b'FF142B45', book.read('xl/styles.xml').upper())
+                self._post(agent, document, author=self.root)
+                for page in (('1', '2') if ext == 'pptx' else ('1',)):
+                    pages = await self._checked(agent, 'render_page', (('file_path', (document,)), ('page', page)))
+                    self.assertTrue(any(isinstance(c, BinaryChunk) for c in pages), pages)
+
+    async def test_design_guidance_for_review_and_consultation(self):
+        for role in ('reviewer', 'consultant'):
+            agent = await self._role(role)
+            for skill in ('documents-design', 'color-and-light'):
+                await self._load(agent, skill)
+            self.assertEqual(self.allowed(agent, 'load_skill', {'skill_name': 'documents-making'}),
+                             role == 'consultant')
+            self.assertFalse(self.allowed(agent, 'create_document', {'format': 'docx', 'content': 'sample'}))
+            folder = Path(self.catalog().find('documents-design').folder) / 'references'
+            for topic in ('publications', 'presentations', 'spreadsheets', 'data-visualization'):
+                path = str(folder / (topic + '.md'))
+                chunks = await self._checked(agent, 'read_file', (('path', path),))
+                self.assertTrue(any(isinstance(c, TextChunk) and 'SPDX-License-Identifier' in c.text
+                                    for c in chunks), (role, topic, chunks))
+
+    async def test_editor_can_generate_qr_with_either_skill(self):
         for skill in ('documents-qr', 'documents-making'):
             with self.subTest(skill=skill):
-                agent = await self._role('worker')
+                agent = await self._role('documents.editor')
                 await self._load(agent, skill)
                 result, = await self._say(agent, 'tool: generate_qr\ndata: https://example.org/report',
                                           'generate_qr')
@@ -83,7 +135,7 @@ class DocumentWorkflowTest(SkillsStandCase):
 
     async def test_layout_check_by_path_with_each_document_skill(self):
         world.write_bytes(os.path.join(self.workspace, 'pages.pdf'), _positioned_pdf())
-        for role, skill in (('reviewer', 'documents-reading'), ('worker', 'documents-making')):
+        for role, skill in (('reviewer', 'documents-reading'), ('documents.editor', 'documents-making')):
             with self.subTest(skill=skill):
                 agent = await self._role(role)
                 await self._load(agent, skill)
@@ -93,8 +145,8 @@ class DocumentWorkflowTest(SkillsStandCase):
                 self.assertIsInstance(result[0], TextChunk)
                 self.assertIn('PDF · page 2', result[0].text)
 
-    async def test_worker_merges_pdf_and_reads_text_data_using_documents(self):
-        agent = await self._role('worker')
+    async def test_editor_merges_pdf_and_reads_text_data_using_documents(self):
+        agent = await self._role('documents.editor')
         await self._load(agent, 'documents-making')
         source = os.path.join(self.workspace, 'report.pdf')
         output = os.path.join(self.workspace, 'selection.pdf')
@@ -121,8 +173,8 @@ print("verified selection")
             ('context', 'Assemble and verify selected pages')))
         self.assertIn('verified selection', ''.join(chunk.text for chunk in chunks if isinstance(chunk, TextChunk)))
 
-    async def test_worker_saves_chart_and_decodes_qr_with_document_skill(self):
-        agent = await self._role('worker')
+    async def test_editor_saves_chart_and_decodes_qr_with_document_skill(self):
+        agent = await self._role('documents.editor')
         await self._load(agent, 'documents-making')
         source = os.path.join(self.workspace, 'assets.py')
         chart = os.path.join(self.workspace, 'activity.svg')
@@ -147,8 +199,8 @@ print("verified assets")
         self.assertIn('verified assets', ''.join(chunk.text for chunk in chunks if isinstance(chunk, TextChunk)))
         self.assertIn(b'second count', world.read_bytes(chart))
 
-    async def test_worker_saved_script_reopens_slide_geometry(self):
-        agent = await self._role('worker')
+    async def test_editor_saved_script_reopens_slide_geometry(self):
+        agent = await self._role('documents.editor')
         await self._load(agent, 'documents-making')
         source = os.path.join(self.workspace, 'geometry.py')
         target = os.path.join(self.workspace, 'slides.pptx')
@@ -179,7 +231,7 @@ print("checked geometry")
     async def test_document_skills_can_read_every_granted_package_section(self):
         catalog = importlib.import_module('modules.typhon_heavy.state').CATALOG
         for role, skill, names in (
-            ('worker', 'documents-making', ('Documents', 'Codes', 'Matplotlib')),
+            ('documents.editor', 'documents-making', ('Documents', 'Codes', 'Matplotlib')),
             ('reviewer', 'documents-reading', ('Documents', 'Codes')),
         ):
             agent = await self._role(role)
@@ -197,17 +249,15 @@ print("checked geometry")
                         self.assertTrue(prompt)
                         self.assertEqual(''.join(c.text for c in chunks), prompt)
 
-    async def test_worker_edits_diagrams_with_published_recipes(self):
-        from pathlib import Path
-        agent = await self._role('worker')
+    async def test_editor_edits_diagrams_with_published_recipes(self):
+        agent = await self._role('documents.editor')
         await self._load(agent, 'documents-making')
         help_chunks = await self._checked(agent, 'describe_package', (('package', 'Documents'),
                                      ('section', 'office_lines'), ('context', 'Find drawing line properties')))
         help_text = ''.join(c.text for c in help_chunks)
         for word in ("line.reset('dash')", 'compound', 'custom_dash', 'tail_end', 'miter_limit'):
             self.assertIn(word, help_text)
-        folder, _ = module_set(self.COPIES)
-        ref = Path(folder, 'documents/.skills/documents-making/references/office-lines.md')
+        ref = Path(self.catalog().find('documents-making').folder) / 'references' / 'office-lines.md'
         recipes = ref.read_text(encoding='utf-8').split('```python\n')[1:]
         self.assertEqual(len(recipes), 3)
 
@@ -247,7 +297,7 @@ print("Created")
         source = os.path.join(self.workspace, 'meeting notes.docx')
         target = os.path.join(self.workspace, 'approved.docx')
         world.write_bytes(source, engine.create('Draft', to='docx'))
-        writer = await self._role('worker')
+        writer = await self._role('documents.editor')
         await self._load(writer, 'documents-making')
         help_chunks = await self._checked(writer, 'describe_package', (('package', 'Documents'),
                                            ('section', 'office_xml'), ('context', 'Find the low-level Word operations')))
@@ -315,8 +365,8 @@ print(r.text, r.bold, r.element.find(docx.oxml.ns.qn('w:rPr')).partname)
         self.assertIsInstance(binary[0], BinaryChunk)
         self.assertIn('The balance is unchanged.', ''.join(chunk.text for chunk in answer))
 
-    async def test_worker_converts_untyped_markdown_by_path_with_one_skill(self):
-        agent = await self._role('worker')
+    async def test_editor_converts_untyped_markdown_by_path_with_one_skill(self):
+        agent = await self._role('documents.editor')
         await self._load(agent, 'documents-making')
         for name, encoding, standard, margin in (
             ('Деловая записка.md', 'utf-8-sig', '', b'w:left="1134"'),
@@ -337,7 +387,7 @@ print(r.text, r.bold, r.element.find(docx.oxml.ns.qn('w:rPr')).partname)
                 self.assertNotIn('\ufeff', xml.decode())
 
     async def test_making_skill_appends_slide_by_path(self):
-        agent = await self._role('worker')
+        agent = await self._role('documents.editor')
         await self._load(agent, 'documents-making')
         engine = importlib.import_module('modules.documents.engine')
         source = engine.create('<presentation><slide><h1>Original</h1></slide></presentation>',
@@ -351,7 +401,7 @@ print(r.text, r.bold, r.element.find(docx.oxml.ns.qn('w:rPr')).partname)
             self.assertIn(b'New title', package.read('ppt/slides/slide2.xml'))
 
     async def test_making_skill_appends_sheet_to_file_by_path(self):
-        agent = await self._role('worker')
+        agent = await self._role('documents.editor')
         await self._load(agent, 'documents-making')
         engine = importlib.import_module('modules.documents.engine')
         source = engine.create('<workbook><sheet name="Base"><p>Original</p></sheet></workbook>',
@@ -365,8 +415,8 @@ print(r.text, r.bold, r.element.find(docx.oxml.ns.qn('w:rPr')).partname)
         self.assertEqual(workbook.get_cell('Base', 'A1'), 'Original')
         self.assertEqual(workbook.get_cell('Stock', 'A1'), 'New label')
 
-    async def test_worker_can_attach_svg_by_its_file_name(self):
-        agent = await self._role('worker')
+    async def test_editor_can_attach_svg_by_its_file_name(self):
+        agent = await self._role('documents.editor')
         await self._load(agent, 'documents-making')
         name = 'Схема цеха.svg'
         source = (b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 8">'
@@ -381,8 +431,8 @@ print(r.text, r.bold, r.element.find(docx.oxml.ns.qn('w:rPr')).partname)
             self.assertTrue(archive.read('word/media/image1.png').startswith(b'\x89PNG'))
             self.assertIn(b'<w:drawing>', archive.read('word/document.xml'))
 
-    async def test_worker_convert_checks_source_and_file_permission_separately(self):
-        agent = await self._role('worker')
+    async def test_editor_convert_checks_source_and_file_permission_separately(self):
+        agent = await self._role('documents.editor')
         await self._load(agent, 'documents-making')
         world.write_bytes(os.path.join(self.workspace, 'bad.md'), b'# text\x00with binary payload')
         outside = os.path.join(self.tmp_dir(), 'outside.md')
@@ -415,9 +465,9 @@ print(r.text, r.bold, r.element.find(docx.oxml.ns.qn('w:rPr')).partname)
             arguments['packages'] = 'Documents; NoSuchPackage'
             self.assertFalse(self.allowed(agent, 'run_python', arguments))
 
-    async def test_worker_can_combine_document_and_image_packages(self):
+    async def test_editor_can_combine_document_and_image_packages(self):
         for skills in (('documents-reading', 'images-basics'), ('images-basics', 'documents-reading')):
-            agent = await self._role('worker')
+            agent = await self._role('documents.editor')
             for name in skills:
                 await self._load(agent, name)
             arguments = {'script': '1', 'context': 'Check declared packages', 'packages': 'Documents ;  Pillow'}
@@ -443,8 +493,8 @@ print(r.text, r.bold, r.element.find(docx.oxml.ns.qn('w:rPr')).partname)
         refused = await self._checked(agent, 'run_python', args + (('paths', path + ' rw'),))
         self.assertIn('refused by the pre-launch check', ''.join(chunk.text for chunk in refused))
 
-    async def test_worker_revises_markdown_with_documents_making_alone(self):
-        agent = await self._role('worker')
+    async def test_editor_revises_markdown_with_documents_making_alone(self):
+        agent = await self._role('documents.editor')
         await self._load(agent, 'documents-making')
         path = os.path.join(self.workspace, 'minutes.md')
         world.write_bytes(path, b'# Meeting\nDraft\n')

@@ -520,7 +520,7 @@ tools:
       skill_name:
         constraint: |
           assert: str.value_in
-          values: ["documents-reading", "documents-making"]
+          values: ["documents-reading", "documents-making", "documents-design", "color-and-light"]
           case_sensitive: false
   - tool: get_alive_parent_id
     arguments:
@@ -600,7 +600,8 @@ FMAOS is an old name in paths and sources. Say Intergentum.
 An agent's message has a sender line such as "From:" or "От:". A message the human writes in your feed has no
 agent sender line.
 
-- **A delegated question:** answer with `finish_task` once you have the result. The answer goes to your creator.
+- **A delegated question.**
+  *Important!* At the end run the tool **finish_task** with the answer for your creator.
   If you need a clarification first, ask the nearest live parent through `get_alive_parent_id` and `send_message`.
 - **A direct consultation:** this starts when your creator explicitly asks you to talk directly with the human,
   or when the human addresses you directly. Respond in plain text in your feed and end the turn without a tool

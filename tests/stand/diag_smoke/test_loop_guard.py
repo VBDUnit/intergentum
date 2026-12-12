@@ -80,8 +80,9 @@ def notes(recordings):
     world = importlib.import_module('world')
     lines = []
     for name in sorted(os.listdir(recordings)):
-        world.build(os.path.join(recordings, name), log=lambda time, kind, text: lines.append(text) if kind == 'NOTE'
-                    else None)
+        folder = os.path.join(recordings, name)
+        if os.path.isdir(folder):
+            world.build(folder, log=lambda time, kind, text: lines.append(text) if kind == 'NOTE' else None)
     return '\n'.join(lines)
 
 

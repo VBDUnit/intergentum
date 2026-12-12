@@ -106,3 +106,52 @@ For an editable data chart use a native `<chart>`. Keep its labels and units vis
 If you can see the page image, inspect the actual slide at reading size. Check title, figure, caption, clipping
 and overlap. A blank or incomplete area warrants a check of the stored image and its placement, as described
 in `documents-reading`.
+
+## A finding followed by a comparison
+
+Use this pattern when a reader first needs the scale of a change and then needs to see where it came from.
+The sample counts are visits in two equal periods. The title, figures and labels remain editable. Use a
+fresh name under `feed_attachments_dir` for each revision. Run with `packages="Documents"`.
+
+```python
+from pptx import Presentation
+from pptx.util import Pt
+from pptx.dml.color import RGBColor
+
+deck = Presentation()
+deck.slide_width = Pt(960)
+deck.slide_height = Pt(540)
+ink = RGBColor(20, 43, 69)
+accent = RGBColor(0, 105, 99)
+muted = RGBColor(74, 91, 112)
+
+def label(page, x, y, width, height, text, size, color, strong=False):
+    box = page.shapes.add_textbox(Pt(x), Pt(y), Pt(width), Pt(height))
+    box.text = text
+    font = box.text_frame.paragraphs[0].runs[0].font
+    font.name = "Arial"
+    font.size = Pt(size)
+    font.color.rgb = color
+    font.bold = strong
+
+first = deck.slides.add_slide(deck.slide_layouts[6])
+label(first, 52, 36, 840, 44, "ПОСЕЩАЕМОСТЬ    /    II квартал", 19, muted, True)
+label(first, 48, 122, 840, 150, "+25 %", 104, accent, True)
+label(first, 52, 298, 850, 66, "С 800 до 1 000 посещений", 42, ink, True)
+label(first, 52, 394, 850, 64, "Весь прирост пришёлся на выходные.", 27, ink)
+
+second = deck.slides.add_slide(deck.slide_layouts[6])
+label(second, 52, 36, 850, 78, "В выходные посещений вдвое больше", 33, ink, True)
+for x, heading in [(52, "Посещения"), (402, "I квартал"), (684, "II квартал")]:
+    label(second, x, 161, 248, 48, heading, 22, muted)
+for y, name, before, after, tone in [(226, "Будни", "600", "600", ink),
+                                     (310, "Выходные", "200", "400", accent)]:
+    for x, text in [(52, name), (402, before), (684, after)]:
+        label(second, x, y, 264, 64, text, 34, tone, True)
+label(second, 52, 446, 856, 56, "Источник данных для примера — учебный набор", 18, muted)
+deck.save(feed_attachments_dir + "/visits.pptx")
+```
+
+Reopen the delivered attachment, verify both slides and the four counts. Inspect title widths and matching
+column starts in a render. If the longest translated title wraps, reserve another line or shorten the title
+without changing its claim. For a live talk you could reveal the comparison first and pause before the total.

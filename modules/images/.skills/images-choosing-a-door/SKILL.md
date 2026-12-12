@@ -20,7 +20,7 @@ For raster creation and edits that Pillow supports, load `images-basics` and run
 | Paint, transform, blend or correct a raster | `images-basics`, saved Pillow script |
 | Convert a typed RAW attachment | `images-basics`, pass the original attachment to the conversion tool |
 | Create an illustration | `images-basics`, its drawing reference before making the first silhouette |
-| Keep an Office shape, text or chart editable | `documents-making`, edit the document object |
+| Keep an Office shape, text or chart editable | An editor with `documents-making` edits the object. If outside your role, give the manager the artwork and edit requirements for the editor. |
 | Edit SVG source or view a vector at delivery size | `images-vector`, inspect source or render explicitly |
 | Stage motion, assemble frames or review a loop | `images-animation`, plan key poses and timing |
 | Read visible content or review a draft visually | `images-looking` |

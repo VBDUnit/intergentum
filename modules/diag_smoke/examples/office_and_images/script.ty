@@ -45,9 +45,9 @@ def agent(request):
     step = request.count("SMOKESTEP ")
     cwd = cwd_of(request)
     if step == 0:
-        return "SMOKESTEP 0\ntool: run_python\nscript: |\n  print(\"C\" + \"WD<\" + os.getcwd() + \">\")\n"
+        return skill(0, "documents-making")
     if step == 1:
-        return skill(1, "documents-making")
+        return "SMOKESTEP 1\ntool: run_python\nscript: |\n  print(\"C\" + \"WD<\" + os.getcwd() + \">\")\n"
     if step == 2:
         return skill(2, "documents-reading")
     if step == 3:

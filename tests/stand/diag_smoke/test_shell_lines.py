@@ -33,7 +33,7 @@ class ShellLinesTest(SmokeStandCase):
             shutil.copytree(run, os.path.join(keep, os.path.basename(run)))
         where = f'{answer}\n--- conversation: {os.path.join(run, "conversation.md")}'
         # Сценарий проверяет рабочую папку, черновик SafeShell и публикацию из Python.
-        self.assertIn('SMOKE DONE: missing= exits=7 crashes=0', answer, where)
+        self.assertIn('SMOKE DONE: missing= exits=9 crashes=0', answer, where)
         work = os.path.join(run, 'workdir')
         for name in ('grad.png', 'white.png', 'pair.png'):
             with open(os.path.join(work, name), 'rb') as stream:

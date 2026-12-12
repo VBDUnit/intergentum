@@ -35,7 +35,6 @@ FILES = ('roles/.roles/concierge.md', 'roles/.roles/skill_author.md', 'roles/.ro
 #: Права окна интерфейса своих модулей: человеку в окне можно всё (решение владельца 03.11) — `const.true` везде.
 WINDOW_FILES = ('roles/.gui/rights/roles.yaml', 'skills/.gui/rights/skills.yaml', 'compress/.gui/rights/compress.yaml',
                 'basic_tools/.gui/rights/settings.yaml', 'files/.gui/rights/files.yaml')
-SKIP = {'video_audio'}
 #: Утверждение «вызов разрешил человек» (модуль gui).
 CONFIRM = 'gui.user_confirmed'
 
@@ -334,7 +333,7 @@ class StockRightsTest(SnapshotsAsyncContractCase):
         os.makedirs(modules)
         for name in os.listdir(os.path.join(ROOT, 'modules')):
             source = os.path.join(ROOT, 'modules', name)
-            if name in SKIP or name == '__pycache__':
+            if name == '__pycache__':
                 continue
             (shutil.copytree if os.path.isdir(source) else shutil.copy)(source, os.path.join(modules, name))
         self.workdir = os.path.join(folder, 'workspace')
@@ -544,7 +543,7 @@ class StockRightsTest(SnapshotsAsyncContractCase):
         await install(self.root, 'concierge')
         with as_module('tester'):
             attachment = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(b'brief')
-        for role in ('orchestrator', 'images.artist', 'documents.editor', 'graphics3d.artist'):
+        for role in ('orchestrator', 'images.artist', 'documents.editor', 'graphics3d.artist', 'video_audio.editor'):
             self.assertTrue(await recruit(self.root, role, attachments=(attachment,)), role)
         await install(self.caller, 'orchestrator')
         await install(self.descendant, 'orchestrator')
@@ -556,17 +555,35 @@ class StockRightsTest(SnapshotsAsyncContractCase):
         self.assertFalse(await recruit(self.caller, 'images.artist', additional_roles='coder'))
         self.assertTrue(await recruit(self.caller, 'universal_access.research.tiny'))
 
-        for role, skill, outside in (('images.artist', 'images-vector', 'documents-making'),
-                                     ('documents.editor', 'documents-making', 'threed-cad'),
-                                     ('graphics3d.artist', 'threed-cad', 'video-audio-synthesis')):
+        for agent in (self.root, self.caller):
+            self.assertTrue(await permitted(agent, 'calculate', expression='2 + 3'))
+
+        for role, skills, outside in (
+                ('images.artist', ('images-vector', 'images-color-diagnostics'), 'documents-making'),
+                ('documents.editor', ('documents-making', 'documents-design'), 'threed-cad'),
+                ('graphics3d.artist', ('threed-cad', 'images-vector', 'images-color-diagnostics'), 'video-audio-synthesis'),
+                ('video_audio.editor', ('video-audio-basics', 'video-audio-synthesis', 'images-color-diagnostics'), 'threed-cad')):
             await install(self.grand, role)
-            for name in (skill, 'files', 'archives-basics', 'images-looking'):
+            self.assertTrue(await permitted(self.grand, 'calculate', expression='2 + 3'), role)
+            self.assertFalse(await permitted(self.grand, 'calculate', expression='x' * 4001), role)
+            for name in (*skills, 'files', 'archives-basics', 'images-looking', 'color-and-light'):
                 self.assertTrue(await permitted(self.grand, 'load_skill', skill_name=name), (role, name))
             self.assertFalse(await permitted(self.grand, 'load_skill', skill_name=outside))
             self.assertFalse(await recruit(self.grand, role))
             self.assertTrue(await permitted(self.grand, 'send_message', target_activity_id=self.descendant.value,
                                             text='preview', chunks=(attachment,)))
             self.assertTrue(await permitted(self.grand, 'finish_task', answer='Final', attachments=(attachment,)))
+
+        await install(self.grand, 'worker')
+        for skill in ('files', 'archives-basics', 'archives-safety', 'naming', 'python-scripting'):
+            self.assertTrue(await permitted(self.grand, 'load_skill', skill_name=skill), skill)
+        for skill in ('documents-making', 'documents-design', 'images-basics', 'threed-cad',
+                      'video-audio-basics', 'audio-reading-spectrogram', 'color-and-light'):
+            self.assertFalse(await permitted(self.grand, 'load_skill', skill_name=skill), skill)
+        for package in ('Documents', 'Pillow', 'ThreeD', 'OpenCV'):
+            self.assertFalse(await permitted(self.grand, 'run_python', script='print(1)', packages=package))
+        self.assertTrue(await permitted(self.grand, 'finish_task', answer='Files', attachments=(attachment,)))
+        await install(self.grand, 'documents.editor')
 
         peer = self.agent(self.caller, self.room_id)
         for tool in ('graph_add_edge', 'graph_remove_edge'):
@@ -625,6 +642,67 @@ class StockRightsTest(SnapshotsAsyncContractCase):
             self.kernel.activities.kernel_delete_activity_atomic(last)
         self.assertTrue(await recruit(self.descendant, 'documents.editor'))
 
+    def _post_call(self, agent, call):
+        with as_module('tester'):
+            self.kernel.activities.kernel_add_message_atomic(agent, Message((TextChunk(call),), author=agent))
+
+    def _received(self, agent, chunk):
+        return any(chunk in message.chunks_non_atomic()
+                   for message in self.kernel.activities.kernel_get_feed_messages_non_atomic(agent))
+
+    async def _delegate(self, manager, role, source, task):
+        acts = self.kernel.activities
+        before = set(acts.kernel_get_descendants_atomic(self.room_id))
+        self._post_call(manager, f'tool: create_agent\nrole: {role}\ntask: {task}\n'
+                                 f'attachments: {source.attachment_reference}')
+
+        def new_agents():
+            return [aid for aid in acts.kernel_get_descendants_atomic(self.room_id) if aid not in before
+                    and acts.kernel_get_activity_info_atomic(aid).kind == 'agent' and self._received(aid, source)]
+
+        self.assertTrue(await self.wait_for(new_agents), role)
+        child, = new_agents()
+        return child
+
+    async def test_specialist_escalates_to_either_manager_and_returns_the_human_change(self):
+        acts = self.kernel.activities
+
+        with as_module('tester'):
+            await self.kernel.modules.kernel_call_module_function_async('roles', 'roles_set', self.caller, 'concierge')
+            original = acts.kernel_create_binary_chunk_from_bytes_atomic(b'approved draft')
+            acts.kernel_add_message_atomic(self.caller, Message((original,), author=self.root))
+
+        async def escalate(editor, manager, revision):
+            with as_module('tester'):
+                draft = acts.kernel_create_binary_chunk_from_bytes_atomic(revision)
+                acts.kernel_add_message_atomic(editor, Message((draft,), author=self.root))
+            self._post_call(editor, f'tool: send_message\ntarget_activity_id: {manager.value}\n'
+                                    'text: The human requested an illustration. This part needs an artist.\n'
+                                    f'chunks: {draft.attachment_reference}')
+            self.assertTrue(await self.wait_for(lambda: self._received(manager, draft)))
+            self._post_call(editor, 'tool: finish_task\nanswer: Partial. Human requested art outstanding.')
+            await self.wait_gone(self.kernel, editor)
+            return draft
+
+        task = 'Complete the revised edition.'
+        direct = await self._delegate(self.caller, 'documents.editor', original, task)
+        partial = await escalate(direct, self.caller, b'first revision')
+        coordinator = await self._delegate(self.caller, 'orchestrator', partial, task)
+        editor = await self._delegate(coordinator, 'documents.editor', partial, task)
+        revised = await escalate(editor, coordinator, b'second revision')
+        artist = await self._delegate(coordinator, 'images.artist', revised, task)
+        with as_module('tester'):
+            result = acts.kernel_create_binary_chunk_from_bytes_atomic(b'requested artwork')
+            acts.kernel_add_message_atomic(artist, Message((result,), author=self.root))
+        for sender, parent in ((artist, coordinator), (coordinator, self.caller)):
+            self._post_call(sender, 'tool: finish_task\nanswer: Included the art requested by the human.\n'
+                                    f'attachments: {result.attachment_reference}')
+            self.assertTrue(await self.wait_for(lambda: self._received(parent, result)))
+            await self.wait_gone(self.kernel, sender)
+            self.assertTrue(any('requested by the human' in c.text
+                                for message in acts.kernel_get_feed_messages_non_atomic(parent)
+                                for c in message.chunks_non_atomic() if isinstance(c, TextChunk)))
+
     async def test_literature_handoff_with_a_manuscript(self):
         acts = self.kernel.activities
         with as_module('tester'):
@@ -650,40 +728,23 @@ class StockRightsTest(SnapshotsAsyncContractCase):
         self.assertFalse(await allowed(self.caller, 'create_agent', role='literature.author', task='Read.',
                                        attachments=(manuscript,) * 17))
 
-        def say(agent, call):
-            with as_module('tester'):
-                acts.kernel_add_message_atomic(agent, Message((TextChunk(call),), author=agent))
-
-        async def create(sender, role):
-            before = set(acts.kernel_get_descendants_atomic(self.room_id))
-            say(sender, f'tool: create_agent\nrole: {role}\ntask: Read the manuscript.\n'
-                        f'attachments: {manuscript.visible_name}')
-
-            def children():
-                return [aid for aid in acts.kernel_get_descendants_atomic(self.room_id) if aid not in before
-                        and acts.kernel_get_activity_info_atomic(aid).kind == 'agent'
-                        and any(manuscript in m.chunks_non_atomic() for m in acts.kernel_get_feed_messages_non_atomic(aid))]
-
-            self.assertTrue(await self.wait_for(children), role)
-            child, = children()
-            return child
-
-        coordinator = await create(self.caller, 'orchestrator')
-        await create(coordinator, 'images.artist')
-        author = await create(self.caller, 'literature.author')
-        await create(author, 'documents.editor')
-        adviser = await create(author, 'literature.adviser')
+        task = 'Read the manuscript.'
+        coordinator = await self._delegate(self.caller, 'orchestrator', manuscript, task)
+        await self._delegate(coordinator, 'images.artist', manuscript, task)
+        await self._delegate(coordinator, 'documents.editor', manuscript, task)
+        await self._delegate(coordinator, 'reviewer', manuscript, task)
+        author = await self._delegate(self.caller, 'literature.author', manuscript, task)
+        await self._delegate(author, 'documents.editor', manuscript, task)
+        adviser = await self._delegate(author, 'literature.adviser', manuscript, task)
         self.assertTrue(await allowed(adviser, 'finish_task', answer='Finished.'))
         with as_module('tester'):
             review = acts.kernel_create_binary_chunk_from_bytes_atomic(b'review notes')
             acts.kernel_add_message_atomic(adviser, Message((review,), author=self.root))
-        say(adviser, f'tool: finish_task\nanswer: Review attached.\nattachments: {review.visible_name}')
-        self.assertTrue(await self.wait_for(lambda: any(review in m.chunks_non_atomic()
-                                                        for m in acts.kernel_get_feed_messages_non_atomic(author))))
+        self._post_call(adviser, f'tool: finish_task\nanswer: Review attached.\nattachments: {review.attachment_reference}')
+        self.assertTrue(await self.wait_for(lambda: self._received(author, review)))
         await self.wait_gone(self.kernel, adviser)
-        say(author, f'tool: finish_task\nanswer: Manuscript reviewed.\nattachments: {review.visible_name}')
-        self.assertTrue(await self.wait_for(lambda: any(review in m.chunks_non_atomic()
-                                                        for m in acts.kernel_get_feed_messages_non_atomic(self.caller))))
+        self._post_call(author, f'tool: finish_task\nanswer: Manuscript reviewed.\nattachments: {review.attachment_reference}')
+        self.assertTrue(await self.wait_for(lambda: self._received(self.caller, review)))
         await self.wait_gone(self.kernel, author)
 
     async def test_concierge_checks_decoded_ask_user_choices(self):
@@ -824,6 +885,9 @@ class StockRightsTest(SnapshotsAsyncContractCase):
         links = [_link(SELF, 'w'), _link('w', 'p')]
         program = _program('p', 'script_node_python')
         self.assertIs(await self.check(graph, _graph([_agent('w', 'worker', 'reviewer'), program], links)), True)
+        for profile in ('documents.editor', 'images.artist', 'graphics3d.artist', 'video_audio.editor'):
+            self.assertIs(await self.check(graph, _graph([_agent('w', profile), program], links)), True)
+            self.assertIsNot(await self.check(graph, _graph([_agent('w', 'worker', profile), program], links)), True)
         for name in ('coder', 'CODER'):
             for node in (_agent('w', name), _agent('w', 'worker', name)):
                 self.assertIsNot(await self.check(graph, _graph([node, program], links)), True, node)

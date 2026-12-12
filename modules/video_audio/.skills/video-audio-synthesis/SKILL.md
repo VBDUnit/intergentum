@@ -12,7 +12,7 @@ per iteration. Ask for listening feedback when the task needs a judgement about 
 
 ## Tools you get and their limits
 
-Write your script once with `write_file` in the temporary folder your role permits (for example, `temp/sound.py`). Run its path with `run_python_file`, `packages: Pydub`, and the inputs, attachments and paths it needs. After an error or feedback on the output, inspect the relevant lines with `read_file_lines`, patch the same .py with `apply_diff` and rerun it on the input for that edit.
+If you lack script editing tools, load `files` first. Write your script once with `write_file` in the temporary folder your role permits (for example, `temp/sound.py`). Run its path with `run_python_file`, `packages: Pydub`, and the inputs, attachments and paths it needs. After an error or feedback on the output, inspect the relevant lines with `read_file_lines`, patch the same .py with `apply_diff` and rerun it on the input for that edit.
 
 - `describe_package` — documentation for the same packages allowed in `run_python_file.packages`. Before using a
   package, request its overview, then the relevant named `section` for full API details.

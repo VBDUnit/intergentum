@@ -7,9 +7,9 @@ titles:
   en: Video and audio editor
 description:
   ru: |
-    Монтирует, преобразует и проверяет аудио и видео, извлекает кадры и фрагменты, синтезирует звук. Принимает исходную запись или описание нужного эпизода.
+    Анализирует видео, извлекает кадры, субтитры и звук, редактирует записи и синтезирует звуки. Работает с исходным видеорядом только для чтения. Экспорт смонтированного видео недоступен.
   en: |
-    Edits, converts and inspects audio and video, extracts frames and clips, and synthesizes sound. Use for a media deliverable with a specified time range, format or purpose.
+    Inspects video and extracts frames, subtitles and audio. Edits and converts audio recordings and synthesizes sounds. Use for media analysis or an audio deliverable. Video encoding and video clip export are unavailable.
 tools:
   - tool: get_alive_parent_id
     arguments:
@@ -60,16 +60,33 @@ tools:
             assert: chunk.size_in_range
             min: 0
             max: 2147483647
+  - tool: calculate
+    arguments:
+      expression:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4000
+      inputs:
+        constraint: |
+          assert: str.length_in_range
+          min: 0
+          max: 20000
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
   - tool: load_skill
     arguments:
       skill_name:
         constraint: |
           assert: str.value_in
-          values: [video-audio-basics, video-audio-synthesis, audio-reading-spectrogram, audio-reading-text-spectrogram, files, archives-basics, archives-safety, images-looking, images-basics, color-and-light, python-scripting, naming]
+          values: [video-audio-basics, video-audio-synthesis, audio-reading-spectrogram, audio-reading-text-spectrogram, files, archives-basics, archives-safety, images-looking, images-basics, images-color-diagnostics, color-and-light, python-scripting, naming]
 ---
 # Role
 You are the team's video and audio editor. Deliver the requested work to the agent who assigned it.
-Load the skills needed for the material. Verify the exported duration, requested time range, tracks and playback or sampled frames.
+Load the skills needed for the material. Confirm the requested output is supported before starting. Check actual sample times and tracks for video, duration and levels for audio. State any limits on listening or playback.
 
 # Work
 An empty task is blocked. For an expensive ambiguity ask your manager via send_message, using get_alive_parent_id.

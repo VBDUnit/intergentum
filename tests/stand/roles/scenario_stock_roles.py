@@ -15,8 +15,18 @@ CONCIERGE = os.path.join(SOURCE_DIR, '.roles', 'concierge.md')
 #: `modules/basic_tools/tools/deliver.py`, `parent.py`, `tree.py`, `modules/inference/tools/finish_task.py`,
 #: `modules/gui/tools/ask_user.py`).
 EXPECTED = {
-    # Раскладка 05.11: консьерж создаёт роли из списка, отдаёт вложения только worker и reviewer; файлы — навыком
-    # `files`; `create_agent_room` снят; долгие тулы — через `run_in_background`.
+    'list_dir': {'max_line_length', 'path', 'max_depth', 'filter', 'format', 'max_lines'},
+    'get_file_info': {'path', 'format', 'context'},
+    'read_file': {'mode', 'path', 'max_len', 'line_numbers', 'context', 'stamp', 'encoding', 'format'},
+    'read_file_lines': {'context', 'start_line', 'end_line', 'path', 'from_line', 'to_line', 'line_numbers',
+                        'encoding', 'offset', 'limit'},
+    'read_binary_file': {'path', 'context'},
+    'search_files': {'query', 'path', 'scope', 'mode', 'include', 'max_results', 'context_lines', 'context'},
+    'read_file_part': {'path', 'context', 'encoding', 'from_percent', 'len_percent'},
+    'get_markdown_toc': {'path', 'context', 'encoding', 'max_level'},
+    'read_markdown_section': {'path', 'context', 'encoding', 'section', 'line_numbers'},
+    'read_multiple_files': {'paths', 'max_len_each', 'context', 'encoding'},
+    'calculate': {'expression', 'inputs', 'context'},
     'create_agent': {'role', 'task', 'attachments'},
     'send_message': {'target_activity_id', 'text', 'chunks', 'variants'},
     'list_descendants': {'max_generations', 'agents', 'tools', 'rooms'},

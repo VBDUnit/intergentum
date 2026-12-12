@@ -54,12 +54,12 @@ class AudioReadingSkillsTest(SkillsStandCase):
         return ('\n'.join(chunk.text for chunk in chunks if isinstance(chunk, TextChunk)),
                 [chunk for chunk in chunks if isinstance(chunk, BinaryChunk)])
 
-    async def test_worker_opens_each_atlas_and_renders_the_original_window(self):
+    async def test_editor_opens_each_atlas_and_renders_the_original_window(self):
         self.allow_loud('roles.unknown_tool_in_role', 'roles.grouping_overflow')
         for name in (GRAPH, TEXT, 'video-audio-basics'):
             await self.wait_skill(name)
         agent = self.agent()
-        await self.call_module_async('roles', 'roles_set', agent, 'worker')
+        await self.call_module_async('roles', 'roles_set', agent, 'video_audio.editor')
 
         def available():
             return set(self.call_module('recognizer', 'recognizer_list_allowed_tools', agent))
@@ -89,19 +89,19 @@ class AudioReadingSkillsTest(SkillsStandCase):
         await self.run_tool(agent, 'load_skill', skill_name='video-audio-basics')
         self.assertIn('audio_spectrogram', available())
         _, (original,) = await self.run_tool(agent, 'read_file', path=str(text_path.with_suffix('.wav')))
-        _, (png,) = await self.run_tool(agent, 'audio_spectrogram', audio=original.visible_name,
+        _, (png,) = await self.run_tool(agent, 'audio_spectrogram', audio=original.attachment_reference,
                                        **{'from': '24', 'to': '27', 'as': 'png', 'axes': 'true'})
         self.assertEqual(png.type_hint, 'image/png')
         _, (atlas_png,) = await self.run_tool(agent, 'read_file', path=str(image_path.with_name('tone-glide.png')))
         self.assertTrue(bytes(await atlas_png.read_all_async()) == bytes(await png.read_all_async()),
-                        'the worker should render the same PNG from the same source interval')
+                        'the editor should render the same PNG from the same source interval')
 
-        fresh, _ = await self.run_tool(agent, 'audio_spectrogram', audio=original.visible_name,
+        fresh, _ = await self.run_tool(agent, 'audio_spectrogram', audio=original.attachment_reference,
                                        **{'from': '25.8', 'to': '26.5', 'as': 'text'})
         self.assertIn('0:25.80-0:26.50', fresh)
 
         right_path = folders[GRAPH] / 'assets' / 'stereo-attack.wav'
         _, (stereo,) = await self.run_tool(agent, 'read_file', path=str(right_path))
-        measure, _ = await self.run_tool(agent, 'audio_measure', audio=stereo.visible_name, what='envelope',
+        measure, _ = await self.run_tool(agent, 'audio_measure', audio=stereo.attachment_reference, what='envelope',
                                          channel='1', **{'from': '0.48', 'to': '0.58'})
         self.assertIn('envelope', measure.casefold())

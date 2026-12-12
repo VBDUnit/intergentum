@@ -10,7 +10,7 @@ timeout_sec = 900
 
 [root]
 kind = "agent"
-role = "worker"
+role = "graphics3d.artist"
 
 [expect]
 files = ["part.stl", "bpy_scene.png", "bpy_scene.m3d"]

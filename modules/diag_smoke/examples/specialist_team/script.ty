@@ -38,7 +38,7 @@ def senior(r):
     if "Final slide accepted" in r:
         ref = attachment(r, ".pptx")
         if ref:
-            return finish("ROOT.DONE", "TEAM DELIVERED", ref)
+            return finish("ROOT.DONE", "TEAM DELIVERED with the revised title requested by the human.", ref)
     return "Waiting for the completed slide."
 
 def coordinator(r):
@@ -51,10 +51,24 @@ def coordinator(r):
     if "MANAGER.LINK" not in r:
         return call("MANAGER.LINK", "graph_add_edge", "from_activity_id: " + child(r, "images.artist") +
                     "\nto_activity_id: " + child(r, "documents.editor") + "\ndirection: both\ndescription: Supply the swatch.")
+    if "Exchange completed" not in r:
+        return "Waiting for the exchange."
+    if "MANAGER.UNLINK" not in r:
+        return call("MANAGER.UNLINK", "graph_remove_edge", "from_activity_id: " + child(r, "images.artist") +
+                    "\nto_activity_id: " + child(r, "documents.editor") + "\ndirection: both")
+    if "may not write any more" not in r:
+        return "Link removal unconfirmed."
+    if "MANAGER.RELEASE" not in r:
+        return call("MANAGER.RELEASE", "send_message", "target_activity_id: " + child(r, "images.artist") +
+                    "\ntext: Close the artwork assignment.")
     if "The human requested the new title" in r and "MANAGER.UPDATE" not in r:
         return call("MANAGER.UPDATE", "send_message", "target_activity_id: " + child(r, "documents.editor") +
                     "\ntext: The human requested the new title Harbour at dusk.")
     if "Verified slide edition" in r and "Swatch delivered" in r:
+        if "MANAGER.REVIEW" not in r:
+            return start("MANAGER.REVIEW", "reviewer", "Check the revised slide title.", attachment(r, ".pptx"))
+        if "Confirmed the revised title" not in r:
+            return "Waiting for the review."
         return finish("MANAGER.DONE", "Final slide accepted with the title requested by the human.", attachment(r, ".pptx"))
     return "Waiting for the two reports."
 
@@ -69,7 +83,14 @@ def artist(r):
         if ": Supply the swatch." in line and "— " in line and "ART.SEND" not in r:
             peer = line.split("— ")[-1].split(":")[0]
             return call("ART.SEND", "send_message", "target_activity_id: " + peer + "\ntext: Here is the swatch.\nchunks: " + attachment(r, ".png"))
-    if "Swatch received by editor" in r:
+    if "Swatch received by editor" in r and "ART.PARENT" not in r:
+        return call("ART.PARENT", "get_alive_parent_id", "agents: true")
+    if "ART.PARENT" in r and "ART.CONFIRM" not in r:
+        for line in r.splitlines():
+            if "nearest live ancestor: " in line:
+                boss = line.split("nearest live ancestor: ")[-1].split()[0]
+                return call("ART.CONFIRM", "send_message", "target_activity_id: " + boss + "\ntext: Exchange completed.")
+    if "Close the artwork assignment." in r:
         return finish("ART.DONE", "Swatch delivered", attachment(r, ".png"))
     return "Ready for the editor link."
 
@@ -78,6 +99,8 @@ def editor(r):
         return "Missing the editor brief."
     if "DOC.LOAD" not in r:
         return call("DOC.LOAD", "load_skill", "skill_name: documents-making")
+    if "DOC.DESIGN" not in r:
+        return call("DOC.DESIGN", "load_skill", "skill_name: documents-design")
     if "Here is the swatch." not in r:
         return "Waiting for the swatch."
     if "DOC.ACK" not in r:
@@ -103,6 +126,14 @@ def agent(request):
         if "Produce the illustrated slide." in request and "ROOT.START" not in request:
             return coordinator(request)
         return senior(request)
+    if "You are a reviewer:" in request:
+        if "CHECK.LOAD" not in request:
+            return call("CHECK.LOAD", "load_skill", "skill_name: documents-reading")
+        if "CHECK.READ" not in request:
+            return call("CHECK.READ", "read_document", "file_path: " + attachment(request, ".pptx"))
+        if "Harbour at dusk" in request:
+            return call("CHECK.DONE", "finish_task", "answer: Confirmed the revised title requested by the human.")
+        return "Title missing."
     if "You are the team's image artist." in request:
         return artist(request)
     if "You are the team's document editor." in request:

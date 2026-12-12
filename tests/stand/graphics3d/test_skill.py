@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Поставка CAD-навыка, его анонс и выдача прав штатному worker."""
+"""Поставка CAD-навыка, его анонс и выдача прав специалисту по 3D."""
 import ast
 import importlib
 import math
@@ -38,7 +38,7 @@ class CadSkillStand(SkillsStandCase):
         self.assertTrue(await self.wait_for(answer, CHILD_DEADLINE), tool)
         return answer()
 
-    async def test_stock_worker_loads_and_uses_the_cad_skill(self):
+    async def test_stock_artist_loads_and_uses_the_cad_skill(self):
         await self.wait_skill(SKILL)
         skill = self.catalog().find(SKILL)
         self.assertEqual(skill.module, 'graphics3d')
@@ -49,13 +49,13 @@ class CadSkillStand(SkillsStandCase):
         result = await self.tool(self.agent(), 'check_skill', (('path', str(draft)),))
         self.assertIn('No problems found', result.text)
 
-        # Оценка токенов бутафорским инференсом превышает бюджет worker и без CAD-навыка.
+        # Оценка токенов бутафорским инференсом превышает бюджет роли и без CAD-навыка.
         self.allow_loud('roles.grouping_overflow')
         # Эти тулы нужны для сборки штатной роли, но стенд не загружает их модули.
         self.register(self.kernel, 'finish_task', arguments=(A('answer'), A('attachments', 'chunks', optional=True)))
         self.register(self.kernel, 'set_my_name', arguments=(A('text'),))
         worker = self.agent()
-        await self.call_module_async('roles', 'roles_set', worker, 'worker')
+        await self.call_module_async('roles', 'roles_set', worker, 'graphics3d.artist')
         feeds = self.acts.kernel_get_feed_snapshot_non_atomic(worker).messages
         rights = [chunk.text for message in feeds if any(key.name == 'type' and value == 'tool'
                                                           for key, value in message.meta)
@@ -84,6 +84,7 @@ class CadSkillStand(SkillsStandCase):
             refusal = await self.call_from_feed(worker, 'read_file', **args)
             self.assertIn('Argument check', ''.join(c.text for c in refusal.chunks if isinstance(c, TextChunk)))
 
+        await self.call_from_feed(worker, 'load_skill', skill_name='images-vector')
         started = await self.call_from_feed(worker, 'scene_new', name='plate', unit='0.001')
         scene, = [chunk for chunk in started.chunks if isinstance(chunk, BinaryChunk)]
         steps = (
@@ -98,6 +99,12 @@ class CadSkillStand(SkillsStandCase):
             answer = await self.call_from_feed(worker, tool, scene=scene.visible_name, **arguments)
             files = [chunk for chunk in answer.chunks if isinstance(chunk, BinaryChunk)]
             self.assertEqual(len(files), 2 if tool == 'cad_sketch' else 1, answer.chunks)
+            if tool == 'cad_sketch':
+                sketch, = [c for c in files if c.visible_name.endswith('.svg')]
+                rendered = await self.call_from_feed(worker, 'image_render_vector',
+                                                     image=sketch.attachment_reference, size='320x240')
+                self.assertTrue(any(isinstance(c, BinaryChunk) and c.type_hint == 'image/png'
+                                    for c in rendered.chunks), rendered.chunks)
             scene, = [chunk for chunk in files if chunk.visible_name.endswith('.m3d')]
         micro3d = importlib.import_module('modules.graphics3d.lib.micro3d')
         restored = micro3d.decode_m3d(bytes(await scene.read_all_async())).scene
@@ -135,13 +142,13 @@ class CadSkillStand(SkillsStandCase):
         self.assertEqual(sum(isinstance(face.surface, micro3d.ConeSurface)
                              for face in body.payload.body().brep.faces()), 2)
 
-    async def test_worker_receives_mixed_shots_in_one_answer(self):
+    async def test_artist_receives_mixed_shots_in_one_answer(self):
         await self.wait_skill('threed-rendering')
         self.allow_loud('roles.grouping_overflow')
         self.register(self.kernel, 'finish_task', arguments=(A('answer'), A('attachments', 'chunks', optional=True)))
         self.register(self.kernel, 'set_my_name', arguments=(A('text'),))
         worker = self.agent()
-        await self.call_module_async('roles', 'roles_set', worker, 'worker')
+        await self.call_module_async('roles', 'roles_set', worker, 'graphics3d.artist')
         await self.call_from_feed(worker, 'load_skill', skill_name='threed-rendering')
 
         micro3d = importlib.import_module('modules.graphics3d.lib.micro3d')
@@ -181,14 +188,14 @@ class CadSkillStand(SkillsStandCase):
         self.assertEqual(seeded, await seeded_frame(17))
         self.assertNotEqual(seeded, await seeded_frame(18))
 
-    async def test_worker_measures_a_finished_shot(self):
+    async def test_artist_measures_a_finished_shot(self):
         for name in ('threed-lighting', 'images-color-diagnostics'):
             await self.wait_skill(name)
         self.allow_loud('roles.grouping_overflow')
         self.register(self.kernel, 'finish_task', arguments=(A('answer'), A('attachments', 'chunks', optional=True)))
         self.register(self.kernel, 'set_my_name', arguments=(A('text'),))
         worker = self.agent()
-        await self.call_module_async('roles', 'roles_set', worker, 'worker')
+        await self.call_module_async('roles', 'roles_set', worker, 'graphics3d.artist')
         for name in ('threed-lighting', 'images-color-diagnostics'):
             loaded = await self.call_from_feed(worker, 'load_skill', skill_name=name)
             self.assertIn(f'Skill {name} loaded.', loaded.chunks[0].text)
@@ -198,9 +205,35 @@ class CadSkillStand(SkillsStandCase):
             png = self.acts.kernel_create_binary_chunk_from_bytes_atomic(
                 lib.encode_png(pixels), type_hint='image/png', extension='png')
             self.acts.kernel_add_message_atomic(worker, Message((png,), author=worker))
-        measured = await self.tool(worker, 'image_color_diagnostics',
-                                   (('image', (png,)), ('rect', '2x1+1+0'), ('sampling', 'full')))
-        self.assertIn('255: 100% (2)', measured.text)
+        measured = await self.call_from_feed(worker, 'image_color_diagnostics', image=png.attachment_reference,
+                                             rect='2x1+1+0', sampling='full')
+        self.assertIn('255: 100% (2)', ''.join(c.text for c in measured.chunks if isinstance(c, TextChunk)))
+
+        await self.call_from_feed(worker, 'load_skill', skill_name='threed-rendering')
+        micro3d = importlib.import_module('modules.graphics3d.lib.micro3d')
+        masks = importlib.import_module('modules.graphics3d.lib.micro3d_masks')
+        histograms = []
+        for energy in (1.0, 60.0):
+            scene = micro3d.Scene()
+            world = masks.container(scene, create=True)
+            scene.add_box(parent=world)
+            scene.add_camera(name='Cam', parent=world, translation=(0, 0, 5))
+            scene.add_light(micro3d.AreaLight(intensity=energy), name='area', parent=world,
+                            translation=(2, 2, 4), target=(0, 0, 0))
+            with as_module('tester'):
+                source = self.acts.kernel_create_binary_chunk_from_bytes_atomic(
+                    micro3d.encode_m3d(scene), type_hint='model/x-m3d', extension='m3d')
+                self.acts.kernel_add_message_atomic(worker, Message((source,), author=worker))
+            result = await self.call_from_feed(worker, 'render_scene', scene=source.attachment_reference,
+                                               engine='CYCLES', samples='2', camera='Cam', seed='17',
+                                               resolution_x='32', resolution_y='24')
+            frame, = [c for c in result.chunks if isinstance(c, BinaryChunk)]
+            chart = await self.call_from_feed(worker, 'image_histogram', image=frame.attachment_reference,
+                                              rect='8x8+12+8', sampling='full')
+            images = [c for c in chart.chunks if isinstance(c, BinaryChunk)]
+            self.assertEqual(len(images), 1, chart.chunks)
+            histograms.append(bytes(await images[0].read_all_async()))
+        self.assertNotEqual(*histograms)
 
     async def test_artist_repairs_one_script_and_renders_the_saved_look(self):
         names = ('files', 'threed-rendering', 'threed-looking', 'images-color-diagnostics')
@@ -269,7 +302,7 @@ print("saved look")
                                              rect='8x8+32+24', sampling='full')
         self.assertIn('64', measured.chunks[0].text)
 
-    async def test_worker_font_file_and_bundled_fallback(self):
+    async def test_artist_font_file_and_bundled_fallback(self):
         from modules.graphics3d.lib import micro3d
         skill = 'threed-modeling'
         await self.wait_skill(skill)
@@ -277,7 +310,7 @@ print("saved look")
         self.register(self.kernel, 'finish_task', arguments=(A('answer'), A('attachments', 'chunks', optional=True)))
         self.register(self.kernel, 'set_my_name', arguments=(A('text'),))
         worker = self.agent()
-        await self.call_module_async('roles', 'roles_set', worker, 'worker')
+        await self.call_module_async('roles', 'roles_set', worker, 'graphics3d.artist')
         await self.call_from_feed(worker, 'load_skill', skill_name=skill)
         folder = Path(self.catalog().find(skill).folder) / 'scripts'
         work = Path(self.workspace)
@@ -349,15 +382,16 @@ print("applied", label.data.font.name)
         self.register(self.kernel, 'finish_task', arguments=(A('answer'), A('attachments', 'chunks', optional=True)))
         self.register(self.kernel, 'set_my_name', arguments=(A('text'),))
         worker = self.agent()
-        await self.call_module_async('roles', 'roles_set', worker, 'worker')
+        await self.call_module_async('roles', 'roles_set', worker, 'graphics3d.artist')
         await self.wait_skill('threed-lighting')
+        await self.call_from_feed(worker, 'load_skill', skill_name='files')
         await self.call_from_feed(worker, 'load_skill', skill_name='threed-lighting')
         folder = Path(self.catalog().find('threed-lighting').folder)
         workspace = Path(self.workspace)
         example = workspace / 'fill.py'
         shutil.copyfile(folder / 'scripts/fill_a_shadow_without_flattening.py', example)
 
-        # Execute the calculation printed in the reference through the ordinary worker role.
+        # Execute the calculation printed in the reference through the 3D artist role.
         response = await self.call_from_feed(worker, 'read_file', path=str(folder / 'references/power-and-colour.md'))
         displayed = '\n'.join(c.text for c in response.chunks if isinstance(c, TextChunk))
         reference = '\n'.join(line.split(NUMBER_ARROW, 1)[-1] for line in displayed.splitlines())
@@ -425,7 +459,7 @@ m3d.save(source)
                 self.assertAlmostEqual(data.size * unit, 0.12)
                 self.assertAlmostEqual(data.energy, 0.13)
 
-    async def test_stock_workers_discover_read_and_execute_examples(self):
+    async def test_stock_artists_discover_read_and_execute_examples(self):
         from tests.base import ROOT
         from modules.graphics3d.lib.micro3d import CADBody, decode_m3d, is_geometry
         from modules.graphics3d.lib.micro3d_masks.blender import LightData
@@ -442,7 +476,8 @@ m3d.save(source)
             await self.wait_skill(name)
             folder = Path(self.catalog().find(name).folder) / 'scripts'
             worker = self.agent()
-            await self.call_module_async('roles', 'roles_set', worker, 'worker')
+            await self.call_module_async('roles', 'roles_set', worker, 'graphics3d.artist')
+            await self.call_from_feed(worker, 'load_skill', skill_name='files')
             answer = await self.call_from_feed(worker, 'load_skill', skill_name=name)
             def text(message):
                 return '\n'.join(c.text for c in message.chunks if isinstance(c, TextChunk))

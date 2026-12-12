@@ -11,11 +11,11 @@ TOOL = 'image_color_diagnostics'
 
 
 class ColorDiagnosticsSkillTest(SkillsStandCase):
-    COPIES = COPIES + ('images',)
+    COPIES = COPIES + ('images', 'basic_tools', 'typhon_light')
 
     async def test_reviewer_loads_diagnostics_and_measures_a_source_change(self):
         # This stand has a fake inference module and omits unrelated reviewer tools.
-        self.allow_loud('roles.unknown_tool_in_role')
+        self.allow_loud('roles.unknown_tool_in_role', 'roles.grouping_overflow')
         await self.wait_skill(SKILL)
         agent = self.agent()
         await self.call_module_async('roles', 'roles_set', agent, 'reviewer')
@@ -25,6 +25,7 @@ class ColorDiagnosticsSkillTest(SkillsStandCase):
 
         before = available()
         self.assertNotIn(TOOL, before)
+        self.assertTrue(self.allowed(agent, 'load_skill', {'skill_name': SKILL}))
         loaded = await self.tool(agent, 'load_skill', (('skill_name', SKILL),))
         self.assertIn('Diagnose color in a raster', loaded.text)
         self.assertIn('outer circle', loaded.text)
@@ -41,6 +42,9 @@ class ColorDiagnosticsSkillTest(SkillsStandCase):
             chunk = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(lib.encode_png(frame),
                                                                                             type_hint='image/png')
             args = (('image', (chunk,)), ('rect', '2x1+1+0'), ('sampling', 'full'))
+            verdict = await self.call_module_async('recognizer', 'recognizer_check_tool_call_async',
+                                                   agent, TOOL, dict(args))
+            self.assertTrue(verdict['allowed'], verdict)
             measured = await self.tool(agent, TOOL, args)
             red = next(line for line in measured.text.splitlines() if line.startswith('R  '))
             self.assertIn(expected, red)

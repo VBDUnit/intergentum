@@ -4,13 +4,9 @@
 """Генератор прав роли консультанта (`modules/roles/.roles/consultant.md`, решение владельца 09.11): консультант
 объясняет человеку устройство системы по её документации. Оснастка разработки, не код системы.
 
-Права:
-- поиск и чтение строк (`search_files`, `read_file_lines`): права навыка `files-read` с дополнительными корнями
-  `{{global.kernel_local_launch_dir}}/docs_ru` и `{{global.kernel_local_launch_dir}}/docs_eng`;
-- запись текста (`write_file`) — рабочая папка и носители, на основе права навыка `files`;
-- `load_skill` — навыки документов (прочитать вложение человека, оформить ответ документом);
-- лестница — блоки шапки `reviewer`: `get_alive_parent_id`, `send_message` ближайшему живому агенту-родителю,
-  `finish_task`.
+Список навыков формируется здесь. Права на общение берутся из роли reviewer. Файловые права принадлежат
+самой роли консультанта, включая ограничения docs_* и зависимости аргументов поиска. Генератор сохраняет их
+при обновлении. Их поведение проверяет tests/stand/rights/scenario_stock_rights.py.
 
 Триада: веба нет, чужих процессов нет — данные наружу не уходят (`tools/lint/data/triad_tools.toml`).
 
@@ -20,19 +16,12 @@
     python tools/rights_trees/consultant.py --check   — код выхода 1, если роль разошлась с генератором."""
 import importlib.util
 import os
-import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 ROLE = os.path.join(ROOT, 'modules', 'roles', '.roles', 'consultant.md')
-FILES_READ = os.path.join(ROOT, 'modules', 'files', '.skills', 'files-read', 'SKILL.md')
-FILES = os.path.join(ROOT, 'modules', 'files', '.skills', 'files', 'SKILL.md')
-
-#: Документация установки — только чтение.
-DOCS = ('{{global.kernel_local_launch_dir}}/docs_ru', '{{global.kernel_local_launch_dir}}/docs_eng')
-READ_TOOLS = ('search_files', 'read_file_lines')
-SKILLS = ('documents-reading', 'documents-making')
+SKILLS = ('documents-reading', 'documents-making', 'documents-design', 'color-and-light')
 #: Лестница — как у `reviewer` (вопрос вверх ближайшему живому агенту-родителю, итог): блоки берутся из его шапки.
 REVIEWER = os.path.join(ROOT, 'modules', 'roles', '.roles', 'reviewer.md')
 LADDER = ('get_alive_parent_id', 'send_message', 'finish_task')
@@ -46,13 +35,6 @@ def _skills():
 
 
 S = _skills()
-WORK = 'assert: path.inside\ndir: "{{global.working_dir}}"'
-VIRTUAL = 'assert: path.on_virtual'
-
-
-def read_inside():
-    """Граница пути у тулов чтения: рабочая папка, носители, документация."""
-    return S.any_(WORK, VIRTUAL, *(f'assert: path.inside\ndir: "{folder}"' for folder in DOCS))
 
 
 def _tools_only(section):
@@ -69,66 +51,37 @@ def _role_rights(path):
     return S._blocks(_tools_only('tools:\n' + head.split('\ntools:\n', 1)[1]))
 
 
-def _grants(path):
-    with open(path, encoding='utf-8') as stream:
-        text = stream.read()
-    block = re.search(r'```tool-grants\n(.*?)\n```', text, re.S).group(1)
-    return S._blocks(_tools_only(block))
-
-
-#: Граница пути в блоке навыка — ровно такая (её и заменяем): «рабочая папка или носитель».
-_INSIDE = re.compile(r'(?P<indent> +)- assert: bool\.at_least_n\n(?P=indent)  n: 1\n(?P=indent)  inners:\n'
-                     r'(?P=indent)    - assert: path\.inside\n(?P=indent)      dir: "\{\{global\.working_dir\}\}"\n'
-                     r'(?P=indent)    - assert: path\.on_virtual\n')
-
-
-def widened(chunk):
-    """Блок тула навыка с границей «рабочая папка, носители, документация» вместо «рабочая папка, носители»."""
-    def replace(match):
-        indent = match.group('indent')
-        body = S.ind(read_inside(), 0)
-        lines = body.splitlines()
-        return indent + '- ' + lines[0] + '\n' + ''.join(f'{indent}  {line}\n' for line in lines[1:])
-    new, count = _INSIDE.subn(replace, chunk)
-    if not count:
-        raise ValueError('в блоке навыка не нашлась граница пути «рабочая папка или носитель»')
-    return new
-
-
-def write_text_only(chunk):
-    """Консультант сохраняет текст. Документы оформляет навыком."""
-    return re.sub(r'(?m)^      content:\n(?: {8}.*\n)+', '', chunk).replace(
-        'values: [auto, text, attachment]', 'values: [auto, text]')
-
-
-def section():
-    read = _grants(FILES_READ)
-    parts = [widened(read[tool]) for tool in READ_TOOLS]
-    parts.append(write_text_only(_grants(FILES)['write_file']))
-    parts.append(S._render('load_skill', {'skill_name': S.values(SKILLS)}))
+def section(text):
+    """Обновить только управляемые блоки на их местах, включая случай изменения порядка прав."""
+    tools = _tools_only('tools:\n' + text.split('\ntools:\n', 1)[1])
+    blocks = S._blocks(tools)
+    if tools != 'tools:\n' + '\n'.join(blocks.values()) + '\n':
+        raise ValueError('Не удалось однозначно выделить права консультанта')
+    blocks['load_skill'] = S._render('load_skill', {'skill_name': S.values(SKILLS)})
     ladder = _role_rights(REVIEWER)
-    parts += [ladder[tool] for tool in LADDER]
-    return 'tools:\n' + '\n'.join(parts) + '\n'
+    for tool in LADDER:
+        blocks[tool] = ladder[tool]
+    return 'tools:\n' + '\n'.join(blocks.values()) + '\n'
 
 
 def render(text):
-    """Роль с новым блоком `tools:` — последним в шапке (шапка до него и проза после `---` — как были)."""
+    """Сохранить прочие поля шапки и прозу роли."""
     head, rest = text.split('\ntools:\n', 1)
-    _old, tail = ('', rest[len('---\n'):]) if rest.startswith('---\n') else rest.split('\n---\n', 1)
-    return head + '\n' + section() + '---\n' + tail
+    tools = _tools_only('tools:\n' + rest)
+    return head + '\n' + section(text) + ('tools:\n' + rest)[len(tools):]
 
 
 def main(argv):
-    if '--write' in argv or '--check' in argv:
-        with open(ROLE, encoding='utf-8') as stream:
-            text = stream.read()
+    with open(ROLE, encoding='utf-8') as stream:
+        text = stream.read()
+    if '--check' in argv:
+        return 0 if render(text) == text else 1
+    if '--write' in argv:
         made = render(text)
-        if '--check' in argv:
-            return 0 if made == text else 1
         with open(ROLE, 'w', encoding='utf-8') as stream:
             stream.write(made)
-        return 0
-    sys.stdout.write(section())
+    else:
+        sys.stdout.write(section(text))
     return 0
 
 

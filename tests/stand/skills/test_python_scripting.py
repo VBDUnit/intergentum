@@ -164,15 +164,31 @@ class PythonScriptingStand(SkillsStandCase):
         self.assertIn('output_dir is an alias for feed_attachments_dir', rendered['description'])
         self.assertIn('The script itself has no file functions', rendered['description'])
 
-    async def test_worker_uses_a_delivered_checkpoint_by_current_name(self):
-        agent = await self.role('worker')
+    async def test_artist_uses_a_delivered_checkpoint_by_current_name(self):
+        agent = await self.role('graphics3d.artist')
         await self.load_skill(agent, 'threed-modeling')
         await self.load_skill(agent, 'threed-rendering')
         await self.load_skill(agent, 'threed-looking')
         help_text = await self.call_from_feed(agent, 'describe_package', package='ThreeD', section='bpy_edit')
         self.assertIn('from_pydata', self.text(help_text))
         await self.load_skill(agent, 'files')
-        save_build, build = examples('graphics3d', 'threed-modeling', '### Check a small custom mesh')
+        # A fixed fixture exercises the saved camera example even when the modelling guide changes.
+        script = """import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+mesh = bpy.data.meshes.new("Panel mesh")
+mesh.from_pydata([(-1, -1, 0), (1, -1, 0), (0, 1, 0)], [], [(0, 1, 2)])
+panel = bpy.data.objects.new("Panel", mesh)
+bpy.context.collection.objects.link(panel)
+panel.data.materials.append(bpy.data.materials.new("Slate"))
+print("panel checked", len(panel.data.polygons), panel.data.materials[0].name)
+bpy.ops.object.camera_add(location=(0, 0, 4))
+bpy.context.object.name = "Panel camera"
+bpy.context.scene.camera = bpy.context.object
+m3d.save(feed_attachments_dir + "/panel.m3d")
+m3d.render(renderer="projection", size=(160, 120), path=feed_attachments_dir + "/panel-preview.png")
+"""
+        save_build = dict(tool='write_file', path='temp/panel.py', text=script)
+        build = dict(tool='run_python_file', path='temp/panel.py', packages='ThreeD')
         preview, = examples('graphics3d', 'threed-rendering', '### Inspect a saved camera and deliver its frame')
         self.attach(agent, 'panel', 'm3d', b'older checkpoint')
         await self.run_example(agent, save_build)
@@ -200,14 +216,14 @@ class PythonScriptingStand(SkillsStandCase):
         self.assertIn('panel (2).m3d', self.text(final))
         for wrong_script, reason in (
                 (save_build['text'].replace('[(0, 1, 2)]', '[(0, 1, 3)]'), 'vertex index out of range'),
-                (save_build['text'].replace('append(bpy.data.materials["Slate"])', 'append("Slate")'),
+                (save_build['text'].replace('append(bpy.data.materials.new("Slate"))', 'append("Slate")'),
                  'materials.append takes a material')):
             await self.run_example(agent, save_build, text=wrong_script)
             refused = await self.run_example(agent, build)
             self.assertIn(reason, self.text(refused))
 
-    async def test_worker_runs_image_video_and_archive_examples(self):
-        agent = await self.role('worker')
+    async def test_artist_runs_image_example(self):
+        agent = await self.role('images.artist')
         await self.load_skill(agent, 'images-basics')
         await self.load_skill(agent, 'files')
         save_image, image = examples('images', 'images-basics', '## Create a tiny PNG from RGB bytes',
@@ -221,6 +237,9 @@ class PythonScriptingStand(SkillsStandCase):
         self.assertEqual((pixels.meta.width, pixels.meta.height), (2, 1))
         self.assertEqual(bytes(pixels.data), bytes([0, 0, 255, 0, 255, 0]))
 
+    async def test_media_editor_runs_video_example(self):
+        agent = await self.role('video_audio.editor')
+        await self.load_skill(agent, 'files')
         await self.load_skill(agent, 'video-audio-basics')
         save_frame, disk, feed = examples('video_audio', 'video-audio-basics', '## Read one frame with OpenCV')
         folder = Path(self.workspace, 'media')
@@ -237,10 +256,54 @@ class PythonScriptingStand(SkillsStandCase):
             self.assertIn('frame saved', self.text(answer))
             self.assertTrue(any(chunk.visible_name.startswith('frame') for chunk in answer.chunks
                                 if isinstance(chunk, BinaryChunk)))
+        await self.load_skill(agent, 'images-color-diagnostics')
+        frame = next(chunk for chunk in answer.chunks if isinstance(chunk, BinaryChunk))
+        measured = await self.call_from_feed(agent, 'image_color_diagnostics', image=frame.attachment_reference,
+                                             rect='2x2+0+0', sampling='full')
+        self.assertIn('%', self.text(measured))
         denied = await self.run_example(agent, disk, paths='media/missing.mp4 r',
                                         inputs=disk['inputs'].replace('clip 1.mp4', 'missing.mp4'))
         self.assertIn('Video could not be opened.', self.text(denied))
 
+    async def test_worker_keeps_utility_rights_in_both_load_orders(self):
+        names = ('files', 'archives-basics', 'archives-safety', 'naming', 'python-scripting')
+        for order in (names, names[::-1]):
+            worker = await self.role('worker')
+            for name in order:
+                await self.load_skill(worker, name)
+            for name in ('documents-making', 'images-basics', 'threed-modeling', 'video-audio-basics'):
+                self.assertFalse(self.allowed(worker, 'load_skill', {'skill_name': name}), name)
+                self.assertNotIn(name, self.rights(worker)['load_skill']['description'])
+            for package in ('Documents', 'Pillow', 'ThreeD', 'OpenCV', 'Archives;Documents'):
+                self.assertFalse(self.allowed(worker, 'describe_package', {'package': package}), package)
+                self.assertFalse(self.allowed(worker, 'run_python', {'script': 'print(1)', 'packages': package}))
+            self.assertTrue(self.allowed(worker, 'describe_package', {'package': 'Archives'}))
+            for name in ('zip', 'convert', 'blender', 'qrencode', 'ffmpeg'):
+                self.assertEqual(self.allowed(worker, 'run_shell_command', {'commands': name, 'line': name}),
+                                 name == 'zip', name)
+            for tool in ('create_document', 'scene_new', 'image_create_canvas', 'run_python_full'):
+                self.assertNotIn(tool, {g.tool for g in self.grants_of(worker)})
+
+    async def test_worker_can_package_a_model_but_cannot_edit_the_scene(self):
+        worker = await self.role('worker')
+        source = Path(ROOT, 'modules/graphics3d/.workspace_seed/3d/teapot_studio.m3d').read_bytes()
+        model = self.attach(worker, 'sample', 'm3d', source, 'model/x-m3d')
+        await self.load_skill(worker, 'archives-basics')
+        result = await self.call_from_feed(worker, 'archive_create', files=model.attachment_reference,
+                                           names='example.m3d', format='zip')
+        copies = [chunk for chunk in result.chunks if isinstance(chunk, BinaryChunk)]
+        self.assertEqual(len(copies), 1, self.text(result))
+        result = await self.call_from_feed(worker, 'archive_extract', archive_path=copies[0].attachment_reference,
+                                           dest='model-output')
+        extracted = Path(self.workspace, 'model-output', 'example.m3d')
+        self.assertTrue(extracted.is_file(), self.text(result))
+        self.assertEqual(extracted.read_bytes(), source)
+        self.assertFalse(self.allowed(worker, 'load_skill', {'skill_name': 'threed-modeling'}))
+        self.assertNotIn('create_object', {g.tool for g in self.grants_of(worker)})
+
+    async def test_worker_runs_archive_example(self):
+        agent = await self.role('worker')
+        await self.load_skill(agent, 'files')
         await self.load_skill(agent, 'archives-basics')
         save_script, script, shell = examples('archives', 'archives-basics', '## Scripts and commands')
         folder = Path(self.workspace, 'zip сиквенсы')
@@ -337,12 +400,12 @@ class PythonScriptingStand(SkillsStandCase):
     async def test_stock_font_read_grants_follow_the_tool_switch(self):
         agent = await self.role('worker')
         source = Path(self.workspace, 'font-check.py')
-        source.write_text('print(41 + 1)')
+        source.write_text('print("font-check-ok")')
         self.addCleanup(source.unlink, missing_ok=True)
         for module, section, tool, args in (
-                ('typhon_heavy', 'scripts', 'run_python', {'script': 'print(41 + 1)'}),
+                ('typhon_heavy', 'scripts', 'run_python', {'script': 'print("font-check-ok")'}),
                 ('typhon_heavy', 'scripts', 'run_python_file', {'path': source.name}),
-                ('safe_shell', 'paths', 'run_shell_command', {'line': 'echo 42'})):
+                ('safe_shell', 'paths', 'run_shell_command', {'line': 'echo font-check-ok'})):
             state = importlib.import_module('modules.' + module + '.state')
             gate = state.FONTS
             if gate is None:
@@ -351,13 +414,15 @@ class PythonScriptingStand(SkillsStandCase):
             self.addCleanup(setattr, config, 'auto_system_fonts', config.auto_system_fonts)
             config.auto_system_fonts = True
             answer = self.text(await self.call_from_feed(agent, tool, paths=f'temp rw; "{gate.root}" r', **args))
-            self.assertIn('42', answer)
+            self.assertIn('font-check-ok', answer)
             for path in (f'"{gate.root}/subdir" rw', f'"{gate.root}/../outside" r'):
                 result = self.text(await self.call_from_feed(agent, tool, paths=path, **args))
-                self.assertNotIn('42', result)
+                self.assertIn('argument «paths» failed', result)
+                self.assertNotIn('font-check-ok', result)
             config.auto_system_fonts = False
             answer = self.text(await self.call_from_feed(agent, tool, paths=f'"{gate.root}" r', **args))
-            self.assertNotIn('42', answer)
+            self.assertIn('argument «paths» failed', answer)
+            self.assertNotIn('font-check-ok', answer)
             config.auto_system_fonts = True
 
     async def test_shell_auto_paths_modes_and_switch(self):
@@ -455,13 +520,16 @@ class PythonScriptingStand(SkillsStandCase):
         self.assertIn('True\nsample.bin one\nsample (2).bin two', text)
 
     async def test_saved_script_combines_packages_and_returns_the_result_file(self):
-        worker = await self.role('worker')
-        await self.load_skill(worker, 'files')
-        for skill in ('images-basics', 'archives-basics', 'video-audio-basics', 'threed-looking', 'documents-reading'):
+        # This checks package composition independently of any one production role.
+        worker = self.agent()
+        skills = ('files', 'images-basics', 'archives-basics', 'video-audio-basics', 'threed-looking', 'documents-reading')
+        await self.grant(worker, {'tool': 'load_skill', 'arguments': {'skill_name': {
+            'constraint': 'assert: str.value_in\nvalues: [' + ', '.join(skills) + ']'}}})
+        for skill in skills:
             await self.load_skill(worker, skill)
         source = """from PIL import Image
 import zipfile, cv2, bpy, openpyxl, os
-with open(os.path.join(output_dir, "palette.bin"), "rb") as palette:
+with open(os.path.join(output_dir, attachment_filenames[palette_id]), "rb") as palette:
     color = tuple(palette.read())
 image = Image.new("RGB", (2, 1), color)
 image.save(os.path.join(output_dir, "saved-result.png"))
@@ -470,10 +538,11 @@ print("saved-result", image.size)
         script = Path(self.workspace, 'saved-facades.py')
         script.write_text(source, encoding='utf-8')
         self.addCleanup(script.unlink, missing_ok=True)
-        self.attach(worker, 'palette', 'bin', bytes((200, 30, 80)))
+        palette = self.attach(worker, 'palette', 'bin', bytes((200, 30, 80)))
         answer = await self.call_from_feed(worker, 'run_python_file', path=script.name,
                                            packages='Pillow; Archives; OpenCV; ThreeD; Documents',
-                                           attachments='palette.bin')
+                                           attachments=palette.attachment_reference,
+                                           inputs='palette_id: ' + palette.attachment_reference)
         self.assertIn('saved-result (2, 1)', self.text(answer))
         png, = [c for c in answer.chunks if isinstance(c, BinaryChunk) and c.visible_name == 'saved-result.png']
         microimg = importlib.import_module('modules.images.lib.microimg')
@@ -524,7 +593,7 @@ print("saved-result", image.size)
         frames = staged / 'Frames'
         for archive in (renamed, second):
             result = await self.call_from_feed(worker, 'read_binary_file', path=relative(archive))
-            name = next(chunk.visible_name for chunk in result.chunks if isinstance(chunk, BinaryChunk))
+            name = next(chunk.attachment_reference for chunk in result.chunks if isinstance(chunk, BinaryChunk))
             request = {'archive_path': name, 'dest': relative(frames), 'strip_prefix': '04-shatter-camera/'}
             text = self.text(await self.call_from_feed(worker, 'archive_extract', **request))
             self.assertIn('2 files', text)
@@ -543,7 +612,7 @@ print("saved-result", image.size)
         collision.write_bytes(zip_bytes({'04-shatter-camera/conflict.png': b'1',
                                          '04-shatter-camera/./conflict.png': b'2'}))
         result = await self.call_from_feed(worker, 'read_binary_file', path=relative(collision))
-        name = next(chunk.visible_name for chunk in result.chunks if isinstance(chunk, BinaryChunk))
+        name = next(chunk.attachment_reference for chunk in result.chunks if isinstance(chunk, BinaryChunk))
         dest = staged / 'Conflict output'
         result = await self.call_from_feed(worker, 'archive_extract', archive_path=name, dest=relative(dest),
                                            strip_prefix='04-shatter-camera/')
@@ -556,7 +625,7 @@ print("saved-result", image.size)
         self.assertEqual((delivery / '0003.png').read_bytes(), b'\x03')
 
     async def test_reviewer_reads_cell_style_and_link(self):
-        worker = await self.role('worker')
+        worker = await self.role('documents.editor')
         await self.load_skill(worker, 'documents-making')
         folder = Path(self.workspace, 'tables')
         folder.mkdir(exist_ok=True)
@@ -581,7 +650,7 @@ book.save("tables/status 1.xlsx")
         script = Path(self.workspace, 'review-sheet.py')
         script.write_text('from openpyxl import load_workbook\n'
                           'cell = load_workbook(source).active["A1"]\n'
-                          '[cell.value, cell.fill.fgColor.rgb, getattr(cell, "hyperlink", None)]', encoding='utf-8')
+                          '[cell.value, cell.fill.fgColor.rgb, cell.hyperlink.target]', encoding='utf-8')
         self.addCleanup(script.unlink, missing_ok=True)
         answer = await self.call_from_feed(reviewer, 'run_python_file', path=script.name,
                                            packages='Documents', paths='tables/status 1.xlsx r',

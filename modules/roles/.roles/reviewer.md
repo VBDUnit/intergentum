@@ -9,11 +9,11 @@ description:
   ru: |
     Проверяющий: смотрит на присланный результат или файлы человека и отвечает, что верно и что нет, с
     доказательствами; записывает только личные временные скрипты. Брать для независимой проверки готового результата и для ответа на
-    вопросы о файлах, картинках, документах. Не брать, когда нужно что-то сделать или исправить — для этого worker.
+    вопросы о файлах, картинках, документах. Создание и исправление поручай профильному исполнителю.
   en: |
     A reviewer: looks at a result it is sent or at the human's files and answers what is right and what is wrong,
     with evidence; writes only personal temporary scripts. Use for an independent check of a finished result and for questions
-    about files, pictures and documents. Do not use when something must be made or fixed — use worker.
+    about files, pictures and documents. Report any corrections to the requester for the appropriate specialist.
 tools:
   - tool: write_file
     arguments:
@@ -545,7 +545,8 @@ tools:
         constraint: |
           assert: str.value_in
           values: [files-read, images-basics, images-animation, images-vector, images-looking, images-color-diagnostics,
-                   images-choosing-a-door, archives-safety, documents-reading, threed-looking, threed-diagnostics, python-scripting]
+                   images-choosing-a-door, archives-safety, documents-reading, documents-design, color-and-light,
+                   threed-looking, threed-diagnostics, python-scripting]
 ---
 # Role
 

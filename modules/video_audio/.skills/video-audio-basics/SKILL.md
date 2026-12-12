@@ -2,16 +2,18 @@
 # SPDX-License-Identifier: CC-BY-4.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: video-audio-basics
-description: How to work with audio and video here — facts first, then a storyboard or a spectrogram, then the parts that matter; what the tools, ffmpeg/sox commands and PyAV, OpenCV and pydub scripts can and cannot do. Use before looking at, cutting or converting any recording or clip. Not for making new sounds (use `video-audio-synthesis`).
+description: How to work with audio and video here — facts first, then a storyboard or a spectrogram, then the parts that matter; what the tools, ffmpeg/sox commands and PyAV, OpenCV and pydub scripts can and cannot do. Use for video inspection, frame extraction and audio edits or conversions. Video encoding and clip export are unavailable. Not for making new sounds (use `video-audio-synthesis`).
 ---
 
 # Working with audio and video
+
+For video, offer frame sequences, track information, subtitles or extracted sound. Explain the export limit before planning any video edit.
 
 For a single audio cut, save a Pydub script, slice the segment in milliseconds and export the result. Run its path with `run_python_file` and `packages: Pydub`. If the cut lands late, adjust the boundary with `apply_diff` and rerun on the source recording.
 
 ## Tools you get and their limits
 
-Write your script once with `write_file` in the temporary folder your role permits. Run its path with `run_python_file`. Set `packages` to the facade the edit uses (Pydub for the cut above) and supply the input and output paths it needs. After an error or feedback on the output, inspect the relevant lines with `read_file_lines`, patch the same .py with `apply_diff` and rerun it on the input for that edit.
+If you lack script editing tools, load `files` first. Write your script once with `write_file` in the temporary folder your role permits. Run its path with `run_python_file`. Set `packages` to the facade the edit uses (Pydub for the cut above) and supply the input and output paths it needs. After an error or feedback on the output, inspect the relevant lines with `read_file_lines`, patch the same .py with `apply_diff` and rerun it on the input for that edit.
 
 - `describe_package` — documentation for the same packages allowed in `run_python_file.packages`. Before using a
   package, request its overview, then the relevant named `section` for full API details.
@@ -2231,7 +2233,7 @@ deny: []
    with time and frequency. Use `video_extract_audio` for a WAV of that window, or `format=copy` for the source
    packets when the codec permits it. The copied packet bounds can extend beyond the requested window.
 6. **Color.** For a color review, load `images-color-diagnostics` and measure extracted frames at the same
-   moments and regions before and after a change. Adjust the grade or settings in the editable video source.
+   moments and regions before and after a change. Report measured differences with timestamps. If the diagnostic skill is unavailable, specify which measurements remain open.
 
 ## Audio: facts, spectrogram and measurement
 

@@ -23,7 +23,7 @@ The table is a calibration on a matte card with fixed exposure. The watts are op
 
 For a square AREA scaled to the same apparent width, multiply its side and its distance by `k`, then its power by `k²`. For a rectangle scale **both** sides. This preserves the solid angle and radiance seen from the target at the same incidence. Moving a fixed-size panel close to a face changes that angle, shadow softness and the reflected shape. Use a frame for the new geometry.
 
-The ordinary worker can call `calculate` (TyphonLight). Supply the distance from the saved scene. This example starts from the 10 cm / 25 cm / 1 W card measurement and places the panel at 750 mm.
+Use `calculate` (TyphonLight) when available, or use the same expression in your ThreeD script. Supply the distance from the saved scene. This example starts from the 10 cm / 25 cm / 1 W card measurement and places the panel at 750 mm.
 
 ```yaml
 tool: calculate

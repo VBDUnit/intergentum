@@ -15,7 +15,7 @@ class SpecialistTeamTest(SmokeStandCase):
         answer = await self.run_scenario(str(example))
         folder, = map(Path, self.run_folders('specialist_team'))
         self.assertIn('**Outcome:** passed', answer, (folder / 'conversation.md').read_text()[-5000:])
-        self.assertIn('TEAM DELIVERED', answer)
+        self.assertIn('TEAM DELIVERED with the revised title requested by the human.', answer)
         with zipfile.ZipFile(folder / 'workdir/guide.pptx') as slide:
             self.assertIsNone(slide.testzip())
             self.assertIn(b'Harbour at dusk', slide.read('ppt/slides/slide1.xml'))

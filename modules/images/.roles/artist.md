@@ -60,6 +60,23 @@ tools:
             assert: chunk.size_in_range
             min: 0
             max: 2147483647
+  - tool: calculate
+    arguments:
+      expression:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4000
+      inputs:
+        constraint: |
+          assert: str.length_in_range
+          min: 0
+          max: 20000
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
   - tool: load_skill
     arguments:
       skill_name:

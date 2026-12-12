@@ -35,9 +35,9 @@ def agent(request):
     step = request.count("SMOKESTEP ")
     cwd = cwd_of(request)
     if step == 0:
-        return "SMOKESTEP 0\ntool: run_python\nscript: |\n  print(\"C\" + \"WD<\" + os.getcwd() + \">\")\n"
+        return "SMOKESTEP 0\ntool: load_skill\nskill_name: archives-basics\n"
     if step == 1:
-        return "SMOKESTEP 1\ntool: load_skill\nskill_name: archives-basics\n"
+        return "SMOKESTEP 1\ntool: run_python\nscript: |\n  print(\"C\" + \"WD<\" + os.getcwd() + \">\")\n"
     if step == 2:
         return "SMOKESTEP 2\ntool: load_skill\nskill_name: video-audio-basics\n"
     if step == 3:

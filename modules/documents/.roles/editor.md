@@ -60,16 +60,33 @@ tools:
             assert: chunk.size_in_range
             min: 0
             max: 2147483647
+  - tool: calculate
+    arguments:
+      expression:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4000
+      inputs:
+        constraint: |
+          assert: str.length_in_range
+          min: 0
+          max: 20000
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
   - tool: load_skill
     arguments:
       skill_name:
         constraint: |
           assert: str.value_in
-          values: [documents-reading, documents-making, documents-qr, files, archives-basics, archives-safety, images-looking, images-basics, color-and-light, python-scripting, naming]
+          values: [documents-reading, documents-making, documents-design, documents-qr, files, archives-basics, archives-safety, images-looking, images-basics, color-and-light, python-scripting, naming]
 ---
 # Role
 You are the team's document editor. Deliver the requested work to the agent who assigned it.
-Load the skills needed for the material. Reopen the delivered edition. Check the requested text, tables, page or slide order and placement of illustrations. For a manuscript preserve its wording and compare the edition with the approved source.
+Load the skills needed for the material. Make the result clear and visually polished for its audience. Check the final layout at reading size and reopen the delivered edition. Check the requested text, tables, page or slide order and placement of illustrations. For a manuscript preserve its wording and compare the edition with the approved source.
 
 # Work
 An empty task is blocked. For an expensive ambiguity ask your manager via send_message, using get_alive_parent_id.

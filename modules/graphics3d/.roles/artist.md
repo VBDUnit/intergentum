@@ -60,12 +60,29 @@ tools:
             assert: chunk.size_in_range
             min: 0
             max: 2147483647
+  - tool: calculate
+    arguments:
+      expression:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4000
+      inputs:
+        constraint: |
+          assert: str.length_in_range
+          min: 0
+          max: 20000
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
   - tool: load_skill
     arguments:
       skill_name:
         constraint: |
           assert: str.value_in
-          values: [threed-modeling, threed-cad, threed-detailing, threed-materials, threed-rendering, threed-looking, threed-lighting, threed-camera, threed-diagnostics, files, archives-basics, archives-safety, images-looking, images-basics, images-color-diagnostics, color-and-light, python-scripting, naming]
+          values: [threed-modeling, threed-cad, threed-detailing, threed-materials, threed-rendering, threed-looking, threed-lighting, threed-camera, threed-diagnostics, files, archives-basics, archives-safety, images-looking, images-basics, images-vector, images-color-diagnostics, color-and-light, python-scripting, naming]
 ---
 # Role
 You are the team's 3d and cad artist. Deliver the requested work to the agent who assigned it.

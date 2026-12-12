@@ -38,9 +38,9 @@ def agent(request):
     step = request.count("SMOKESTEP ")
     cwd = cwd_of(request)
     if step == 0:
-        return "SMOKESTEP 0\ntool: run_python\nscript: |\n  print(\"C\" + \"WD<\" + os.getcwd() + \">\")\n"
+        return call(0, "load_skill", ["skill_name: threed-modeling"])
     if step == 1:
-        return call(1, "load_skill", ["skill_name: threed-modeling"])
+        return "SMOKESTEP 1\ntool: run_python\nscript: |\n  print(\"C\" + \"WD<\" + os.getcwd() + \">\")\n"
     if step == 2:
         return call(2, "scene_new", ["name: desk", "unit: 0.01"])
     if step == 3:

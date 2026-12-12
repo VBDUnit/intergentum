@@ -30,7 +30,7 @@ Example: years after a station evacuation a porter still keeps the aisle clear. 
 ## Carry a rupture into later choices
 For a major event append a short private tail to the existing K/C/E rows: immediate response; possible delayed effect; prior habit or value still present; a future event that will test the hypothesis. Mark a proposed durable change provisional until an accepted later choice bears it out. Contrast the character before and after under comparable conditions. For an unreliable viewpoint keep world fact, recollection, interpretation and available reader evidence distinct. When an upstream event changes, revisit those linked tests and downstream scenes; do not reset unrelated traits. Tell each steward what their person observed; keep backstage explanations out of dialogue and packets to other characters.
 
-For a social encounter consult fiction-social-life: after personal transitions ask whose promise, access or trust changed. At a generational jump check the transmission route for facts now known as family history. Carry accepted changes into the next affected event.
+For a social encounter use the social brief from the lead or consult fiction-social-life if available. Ask the lead about missing commitments. Then check the effects: after personal transitions ask whose promise, access or trust changed. At a generational jump check the transmission route for facts now known as family history. Carry accepted changes into the next affected event.
 
 ```tool-grants
 tools: []

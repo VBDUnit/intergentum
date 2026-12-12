@@ -6,6 +6,8 @@ description: Reads and searches PDF, DOCX, XLSX, PPTX, Markdown and plain text. 
 ---
 # Reading documents
 
+For a layout review or redesign advice, load `documents-design` if available. Skip it for search and extraction.
+
 You find what the task asks for in documents and quote it with its place. You change nothing.
 
 Choose the shortest route to the evidence:
