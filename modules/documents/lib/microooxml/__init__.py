@@ -6924,7 +6924,12 @@ def css_border(raw, budget):
                 raise MalformedError("border width must be absolute: %r" % tok)
             width = length.to_pt()
         else:
-            colour = css_hex(tok)
+            try:
+                colour = css_hex(tok)
+            except MalformedError as exc:
+                raise MalformedError(
+                    "unknown border token %r. Use a width, a style (%s) and a color"
+                    % (tok, ", ".join(sorted(_BORDER_STYLES)))) from exc
     if style in ("none", "hidden") or width <= 0:
         return None
     return (width, style or "solid", colour)
@@ -7195,15 +7200,237 @@ _DASH = {"solid": "solid", "dashed": "dash", "dotted": "sysDot",
          "dashdot": "dashDot", "none": None}
 
 
-def line(width_pt=1.0, color="000000", dash="solid", alpha=None):
-    """Обводка фигуры. dash: solid|dashed|dotted|dashdot|none."""
-    if dash not in _DASH:
-        raise UnsupportedError("unsupported border style: %r" % dash)
+# CT_LineProperties. Child choices are mutually exclusive within each slot.
+_LINE_SLOTS = (
+    ("noFill", "solidFill", "gradFill", "pattFill"),
+    ("prstDash", "custDash"),
+    ("round", "bevel", "miter"),
+    ("headEnd",), ("tailEnd",), ("extLst",),
+)
+_LINE_RANK = {name: i for i, group in enumerate(_LINE_SLOTS) for name in group}
+_LINE_ATTRS = {"width": "w", "cap": "cap", "compound": "cmpd", "alignment": "algn"}
+_LINE_ENDS = {side + "_" + prop: (side + "End", attr)
+              for side in ("head", "tail")
+              for prop, attr in (("end", "type"), ("width", "w"), ("length", "len"))}
+_LINE_VALUES = {
+    "compound": ("sng", "dbl", "thickThin", "thinThick", "tri"),
+    "alignment": ("ctr", "in"),
+    "cap": ("flat", "rnd", "sq"),
+    "join": _LINE_SLOTS[2],
+    "dash": ("solid", "dot", "dash", "lgDash", "dashDot", "lgDashDot",
+             "lgDashDotDot", "sysDash", "sysDot", "sysDashDot", "sysDashDotDot"),
+    "fill": ("solidFill", "noFill"),
+}
+_LINE_VALUES.update({
+    name: ("none", "triangle", "stealth", "diamond", "oval", "arrow")
+    if attr == "type" else ("sm", "med", "lg")
+    for name, (_, attr) in _LINE_ENDS.items()
+})
+
+
+def _line_set(node, key, value):
+    if value is None:
+        node.attrs = [(k, v) for k, v in node.attrs if k != key]
+    else:
+        node.set(key, xml_attr(str(value)))
+
+
+def _line_child(parent, name):
+    tag = parent.qualified_name(_A, name, "a")
+    child = XmlNode("elem", tag, self_closing=True)
+    child.parent = parent
+    parent.self_closing = False
+    parent.children.append(child)
+    return child
+
+
+def _line_choice(ln, slot, name):
+    """Update a choice in place, retaining extension nodes and live references."""
+    selected = None
+    children = []
+    for child in ln.children:
+        if child.is_element() and child.matches(_A, child.local()) and child.local() in _LINE_SLOTS[slot]:
+            if child.local() != name or selected is not None:
+                child.parent = None
+                continue
+            selected = child
+        children.append(child)
+    ln.children = children
+    if name and selected is None:
+        selected = _line_child(ln, name)
+    return selected
+
+
+def _line_order(ln):
+    # Repair the order of known children without moving comments or foreign nodes.
+    positions = [i for i, n in enumerate(ln.children)
+                 if n.is_element() and n.ns() == _A and n.local() in _LINE_RANK]
+    ordered = sorted((ln.children[i] for i in positions), key=lambda n: _LINE_RANK[n.local()])
+    for i, child in zip(positions, ordered):
+        ln.children[i] = child
+
+
+def _line_percent(value, key):
+    if type(value) not in (int, float) or not 0 <= value <= 2147483647 / 100000:
+        raise MalformedError(key + " requires a finite nonnegative ratio up to 21474.83647")
+    return round(value * 100000)
+
+
+def _line_value(key, value, budget):
+    if key not in _LINE_VALUES and key not in ("width", "custom_dash", "miter_limit"):
+        raise UnsupportedError("unknown line property: " + key)
+    if value is None:
+        return None
+    if key in _LINE_VALUES:
+        if value not in _LINE_VALUES[key]:
+            raise UnsupportedError(key + " must be one of " + ", ".join(_LINE_VALUES[key]))
+    elif key == "width":
+        if type(value) is not int or not 0 <= value <= 20116800:
+            raise MalformedError("line width must be 0..20116800 EMU")
+    elif key == "miter_limit":
+        value = _line_percent(value, key)
+        if value < 100000:
+            raise MalformedError("miter_limit must be at least 1")
+    elif key == "custom_dash":
+        if not isinstance(value, (tuple, list)) or not value:
+            raise MalformedError("custom_dash requires a list of pairs such as [(2, 1)]")
+        pairs = []
+        for pair in value:
+            if budget is not None:
+                budget.stress(1)
+            if not isinstance(pair, (tuple, list)) or len(pair) != 2:
+                raise MalformedError("custom_dash needs (dash, space) pairs")
+            d, gap = (_line_percent(v, key) for v in pair)
+            if not d and not gap:
+                raise MalformedError("custom_dash needs a positive dash or gap per pair")
+            pairs.append((d, gap))
+        return pairs
+    return value
+
+
+def drawing_line_value(ln, key):
+    """Read an explicit attribute without materializing a theme default."""
+    if ln is None:
+        return None
+    if key in _LINE_ATTRS:
+        return ln.get(_LINE_ATTRS[key])
+    if key == "join":
+        return next((tag for tag in _LINE_SLOTS[2] if ln.first_ns(_A, tag) is not None), None)
+    tag, attr = _LINE_ENDS[key]
+    end = ln.first_ns(_A, tag)
+    return end.get(attr) if end is not None else None
+
+
+def set_drawing_line_color(ln, tag, value):
+    """Change the color base while retaining its alpha and other transforms."""
+    paint = ln.first_ns(_A, "solidFill")
+    color = paint.first_element()
+    if color is None:
+        color = _line_child(paint, tag)
+    elif not color.matches(_A, tag):
+        color.tag = paint.qualified_name(_A, tag, "a")
+        color.attrs = [(k, v) for k, v in color.attrs if k.startswith("xmlns") or ":" in k]
+        color.clear_ns_cache()
+    _line_set(color, "val", value)
+
+
+def edit_drawing_line(ln, key, value, *, budget):
+    """Edit a local declaration. Return a detached line if the owner lacks one."""
+    if budget is not None:
+        budget.stress(1 + (len(ln.children) if ln is not None else 0))
+    if not isinstance(key, str):
+        raise MalformedError("line property must be a name such as 'width' or 'dash'")
+    if key in ("head", "tail") and value is None:
+        if ln is not None:
+            _line_choice(ln, _LINE_RANK[key + "End"], None)
+            _line_order(ln)
+        return ln
+    value = _line_value(key, value, budget)
+    if ln is None:
+        if value is None:
+            return None
+        ln = XmlNode("elem", "a:ln", [("xmlns:a", _A)], self_closing=True)
+    if key in _LINE_ATTRS:
+        _line_set(ln, _LINE_ATTRS[key], value)
+    elif key == "fill":
+        _line_choice(ln, 0, value)
+    elif key in ("dash", "custom_dash"):
+        if value is None:
+            _line_choice(ln, 1, None)
+        elif key == "dash":
+            _line_set(_line_choice(ln, 1, "prstDash"), "val", value)
+        else:
+            dash = _line_choice(ln, 1, "custDash")
+            retained = []
+            for child in dash.children:
+                if child.is_element() and child.matches(_A, "ds"):
+                    child.parent = None
+                else:
+                    retained.append(child)
+            dash.children = retained
+            for d, gap in value:
+                pair = _line_child(dash, "ds")
+                pair.set("d", str(d))
+                pair.set("sp", str(gap))
+    elif key == "join":
+        _line_choice(ln, 2, value)
+    elif key == "miter_limit":
+        join = ln.first_ns(_A, "miter") if value is None else _line_choice(ln, 2, "miter")
+        if join is not None:
+            _line_set(join, "lim", value)
+    else:
+        tag, attr = _LINE_ENDS[key]
+        end = ln.first_ns(_A, tag)
+        if end is None and value is not None:
+            end = _line_child(ln, tag)
+        if end is not None:
+            _line_set(end, attr, value)
+            if not end.children and not any(not k.startswith("xmlns") for k, _ in end.attrs):
+                _line_choice(ln, _LINE_RANK[tag], None)
+    _line_order(ln)
+    return ln
+
+
+def line(width_pt=1.0, color="000000", dash="solid", alpha=None, *,
+         cap="flat", compound="sng", alignment="ctr", join="miter",
+         custom_dash=None, budget=None):
+    """Create a line using the same DrawingML choices as the live editor."""
     if dash == "none" or width_pt <= 0:
-        return '<a:ln><a:noFill/></a:ln>'
-    return ('<a:ln w="%d" cap="flat" cmpd="sng" algn="ctr">%s'
-            '<a:prstDash val="%s"/><a:miter lim="800000"/></a:ln>'
-            % (emu(width_pt), fill_solid(color, alpha), _DASH[dash]))
+        return line_none()
+    if custom_dash is not None and dash != "solid":
+        raise UnsupportedError("choose a preset dash or custom_dash")
+    ln = edit_drawing_line(None, "width", emu(width_pt), budget=budget)
+    for key, value in (("cap", cap), ("compound", compound), ("alignment", alignment),
+                       ("fill", "solidFill"), ("join", join)):
+        edit_drawing_line(ln, key, value, budget=budget)
+    if custom_dash is not None:
+        edit_drawing_line(ln, "custom_dash", custom_dash, budget=budget)
+    else:
+        edit_drawing_line(ln, "dash", _DASH.get(dash, dash), budget=budget)
+    if join == "miter":
+        edit_drawing_line(ln, "miter_limit", 8, budget=budget)
+    paint = ln.first_ns(_A, "solidFill")
+    paint.self_closing = False
+    paint.children.append(XmlNode("raw", text=_ooxml_color(color, alpha)))
+    # Generated fragments inherit the a namespace from the containing part.
+    ln.attrs = [(k, v) for k, v in ln.attrs if k != "xmlns:a"]
+    return serialize(ln)
+
+
+def drawing_line_from_border(raw, node, flow, strict):
+    """CSS border shared by presentation shapes and Word drawings."""
+    if raw:
+        try:
+            border = css_border(raw, flow.budget)
+            if border:
+                width, kind, color = border
+                return line(width, color or "000000", "solid" if kind == "double" else kind,
+                            compound="dbl" if kind == "double" else "sng", budget=flow.budget)
+        except (MalformedError, UnsupportedError) as exc:
+            if strict:
+                raise
+            flow.ignored(node, "style border: %s" % exc)
+    return line_none()
 
 
 def line_none():
@@ -7232,6 +7459,11 @@ def effects_none():
 # --------------------------------------------------------------------------
 def xfrm(x_pt, y_pt, w_pt, h_pt, rot_deg=0.0, flip_h=False, flip_v=False):
     """Положение, размер, поворот (CSS transform: rotate)."""
+    return xfrm_emu(emu(x_pt), emu(y_pt), emu(w_pt), emu(h_pt), rot_deg, flip_h, flip_v)
+
+
+def xfrm_emu(x, y, w, h, rot_deg=0.0, flip_h=False, flip_v=False):
+    """Трансформация в исходных целых единицах Office."""
     attrs = ""
     if rot_deg:
         attrs += ' rot="%d"' % deg60k(rot_deg)
@@ -7240,7 +7472,7 @@ def xfrm(x_pt, y_pt, w_pt, h_pt, rot_deg=0.0, flip_h=False, flip_v=False):
     if flip_v:
         attrs += ' flipV="1"'
     return ('<a:xfrm%s><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm>'
-            % (attrs, emu(x_pt), emu(y_pt), emu(w_pt), emu(h_pt)))
+            % (attrs, x, y, w, h))
 
 
 def prst_geom(preset="rect", adjust=None):
@@ -7248,7 +7480,7 @@ def prst_geom(preset="rect", adjust=None):
     геометрии нужна только для чтения, но не для записи."""
     if adjust is None:
         return '<a:prstGeom prst="%s"><a:avLst/></a:prstGeom>' % preset
-    gds = "".join('<a:gd name="%s" fmla="val %d"/>' % (k, v)
+    gds = "".join('<a:gd name="%s" fmla="val %d"/>' % (xml_attr(k), v)
                   for k, v in adjust.items())
     return '<a:prstGeom prst="%s"><a:avLst>%s</a:avLst></a:prstGeom>' % (preset, gds)
 
@@ -7416,13 +7648,61 @@ def shape(prefix, sid, name, geometry, transform, fill=None, stroke=None,
     p = prefix
     sp_pr = (transform + geometry + (fill or "") + (stroke or "")
              + (effects or ""))
+    if p == "wps":
+        if body is not None:
+            raise UnsupportedError("Word shapes with text require a wps:txbx container")
+        return ('<wps:wsp><wps:cNvPr id="%d" name="%s"/><wps:cNvSpPr/>'
+                '<wps:spPr>%s</wps:spPr><wps:bodyPr/></wps:wsp>' % (sid, xml_attr(name), sp_pr))
     tx = (body if body is not None
           else "<a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr/></a:p>")
     return ('<{p}:sp><{p}:nvSpPr><{p}:cNvPr id="{id}" name="{nm}"/>'
-            '<{p}:cNvSpPr/><{p}:nvPr/></{p}:nvSpPr>'
+            '<{p}:cNvSpPr/>{nv}</{p}:nvSpPr>'
             '<{p}:spPr>{spPr}</{p}:spPr>'
             '<{p}:txBody>{tx}</{p}:txBody></{p}:sp>'
-            .format(p=p, id=sid, nm=xml_escape(name), spPr=sp_pr, tx=tx))
+            .format(p=p, id=sid, nm=xml_attr(name), spPr=sp_pr, tx=tx, nv="<p:nvPr/>" if p == "p" else ""))
+
+
+CONNECTOR_PRESETS = {
+    "straight": ("line", "straightConnector1"),
+    "elbow": ("bentConnector3", "bentConnector2", "bentConnector4", "bentConnector5"),
+    "curve": ("curvedConnector3", "curvedConnector2", "curvedConnector4", "curvedConnector5"),
+}
+
+
+def connector(prefix, sid, name, preset, begin, end, *, start_site=None,
+              end_site=None, adjust=None, stroke=None, budget):
+    """Соединитель в локальных EMU. Сайт — пара (id фигуры, индекс точки)."""
+    budget.stress(1)
+    if prefix not in ("p", "xdr", "wps"):
+        raise UnsupportedError("unsupported connector container: %r" % prefix)
+    if not any(preset in family for family in CONNECTOR_PRESETS.values()):
+        raise UnsupportedError("unsupported connector preset: %r" % preset)
+    bx, by = begin
+    ex, ey = end
+    transform = xfrm_emu(min(bx, ex), min(by, ey), abs(ex - bx), abs(ey - by),
+                         flip_h=bx > ex, flip_v=by > ey)
+    sites = ""
+    for tag, site in (("stCxn", start_site), ("endCxn", end_site)):
+        if site is not None:
+            shape_id, index = site
+            if type(shape_id) is not int or type(index) is not int or min(shape_id, index) < 0:
+                raise MalformedError("invalid connection site: %r" % (site,))
+            sites += '<a:%s id="%d" idx="%d"/>' % (tag, shape_id, index)
+    identity = '<%s:cNvPr id="%d" name="%s"/>' % (prefix, sid, xml_attr(name))
+    props = transform + prst_geom(preset, adjust) + (stroke or "")
+    style = ('<{p}:style><a:lnRef idx="2"><a:schemeClr val="accent1"/></a:lnRef>'
+             '<a:fillRef idx="0"><a:schemeClr val="accent1"/></a:fillRef>'
+             '<a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef>'
+             '<a:fontRef idx="minor"><a:schemeClr val="tx1"/></a:fontRef></{p}:style>'
+             .format(p=prefix))
+    if prefix == "wps":
+        return ('<wps:wsp>%s<wps:cNvCnPr>%s</wps:cNvCnPr><wps:spPr>%s</wps:spPr>'
+                '%s<wps:bodyPr/></wps:wsp>' % (identity, sites, props, style))
+    return ('<{p}:cxnSp><{p}:nvCxnSpPr>{identity}<{p}:cNvCxnSpPr>{sites}'
+            '</{p}:cNvCxnSpPr>{nv}</{p}:nvCxnSpPr><{p}:spPr>{props}</{p}:spPr>'
+            '{style}</{p}:cxnSp>').format(p=prefix, identity=identity, sites=sites,
+                                         nv="<p:nvPr/>" if prefix == "p" else "",
+                                         props=props, style=style)
 
 
 def picture_blip(rid, svg_rid=None):
@@ -9429,23 +9709,6 @@ def _fill_of(style, strict=False, *, budget):
     return fill_solid(colour, alpha)
 
 
-def _stroke_of(style, strict=False, *, budget):
-    budget.stress(1)
-    border = style.get("border")
-    if border is None:
-        return None
-    bits = str(border).split()
-    width = _len_pt(bits[0], budget=budget) if bits else 1.0
-    kind = bits[1] if len(bits) > 1 else "solid"
-    colour = (_color_of(bits[2]) if len(bits) > 2 else None) or "000000"
-    try:
-        return line(width, colour, kind)
-    except UnsupportedError:
-        if strict:
-            raise
-        return line(width, colour, "solid")
-
-
 def _effects_of(style, *, budget):
     budget.stress(1)
     sh = style.get("box-shadow")
@@ -9619,7 +9882,7 @@ def _free_shape(node, sid, flow, images, blobs, pkg, owner, strict, budget, link
               if radius is not None and geom_name == "roundRect" else None)
 
     fill = _fill_of(style, strict, budget=budget) or fill_none()
-    stroke = _stroke_of(style, strict, budget=budget) or line_none()
+    stroke = drawing_line_from_border(style.get("border"), node, flow, strict)
     effects = _effects_of(style, budget=budget)
 
     align = str(style.get("text-align", "center"))
@@ -11633,15 +11896,7 @@ def _floating_shape(node, sid, flow, ctx):
               if radius is not None and geom == "roundRect" else None)
 
     fill = _w_fill_of(style, budget=budget) or fill_solid("FFFFFF")
-    border = None
-    if style.get("border"):
-        try:
-            border = css_border(style["border"], budget)
-        except MalformedError as e:
-            flow.ignored(node, "style border: %s" % e)
-    stroke = (line(border[0], border[2] or "000000",
-                   "solid" if border[1] == "double" else border[1])
-              if border else line_none())
+    stroke = drawing_line_from_border(style.get("border"), node, flow, ctx.get("strict"))
     effect = None
     if style.get("box-shadow"):
         b = str(style["box-shadow"]).split()

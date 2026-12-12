@@ -15724,14 +15724,15 @@ LINE_JOINS = ("miter", "round", "bevel")
 
 
 class Stroke:
-    __slots__ = ("paint", "width_pt", "dash", "cap", "join")
+    __slots__ = ("paint", "width_pt", "dash", "cap", "join", "miter_limit")
 
-    def __init__(self, paint, width_pt=1.0, dash=None, cap="butt", join="miter"):
+    def __init__(self, paint, width_pt=1.0, dash=None, cap="butt", join="miter", miter_limit=4.0):
         self.paint = paint
         self.width_pt = width_pt
         self.dash = dash               # None | [on, off, ...]
         self.cap = cap
         self.join = join
+        self.miter_limit = miter_limit
 
 
 class Shadow:
@@ -17360,7 +17361,7 @@ class SceneRasterizer:
                 pieces.append((sp, closed))
         if not pieces:
             return
-        polys = _stroke_outline(pieces, wpx, stroke.cap, stroke.join, org=org)
+        polys = _stroke_outline(pieces, wpx, stroke.cap, stroke.join, stroke.miter_limit, org=org)
         if polys:
             fill_polygons_aa(buf, W, H, polys, col, "nonzero", clip, 4, True,
                              org=org)
@@ -17980,7 +17981,7 @@ def _stroke_j(s):
     if s is None:
         return None
     return {"paint": _paint_j(s.paint), "w": s.width_pt, "dash": s.dash,
-            "cap": s.cap, "join": s.join}
+            "cap": s.cap, "join": s.join, "miter_limit": s.miter_limit}
 
 
 def _decor_j(it, base):
@@ -18159,7 +18160,7 @@ def _paint_from_j(j):
 def _stroke_from_j(j):
     if j is None:
         return None
-    return Stroke(_paint_from_j(j["paint"]), j["w"], j["dash"], j["cap"], j["join"])
+    return Stroke(_paint_from_j(j["paint"]), j["w"], j["dash"], j["cap"], j["join"], j.get("miter_limit", 4.0))
 
 
 def _clip_from_j(j):
@@ -18497,6 +18498,8 @@ class SceneSvgWriter:
         ends = ((' stroke-linecap="%s"' % cap if cap in ("round", "square") else "")
                 + (' stroke-linejoin="%s"' % join if join in ("round", "bevel")
                    else ""))
+        if join == "miter" and stroke.miter_limit != 4.0:
+            ends += ' stroke-miterlimit="%g"' % stroke.miter_limit
         return ' stroke="%s" stroke-width="%g"%s%s%s' % (col, stroke.width_pt,
                                                          dash, a, ends)
 
@@ -21287,7 +21290,12 @@ def css_border(raw, budget):
                 raise MalformedError("border width must be absolute: %r" % tok)
             width = length.to_pt()
         else:
-            colour = css_hex(tok)
+            try:
+                colour = css_hex(tok)
+            except MalformedError as exc:
+                raise MalformedError(
+                    "unknown border token %r. Use a width, a style (%s) and a color"
+                    % (tok, ", ".join(sorted(_BORDER_STYLES)))) from exc
     if style in ("none", "hidden") or width <= 0:
         return None
     return (width, style or "solid", colour)
@@ -21558,15 +21566,237 @@ _DASH = {"solid": "solid", "dashed": "dash", "dotted": "sysDot",
          "dashdot": "dashDot", "none": None}
 
 
-def line(width_pt=1.0, color="000000", dash="solid", alpha=None):
-    """Обводка фигуры. dash: solid|dashed|dotted|dashdot|none."""
-    if dash not in _DASH:
-        raise UnsupportedError("unsupported border style: %r" % dash)
+# CT_LineProperties. Child choices are mutually exclusive within each slot.
+_LINE_SLOTS = (
+    ("noFill", "solidFill", "gradFill", "pattFill"),
+    ("prstDash", "custDash"),
+    ("round", "bevel", "miter"),
+    ("headEnd",), ("tailEnd",), ("extLst",),
+)
+_LINE_RANK = {name: i for i, group in enumerate(_LINE_SLOTS) for name in group}
+_LINE_ATTRS = {"width": "w", "cap": "cap", "compound": "cmpd", "alignment": "algn"}
+_LINE_ENDS = {side + "_" + prop: (side + "End", attr)
+              for side in ("head", "tail")
+              for prop, attr in (("end", "type"), ("width", "w"), ("length", "len"))}
+_LINE_VALUES = {
+    "compound": ("sng", "dbl", "thickThin", "thinThick", "tri"),
+    "alignment": ("ctr", "in"),
+    "cap": ("flat", "rnd", "sq"),
+    "join": _LINE_SLOTS[2],
+    "dash": ("solid", "dot", "dash", "lgDash", "dashDot", "lgDashDot",
+             "lgDashDotDot", "sysDash", "sysDot", "sysDashDot", "sysDashDotDot"),
+    "fill": ("solidFill", "noFill"),
+}
+_LINE_VALUES.update({
+    name: ("none", "triangle", "stealth", "diamond", "oval", "arrow")
+    if attr == "type" else ("sm", "med", "lg")
+    for name, (_, attr) in _LINE_ENDS.items()
+})
+
+
+def _line_set(node, key, value):
+    if value is None:
+        node.attrs = [(k, v) for k, v in node.attrs if k != key]
+    else:
+        node.set(key, xml_attr(str(value)))
+
+
+def _line_child(parent, name):
+    tag = parent.qualified_name(_A, name, "a")
+    child = XmlNode("elem", tag, self_closing=True)
+    child.parent = parent
+    parent.self_closing = False
+    parent.children.append(child)
+    return child
+
+
+def _line_choice(ln, slot, name):
+    """Update a choice in place, retaining extension nodes and live references."""
+    selected = None
+    children = []
+    for child in ln.children:
+        if child.is_element() and child.matches(_A, child.local()) and child.local() in _LINE_SLOTS[slot]:
+            if child.local() != name or selected is not None:
+                child.parent = None
+                continue
+            selected = child
+        children.append(child)
+    ln.children = children
+    if name and selected is None:
+        selected = _line_child(ln, name)
+    return selected
+
+
+def _line_order(ln):
+    # Repair the order of known children without moving comments or foreign nodes.
+    positions = [i for i, n in enumerate(ln.children)
+                 if n.is_element() and n.ns() == _A and n.local() in _LINE_RANK]
+    ordered = sorted((ln.children[i] for i in positions), key=lambda n: _LINE_RANK[n.local()])
+    for i, child in zip(positions, ordered):
+        ln.children[i] = child
+
+
+def _line_percent(value, key):
+    if type(value) not in (int, float) or not 0 <= value <= 2147483647 / 100000:
+        raise MalformedError(key + " requires a finite nonnegative ratio up to 21474.83647")
+    return round(value * 100000)
+
+
+def _line_value(key, value, budget):
+    if key not in _LINE_VALUES and key not in ("width", "custom_dash", "miter_limit"):
+        raise UnsupportedError("unknown line property: " + key)
+    if value is None:
+        return None
+    if key in _LINE_VALUES:
+        if value not in _LINE_VALUES[key]:
+            raise UnsupportedError(key + " must be one of " + ", ".join(_LINE_VALUES[key]))
+    elif key == "width":
+        if type(value) is not int or not 0 <= value <= 20116800:
+            raise MalformedError("line width must be 0..20116800 EMU")
+    elif key == "miter_limit":
+        value = _line_percent(value, key)
+        if value < 100000:
+            raise MalformedError("miter_limit must be at least 1")
+    elif key == "custom_dash":
+        if not isinstance(value, (tuple, list)) or not value:
+            raise MalformedError("custom_dash requires a list of pairs such as [(2, 1)]")
+        pairs = []
+        for pair in value:
+            if budget is not None:
+                budget.stress(1)
+            if not isinstance(pair, (tuple, list)) or len(pair) != 2:
+                raise MalformedError("custom_dash needs (dash, space) pairs")
+            d, gap = (_line_percent(v, key) for v in pair)
+            if not d and not gap:
+                raise MalformedError("custom_dash needs a positive dash or gap per pair")
+            pairs.append((d, gap))
+        return pairs
+    return value
+
+
+def drawing_line_value(ln, key):
+    """Read an explicit attribute without materializing a theme default."""
+    if ln is None:
+        return None
+    if key in _LINE_ATTRS:
+        return ln.get(_LINE_ATTRS[key])
+    if key == "join":
+        return next((tag for tag in _LINE_SLOTS[2] if ln.first_ns(_A, tag) is not None), None)
+    tag, attr = _LINE_ENDS[key]
+    end = ln.first_ns(_A, tag)
+    return end.get(attr) if end is not None else None
+
+
+def set_drawing_line_color(ln, tag, value):
+    """Change the color base while retaining its alpha and other transforms."""
+    paint = ln.first_ns(_A, "solidFill")
+    color = paint.first_element()
+    if color is None:
+        color = _line_child(paint, tag)
+    elif not color.matches(_A, tag):
+        color.tag = paint.qualified_name(_A, tag, "a")
+        color.attrs = [(k, v) for k, v in color.attrs if k.startswith("xmlns") or ":" in k]
+        color.clear_ns_cache()
+    _line_set(color, "val", value)
+
+
+def edit_drawing_line(ln, key, value, *, budget):
+    """Edit a local declaration. Return a detached line if the owner lacks one."""
+    if budget is not None:
+        budget.stress(1 + (len(ln.children) if ln is not None else 0))
+    if not isinstance(key, str):
+        raise MalformedError("line property must be a name such as 'width' or 'dash'")
+    if key in ("head", "tail") and value is None:
+        if ln is not None:
+            _line_choice(ln, _LINE_RANK[key + "End"], None)
+            _line_order(ln)
+        return ln
+    value = _line_value(key, value, budget)
+    if ln is None:
+        if value is None:
+            return None
+        ln = XmlNode("elem", "a:ln", [("xmlns:a", _A)], self_closing=True)
+    if key in _LINE_ATTRS:
+        _line_set(ln, _LINE_ATTRS[key], value)
+    elif key == "fill":
+        _line_choice(ln, 0, value)
+    elif key in ("dash", "custom_dash"):
+        if value is None:
+            _line_choice(ln, 1, None)
+        elif key == "dash":
+            _line_set(_line_choice(ln, 1, "prstDash"), "val", value)
+        else:
+            dash = _line_choice(ln, 1, "custDash")
+            retained = []
+            for child in dash.children:
+                if child.is_element() and child.matches(_A, "ds"):
+                    child.parent = None
+                else:
+                    retained.append(child)
+            dash.children = retained
+            for d, gap in value:
+                pair = _line_child(dash, "ds")
+                pair.set("d", str(d))
+                pair.set("sp", str(gap))
+    elif key == "join":
+        _line_choice(ln, 2, value)
+    elif key == "miter_limit":
+        join = ln.first_ns(_A, "miter") if value is None else _line_choice(ln, 2, "miter")
+        if join is not None:
+            _line_set(join, "lim", value)
+    else:
+        tag, attr = _LINE_ENDS[key]
+        end = ln.first_ns(_A, tag)
+        if end is None and value is not None:
+            end = _line_child(ln, tag)
+        if end is not None:
+            _line_set(end, attr, value)
+            if not end.children and not any(not k.startswith("xmlns") for k, _ in end.attrs):
+                _line_choice(ln, _LINE_RANK[tag], None)
+    _line_order(ln)
+    return ln
+
+
+def line(width_pt=1.0, color="000000", dash="solid", alpha=None, *,
+         cap="flat", compound="sng", alignment="ctr", join="miter",
+         custom_dash=None, budget=None):
+    """Create a line using the same DrawingML choices as the live editor."""
     if dash == "none" or width_pt <= 0:
-        return '<a:ln><a:noFill/></a:ln>'
-    return ('<a:ln w="%d" cap="flat" cmpd="sng" algn="ctr">%s'
-            '<a:prstDash val="%s"/><a:miter lim="800000"/></a:ln>'
-            % (emu(width_pt), fill_solid(color, alpha), _DASH[dash]))
+        return line_none()
+    if custom_dash is not None and dash != "solid":
+        raise UnsupportedError("choose a preset dash or custom_dash")
+    ln = edit_drawing_line(None, "width", emu(width_pt), budget=budget)
+    for key, value in (("cap", cap), ("compound", compound), ("alignment", alignment),
+                       ("fill", "solidFill"), ("join", join)):
+        edit_drawing_line(ln, key, value, budget=budget)
+    if custom_dash is not None:
+        edit_drawing_line(ln, "custom_dash", custom_dash, budget=budget)
+    else:
+        edit_drawing_line(ln, "dash", _DASH.get(dash, dash), budget=budget)
+    if join == "miter":
+        edit_drawing_line(ln, "miter_limit", 8, budget=budget)
+    paint = ln.first_ns(_A, "solidFill")
+    paint.self_closing = False
+    paint.children.append(XmlNode("raw", text=_ooxml_color(color, alpha)))
+    # Generated fragments inherit the a namespace from the containing part.
+    ln.attrs = [(k, v) for k, v in ln.attrs if k != "xmlns:a"]
+    return serialize(ln)
+
+
+def drawing_line_from_border(raw, node, flow, strict):
+    """CSS border shared by presentation shapes and Word drawings."""
+    if raw:
+        try:
+            border = css_border(raw, flow.budget)
+            if border:
+                width, kind, color = border
+                return line(width, color or "000000", "solid" if kind == "double" else kind,
+                            compound="dbl" if kind == "double" else "sng", budget=flow.budget)
+        except (MalformedError, UnsupportedError) as exc:
+            if strict:
+                raise
+            flow.ignored(node, "style border: %s" % exc)
+    return line_none()
 
 
 def line_none():
@@ -21595,6 +21825,11 @@ def effects_none():
 # --------------------------------------------------------------------------
 def xfrm(x_pt, y_pt, w_pt, h_pt, rot_deg=0.0, flip_h=False, flip_v=False):
     """Положение, размер, поворот (CSS transform: rotate)."""
+    return xfrm_emu(emu(x_pt), emu(y_pt), emu(w_pt), emu(h_pt), rot_deg, flip_h, flip_v)
+
+
+def xfrm_emu(x, y, w, h, rot_deg=0.0, flip_h=False, flip_v=False):
+    """Трансформация в исходных целых единицах Office."""
     attrs = ""
     if rot_deg:
         attrs += ' rot="%d"' % deg60k(rot_deg)
@@ -21603,7 +21838,7 @@ def xfrm(x_pt, y_pt, w_pt, h_pt, rot_deg=0.0, flip_h=False, flip_v=False):
     if flip_v:
         attrs += ' flipV="1"'
     return ('<a:xfrm%s><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm>'
-            % (attrs, emu(x_pt), emu(y_pt), emu(w_pt), emu(h_pt)))
+            % (attrs, x, y, w, h))
 
 
 def prst_geom(preset="rect", adjust=None):
@@ -21611,7 +21846,7 @@ def prst_geom(preset="rect", adjust=None):
     геометрии нужна только для чтения, но не для записи."""
     if adjust is None:
         return '<a:prstGeom prst="%s"><a:avLst/></a:prstGeom>' % preset
-    gds = "".join('<a:gd name="%s" fmla="val %d"/>' % (k, v)
+    gds = "".join('<a:gd name="%s" fmla="val %d"/>' % (xml_attr(k), v)
                   for k, v in adjust.items())
     return '<a:prstGeom prst="%s"><a:avLst>%s</a:avLst></a:prstGeom>' % (preset, gds)
 
@@ -21779,13 +22014,61 @@ def shape(prefix, sid, name, geometry, transform, fill=None, stroke=None,
     p = prefix
     sp_pr = (transform + geometry + (fill or "") + (stroke or "")
              + (effects or ""))
+    if p == "wps":
+        if body is not None:
+            raise UnsupportedError("Word shapes with text require a wps:txbx container")
+        return ('<wps:wsp><wps:cNvPr id="%d" name="%s"/><wps:cNvSpPr/>'
+                '<wps:spPr>%s</wps:spPr><wps:bodyPr/></wps:wsp>' % (sid, xml_attr(name), sp_pr))
     tx = (body if body is not None
           else "<a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr/></a:p>")
     return ('<{p}:sp><{p}:nvSpPr><{p}:cNvPr id="{id}" name="{nm}"/>'
-            '<{p}:cNvSpPr/><{p}:nvPr/></{p}:nvSpPr>'
+            '<{p}:cNvSpPr/>{nv}</{p}:nvSpPr>'
             '<{p}:spPr>{spPr}</{p}:spPr>'
             '<{p}:txBody>{tx}</{p}:txBody></{p}:sp>'
-            .format(p=p, id=sid, nm=xml_escape(name), spPr=sp_pr, tx=tx))
+            .format(p=p, id=sid, nm=xml_attr(name), spPr=sp_pr, tx=tx, nv="<p:nvPr/>" if p == "p" else ""))
+
+
+CONNECTOR_PRESETS = {
+    "straight": ("line", "straightConnector1"),
+    "elbow": ("bentConnector3", "bentConnector2", "bentConnector4", "bentConnector5"),
+    "curve": ("curvedConnector3", "curvedConnector2", "curvedConnector4", "curvedConnector5"),
+}
+
+
+def connector(prefix, sid, name, preset, begin, end, *, start_site=None,
+              end_site=None, adjust=None, stroke=None, budget):
+    """Соединитель в локальных EMU. Сайт — пара (id фигуры, индекс точки)."""
+    budget.stress(1)
+    if prefix not in ("p", "xdr", "wps"):
+        raise UnsupportedError("unsupported connector container: %r" % prefix)
+    if not any(preset in family for family in CONNECTOR_PRESETS.values()):
+        raise UnsupportedError("unsupported connector preset: %r" % preset)
+    bx, by = begin
+    ex, ey = end
+    transform = xfrm_emu(min(bx, ex), min(by, ey), abs(ex - bx), abs(ey - by),
+                         flip_h=bx > ex, flip_v=by > ey)
+    sites = ""
+    for tag, site in (("stCxn", start_site), ("endCxn", end_site)):
+        if site is not None:
+            shape_id, index = site
+            if type(shape_id) is not int or type(index) is not int or min(shape_id, index) < 0:
+                raise MalformedError("invalid connection site: %r" % (site,))
+            sites += '<a:%s id="%d" idx="%d"/>' % (tag, shape_id, index)
+    identity = '<%s:cNvPr id="%d" name="%s"/>' % (prefix, sid, xml_attr(name))
+    props = transform + prst_geom(preset, adjust) + (stroke or "")
+    style = ('<{p}:style><a:lnRef idx="2"><a:schemeClr val="accent1"/></a:lnRef>'
+             '<a:fillRef idx="0"><a:schemeClr val="accent1"/></a:fillRef>'
+             '<a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef>'
+             '<a:fontRef idx="minor"><a:schemeClr val="tx1"/></a:fontRef></{p}:style>'
+             .format(p=prefix))
+    if prefix == "wps":
+        return ('<wps:wsp>%s<wps:cNvCnPr>%s</wps:cNvCnPr><wps:spPr>%s</wps:spPr>'
+                '%s<wps:bodyPr/></wps:wsp>' % (identity, sites, props, style))
+    return ('<{p}:cxnSp><{p}:nvCxnSpPr>{identity}<{p}:cNvCxnSpPr>{sites}'
+            '</{p}:cNvCxnSpPr>{nv}</{p}:nvCxnSpPr><{p}:spPr>{props}</{p}:spPr>'
+            '{style}</{p}:cxnSp>').format(p=prefix, identity=identity, sites=sites,
+                                         nv="<p:nvPr/>" if prefix == "p" else "",
+                                         props=props, style=style)
 
 
 def picture_blip(rid, svg_rid=None):
@@ -23792,23 +24075,6 @@ def _fill_of(style, strict=False, *, budget):
     return fill_solid(colour, alpha)
 
 
-def _stroke_of(style, strict=False, *, budget):
-    budget.stress(1)
-    border = style.get("border")
-    if border is None:
-        return None
-    bits = str(border).split()
-    width = _len_pt(bits[0], budget=budget) if bits else 1.0
-    kind = bits[1] if len(bits) > 1 else "solid"
-    colour = (_color_of(bits[2]) if len(bits) > 2 else None) or "000000"
-    try:
-        return line(width, colour, kind)
-    except UnsupportedError:
-        if strict:
-            raise
-        return line(width, colour, "solid")
-
-
 def _effects_of(style, *, budget):
     budget.stress(1)
     sh = style.get("box-shadow")
@@ -23982,7 +24248,7 @@ def _free_shape(node, sid, flow, images, blobs, pkg, owner, strict, budget, link
               if radius is not None and geom_name == "roundRect" else None)
 
     fill = _fill_of(style, strict, budget=budget) or fill_none()
-    stroke = _stroke_of(style, strict, budget=budget) or line_none()
+    stroke = drawing_line_from_border(style.get("border"), node, flow, strict)
     effects = _effects_of(style, budget=budget)
 
     align = str(style.get("text-align", "center"))
@@ -25996,15 +26262,7 @@ def _floating_shape(node, sid, flow, ctx):
               if radius is not None and geom == "roundRect" else None)
 
     fill = _w_fill_of(style, budget=budget) or fill_solid("FFFFFF")
-    border = None
-    if style.get("border"):
-        try:
-            border = css_border(style["border"], budget)
-        except MalformedError as e:
-            flow.ignored(node, "style border: %s" % e)
-    stroke = (line(border[0], border[2] or "000000",
-                   "solid" if border[1] == "double" else border[1])
-              if border else line_none())
+    stroke = drawing_line_from_border(style.get("border"), node, flow, ctx.get("strict"))
     effect = None
     if style.get("box-shadow"):
         b = str(style["box-shadow"]).split()
@@ -34900,7 +35158,7 @@ class DocxLaidOutPage(object):
 
     __slots__ = ("number", "width_pt", "height_pt", "margin_left_pt",
                  "margin_top_pt", "body_bottom_pt", "items", "section", "header", "footer",
-                 "footnotes", "blip_loader", "resolve_context", "scheme",
+                 "footnotes", "blip_loader", "resolve_context", "scheme", "fmt_scheme",
                  "warn", "drop_caps", "drop_cap_rects", "background", "watermark",
                  # Все секции документа: на одном листе живут элементы
                  # разных секций (`continuous`), и число колонок у них
@@ -34938,6 +35196,7 @@ class DocxLaidOutPage(object):
         self.drop_caps = []
         self.drop_cap_rects = {}         #: [(y, разложенная буква)]
         self.resolve_context = None #: для текста внутри фигур
+        self.fmt_scheme = None
         self.scheme = None          #: цветовая схема темы
         self.warn = None            #: сборщик предупреждений документа
 
@@ -35251,7 +35510,8 @@ def _build_document_inner(data, max_pages, org, warn_merge, capture_page_text):
     out.truncated = bool(max_pages) and _has_more(items, pages)
     out.pages = _to_pages(pages, loader, context,
                           getattr(out.styles, "scheme", None), warn,
-                          sections=out.sections)
+                          sections=out.sections, fmt_scheme=theme_root.find_ns(NS["a"], "fmtScheme")
+                          if theme_root is not None else None)
     # Буквицы: в потоке высоты не занимают, но нарисовать их надо. Место
     # известно по координате в потоке — раскладываем по страницам так же,
     # как элементы.
@@ -37256,7 +37516,7 @@ def _resolve_page_anchors(pages, *, anchor_geometry=None):
 
 
 def _to_pages(pages, blip_loader=None, resolve_context=None,
-              scheme=None, warn=None, sections=()):
+              scheme=None, warn=None, sections=(), fmt_scheme=None):
     """Страницы пагинации -> страницы с готовым содержимым."""
     out = []
     for page in pages:
@@ -37266,6 +37526,7 @@ def _to_pages(pages, blip_loader=None, resolve_context=None,
         laid.footnotes = list(getattr(page, "footnotes", []) or [])
         laid.blip_loader = blip_loader
         laid.resolve_context = resolve_context
+        laid.fmt_scheme = fmt_scheme
         laid.scheme = scheme
         # Все секции документа: на одном листе живут элементы разных
         # секций (`continuous`), и число колонок у них своё.
@@ -41905,13 +42166,18 @@ def _paint_shape(graphic, offset_x, offset_y, item, page, org):
         to_drawables = shape_to_drawables
     to_xml = serialize
     if to_drawables is not None and to_xml is not None:
-        context = {"scheme": getattr(page, "scheme", None) or {},
+        context = {"fmt_scheme": getattr(page, "fmt_scheme", None),
+                   "scheme": getattr(page, "scheme", None) or {},
                    "clr_map": {}, "rels": {},
                    "parent_matrix": (1, 0, 0, 1, x, y)}
         try:
             # Узлом: DML принимает готовый узел. Прежде serialize(node) тут
             # же разбирался заново — без бюджета (детектор unpaid_parse).
-            drawn = to_drawables(node, context, tag_prefix="wps", org=org)
+            if drawing_role(node) == "connector":
+                drawn = connector_to_drawables(node, context, org=org,
+                                               anchor_rect=(0, 0, graphic.width, graphic.height))
+            else:
+                drawn = to_drawables(node, context, tag_prefix="wps", org=org)
             # Фигура без геометрии рисоваться не должна: пустой контур с
             # заливкой даёт светлое пятно во всю область группы и
             # перекрывает текст. Так выглядит `wpg:wgp` сам по себе —
@@ -50322,12 +50588,14 @@ class LineStyle(object):
     """Описание линии: ширина, цвет, штрих, завершения, составной тип."""
 
     __slots__ = ("width_pt", "color", "alpha", "dash", "cap", "compound",
-                 "join", "align", "off", "gradient_stops", "width_explicit")
+                 "join", "align", "off", "gradient_stops", "width_explicit", "ends", "miter_limit")
 
     def __init__(self, width_pt=DEFAULT_LINE_WIDTH_PT, color=None, alpha=1.0,
                  dash=None, cap="flat", compound="sng", join=None,
                  align=None, off=False, gradient_stops=None,
                  width_explicit=False):
+        self.ends = {}
+        self.miter_limit = 4.0
         self.width_pt = width_pt
         # Задана ли ширина В ФАЙЛЕ. Без этого признака нельзя отличить
         # «фигура выбрала 0.75 pt» от «мы подставили умолчание», и стиль
@@ -50388,50 +50656,48 @@ def _as_node(source, *, budget):
     return kids[0] if len(kids) == 1 else root
 
 
-def parse_line(sppr, scheme, clr_map=None, *, budget):
+def parse_line(sppr, scheme, clr_map=None, *, budget, inherited=None):
     """<a:ln> внутри spPr -> LineStyle или None, если линия не задана."""
     budget.stress(1)
     node = _as_node(sppr, budget=budget)
-    if node is None:
+    ln = node
+    if node is not None and not node.matches(_A, "ln"):
+        holder = node if node.local() == "spPr" else node.first_ns(node.ns(), "spPr")
+        ln = (holder or node).first_ns(_A, "ln")
+    layers = [layer for layer in (ln, inherited) if layer is not None]
+    if not layers:
         return None
 
-    # Линия ищется В СВОЙСТВАХ ФИГУРЫ: вызывающий передаёт то <a:spPr>, то
-    # фигуру целиком, а <a:ln> внутри неё лежит на разной глубине. При этом
-    # брать первую попавшуюся во всём поддереве нельзя — под фигурой есть
-    # <a:lnRef> стиля и линии внутри эффектов, это чужие данные.
-    if node.matches(_A, "ln"):
-        ln = node
-    else:
-        # `spPr` лежит в пространстве КОНТЕЙНЕРА, а не DrawingML: p:spPr в
-        # pptx, xdr:spPr в xlsx, wps:spPr в docx — искать его в namespace
-        # `a:` значит не найти ни в одном формате. Вызывающие передают то
-        # фигуру целиком, то сам spPr, то только его содержимое, поэтому
-        # проверяются все три случая.
-        holder = node if node.local() == "spPr" else \
-            next((el for el in node.iter_ns("*", "spPr")), None)
-        if holder is None:
-            holder = node          # передано содержимое spPr без обёртки
-        ln = holder.first_ns(_A, "ln")
-    if ln is None:
+    def choice(*tags):
+        for layer in layers:
+            for tag in tags:
+                child = layer.first_ns(_A, tag)
+                if child is not None:
+                    return child
         return None
 
-    # §20.1.2.2.24: <a:noFill/> внутри — линия выключена ЯВНО, стилевая
-    # ссылка её не переопределяет.
-    if ln.first_ns(_A, "noFill") is not None:
+    def attribute(name):
+        for layer in layers:
+            if layer.get(name) is not None:
+                return layer.get(name)
+        return None
+
+    paint = choice("noFill", "solidFill", "gradFill", "pattFill")
+    if paint is not None and paint.local() == "noFill":
         return LineStyle(off=True)
-
-    w = attr_int(ln, "w")
+    w = next((attr_int(layer, "w") for layer in layers
+              if layer.get("w") is not None), None)
     width_explicit = w is not None and w > 0
     width = (w / 12700.0) if width_explicit else DEFAULT_LINE_WIDTH_PT
 
     color = None
     alpha = 1.0
     stops = None
-    solid = ln.first_ns(_A, "solidFill")
+    solid = paint if paint is not None and paint.local() == "solidFill" else None
     if solid is not None:
         color, alpha = _line_color_of(solid, scheme, clr_map, budget=budget)
     else:
-        grad = ln.first_ns(_A, "gradFill")
+        grad = paint if paint is not None and paint.local() == "gradFill" else None
         if grad is not None:
             # Линия с градиентом рисуется средним стопом, но НЕ теряется.
             # Аппроксимация записана в конформанс-матрице.
@@ -50446,7 +50712,8 @@ def parse_line(sppr, scheme, clr_map=None, *, budget):
                 color = stops[len(stops) // 2]
 
     dash = None
-    cust = ln.first_ns(_A, "custDash")
+    pattern = choice("custDash", "prstDash")
+    cust = pattern if pattern is not None and pattern.local() == "custDash" else None
     if cust is not None:
         # §20.1.8.21: пары (штрих, промежуток) в процентах от ширины линии
         vals = []
@@ -50459,20 +50726,31 @@ def parse_line(sppr, scheme, clr_map=None, *, budget):
                 vals.append(sp / 100000.0 * width)
         dash = vals or None
     else:
-        prst = ln.first_ns(_A, "prstDash")
+        prst = pattern
         if prst is not None:
             dash = dash_pattern(prst.get("val"), width)
 
-    join = None
-    for name in ("round", "bevel", "miter"):
-        if ln.first_ns(_A, name) is not None:
-            join = name
-            break
+    join = choice("round", "bevel", "miter")
+    line = LineStyle(width, color, alpha, dash,
+                     attribute("cap") or "flat", attribute("cmpd") or "sng",
+                     join.local() if join is not None else None,
+                     attribute("algn"), False, stops, width_explicit)
 
-    return LineStyle(width, color, alpha, dash,
-                     ln.get("cap") or "flat",
-                     ln.get("cmpd") or "sng",
-                     join, ln.get("algn"), False, stops, width_explicit)
+    if join is not None and join.local() == "miter":
+        limit = attr_int(join, "lim")
+        if limit is not None and limit > 0:
+            line.miter_limit = max(1.0, limit / 100000.0)
+    for tag in ("headEnd", "tailEnd"):
+        values = {}
+        for layer in reversed(layers):
+            end = layer.first_ns(_A, tag)
+            if end is not None:
+                for key in ("type", "w", "len"):
+                    if end.get(key) is not None:
+                        values[key] = end.get(key)
+        if values.get("type") not in (None, "none"):
+            line.ends[tag] = values
+    return line
 
 
 # Составные линии (§20.1.10.23): доли ширины для каждой полосы и промежутка.
@@ -51370,14 +51648,18 @@ def parse_connector(cxn_xml, warn=None, *, budget):
         c.end_id = _num(en, "id")
         c.end_idx = _num(en, "idx")
 
-    pg = next((el for el in node.iter_ns(_A, "prstGeom")), None)
+    properties = node.first_ns(node.ns(), "spPr")
+    pg = properties.first_ns(_A, "prstGeom") if properties is not None else None
     if pg is not None:
         c.preset = pg.get("prst") or "line"
-    for gd in node.iter_ns(_A, "gd"):
-        gname = gd.get("name")
-        m = re.match(r"\s*val\s+(-?\d+)", gd.get("fmla") or "")
-        if gname and m:
-            c.adjust[gname] = short_int(m.group(1))
+        adjustments = pg.first_ns(_A, "avLst")
+        if adjustments is not None:
+            for gd in adjustments.elements():
+                if gd.matches(_A, "gd"):
+                    name = gd.get("name")
+                    value = re.fullmatch(r"\s*val\s+(-?\d+)\s*", gd.get("fmla") or "")
+                    if name and value:
+                        c.adjust[name] = short_int(value.group(1))
 
     xf = next((el for el in node.iter_ns(_A, "xfrm")), None)
     if xf is not None:
@@ -51597,6 +51879,18 @@ def slide_size_pt(presentation_xml, *, budget):
         # (широкоэкранные презентации — 960 pt), поэтому вызывающий должен
         # понимать, что размер не прочитан.
         return (720.0, 540.0)
+
+
+def connector_frame(start, end, rotation=0):
+    """Рамка и отражения для заданных концов с сохранением поворота фигуры в EMU."""
+    dx, dy = end[0] - start[0], end[1] - start[1]
+    angle = math.radians(rotation)
+    local_x = round(dx * math.cos(angle) + dy * math.sin(angle))
+    local_y = round(dy * math.cos(angle) - dx * math.sin(angle))
+    width, height = abs(local_x), abs(local_y)
+    x = round((start[0] + end[0] - width) / 2)
+    y = round((start[1] + end[1] - height) / 2)
+    return (x, y, width, height), local_x < 0, local_y < 0
 
 
 def connector_path(conn):
@@ -53360,6 +53654,13 @@ def role_of(local_name):
     return SHAPE_ROLES.get(local_name) or CONTAINER_ROLES.get(local_name)
 
 
+def drawing_role(node):
+    """Word хранит соединитель как wsp с особыми невизуальными свойствами."""
+    if node.local() == "wsp" and node.first_ns(node.ns(), "cNvCnPr") is not None:
+        return "connector"
+    return role_of(node.local())
+
+
 def is_shape(local_name):
     """Элемент рисует сам себя."""
     return bool(local_name) and local_name in SHAPE_ROLES
@@ -53676,57 +53977,42 @@ def _fill_dml(sppr_xml, ctx, *, budget):
     return NONE
 
 
-def _stroke_dml(sppr_xml, ctx, *, budget):
-    """a:ln -> LineStyle с ТРИСТЕЙТОМ по каждому свойству (§20.1.2.2.24).
-
-    Возвращается не готовый `Stroke`, а описание: у фигуры своя ширина может
-    сочетаться с цветом из темы, свой штрих — с шириной из темы, и так по
-    каждому свойству отдельно. Прежняя версия отдавала `None`, если не задан
-    ЦВЕТ, и вызывающий брал из стиля всё сразу — вместе с толщиной и
-    пунктиром, которые фигура задала явно.
-
-    `None` означает «линии нет вовсе», `off=True` — «линия явно выключена».
-    """
-    budget.stress(1)
-    return parse_line(sppr_xml, ctx.get("scheme", {}), ctx.get("clr_map"), budget=budget)
-
-
-def merge_line_with_style(own, ref_color, ref_width, default_color=None):
-    """Слить линию фигуры со стилевой ссылкой — по одному свойству.
-
-    Стиль темы (`lnRef`) даёт ЗНАЧЕНИЯ ПО УМОЛЧАНИЮ: каждое из них
-    применяется только там, где фигура своего не задала. Это общий принцип
-    для всех параметров, а не частный приём для линий.
-    """
-    if own is not None and own.off:
-        return None                    # явное «линии нет» сильнее стиля
+def _drawing_stroke(owner, ctx, *, budget):
+    """Resolve the line style in the owning shape's theme and color map."""
+    scheme = ctx.get("scheme", {})
+    clr_map = ctx.get("clr_map")
+    style = owner.first_ns(owner.ns(), "style")
+    ref = style.first_ns(_DA, "lnRef") if style is not None else None
+    index = attr_int(ref, "idx") if ref is not None else None
+    inherited = None
     color = None
-    width = None
-    dash = None
     alpha = 1.0
-    explicit = False
-    if own is not None:
-        color = own.color
-        alpha = own.alpha
-        dash = own.dash
-        width = own.width_pt if own.width_explicit else None
-        # Линия объявлена, если фигура задала ХОТЬ ОДНО её свойство:
-        # `<a:ln><a:prstDash val="dash"/></a:ln>` — это пунктирная рамка,
-        # а не отсутствие линии, даже когда цвет берётся из умолчаний.
-        explicit = bool(own.color or own.dash or own.width_explicit
-                        or own.compound != "sng" or own.cap != "flat")
+    if index and index > 0:
+        ref_paint = ref.first_element()
+        fmt = ctx.get("fmt_scheme")
+        styles = fmt.first_ns(_DA, "lnStyleLst") if fmt is not None else None
+        if styles is not None:
+            entries = styles.find_all_ns(_DA, "ln")
+            if index <= len(entries):
+                inherited = with_ph_color(entries[index - 1], ref_paint, budget)
+        if ref_paint is not None:
+            color, alpha = resolve_color(ref_paint, scheme, clr_map, budget=budget)
+            if color == "none":
+                color = None
+    line = parse_line(owner, scheme, clr_map, inherited=inherited, budget=budget)
+    if line is None:
+        return (Stroke(SolidPaint(color, alpha), DEFAULT_LINE_WIDTH_PT)
+                if color is not None else None), None
+    if line.off:
+        return None, line
+    if line.color is not None:
+        color, alpha = line.color, line.alpha
     if color is None:
-        color = ref_color
-    if width is None:
-        width = ref_width if ref_width else (
-            own.width_pt if own is not None else DEFAULT_LINE_WIDTH_PT)
-    if color is None and explicit:
-        # §20.1.4.2: цвет не задан ни фигурой, ни стилем — берётся цвет
-        # текста темы. Отбрасывать линию нельзя: она объявлена.
-        color = default_color or (0, 0, 0)
-    if color is None:
-        return None                    # линия не объявлена вовсе
-    return Stroke(SolidPaint(color, alpha), width, dash)
+        slot = (clr_map or {}).get("tx1", "dk1")
+        color = parse_hex_rgb(scheme.get(slot)) or (0, 0, 0)
+    cap = {"rnd": "round", "sq": "square"}.get(line.cap, "butt")
+    return Stroke(SolidPaint(color, alpha), line.width_pt, line.dash,
+                  cap, line.join or "miter", line.miter_limit), line
 
 
 def _theme_shadow(ctx, idx, *, budget):
@@ -53826,7 +54112,7 @@ def shape_to_drawables(sp_xml, ctx, tag_prefix="p", *, org):
             data = loader(pic_fill.blip_rid)
             if data:
                 pic_fill.blip_rid = data
-    stroke = _stroke_dml(sppr, ctx, budget=org.budget)
+    stroke, line_style = _drawing_stroke(sp_node, ctx, budget=org.budget)
     shadow = _shadow_dml(sppr, ctx, budget=org.budget)
     # <p:style>: fillRef/lnRef/fontRef — стилевые ссылки на цвета темы.
     # Если у фигуры НЕТ прямого fill/ln — берём из style (частый случай в
@@ -53840,12 +54126,10 @@ def shape_to_drawables(sp_xml, ctx, tag_prefix="p", *, org):
     # «нет линии» больше нельзя спутать с noFill вложенного эффекта, а
     # вырезать линии из текста перед поиском заливки не нужно.
     sppr_node = _dml_node(sppr, budget=org.budget)
-    ln_off = fill_off = eff_off = False
+    fill_off = eff_off = False
     if sppr_node is not None:
         holder = sppr_node if sppr_node.local() == "spPr" else next(
             (el for el in sppr_node.iter_ns("*", "spPr")), sppr_node)
-        ln_el = holder.first_ns(_DA, "ln")
-        ln_off = ln_el is not None and ln_el.first_ns(_DA, "noFill") is not None
         fill_off = holder.first_ns(_DA, "noFill") is not None
         eff_el = holder.first_ns(_DA, "effectLst")
         # Пустой <a:effectLst/> означает «эффектов нет», и стиль темы его
@@ -53855,8 +54139,6 @@ def shape_to_drawables(sp_xml, ctx, tag_prefix="p", *, org):
     sp_node = _dml_node(sp_xml, budget=org.budget)
     style = None if sp_node is None else next(
         (el for el in sp_node.iter_ns("*", "style")), None)
-    style_line_color = None
-    style_line_width = None
     if style is not None:
         if (fill is NONE or fill is None) and not fill_off:
             fr = style.first_ns(_DA, "fillRef")
@@ -53888,22 +54170,6 @@ def shape_to_drawables(sp_xml, ctx, tag_prefix="p", *, org):
                         ctx.get("scheme", {}), ctx.get("clr_map"), budget=org.budget)
                     if rgb != "none":
                         fill = SolidPaint(rgb, alpha)
-        if True:
-            lr = style.first_ns(_DA, "lnRef")
-            ref_color = None
-            ref_width = None
-            if lr is not None:
-                rgb, alpha = resolve_color(       # ребёнок-цвет узлом
-                    lr.first_element(),
-                    ctx.get("scheme", {}), ctx.get("clr_map"), budget=org.budget)
-                if rgb != "none":
-                    ref_color = rgb
-                idx = attr_int(lr, "idx") or 0
-                widths = ctx.get("ln_widths") or ()
-                if 0 < idx <= len(widths):
-                    ref_width = widths[idx - 1]
-            style_line_color = ref_color
-            style_line_width = ref_width
         # effectRef: эффект из темы по индексу. Тень часто задаётся ТОЛЬКО
         # так (у фигуры пустой effectLst), и без этого фигуры теряют объём.
         if shadow is None and not eff_off:
@@ -53920,19 +54186,15 @@ def shape_to_drawables(sp_xml, ctx, tag_prefix="p", *, org):
             if rgb != "none":
                 style_color = rgb
 
-    # Слияние линии со стилевыми умолчаниями — ВНЕ блока `<p:style>`:
-    # у фигуры может не быть стиля вовсе, и тогда её собственные свойства
-    # всё равно должны превратиться в готовую обводку.
-    if ln_off:
-        stroke = None
-    else:
-        # tx1 — псевдоним карты цветов (§19.3.1.6), не слот темы
-        slot = (ctx.get("clr_map") or {}).get("tx1", "dk1")
-        dflt_rgb = parse_hex_rgb(ctx.get("scheme", {}).get(slot))
-        stroke = merge_line_with_style(stroke, style_line_color,
-                                       style_line_width, dflt_rgb)
     # геометрия
-    pm, adj_values, subs = dml_shape_outline(sppr, w, h, org)
+    custom = sppr.first_ns(_DA, "custGeom")
+    modes = None
+    if custom is not None:
+        modes = custom_geom_paths(custom, w, h, budget=org.budget)
+        subs = [pts for pts, _, _ in modes]
+        pm, adj_values = None, {}
+    else:
+        pm, adj_values, subs = dml_shape_outline(sppr, w, h, org)
     # фигуру рисуем как Group с матрицей, внутри Path в локальных коорд
     # Коннектор/линия — это ШТРИХ, не заливка: замкнутая заливка ломаной дала бы
     # закрашенный треугольник вместо линии. Определяем по имени пресета.
@@ -53942,14 +54204,13 @@ def shape_to_drawables(sp_xml, ctx, tag_prefix="p", *, org):
                     or prst.startswith("straightConnector"))
     if is_connector:
         fill = NONE
-        if stroke is None:
+        if stroke is None and line_style is None:
             stroke = Stroke(SolidPaint((0, 0, 0)), 1.0)
 
     # Режимы путей из определения фигуры (§20.1.9.15 `path fill=/stroke=`).
     # У скобок, дуг и подобных незамкнутых форм один путь только заливается,
     # другой только обводится и НЕ ЗАМЫКАЕТСЯ. Без этого скобка получала и
     # заливку, и замкнутый контур — закрашенный многоугольник вместо линии.
-    modes = None
     if pm and not is_connector:
         try:
             modes = shape_paths(pm, w, h, adj_values)
@@ -53982,9 +54243,28 @@ def shape_to_drawables(sp_xml, ctx, tag_prefix="p", *, org):
             children = [Path(subs, fill, stroke, shadow, closed=True)]
     else:
         children = [Path(subs, fill, stroke, shadow, closed=not is_connector)]
-    if is_connector and stroke is not None:
+    if (is_connector or custom is not None) and line_style is not None and line_style.ends:
+        # Only the outer endpoints of a multi-path shape carry markers.
+        marked = [pts for pts in subs if len(pts) >= 2]
+        for path in children:
+            if marked and not path.closed and path.stroke is not None:
+                path.subpaths = [_line_shaft(pts, stroke, line_style, pts is marked[0], pts is marked[-1])
+                                 for pts in path.subpaths]
+    compound = line_style is not None and len(compound_bands(line_style.compound)) > 1
+    if compound or (line_style is not None and line_style.align == "in"):
+        expanded = []
+        for path in children:
+            if path.stroke is None or (not compound and not path.closed):
+                expanded.append(path)
+                continue
+            if path.fill is not NONE or path.shadow is not None:
+                expanded.append(Path(path.subpaths, path.fill, None, path.shadow,
+                                     closed=path.closed, fill_rule=path.fill_rule))
+            expanded.extend(_compound_paths(path.subpaths, path.closed, stroke, line_style, org))
+        children = expanded
+    if (is_connector or custom is not None) and stroke is not None and line_style is not None:
         # стрелки на концах (a:headEnd / a:tailEnd) — треугольник по направлению
-        children.extend(_arrow_heads(sppr, subs, stroke, budget=org.budget))
+        children.extend(_line_ends(subs, stroke, line_style.ends))
     # текст фигуры
     # Текстовое тело: имя в пространстве КОНТЕЙНЕРА (p:txBody, xdr:txBody,
     # wps:txbx), поэтому ищем по локальному имени, а не по префиксу.
@@ -54066,55 +54346,164 @@ def _formulas_of(txbody_node, ctx, w, h, org):
     return out
 
 
-def _arrow_heads(sppr_xml, subs, stroke, *, budget):
-    """a:headEnd/a:tailEnd -> треугольники-стрелки на концах ломаной. Размер
-    пропорционален толщине линии (как в Office: w/len типы). Локальные коорд."""
-    budget.stress(1)
+def _offset_line(points, closed, distance, limit):
+    """Parallel centreline. Bevel an unstable intersection at a hairpin."""
+    normals = []
+    count = len(points)
+    for i in range(count if closed else count - 1):
+        x, y = points[i]
+        xx, yy = points[(i + 1) % count]
+        length = math.hypot(xx - x, yy - y)
+        normals.append(((y - yy) / length, (xx - x) / length))
+    shifted = []
+    for i, (x, y) in enumerate(points):
+        before = normals[i - 1] if i or closed else normals[0]
+        after = normals[i % len(normals)] if closed or i < count - 1 else before
+        nx, ny = before[0] + after[0], before[1] + after[1]
+        denom = (nx * nx + ny * ny) / 2
+        if denom < 1e-12 or 2 > limit * limit * denom:
+            shifted.extend((x + distance * ux, y + distance * uy) for ux, uy in (before, after))
+        else:
+            shifted.append((x + distance * nx / denom, y + distance * ny / denom))
+    return shifted
+
+
+def _band_runs(pts, closed, dash, org):
+    """Keep the original tangent for dots, whose own endpoints coincide."""
+    if not dash:
+        return [(pts, closed, None)]
+    runs = _apply_dash(pts, closed, dash, org=org)
+    result = []
+    segment = 0
+    start = position = 0.0
+    for i, (run, loop) in enumerate(runs):
+        clean = _dedup_pts(run)
+        normal = None
+        if len(clean) == 1:
+            # Advance once along the route, including the closing edge.
+            while True:
+                x, y = pts[segment]
+                xx, yy = pts[(segment + 1) % len(pts)]
+                length = math.hypot(xx - x, yy - y)
+                if start + length > position or segment >= len(pts) - (1 if closed else 2):
+                    normal = ((y - yy) / length, (xx - x) / length)
+                    break
+                segment += 1
+                start += length
+        result.append((clean, loop, normal))
+        position += dash[(2*i) % len(dash)] + dash[(2*i+1) % len(dash)]
+    return result
+
+
+def _compound_paths(subpaths, closed, stroke, style, org, mirrored=False):
+    """Split dashes on the original route before offsetting their bands."""
+    result = []
+    bands = compound_bands(style.compound)
+    for subpath in subpaths:
+        org.stress(len(subpath) + 1)
+        pts = _dedup_pts(subpath)
+        # A full arc ends at the starting point up to trigonometric roundoff.
+        # A microscopic closing segment would give the seam a false normal.
+        while closed and len(pts) > 1 and math.dist(pts[0], pts[-1]) < 1e-9:
+            pts.pop()
+        if len(pts) < 2:
+            continue
+        origin = .5
+        side = -1 if mirrored else 1
+        if closed:
+            area = sum(x * pts[(i+1) % len(pts)][1] - y * pts[(i+1) % len(pts)][0]
+                       for i, (x, y) in enumerate(pts))
+            side = 1 if area >= 0 else -1
+            if style.align == "in":
+                origin = 0
+        runs = _band_runs(pts, closed, stroke.dash, org)
+        for lo, hi in bands:
+            offset = side * ((lo + hi) / 2 - origin) * stroke.width_pt
+            pen = Stroke(stroke.paint, (hi - lo) * stroke.width_pt, None,
+                         stroke.cap, stroke.join, stroke.miter_limit)
+            for clean, loop, normal in runs:
+                org.stress(len(clean))
+                if normal is not None:
+                    if pen.cap in ("round", "square"):
+                        x, y = clean[0]
+                        size = pen.width_pt
+                        dot = Ellipse if pen.cap == "round" else Rect
+                        result.append(dot(x + offset * normal[0] - size / 2,
+                                          y + offset * normal[1] - size / 2, size, size, pen.paint))
+                    continue
+                result.append(Polyline(_offset_line(clean, loop, offset, stroke.miter_limit),
+                                       pen, closed=loop))
+    return result
+
+
+def _line_shaft(points, stroke, style, first=True, last=True):
+    """Stop projecting caps inside filled markers. Keep the route for the tips."""
+    if style is None or not style.ends or stroke is None or stroke.cap == "butt":
+        return points
+    shaft = points
+    for tag, values in style.ends.items():
+        if (tag == "headEnd" and not first) or (tag == "tailEnd" and not last):
+            continue
+        if values["type"] not in ("triangle", "stealth", "oval", "diamond"):
+            continue
+        _, length = arrow_size(stroke.width_pt, values.get("w"), values.get("len"))
+        cut = length / 2
+        tail = tag == "tailEnd"
+        path = shaft[::-1] if tail else shaft
+        for i in range(1, len(path)):
+            x, y = path[i-1]
+            dx, dy = path[i][0] - x, path[i][1] - y
+            span = math.hypot(dx, dy)
+            if cut < span:
+                trimmed = [(x + dx * cut / span, y + dy * cut / span)] + path[i:]
+                shaft = trimmed[::-1] if tail else trimmed
+                break
+            cut -= span
+        else:
+            return []
+    return shaft
+
+
+def _line_ends(subpaths, stroke, ends):
+    """Build markers at the first and last non-degenerate tangents."""
+    paths = [pts for pts in subpaths if len(pts) >= 2]
+    if not paths or not ends:
+        return []
     out = []
-    if not subs or len(subs[0]) < 2:
-        return out
-    pts = subs[0]
-    paint = stroke.paint
-
-    def tri(p_from, p_to, size, half_w):
-        dx = p_to[0] - p_from[0]
-        dy = p_to[1] - p_from[1]
-        ln = math.hypot(dx, dy)
-        if ln < 1e-6:
-            return None
-        ux, uy = dx / ln, dy / ln        # направление
-        px, py = -uy, ux                 # перпендикуляр
-        tipx, tipy = p_to
-        bx, by = tipx - ux * size, tipy - uy * size
-        return [(tipx, tipy), (bx + px * half_w, by + py * half_w),
-                (bx - px * half_w, by - py * half_w)]
-
-    # Размеры читаются У КАЖДОГО наконечника отдельно: прежняя регулярка
-    # брала `w`/`len` у первого попавшегося head-или-tail и применяла к
-    # обоим, поэтому стрелка с разными концами рисовалась одинаковой.
-    # Множители — общие с viz_connector, второй таблицы быть не должно.
-    node = _dml_node(sppr_xml, budget=budget)
-    ends = {}
-    if node is not None:
-        for tag in ("headEnd", "tailEnd"):
-            el = next((e for e in node.iter_ns(_DA, tag)), None)
-            if el is None:
-                continue
-            kind = el.get("type")
-            if not kind or kind == "none":
-                continue
-            ends[tag] = arrow_size(stroke.width_pt, el.get("w"),
-                                   el.get("len"))
-    if "headEnd" in ends:
-        wid, length = ends["headEnd"]
-        t = tri(pts[1], pts[0], length, wid / 2.0)
-        if t:
-            out.append(Path([t], paint, None))
-    if "tailEnd" in ends:
-        wid, length = ends["tailEnd"]
-        t = tri(pts[-2], pts[-1], length, wid / 2.0)
-        if t:
-            out.append(Path([t], paint, None))
+    for tag, values in ends.items():
+        pts = paths[0] if tag == "headEnd" else reversed(paths[-1])
+        points = iter(pts)
+        tip = next(points)
+        adj = next((pt for pt in points if pt != tip), None)
+        if adj is None:
+            continue
+        direction = (tip[0] - adj[0], tip[1] - adj[1])
+        width, length = arrow_size(stroke.width_pt, values.get("w"), values.get("len"))
+        tri = arrow_polygon(tip, direction, width, length)
+        if not tri:
+            continue
+        _, left, right = tri
+        bx, by = (left[0] + right[0]) / 2, (left[1] + right[1]) / 2
+        dx, dy = bx - tip[0], by - tip[1]
+        nx, ny = left[0] - bx, left[1] - by
+        def point(u, v):
+            return tip[0] + dx*u + nx*v, tip[1] + dy*u + ny*v
+        kind = values["type"]
+        meta = {"role": "arrowhead"}
+        if kind == "arrow":
+            out.append(Polyline([left, tip, right], Stroke(stroke.paint, stroke.width_pt),
+                                meta=meta))
+            continue
+        if kind == "diamond":
+            polygon = [tip, point(.5, 1), point(1, 0), point(.5, -1)]
+        elif kind == "oval":
+            polygon = [point((1-math.cos(i*math.pi/16))/2, math.sin(i*math.pi/16))
+                       for i in range(32)]
+        elif kind == "stealth":
+            polygon = [tip, left, point(.65, 0), right]
+        else:
+            polygon = tri
+        out.append(Path([polygon], stroke.paint, meta=meta))
     return out
 
 
@@ -54726,7 +55115,7 @@ def shape_rects_of(xml, *, budget):
     return shape_rects(xml, budget=budget)
 
 
-def connector_to_drawables(frag, ctx, shape_rects=None, *, org):
+def connector_to_drawables(frag, ctx, shape_rects=None, *, org, anchor_rect=None):
     """Соединитель -> примитивы: путь из геометрии плюс наконечники.
 
     Соединитель — обычная фигура: путь берётся из определений стандарта по
@@ -54738,6 +55127,9 @@ def connector_to_drawables(frag, ctx, shape_rects=None, *, org):
     """
     org.stress(1)
     c = parse_connector(frag, ctx.get("warnings"), budget=org.budget)
+    # xfrm задаёт локальную геометрию, якорь листа — внешнюю рамку.
+    if c.rect is None and anchor_rect is not None:
+        c.rect = anchor_rect
     pts = connector_path(c)
 
     if len(pts) < 2:
@@ -54760,43 +55152,25 @@ def connector_to_drawables(frag, ctx, shape_rects=None, *, org):
                      message="у соединителя вырожденный xfrm, "
                              "путь построен по привязкам")
 
-    own_line = _stroke_dml(frag, ctx, budget=org.budget)
-    widths = ctx.get("ln_widths") or ()
     node = _dml_node(frag, budget=org.budget)
-    lnref = None if node is None else next(
-        (el for el in node.iter_ns(_DA, "lnRef")), None)
-    ref_width = None
-    ref_color = None
-    if lnref is not None:
-        k = (attr_int(lnref, "idx") or 0) - 1
-        if widths and 0 <= k < len(widths):
-            ref_width = widths[k]
-        rgb, _a = resolve_color(                  # ребёнок-цвет узлом
-            lnref.first_element(),
-            ctx.get("scheme", {}), ctx.get("clr_map"), budget=org.budget)
-        if rgb != "none":
-            ref_color = rgb
-    # Соединитель — обычная фигура: своя толщина и свой штрих сочетаются с
-    # цветом из темы, как у любого другого объекта.
-    stroke = merge_line_with_style(own_line, ref_color, ref_width)
+    stroke, line_style = _drawing_stroke(node, ctx, budget=org.budget)
+    if line_style is not None and line_style.off:
+        return []
     if stroke is None:
-        stroke = Stroke(SolidPaint((0x40, 0x40, 0x40)),
-                        ref_width or DEFAULT_LINE_WIDTH_PT)
+        stroke = Stroke(SolidPaint((0x40, 0x40, 0x40)), DEFAULT_LINE_WIDTH_PT)
 
-    out = [Polyline(pts, stroke, meta={"role": "connector"})]
-    width = getattr(stroke, "width_pt", 0.75)
-    if c.tail_type and len(pts) >= 2:
-        d = (pts[-1][0] - pts[-2][0], pts[-1][1] - pts[-2][1])
-        aw, al = arrow_size(width, c.tail_w, c.tail_len)
-        poly = arrow_polygon(pts[-1], d, aw, al)
-        if poly:
-            out.append(Path([poly], stroke.paint, meta={"role": "arrowhead"}))
-    if c.head_type and len(pts) >= 2:
-        d = (pts[0][0] - pts[1][0], pts[0][1] - pts[1][1])
-        aw, al = arrow_size(width, c.head_w, c.head_len)
-        poly = arrow_polygon(pts[0], d, aw, al)
-        if poly:
-            out.append(Path([poly], stroke.paint, meta={"role": "arrowhead"}))
+    shaft = _line_shaft(pts, stroke, line_style)
+    if not shaft:
+        out = []
+    elif line_style is not None and len(compound_bands(line_style.compound)) > 1:
+        bands = _compound_paths([shaft], False, stroke, line_style, org,
+                                mirrored=c.flip_h != c.flip_v)
+        out = [Group(bands,
+                     meta={"role": "connector"})]
+    else:
+        out = [Polyline(shaft, stroke, meta={"role": "connector"})]
+    if line_style is not None:
+        out.extend(_line_ends([pts], stroke, line_style.ends))
     return out
 
 
@@ -54847,8 +55221,7 @@ def group_to_drawables(grp_xml, ctx, tag_prefix="p", *, org):
     # вложенного куска (условие 2), кольцо и бездна гибнут эмерджентно.
     for child in grp.elements():
         org.stress(1)               # ребёнок группы — тоже «тебя попросили»
-        tag = child.local()
-        role = role_of(tag)
+        role = drawing_role(child)
         if role is None:
             continue
         if role in ("group", "canvas"):
@@ -55112,9 +55485,6 @@ def _vert_shift(vert_align):
 _XL_NS = NS["x"]
 _A = NS["a"]
 
-#: Шрифт по умолчанию для измерения ширины текста в ячейках.
-_XL_SANS = Font(family="sans", bold=False, italic=False)
-
 
 # (Прежде здесь была _col_chars_to_pt — мёртвая копия формулы ширины столбца
 # со ссылками на УДАЛЁННЫЕ константы _MDW_PX/_PX_TO_PT: вызов дал бы NameError.
@@ -55166,6 +55536,43 @@ def _has_value(cv):
     if cv.raw not in (None, ""):
         return True
     return bool(getattr(cv, "text", None))
+
+def sheet_anchor_box(a, grid):
+    """Границы объекта в пунктах с учётом текущих размеров ячеек."""
+    XDR = NS["xdr"]
+    def _emu_attr(el, name):
+        v = attr_int(el, name)
+        return emu_to_pt(v) if v is not None else 0.0
+
+    def _cell_point(marker):
+        if marker is None:
+            return None
+        col = _text_int(marker.first_ns(XDR, "col"))
+        row = _text_int(marker.first_ns(XDR, "row"))
+        if col is None or row is None:
+            return None
+        coff = _text_int(marker.first_ns(XDR, "colOff")) or 0
+        roff = _text_int(marker.first_ns(XDR, "rowOff")) or 0
+        return (grid.col_x(col + 1) + emu_to_pt(coff),
+                grid.row_y(row + 1) + emu_to_pt(roff))
+
+    pos = a.first_ns(XDR, "pos")
+    ext = a.first_ns(XDR, "ext")
+    if pos is not None and ext is not None:
+        return (_emu_attr(pos, "x"), _emu_attr(pos, "y"),
+                _emu_attr(ext, "cx"), _emu_attr(ext, "cy"))
+    p0 = _cell_point(a.first_ns(XDR, "from"))
+    if p0 is None:
+        return None
+    p1 = _cell_point(a.first_ns(XDR, "to"))
+    if p1 is not None:
+        return (p0[0], p0[1], p1[0] - p0[0], p1[1] - p0[1])
+    if ext is not None:                 # oneCellAnchor: якорь + размер
+        return (p0[0], p0[1], _emu_attr(ext, "cx"),
+                _emu_attr(ext, "cy"))
+    return None
+
+
 
 def _max_digit_px(styles):
     """Maximum Digit Width (§18.3.1.13): самая широкая из цифр 0–9 шрифта
@@ -55233,6 +55640,7 @@ class XlsxSceneBuilder:
         styles = parse_styles(self._doc(part_text(pkg,
                                                   self._styles_part(pkg))),
                               budget=org)
+        self.fmt_scheme = None
         self.theme = self._load_theme(pkg, org)
         self.base_font = default_font(styles, self.theme)
         # найти листы (workbook.xml -> sheet name + r:id -> worksheet part)
@@ -55272,7 +55680,10 @@ class XlsxSceneBuilder:
         org.stress(len(xml))
         # ОДИН разбор clrScheme на все форматы (прежде свой: у sysClr брал
         # val «windowText» вместо lastClr -> dk1/lt1 терялись)
-        return parse_clr_scheme(xml, budget=org.budget)
+        root = self._doc(xml).first_element()
+        if root is not None:
+            self.fmt_scheme = root.find_ns(NS["a"], "fmtScheme")
+        return parse_clr_scheme(root, budget=org.budget)
 
     def _sheet_parts(self, pkg):
         """Видимые листы: (исходный номер, имя, путь части)."""
@@ -55332,6 +55743,19 @@ class XlsxSceneBuilder:
             conditional.prepare()
 
         total_w, total_h = grid.total_size()
+        cols, rows = grid.max_col, grid.max_row
+        if draw_items:
+            box = device_bounds(draw_items, (1, 0, 0, 1, 0, 0), _apply, _matmul, org)
+            if box:
+                while total_w < box[2] and cols < 16384:
+                    org.stress(1)
+                    cols += 1
+                    total_w += grid.col_width_pt(cols)
+                while total_h < box[3] and rows < 1048576:
+                    org.stress(1)
+                    rows += 1
+                    total_h += grid.row_height_pt(rows)
+                total_w, total_h = max(total_w, box[2]), max(total_h, box[3])
         items = [Rect(0, 0, total_w, total_h, SolidPaint((255, 255, 255)))]
 
         # Сетка рисуется, только если лист её показывает (§18.3.1.87).
@@ -55343,16 +55767,16 @@ class XlsxSceneBuilder:
             # чеками; кортизол за объекты линий (~200 байт каждая, грубо и
             # пугливо). Такой лист упирается в потолок кортизола (~200 МБ
             # за одну сетку) раньше, чем создаст первую линию.
-            lines = grid.max_col + grid.max_row + 2
+            lines = cols + rows + 2
             org.stress(1)
-            org.stress(grid.max_col)
+            org.stress(cols)
             org.stress(1)
-            org.stress(grid.max_row)
+            org.stress(rows)
             org.charge(lines * SCENE_ITEM_BYTES)
-            for c in range(1, grid.max_col + 2):
+            for c in range(1, cols + 2):
                 x = grid.col_x(c)
                 items.append(Line(x, 0, x, total_h, gs))
-            for r in range(1, grid.max_row + 2):
+            for r in range(1, rows + 2):
                 y = grid.row_y(r)
                 items.append(Line(0, y, total_w, y, gs))
 
@@ -55552,20 +55976,6 @@ class XlsxSceneBuilder:
         items[layer_at:layer_at] = fill_layer + edge_layer
 
         # рисунки листа поверх содержимого; координаты — из той же геометрии
-        for di in draw_items:
-            t = type(di).__name__
-            if t == "Line":
-                mx = max(di.x1, di.x2); my = max(di.y1, di.y2)
-            elif t == "TextRun":
-                mx = di.x + text_advance(_XL_SANS, di.text, di.size, org=org)
-                my = di.baseline
-            elif hasattr(di, "x"):
-                mx = di.x + getattr(di, "w", 0)
-                my = getattr(di, "y", 0) + getattr(di, "h", 0)
-            else:
-                continue
-            total_w = max(total_w, mx)
-            total_h = max(total_h, my)
         if conditional:
             conditional.release()
         items.extend(draw_items)
@@ -55746,50 +56156,22 @@ class XlsxSceneBuilder:
 
         XDR, R = NS["xdr"], NS["r"]
 
-        def _emu_attr(el, name):
-            v = attr_int(el, name)
-            return emu_to_pt(v) if v is not None else 0.0
-
-        def _cell_point(marker):
-            if marker is None:
-                return None
-            col = _text_int(marker.first_ns(XDR, "col"))
-            row = _text_int(marker.first_ns(XDR, "row"))
-            if col is None or row is None:
-                return None
-            coff = _text_int(marker.first_ns(XDR, "colOff")) or 0
-            roff = _text_int(marker.first_ns(XDR, "rowOff")) or 0
-            return (grid.col_x(col + 1) + emu_to_pt(coff),
-                    grid.row_y(row + 1) + emu_to_pt(roff))
-
-        def anchor_bbox(a):
-            pos = a.first_ns(XDR, "pos")
-            ext = a.first_ns(XDR, "ext")
-            if pos is not None and ext is not None:
-                return (_emu_attr(pos, "x"), _emu_attr(pos, "y"),
-                        _emu_attr(ext, "cx"), _emu_attr(ext, "cy"))
-            p0 = _cell_point(a.first_ns(XDR, "from"))
-            if p0 is None:
-                return None
-            p1 = _cell_point(a.first_ns(XDR, "to"))
-            if p1 is not None:
-                return (p0[0], p0[1], p1[0] - p0[0], p1[1] - p0[1])
-            if ext is not None:                 # oneCellAnchor: якорь + размер
-                return (p0[0], p0[1], _emu_attr(ext, "cx"),
-                        _emu_attr(ext, "cy"))
-            return None
-
         ctx = {"legacy_full_baseline": True,   # ВРЕМЕННО, письмо Фабла №4
-               "scheme": getattr(self, "theme", None) or {}, "rels": drels}
+               "scheme": getattr(self, "theme", None) or {}, "rels": drels,
+               "fmt_scheme": self.fmt_scheme}
 
         for a in wsdr.elements():
             if a.local() not in ("twoCellAnchor", "oneCellAnchor",
                                  "absoluteAnchor"):
                 continue
-            box = anchor_bbox(a)
+            box = sheet_anchor_box(a, grid)
             if box is None:
                 continue
             bx, by, bw, bh = box
+            connector = a.first_ns(XDR, "cxnSp")
+            if connector is not None and bw >= 0 and bh >= 0:
+                out.extend(connector_to_drawables(connector, ctx, org=org, anchor_rect=box))
+                continue
             if bw <= 0 or bh <= 0:
                 continue
 
@@ -56746,15 +57128,13 @@ class PptxSceneBuilder:
             # линий) оставалась от ПОСЛЕДНЕЙ разобранной темы — колоды с
             # несколькими мастерами брали чужую.
             (scheme, self.minor_font, self.major_font, self.font_scheme,
-             self.fmt_scheme, self.effect_styles,
-             self.ln_widths) = self._theme_cache[tpath]
+             self.fmt_scheme, self.effect_styles) = self._theme_cache[tpath]
             return scheme
         xml = part_text(pkg, tpath)
         if xml is None:
             self.minor_font = self.major_font = None
             self.font_scheme = {}
             self.fmt_scheme = None
-            self.ln_widths = []
             self.effect_styles = []
             return {}
         # Тема разбирается ОДИН раз, под бюджетом (память разборов сборки);
@@ -56779,18 +57159,9 @@ class PptxSceneBuilder:
                     # сохраняем СОДЕРЖИМОЕ, как ожидает вызывающий
                     self.effect_styles.append(
                         "".join(serialize(ch) for ch in es.elements()))
-        # толщины линий темы (lnStyleLst) — для фигур со ссылкой lnRef
-        self.ln_widths = []
-        if troot is not None:
-            lst = next((el for el in troot.iter_ns(NS["a"], "lnStyleLst")),
-                       None)
-            if lst is not None:
-                for ln in lst.find_all_ns(NS["a"], "ln"):
-                    w = attr_int(ln, "w")
-                    self.ln_widths.append(w / 12700.0 if w else 1.0)
         self.font_scheme = fs
         self._theme_cache[tpath] = (scheme, minor, major, fs, self.fmt_scheme,
-                                    self.effect_styles, self.ln_widths)
+                                    self.effect_styles)
         self.minor_font, self.major_font = minor, major
         return scheme
 
@@ -56855,7 +57226,6 @@ class PptxSceneBuilder:
                "minor_font": getattr(self, "minor_font", None),
                # схема шрифтов темы целиком: ссылки +mj-lt/+mn-lt/+mn-ea…
                "font_scheme": getattr(self, "font_scheme", None) or {},
-               "ln_widths": getattr(self, "ln_widths", None),
                # матрица стилей темы: fillRef/bgRef адресуют её заливки
                "fmt_scheme": getattr(self, "fmt_scheme", None),
                "effect_styles": getattr(self, "effect_styles", None),

@@ -11,6 +11,28 @@ Pass the slide body as HTML. The number selects an existing layout starting at 1
 Headings and body text use the first matching placeholders of that layout. On a blank layout they become text
 boxes. For pictures, include the image attachments in `objects` and use their names in `src`.
 
+### Connecting shapes
+
+For outlines, dashed lines, arrowheads and inherited styles, use `edge.line` and see `references/office-lines.md` or Documents section `office_lines`.
+
+On a slide, attach each end of an editable connector to a site on a shape. Site numbers depend on the target geometry. For an oval, 0 is the top and 4 is the bottom. For a rectangle, 0 is the top and 2 is the bottom.
+
+```python
+from pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
+from pptx.util import Pt
+
+upper = slide.shapes.add_shape(MSO_SHAPE.OVAL, Pt(40), Pt(20), Pt(40), Pt(40))
+lower = slide.shapes.add_shape(MSO_SHAPE.OVAL, Pt(180), Pt(150), Pt(40), Pt(40))
+edge = slide.shapes.add_connector(MSO_CONNECTOR.ELBOW, Pt(60), Pt(60), Pt(200), Pt(150))
+edge.rotation = 90
+edge.begin_connect(upper, 4)
+edge.end_connect(lower, 0)
+edge.adjustments[0] = 0.75
+edge.line.tail_end = "triangle"
+```
+
+The adjustment moves a bend in the connector's local axes. Use `len(edge.adjustments)` to check the count and `edge.adjustments.reset(0)` to restore one preset default. For three independent adjustments, pass `preset="bentConnector5"` with ELBOW or `preset="curvedConnector5"` with CURVE. After moving a target in the script, repeat the corresponding connect call to update the stored path before rendering. Save and reopen the deck to check the result.
+
 When a finished text frame must stay within its existing bounds, call
 `shape.text_frame.fit_text(font_family="Calibri", max_size=24)` after the last text edit.
 This sets one font family, size and weight throughout the frame. Check the saved slide at its

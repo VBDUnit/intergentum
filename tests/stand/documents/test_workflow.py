@@ -197,6 +197,51 @@ print("checked geometry")
                         self.assertTrue(prompt)
                         self.assertEqual(''.join(c.text for c in chunks), prompt)
 
+    async def test_worker_edits_diagrams_with_published_recipes(self):
+        from pathlib import Path
+        agent = await self._role('worker')
+        await self._load(agent, 'documents-making')
+        help_chunks = await self._checked(agent, 'describe_package', (('package', 'Documents'),
+                                     ('section', 'office_lines'), ('context', 'Find drawing line properties')))
+        help_text = ''.join(c.text for c in help_chunks)
+        for word in ("line.reset('dash')", 'compound', 'custom_dash', 'tail_end', 'miter_limit'):
+            self.assertIn(word, help_text)
+        folder, _ = module_set(self.COPIES)
+        ref = Path(folder, 'documents/.skills/documents-making/references/office-lines.md')
+        recipes = ref.read_text(encoding='utf-8').split('```python\n')[1:]
+        self.assertEqual(len(recipes), 3)
+
+        async def run(script):
+            result = await self._checked(agent, 'run_python', (('script', script), ('packages', 'Documents'),
+                                         ('context', 'Edit diagram and verify after saving'),
+                                         ('paths', self.workspace + ' rw')))
+            return ''.join(c.text for c in result)
+
+        paths = [os.path.join(self.workspace, 'diagram.' + ext) for ext in ('pptx', 'docx', 'xlsx')]
+        result = await run(f"""
+from docx import Document
+from pptx import Presentation
+from pptx.enum.shapes import MSO_CONNECTOR
+from openpyxl import Workbook
+deck = Presentation()
+slide = deck.slides.add_slide(deck.slide_layouts[6])
+slide.shapes.add_connector(MSO_CONNECTOR.ELBOW, 0, 0, 2000000, 1500000)
+deck.save({paths[0]!r})
+doc = Document()
+book = Workbook()
+for shapes in [doc.add_drawing_canvas(4000000,3000000), book.active.drawing_shapes]:
+    shapes.add_connector('bentConnector3', 0, 0, 2000000, 1500000)
+doc.save({paths[1]!r})
+book.save({paths[2]!r})
+print("Created")
+""")
+        self.assertIn('Created', result)
+        for source, recipe in zip(paths, recipes):
+            with self.subTest(source=source):
+                output = os.path.join(self.workspace, 'edited' + os.path.splitext(source)[1])
+                script = f'source={source!r}\noutput={output!r}\n' + recipe.split('```', 1)[0]
+                self.assertIn('Verified', await run(script))
+
     async def test_roles_follow_office_xml_help_and_reopen_the_edit(self):
         engine = importlib.import_module('modules.documents.engine')
         source = os.path.join(self.workspace, 'meeting notes.docx')

@@ -2565,6 +2565,31 @@ SVG is inserted as PNG in Office. Use `svg="vector"` on the image when the file 
 Use `render_page` on the resulting file to check visibility and placement. If two attachments have the same name,
 rename one and update its reference.
 
+### Lines in Word, Excel and PowerPoint
+
+Edit the existing shape or connector through `line = edge.line`. For example, set `line.compound = "dbl"` and `line.dash_style = "dash"`. Use `line.reset("dash")` to restore the theme pattern. See Documents section `office_lines` and `references/office-lines.md` for arrows, corners, custom dashes and a save-and-reopen script per format.
+
+### Editable diagrams in Word and Excel
+
+In a Documents script, use a Word drawing canvas or the worksheet drawing collection. These are Documents extensions. For an existing diagram use `doc.drawing_canvases[i]` or `ws.drawing_shapes`. Iterate the collection to identify the shape by `shape_id` and `preset`. Save a new version after editing.
+
+```python
+# Use one of these collections for the current document.
+shapes = doc.add_drawing_canvas(4000000, 3000000)
+# shapes = ws.drawing_shapes
+
+upper = shapes.add_shape("ellipse", 0, 0, 400000, 400000)
+lower = shapes.add_shape("ellipse", 700000, 900000, 400000, 400000)
+edge = shapes.add_connector("bentConnector3", 200000, 400000, 900000, 900000)
+edge.rotation = 90
+edge.begin_connect(upper, 4)
+edge.end_connect(lower, 0)
+edge.adjustments[0] = 0.75
+edge.line.tail_end = "triangle"
+```
+
+All coordinates are in EMU (914400 per inch). Oval sites 4 and 0 are bottom and top. Use `len(edge.adjustments)` for the available bends and `edge.adjustments.reset(i)` to restore one default. To adjust an existing connector, change its values directly. Its drawing anchor, target IDs and other objects stay in the document. For PowerPoint see `references/pptx-layout.md`.
+
 ### Word insertion by markup address
 
 For ordinary edits, use the Word facade in your script. When you need the tool’s section-aware markup insertion, use the following addresses.

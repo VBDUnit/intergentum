@@ -432,7 +432,10 @@ def по_порядку(родитель, тег, порядок, атр_=None):
     есть = первый(родитель, тег)
     if есть is not None:
         return есть
-    новый = эл(тег, атр_)
+    return _insert_ordered(родитель, эл(тег, атр_), тег, порядок)
+
+
+def _insert_ordered(родитель, новый, тег, порядок):
     место = порядок.index(тег) if тег in порядок else len(порядок)
     for i, д in enumerate(родитель.children):
         if д.kind == _ЭЛ and _имя_тега(д) in порядок and порядок.index(_имя_тега(д)) > место:
@@ -521,6 +524,7 @@ _ПРОСТРАНСТВА = {
     "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
     "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
     "wp": "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",
+    "wpc": "http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas",
     "pic": "http://schemas.openxmlformats.org/drawingml/2006/picture",
     "c": "http://schemas.openxmlformats.org/drawingml/2006/chart",
     "w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
@@ -1353,6 +1357,27 @@ class Document:
 
     def _тело(self):
         return self._корень().first_ns(_XML_NS_MAP["w"], "body")
+
+    @typhon_visible("Documents extension. Drawing canvases in the document body, in document order.")
+    @property
+    def drawing_canvases(self) -> list:
+        return [DrawingShapes(self.milieu, self, node=node)
+                for node in _drawing_descendants(self._тело(), self._живой().мост)
+                if node.matches(_XML_NS_MAP["wpc"], "wpc")]
+
+    @typhon_visible("Documents extension. Append an inline Word drawing canvas, with size in EMU.")
+    def add_drawing_canvas(self, width: object, height: object) -> "DrawingShapes":
+        w, h = _длина(width, "width"), _длина(height, "height")
+        if not w or not h or min(w, h) <= 0:
+            _отказ("canvas width and height must be positive lengths")
+        number = _следующий_номер_рисунка(self)
+        canvas = эл("wpc:wpc", None, эл("wpc:bg"), эл("wpc:whole"))
+        data = эл("a:graphicData", {"uri": _XML_NS_MAP["wpc"]}, canvas)
+        inline = эл("wp:inline", None, эл("wp:extent", {"cx": w, "cy": h}),
+                    эл("wp:docPr", {"id": number, "name": "Canvas %d" % number}),
+                    эл("a:graphic", None, data))
+        self._добавить_блок(эл("w:p", None, эл("w:r", None, эл("w:drawing", None, inline))))
+        return DrawingShapes(self.milieu, self, node=canvas)
 
     def _стили(self):
         п = self._живой()
@@ -4920,6 +4945,13 @@ class Worksheet:
     def _корень(self):
         return self._дерево().first_element()
 
+    @typhon_visible("Documents extension. Native shapes and connectors on this worksheet.")
+    @property
+    def drawing_shapes(self) -> "DrawingShapes":
+        self.milieu.organism.stress(1)
+        self._проверить_лист()
+        return DrawingShapes(self.milieu, self._книга, sheet=self)
+
     def _данные(self):
         return _спо_порядку(self._корень(), "sheetData", _ПОРЯДОК_ЛИСТА)
 
@@ -6358,6 +6390,9 @@ MSO_ANCHOR = _перечень(
 MSO_AUTO_SIZE = _перечень(
     "MSO_AUTO_SIZE", "Text auto-size, as pptx.enum.text.MSO_AUTO_SIZE.",
     _члены("Auto-size: %s.", NONE=0, SHAPE_TO_FIT_TEXT=1, TEXT_TO_FIT_SHAPE=2))
+MSO_CONNECTOR_TYPE = _перечень(
+    "MSO_CONNECTOR_TYPE", "Connector kind in pptx.enum.shapes.",
+    _члены("Connector kind: %s.", STRAIGHT=1, ELBOW=2, CURVE=3, MIXED=-2))
 MSO_SHAPE_TYPE = _перечень(
     "MSO_SHAPE_TYPE", "Kinds of shapes, as pptx.enum.shapes.MSO_SHAPE_TYPE.",
     _члены("Shape kind: %s.", AUTO_SHAPE=1, CHART=3, GROUP=6, LINE=9, PICTURE=13,
@@ -6719,7 +6754,8 @@ class FillColor:
 
     TYPHON_DESCRIPTION = "A color: rgb (RGBColor) and theme_color (MSO_THEME_COLOR_INDEX)."
 
-    def __init__(self, milieu, владелец=None, порядок=None, ещё=()):
+    def __init__(self, milieu, владелец=None, порядок=None, ещё=(), line=None):
+        self._line = line
         self.milieu = milieu
         self._typhon_handle = None
         self._в = владелец
@@ -6742,6 +6778,10 @@ class FillColor:
         self._write_color("a:srgbClr", цвет)
 
     def _write_color(self, tag, value):
+        if self._line is not None:
+            ln = self._line._edit("fill", "solidFill")
+            _ooxml.set_drawing_line_color(ln, tag.split(":")[1], value)
+            return
         for владелец in [self._в] + self._ещё:
             у = владелец(True)
             for лишнее in ("a:noFill", "a:gradFill", "a:pattFill", "a:blipFill"):
@@ -7352,6 +7392,366 @@ def _cnvpr(узел):
 
 
 @typhon_type
+class AdjustmentCollection:
+    """Регулировки предустановленной геометрии DrawingML."""
+    TYPHON_DESCRIPTION = "Indexed geometry adjustments. Read or assign normalized values, or reset(index) to restore the preset default."
+
+    def __init__(self, milieu, geometry=None, document=None):
+        self._document = document
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._geometry = geometry
+
+    def _defaults(self):
+        self.milieu.organism.stress(1)
+        if self._document is not None and self._geometry is not None:
+            self._document._живой().владелец(self._geometry)
+        preset = атр(self._geometry, "prst")
+        return _viz.shape_def(preset).get("av", []) if preset else []
+
+    def _entry(self, index):
+        if type(index) is not int:
+            _не_тот_тип("adjustment index must be an integer")
+        name, default = _элемент_списка(self._defaults(), index, "adjustment index out of range")
+        items = первый(self._geometry, "a:avLst")
+        entry = next((gd for gd in дети(items, "a:gd") if атр(gd, "name") == name), None) if items is not None else None
+        return name, default, items, entry
+
+    @typhon_len
+    def __len__(self):
+        return len(self._defaults())
+
+    @typhon_getitem
+    def __getitem__(self, index):
+        _, default, _, entry = self._entry(index)
+        formula = атр(entry, "fmla", default).split()
+        if len(formula) != 2 or formula[0] != "val":
+            _отказ("adjustment has a non-literal formula")
+        return int(formula[1]) / 100000
+
+    @typhon_setitem
+    def __setitem__(self, index, value):
+        name, _, items, entry = self._entry(index)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            _не_тот_тип("adjustment must be a number")
+        formula = "val %d" % round(value * 100000)
+        if items is None:
+            items = добавить(self._geometry, эл("a:avLst"), 0)
+        if entry is None:
+            entry = добавить(items, эл("a:gd", {"name": name}))
+        задать(entry, "fmla", formula)
+
+    @typhon_visible("Restore one adjustment to its preset default.")
+    def reset(self, index: int) -> None:
+        _, _, _, entry = self._entry(index)
+        if entry is not None:
+            убрать(entry)
+
+
+def _drawing_descendants(root, budget):
+    """Обход действующей ветви без изменения редактируемого дерева."""
+    understood = {_XML_NS_MAP[p] for p in ("wps", "wpg", "wpc", "a", "xdr", "pic", "a14")}
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        budget.stress(len(node.children) + 1)
+        if node.matches(_XML_NS_MAP["mc"], "AlternateContent"):
+            branch = next((child for child in дети(node, "mc:Choice")
+                           if all(child.ns_map().get(p) in understood
+                                  for p in атр(child, "Requires", "").split())), None)
+            branch = branch if branch is not None else первый(node, "mc:Fallback")
+            if branch is not None:
+                stack.append(branch)
+        else:
+            yield node
+            stack.extend(reversed(node.elements()))
+
+
+def _connection_site(geometry, bounds, transform, index):
+    preset = атр(geometry, "prst")
+    guides = {}
+    values = первый(geometry, "a:avLst")
+    for gd in дети(values, "a:gd") if values is not None else ():
+        formula = атр(gd, "fmla", "").split()
+        if len(formula) == 2 and formula[0] == "val":
+            guides[атр(gd, "name")] = int(formula[1])
+    points = _viz.connection_points(preset, bounds[2], bounds[3], guides)
+    if type(index) is not int or not 0 <= index < len(points):
+        _отказ("invalid connection site for %s (%d sites)" % (preset, len(points)))
+    xf = transform
+    return _viz.shape_connection_point(bounds, index, int(атр(xf, "rot", "0")) / 60000.0,
+        bool(_viz.xml_bool(атр(xf, "flipH"))), bool(_viz.xml_bool(атр(xf, "flipV"))), preset, guides)
+
+
+def _bound_connector_frame(node, bounds, position, begin, budget):
+    data = _viz.parse_connector(node, budget=budget)
+    data.rect = bounds
+    path = _viz.connector_path(data)
+    if not path:
+        _отказ("connector has no editable preset path")
+    start, end = (position, path[-1]) if begin else (path[0], position)
+    return _viz.connector_frame(start, end, data.rotation)
+
+
+def _write_sheet_anchor(anchor, grid, rect):
+    """Сохранить привязку к ячейкам при смене геометрии."""
+    x, y, w, h = rect
+    pos = первый(anchor, "xdr:pos")
+    ext = первый(anchor, "xdr:ext")
+    if pos is not None:
+        задать(pos, "x", str(x))
+        задать(pos, "y", str(y))
+    if ext is not None:
+        задать(ext, "cx", str(w))
+        задать(ext, "cy", str(h))
+    for tag, px, py in (("xdr:from", x, y), ("xdr:to", x+w, y+h)):
+        marker = первый(anchor, tag)
+        if marker is None:
+            continue
+        for axis, coord, origin in (("col", px, grid.col_x), ("row", py, grid.row_y)):
+            cell = первый(marker, "xdr:" + axis)
+            number = int(_ooxml.text_of(cell))
+            offset = по_порядку(marker, "xdr:" + axis + "Off",
+                                ("xdr:col", "xdr:colOff", "xdr:row", "xdr:rowOff"))
+            offset.children.clear()
+            добавить(offset, текст_узел(str(coord - round(origin(number + 1) * EMU_PT))))
+
+
+def _write_connection_site(transform, flip_h, flip_v, nv, begin, target_id, index):
+    задать(transform, "flipH", "1" if flip_h else None)
+    задать(transform, "flipV", "1" if flip_v else None)
+    site = по_порядку(nv, "a:stCxn" if begin else "a:endCxn",
+                     ("a:cxnSpLocks", "a:stCxn", "a:endCxn", "a:extLst"))
+    задать(site, "id", str(target_id))
+    задать(site, "idx", str(index))
+
+
+@typhon_type
+class DrawingShape:
+    TYPHON_DESCRIPTION = "An editable native Word or Excel drawing object. Inspect preset, shape_id, adjustments and element."
+    element = _xml_property(lambda obj: obj._document, lambda obj: obj._node)
+
+    def __init__(self, milieu, document=None, node=None, sheet=None):
+        self._sheet = sheet
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._document = document
+        self._node = node
+
+    def _geometry(self):
+        self._document._живой().владелец(self._node)
+        props = self._node.first_ns(self._node.ns(), "spPr")
+        return первый(props, "a:prstGeom")
+
+    @typhon_visible("DrawingML preset name such as ellipse or bentConnector3.")
+    @property
+    def preset(self) -> str:
+        return атр(self._geometry(), "prst", "")
+
+    @typhon_visible("Native object ID within its drawing.")
+    @property
+    def shape_id(self) -> int:
+        self._document._живой().владелец(self._node)
+        identity = self._node.find_ns(self._node.ns(), "cNvPr")
+        return int(атр(identity, "id", "0"))
+
+    @typhon_visible("Indexed adjustments. Set adjustments[i] or call adjustments.reset(i).")
+    @property
+    def adjustments(self) -> "AdjustmentCollection":
+        return AdjustmentCollection(self.milieu, self._geometry(), self._document)
+
+    def _sp_properties(self, create):
+        self._document._живой().владелец(self._node)
+        return self._node.first_ns(self._node.ns(), "spPr")
+
+    @typhon_visible("Outline, arrows and dash patterns. See office_lines.")
+    @property
+    def line(self) -> "LineFormat":
+        self.milieu.organism.stress(1)
+        return LineFormat(self.milieu, self._sp_properties)
+
+    @typhon_visible("Rotation in degrees. For a three-segment elbow with a horizontal middle, set 90 before attaching both ends.")
+    @property
+    def rotation(self) -> float:
+        xf = первый(self._sp_properties(False), "a:xfrm")
+        return int(атр(xf, "rot", "0")) / 60000.0
+
+    @rotation.setter
+    def rotation(self, value):
+        degrees = _число(value, "rotation")
+        props = self._sp_properties(True)
+        if props is None:
+            _отказ("drawing shape has no shape properties")
+        xf = по_порядку(props, "a:xfrm", _ПОРЯДОК_SPPR)
+        задать(xf, "rot", str(_ooxml.deg60k(degrees)))
+
+    def _container(self):
+        parent = self._node.parent
+        return parent.parent if parent.ns() == _XML_NS_MAP["xdr"] and parent.local().endswith("Anchor") else parent
+
+    def _connect(self, shape, index, begin):
+        geo = self._geometry()
+        target_geo = shape._geometry()
+        if self._container() is not shape._container():
+            _отказ("target shape must belong to the same drawing container")
+        nv = первый(self._node, "wps:cNvCnPr") or первый(первый(self._node, "xdr:nvCxnSpPr"), "xdr:cNvCxnSpPr")
+        if nv is None or geo is None or target_geo is None:
+            _отказ("binding requires a preset connector and preset target shape")
+        transform = первый(geo.parent, "a:xfrm")
+        target_xf = первый(target_geo.parent, "a:xfrm")
+        anchor = self._node.parent
+        sheet_anchor = anchor.ns() == _XML_NS_MAP["xdr"] and anchor.local().endswith("Anchor")
+        grid = None
+        target_anchor = shape._node.parent
+        cell_anchors = ("oneCellAnchor", "twoCellAnchor")
+        if any(n.ns() == _XML_NS_MAP["xdr"] and n.local() in cell_anchors for n in (anchor, target_anchor)):
+            package = self._document._живой()
+            styles = self._document._часть_вида("styles")
+            table = _viz.parse_styles(package.дерево(styles) if styles else None, package.мост)
+            grid = _viz.parse_sheet_geometry(self._sheet._дерево(), _viz._max_digit_px(table), budget=package.мост)
+        def local_bounds(xf, parent):
+            off, ext = первый(xf, "a:off"), первый(xf, "a:ext")
+            if off is not None and ext is not None:
+                return tuple(int(атр(n, k)) for n, k in ((off, "x"), (off, "y"), (ext, "cx"), (ext, "cy")))
+            if parent.ns() == _XML_NS_MAP["xdr"] and parent.local().endswith("Anchor"):
+                box = _viz.sheet_anchor_box(parent, grid)
+                if box is not None:
+                    return tuple(round(v * EMU_PT) for v in box)
+            _отказ("drawing bounds are missing")
+        target_bounds = local_bounds(target_xf, target_anchor)
+        position = _connection_site(target_geo, target_bounds, target_xf, index)
+        rect, flip_h, flip_v = _bound_connector_frame(self._node, local_bounds(transform, anchor),
+                                                     position, begin, self._document._живой().мост)
+        target_id = shape.shape_id
+        if transform is None:
+            transform = добавить(geo.parent, эл("a:xfrm"), 0)
+        off = по_порядку(transform, "a:off", ("a:off", "a:ext"))
+        ext = по_порядку(transform, "a:ext", ("a:off", "a:ext"))
+        for node, key, value in zip((off, off, ext, ext), ("x", "y", "cx", "cy"), rect):
+            задать(node, key, str(value))
+        if sheet_anchor:
+            _write_sheet_anchor(anchor, grid, rect)
+        _write_connection_site(transform, flip_h, flip_v, nv, begin, target_id, index)
+
+    @typhon_visible("Bind the start of this connector to a numbered site on a drawing shape.")
+    def begin_connect(self, shape: "DrawingShape", cxn_pt_idx: int) -> None:
+        self._connect(shape, cxn_pt_idx, True)
+
+    @typhon_visible("Bind the end of this connector to a numbered site on a drawing shape.")
+    def end_connect(self, shape: "DrawingShape", cxn_pt_idx: int) -> None:
+        self._connect(shape, cxn_pt_idx, False)
+
+
+@typhon_type
+class DrawingShapes:
+    TYPHON_DESCRIPTION = "Word canvas or worksheet drawing. Read shapes in order and add native connectors. Coordinates are in EMU."
+
+    def __init__(self, milieu, document=None, node=None, sheet=None):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._document = document
+        self._canvas = node
+        self._sheet = sheet
+
+    def _root(self, create=False):
+        package = self._document._живой()
+        if self._sheet is None:
+            package.владелец(self._canvas)
+            return self._canvas
+        sheet = self._sheet._корень()
+        drawing = _спервый(sheet, "drawing")
+        if drawing is not None:
+            part = package.цель(self._sheet._часть, атр(drawing, "r:id"))
+            if not part or not package.есть(part):
+                _отказ("worksheet drawing relationship cannot be resolved")
+            return package.корень(part)
+        if not create:
+            return None
+        template, mime, role = _ooxml.part_spec("xlsx.drawing", n="%d")
+        part = package.свободное_имя(template)
+        fragment = package.пакет.new_fragment()
+        rid = fragment.link_part(self._sheet._часть, role, part)
+        fragment.add_part(part, mime, '<xdr:wsDr xmlns:xdr="%s" xmlns:a="%s"/>' %
+                          (_XML_NS_MAP["xdr"], _XML_NS_MAP["a"]))
+        package.пакет.attach_fragment(fragment)
+        _спо_порядку(sheet, "drawing", _ПОРЯДОК_ЛИСТА, {"r:id": rid})
+        return package.корень(part)
+
+    def _items(self):
+        root = self._root()
+        if root is None:
+            return []
+        return [DrawingShape(self.milieu, self._document, n, self._sheet)
+                for n in _drawing_descendants(root, self._document._живой().мост)
+                if _имя_тега(n) in ("wps:wsp", "xdr:sp", "xdr:cxnSp")]
+
+    @typhon_len
+    def __len__(self):
+        return len(self._items())
+
+    @typhon_getitem
+    def __getitem__(self, index):
+        return _элемент_списка(self._items(), index, "drawing shape index out of range")
+
+    @typhon_iter
+    def _iter(self):
+        return self._items()
+
+    @typhon_visible("Add a free connector with a DrawingML preset, e.g. bentConnector3. Coordinates in EMU.")
+    def add_connector(self, preset: str, begin_x: object, begin_y: object,
+                      end_x: object, end_y: object) -> "DrawingShape":
+        coords = [_длина(v, k) for v, k in zip((begin_x, begin_y, end_x, end_y),
+                                               ("begin_x", "begin_y", "end_x", "end_y"))]
+        if None in coords:
+            _отказ("connector endpoints require four coordinates in EMU")
+        sid = self._next_id()
+        xml = _либа(_ooxml.connector, self._prefix(), sid, "Connector %d" % sid, preset,
+                    coords[:2], coords[2:], budget=self._document._живой().мост)
+        x, y, ex, ey = coords
+        return self._insert(xml, (min(x, ex), min(y, ey), abs(ex-x), abs(ey-y)))
+
+    @typhon_visible("Add a native preset shape, e.g. ellipse or rect. Position and size are in EMU.")
+    def add_shape(self, preset: str, left: object, top: object, width: object, height: object) -> "DrawingShape":
+        bounds = tuple(_длина(v, k) for v, k in zip((left, top, width, height), ("left", "top", "width", "height")))
+        if None in bounds or min(bounds[2:]) < 0:
+            _отказ("shape needs a position and nonnegative dimensions in EMU")
+        if not _viz.shape_def(preset):
+            _отказ("unknown DrawingML shape preset: " + preset)
+        sid = self._next_id()
+        xml = _ooxml.shape(self._prefix(), sid, "%s %d" % (preset, sid),
+                           _ooxml.prst_geom(preset), _ooxml.xfrm_emu(*bounds),
+                           fill=_ooxml.fill_solid(("scheme", "accent1")), budget=self._document._живой().мост)
+        return self._insert(xml, bounds)
+
+    def _prefix(self):
+        return "wps" if self._sheet is None else "xdr"
+
+    def _next_id(self):
+        root = self._root()
+        sid = 1
+        for identity in root.iter_ns("*", "cNvPr") if root is not None else ():
+            self.milieu.organism.stress(1)
+            sid = max(sid, int(атр(identity, "id", "0")) + 1)
+        return sid
+
+    def _insert(self, xml, bounds):
+        package = self._document._живой()
+        node = _ooxml.parse(_ooxml.ensure_ns_declared(xml), package.мост).first_element()
+        root = self._root(True)
+        if self._sheet is not None:
+            x, y, w, h = bounds
+            item = эл("xdr:absoluteAnchor", None,
+                      эл("xdr:pos", {"x": x, "y": y}),
+                      эл("xdr:ext", {"cx": w, "cy": h}),
+                      node, эл("xdr:clientData"))
+        else:
+            item = node
+        tail = root.first_ns(root.ns(), "extLst")
+        добавить(root, item, root.children.index(tail) if tail is not None else None)
+        return DrawingShape(self.milieu, self._document, node, self._sheet)
+
+
+@typhon_type
 class Shape:
     """Фигура слайда: p:sp, p:pic, p:graphicFrame, p:grpSp, p:cxnSp."""
 
@@ -7369,6 +7769,12 @@ class Shape:
         self._пр = презентация
         self._сл = слайд               # Slide или SlideLayout (у них есть _часть)
         self._у = узел
+
+    @typhon_visible("Geometry adjustments, including connector bends. Read or set adjustments[0].")
+    @property
+    def adjustments(self) -> "AdjustmentCollection":
+        self.milieu.organism.stress(1)
+        return AdjustmentCollection(self.milieu, первый(первый(self._у, "p:spPr"), "a:prstGeom"), self._пр)
 
     # положение: своё, иначе — из макета (заполнитель наследует место)
 
@@ -7532,12 +7938,19 @@ class Shape:
         return FillFormat(self.milieu, self._сппр)
 
     def _сппр(self, создать=True):
+        self._пр._живой().владелец(self._у)
+        if _имя_тега(self._у) == "p:graphicFrame":
+            _отказ("graphicFrame has no shape outline or fill. Use the table cells or chart properties.")
+        if _имя_тега(self._у) == "p:grpSp":
+            _отказ("set the outline or fill on a child in group.shapes")
         пр = первый(self._у, "p:spPr")
         if пр is None and создать:
-            пр = добавить(self._у, эл("p:spPr"), 1)
+            пр = _insert_ordered(self._у, эл("p:spPr"), "p:spPr",
+                                  ("p:nvSpPr", "p:nvPicPr", "p:nvCxnSpPr", "p:blipFill",
+                                   "p:spPr", "p:style", "p:txBody", "p:extLst"))
         return пр
 
-    @typhon_visible("Outline of the shape: line.color.rgb, line.width.")
+    @typhon_visible("Outline of the shape: line.color.rgb, line.width. See office_lines.")
     @property
     def line(self) -> "LineFormat":
         self.milieu.organism.stress(1)
@@ -7580,8 +7993,44 @@ class Shape:
         self.milieu.organism.stress(1)
         if _имя_тега(self._у) != "p:grpSp":
             _отказ("only a group shape has shapes")
-        return [Shape(self.milieu, self._пр, self._сл, у) for у in дети(self._у)
+        shapes = SlideShapes(self.milieu, self._пр, self._сл)
+        return [shapes._фигура(у) for у in дети(self._у)
                 if _имя_тега(у) in _ТЕГИ_ФИГУР]
+
+
+@typhon_type
+class Connector(Shape):
+    TYPHON_QUALNAME = "pptx.shapes.connector.Connector"
+    TYPHON_DESCRIPTION = "An editable line. Bind its ends with begin_connect and end_connect, and move its bends with adjustments."
+
+    def _connect(self, shape, index, begin):
+        self.milieu.organism.stress(1)
+        if not isinstance(shape, Shape) or self._у.parent is not shape._у.parent:
+            _отказ("target shape must belong to the same drawing container")
+        geometry = первый(первый(shape._у, "p:spPr"), "a:prstGeom")
+        preset = атр(geometry, "prst")
+        if preset is None:
+            _отказ("target has no preset connection sites")
+        bounds = shape._место()
+        position = _connection_site(geometry, bounds, shape._xfrm(), index)
+        bounds, flip_h, flip_v = _bound_connector_frame(self._у, self._место(), position, begin,
+                                                       self._пр._живой().мост)
+        nv = первый(первый(self._у, "p:nvCxnSpPr"), "p:cNvCxnSpPr")
+        if nv is None:
+            _отказ("connector lacks nonvisual connection properties")
+        target_id = shape.shape_id
+        for i, coord in enumerate(bounds):
+            self._задать_место(i, coord)
+        transform = self._xfrm()
+        _write_connection_site(transform, flip_h, flip_v, nv, begin, target_id, index)
+
+    @typhon_visible("Attach the beginning of the line to a numbered site on a shape.")
+    def begin_connect(self, shape: "Shape", cxn_pt_idx: int) -> None:
+        self._connect(shape, cxn_pt_idx, True)
+
+    @typhon_visible("Attach the end of the line to a numbered site on a shape.")
+    def end_connect(self, shape: "Shape", cxn_pt_idx: int) -> None:
+        self._connect(shape, cxn_pt_idx, False)
 
 
 _ТЕГИ_ФИГУР = ("p:sp", "p:pic", "p:graphicFrame", "p:grpSp", "p:cxnSp")
@@ -7617,7 +8066,8 @@ class FillFormat:
     TYPHON_DESCRIPTION = (
         "Fill: solid() then fore_color.rgb; background() for no fill; type.")
 
-    def __init__(self, milieu, владелец=None):
+    def __init__(self, milieu, владелец=None, line=None):
+        self._line = line
         self.milieu = milieu
         self._typhon_handle = None
         self._в = владелец
@@ -7625,6 +8075,9 @@ class FillFormat:
     @typhon_visible("Use a solid fill; then set fore_color.rgb.")
     def solid(self) -> None:
         self.milieu.organism.stress(1)
+        if self._line is not None:
+            self._line._edit("fill", "solidFill")
+            return
         у = self._в(True)
         for т in ("a:noFill", "a:gradFill", "a:pattFill", "a:blipFill"):
             for д in дети(у, т):
@@ -7634,6 +8087,9 @@ class FillFormat:
     @typhon_visible("No fill: the shape becomes transparent.")
     def background(self) -> None:
         self.milieu.organism.stress(1)
+        if self._line is not None:
+            self._line._edit("fill", "noFill")
+            return
         у = self._в(True)
         for т in ("a:solidFill", "a:gradFill", "a:pattFill", "a:blipFill"):
             for д in дети(у, т):
@@ -7644,7 +8100,7 @@ class FillFormat:
     @property
     def fore_color(self) -> "FillColor":
         self.milieu.organism.stress(1)
-        return FillColor(self.milieu, self._в, _ПОРЯДОК_SPPR)
+        return FillColor(self.milieu, self._в, _ПОРЯДОК_SPPR, line=self._line)
 
     @typhon_visible("Fill kind: 1 solid, 5 background (none), or None when inherited.")
     @property
@@ -7662,50 +8118,141 @@ class FillFormat:
         return None
 
 
+# Numeric values and DrawingML tokens of python-pptx MSO_LINE_DASH_STYLE.
+_LINE_PRESETS = (
+    ("SOLID", "solid"), ("SQUARE_DOT", "sysDash"), ("ROUND_DOT", "sysDot"),
+    ("DASH", "dash"), ("DASH_DOT", "dashDot"), ("DASH_DOT_DOT", "lgDashDotDot"),
+    ("LONG_DASH", "lgDash"), ("LONG_DASH_DOT", "lgDashDot"),
+)
+MSO_LINE_DASH_STYLE = _перечень(
+    "MSO_LINE_DASH_STYLE", "PowerPoint line dash styles, also available as MSO_LINE.",
+    _члены("Line style: %s.", **{name: i for i, (name, _) in enumerate(_LINE_PRESETS, 1)},
+           DASH_STYLE_MIXED=-2))
+
+
 @typhon_type
 class LineFormat:
     TYPHON_QUALNAME = "pptx.dml.line.LineFormat"
-    TYPHON_DESCRIPTION = "Outline: color.rgb, width, fill."
+    TYPHON_DESCRIPTION = "Office outline. See office_lines for width, dashes, bands, joins, arrows and resets."
 
     def __init__(self, milieu, сппр=None):
         self.milieu = milieu
         self._typhon_handle = None
         self._сппр = сппр
 
-    def _ln(self, создать):
-        пр = self._сппр(создать)
-        if пр is None:
-            return None
-        ln = первый(пр, "a:ln")
-        if ln is None and создать:
-            ln = по_порядку(пр, "a:ln", _ПОРЯДОК_SPPR)
+    def _ln(self, создать=False):
+        return первый(self._сппр(создать), "a:ln")
+
+    @staticmethod
+    def _empty(ln):
+        return not ln.children and all(k == "xmlns" or k.startswith("xmlns:") for k, _ in ln.attrs)
+
+    def _edit(self, key, value):
+        old = self._ln()
+        empty = old is not None and self._empty(old)
+        ln = _либа(_ooxml.edit_drawing_line, old, key, value, budget=self.milieu.organism)
+        if ln is None:
+            return
+        if old is None:
+            props = self._сппр(True)
+            if props is None:
+                _отказ("drawing shape has no shape properties")
+            _insert_ordered(props, ln, "a:ln", _ПОРЯДОК_SPPR)
+        elif not empty and self._empty(ln):
+            убрать(ln)
         return ln
 
-    @typhon_visible("Line color: color.rgb = RGBColor(...).")
+    def _property(key, description, default=None):
+        def read(self) -> str | None:
+            self.milieu.organism.stress(1)
+            return _ooxml.drawing_line_value(self._ln(), key) or default
+
+        def write(self, value):
+            self._edit(key, value)
+        return typhon_visible(description)(property(read, write))
+
+    compound = _property("compound", "Band layout: sng, dbl, thickThin, thinThick or tri. None inherits.")
+    alignment = _property("alignment", "Stroke alignment: ctr or in (inside a closed shape).")
+    cap = _property("cap", "Dash ends: flat, rnd (round), sq (square).")
+    join = _property("join", "Corner: round, bevel or miter. None inherits.")
+    head_end = _property("head_end", "Start arrow: triangle, stealth, diamond, oval, arrow, none.", "none")
+    tail_end = _property("tail_end", "End arrow: triangle, stealth, diamond, oval, arrow, none.", "none")
+    head_width = _property("head_width", "Start arrow width: sm, med, lg.")
+    head_length = _property("head_length", "Start arrow length: sm, med, lg.")
+    tail_width = _property("tail_width", "End arrow width: sm, med, lg.")
+    tail_length = _property("tail_length", "End arrow length: sm, med, lg.")
+    del _property
+
+    @typhon_visible("MSO_LINE preset, raw DrawingML token for extra styles, or None. Assign None to inherit.")
+    @property
+    def dash_style(self) -> int | str | None:
+        self.milieu.organism.stress(1)
+        token = атр(первый(self._ln(), "a:prstDash"), "val")
+        return next((i for i, (_, t) in enumerate(_LINE_PRESETS, 1) if t == token), token)
+
+    @dash_style.setter
+    def dash_style(self, value):
+        if type(value) is int:
+            if not 1 <= value <= len(_LINE_PRESETS):
+                _отказ("dash_style requires a writable MSO_LINE preset")
+            value = _LINE_PRESETS[value - 1][1]
+        self._edit("dash", value)
+
+    @typhon_visible("List of (dash, gap) pairs in multiples of width, e.g. [(2, 1)]. Replaces dash_style.")
+    @property
+    def custom_dash(self) -> list | None:
+        self.milieu.organism.stress(1)
+        dash = первый(self._ln(), "a:custDash")
+        if dash is None:
+            return None
+        result = []
+        for pair in дети(dash, "a:ds"):
+            self.milieu.organism.stress(1)
+            result.append((_ooxml.attr_int(pair, "d", default=0) / 100000,
+                           _ooxml.attr_int(pair, "sp", default=0) / 100000))
+        return result
+
+    @custom_dash.setter
+    def custom_dash(self, value):
+        self._edit("custom_dash", value)
+
+    @typhon_visible("Miter limit ratio (at least 1). Setting it selects a miter join.")
+    @property
+    def miter_limit(self) -> float | None:
+        self.milieu.organism.stress(1)
+        node = первый(self._ln(), "a:miter")
+        value = _ooxml.attr_int(node, "lim") if node is not None else None
+        return None if value is None else value / 100000
+
+    @miter_limit.setter
+    def miter_limit(self, value):
+        self._edit("miter_limit", value)
+
+    @typhon_visible("Inherit one property: reset('width'), 'fill', 'dash', 'cap', 'compound', 'join', 'alignment', 'head' or 'tail'.")
+    def reset(self, property: str) -> None:
+        key = "dash" if property == "dash_style" else property
+        self._edit(key, None)
+
+    @typhon_visible("Line color. Assign color.rgb or color.theme_color.")
     @property
     def color(self) -> "FillColor":
-        self.milieu.organism.stress(1)
-        return FillColor(self.milieu, self._ln, ["a:noFill", "a:solidFill", "a:gradFill",
-                                                 "a:pattFill", "a:prstDash", "a:custDash",
-                                                 "a:round", "a:bevel", "a:miter",
-                                                 "a:headEnd", "a:tailEnd"])
+        return self.fill.fore_color
 
-    @typhon_visible("Line width as a length such as Pt(2). Assignable.")
+    @typhon_visible("Local width as Length, zero if absent. Assign Pt(2) or None to inherit.")
     @_length_property
     def width(self) -> int:
         self.milieu.organism.stress(1)
-        return int(атр(self._ln(False), "w", "0") or 0)
+        return int(атр(self._ln(), "w", "0") or 0)
 
     @width.setter
-    def width(self, значение):
-        self.milieu.organism.stress(1)
-        задать(self._ln(True), "w", str(_длина(значение, "width") or 0))
+    def width(self, value):
+        self._edit("width", value.emu if isinstance(value, Length) else value)
 
-    @typhon_visible("Fill of the line: line.fill.background() removes the outline.")
+    @typhon_visible("Line fill. background() hides the line and arrowheads.")
     @property
     def fill(self) -> "FillFormat":
         self.milieu.organism.stress(1)
-        return FillFormat(self.milieu, self._ln)
+        return FillFormat(self.milieu, self._ln, line=self)
 
 
 # ── таблица на слайде ──
@@ -8231,7 +8778,8 @@ class SlideShapes:
         return _дерево_фигур(self._сл._корень())
 
     def _фигура(self, узел):
-        return Shape(self.milieu, self._пр, self._сл, узел)
+        тип = Connector if _имя_тега(узел) == "p:cxnSp" else Shape
+        return тип(self.milieu, self._пр, self._сл, узел)
 
     def _вставить(self, xml):
         узел = _разобрать_фрагмент(self._пр._живой(), xml)
@@ -8292,6 +8840,27 @@ class SlideShapes:
             'cy="%d"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/>'
             '</p:spPr><p:txBody><a:bodyPr wrap="none"><a:spAutoFit/></a:bodyPr><a:lstStyle/>'
             '<a:p/></p:txBody></p:sp>' % (n, n - 1, x, y, w, h))
+
+    @typhon_visible("Create a native connector between two points in EMU. Use MSO_CONNECTOR.STRAIGHT, ELBOW or CURVE. Optional preset selects a specific DrawingML path.")
+    def add_connector(self, connector_type: int, begin_x: object, begin_y: object,
+                      end_x: object, end_y: object, preset: str = None) -> "Connector":
+        self.milieu.organism.stress(1)
+        family = {1: "straight", 2: "elbow", 3: "curve"}.get(connector_type)
+        if family is None:
+            _отказ("connector_type must be STRAIGHT, ELBOW or CURVE")
+        presets = _ooxml.CONNECTOR_PRESETS[family]
+        if preset is None:
+            preset = presets[0]
+        elif preset not in presets:
+            _отказ("supported presets for this connector type: " + ", ".join(presets))
+        coords = [_длина(value, label) for value, label in
+                  zip((begin_x, begin_y, end_x, end_y), ("begin_x", "begin_y", "end_x", "end_y"))]
+        if None in coords:
+            _отказ("connector endpoints require four coordinates in EMU")
+        sid = _новый_ид(self._дерево())
+        return self._вставить(_ooxml.connector(
+            "p", sid, "Connector %d" % (sid - 1), preset, coords[:2], coords[2:],
+            budget=self._пр._живой().мост))
 
     @typhon_visible(
         "Add an autoshape: add_shape(MSO_SHAPE.RECTANGLE, left, top, width, height). "
@@ -8996,6 +9565,10 @@ class PptxModule(_Единицы):
         "CHEVRON, STAR_5_POINT…")
     MSO_AUTO_SHAPE_TYPE = _свойство_перечня(
         "MSO_SHAPE", "Same as MSO_SHAPE.", "MSO_AUTO_SHAPE_TYPE")
+    MSO_LINE_DASH_STYLE = _свойство_перечня("MSO_LINE_DASH_STYLE", "Dash patterns for line.dash_style.")
+    MSO_LINE = _свойство_перечня("MSO_LINE_DASH_STYLE", "Alias for MSO_LINE_DASH_STYLE.", "MSO_LINE")
+    MSO_CONNECTOR_TYPE = _свойство_перечня("MSO_CONNECTOR_TYPE", "Connector kinds: STRAIGHT, ELBOW, CURVE.")
+    MSO_CONNECTOR = _свойство_перечня("MSO_CONNECTOR_TYPE", "Alias for MSO_CONNECTOR_TYPE.", "MSO_CONNECTOR")
     MSO_SHAPE_TYPE = _свойство_перечня(
         "MSO_SHAPE_TYPE", "Shape kinds: PLACEHOLDER, PICTURE, TEXT_BOX, AUTO_SHAPE, TABLE, "
         "CHART.")
@@ -10597,6 +11170,7 @@ def _подложить(milieu, растр, фон):
 
 _ГРУППЫ = {
     "office_xml": {"OfficeXmlElement": None},
+    "office_lines": {"LineFormat": None},
     "submodules": {
         "DocxModule": ["shared", "enum", "text", "table", "section", "style",
                        "WD_PARAGRAPH_ALIGNMENT", "WD_COLOR", "WD_CELL_VERTICAL_ALIGNMENT",
@@ -10656,7 +11230,7 @@ _ГРУППЫ = {
                           "clear"],
         "TextRun": ["hyperlink"], "Hyperlink": None,
         "TextFont": ["underline", "name"], "ParagraphFont": ["underline", "name"],
-        "FillFormat": ["type", "background"], "LineFormat": None,
+        "FillFormat": ["type", "background"],
         "FillColor": ["theme_color"],
         "SlideTable": ["first_row", "first_col", "last_row", "horz_banding", "vert_banding",
                        "rows", "columns"],
@@ -10737,7 +11311,7 @@ _в_группы()
              OpenpyxlModule, Workbook, Worksheet, WorksheetIterator, Cell, Color, Font, PatternFill, Side,
              Border, Alignment, ExcelHyperlink, MultiCellRange, DimensionHolder, ColumnDimension, RowDimension, AutoFilter,
              SheetProperties, SheetView,
-             PptxModule, Presentation, Slides, Slide, SlideShapes, Shape, PlaceholderFormat,
+             PptxModule, Presentation, Slides, Slide, SlideShapes, Shape, Connector, AdjustmentCollection, DrawingShape, DrawingShapes, PlaceholderFormat,
              TextFrame, TextParagraph, TextRun, TextFont, ParagraphFont, FillColor,
              FillFormat, LineFormat, Hyperlink, SlideTable, SlideTableRow, SlideTableColumn,
              SlideTableCell, CategoryChartData, PptxChart, SlidePlaceholders, ChartTitle, ChartLegend,
@@ -10765,6 +11339,10 @@ _в_группы()
               "p.element.get_or_add_pPr().get_or_add_pBdr().border_side('bottom').set('w:val', 'single'). "
               "Save to a new path and reopen. See documents-making/references/docx-layout.md "
               "for the tested first-page footer, table and verification script."),
+        Group("office_lines", "Word, Excel and PowerPoint shapes and connectors. For edge.line use "
+              "line = edge.line, then line.compound = 'dbl', line.dash_style = 'dash', "
+              "line.cap = 'rnd', line.tail_end = 'triangle'. line.reset('dash') restores inheritance. "
+              "PowerPoint also accepts from pptx.enum.dml import MSO_LINE and line.dash_style = MSO_LINE.DASH."),
         Group("office_xml", "Edit a live Office part. Word: from docx.oxml import OxmlElement; from docx.oxml.ns import qn. "
               "For a new run r, use r.element.get_or_add_rPr().append(OxmlElement('w:b')). "
               "PowerPoint: from pptx.oxml.xmlchemy import OxmlElement. Excel: from openpyxl.xml.functions import Element. "

@@ -184,6 +184,292 @@ class FacadeDoorTest(HeavyStandCase):
         _, answer = await self.call(script=script, packages=packages, paths=f'{self.work} rw')
         return self.text_of(answer)
 
+    async def test_word_canvas_and_sheet_connectors_survive_edit(self):
+        word = self.work + '/canvas.docx'
+        excel = self.work + '/drawing.xlsx'
+        result = await self.run_script(f"""
+from docx import Document
+from openpyxl import Workbook, load_workbook
+d = Document()
+d.add_paragraph("Keep me")
+w = Workbook()
+w.active["A1"] = "Keep me"
+for shapes in [d.add_drawing_canvas(4000000, 3000000), w.active.drawing_shapes]:
+    assert len(shapes) == 0
+    edge = shapes.add_connector("bentConnector5", 200000, 100000, 2000000, 2200000)
+    upper = shapes.add_shape("ellipse", 0, 0, 400000, 400000)
+    lower = shapes.add_shape("ellipse", 700000, 900000, 400000, 400000)
+    edge.begin_connect(upper, 4)
+    edge.end_connect(lower, 0)
+    edge.line.head_end = "triangle"
+    edge.line.tail_end = "triangle"
+    edge.adjustments[2] = -1.25
+d.save({word!r})
+w.save({excel!r})
+d = Document({word!r})
+w = load_workbook({excel!r})
+for shapes in [d.drawing_canvases[0], w.active.drawing_shapes]:
+    assert len(shapes) == 3
+    assert shapes[0].preset == "bentConnector5"
+    assert shapes[0].line.head_end == "triangle" and shapes[0].line.tail_end == "triangle"
+    assert shapes[0].adjustments[2] == -1.25
+    shapes[0].adjustments[1] = 0.75
+d.save({word!r})
+w.save({excel!r})
+assert Document({word!r}).drawing_canvases[0][0].adjustments[1] == 0.75
+assert load_workbook({excel!r}).active.drawing_shapes[0].adjustments[1] == 0.75
+assert Document({word!r}).paragraphs[0].text == "Keep me"
+assert load_workbook({excel!r}).active["A1"].value == "Keep me"
+print("drawings verified")
+""", 'Documents')
+        self.assertIn('drawings verified', result, result)
+
+        from modules.documents.lib import microviz
+        for path, part in ((word, 'word/document.xml'), (excel, 'xl/drawings/drawing1.xml')):
+            with zipfile.ZipFile(path) as package:
+                tree = ET.fromstring(package.read(part))
+            self.assertEqual(tree.find('.//{*}stCxn').get('idx'), '4')
+            self.assertEqual(tree.find('.//{*}endCxn').get('idx'), '0')
+            with open(path, 'rb') as stream:
+                page = microviz.open(stream.read()).pages[0]
+            stack = list(page.scene().items)
+            lines = []
+            while stack:
+                item = stack.pop()
+                if (item.meta or {}).get('role') == 'connector':
+                    lines.append(item.points)
+                stack.extend(getattr(item, 'children', []))
+            self.assertEqual(len(lines), 1, path)
+            self.assertGreater(len(lines[0]), 2)
+
+        # Excel stores the external sheet anchor separately from the local rotated frame.
+        # A sheet with no populated cells still needs a viewport for its drawing paths.
+        variant = io.BytesIO()
+        with zipfile.ZipFile(excel) as src, zipfile.ZipFile(variant, 'w') as dst:
+            for name in src.namelist():
+                data = src.read(name)
+                if name == 'xl/drawings/drawing1.xml':
+                    tree = ET.fromstring(data)
+                    xf = tree.find('.//{*}cxnSp/{*}spPr/{*}xfrm')
+                    xf.set('rot', '5400000')
+                    xf.find('{*}ext').attrib.update(cx='254000', cy='2540000')
+                    data = ET.tostring(tree, encoding='utf-8')
+                elif name == 'xl/worksheets/sheet1.xml':
+                    tree = ET.fromstring(data)
+                    tree.find('{*}sheetData').clear()
+                    data = ET.tostring(tree, encoding='utf-8')
+                dst.writestr(name, data)
+        scene = microviz.open(variant.getvalue()).pages[0].scene()
+        line = next(it for it in scene.items if (it.meta or {}).get('role') == 'connector')
+        self.assertAlmostEqual(abs(line.points[-1][0] - line.points[0][0]), 200)
+        self.assertAlmostEqual(abs(line.points[-1][1] - line.points[0][1]), 20)
+        self.assertGreaterEqual(scene.width_pt, max(x for x, y in line.points))
+        self.assertGreaterEqual(scene.height_pt, max(y for x, y in line.points))
+
+    async def test_line_write_order_reset_and_frame_guard(self):
+        path = self.work + '/order.pptx'
+        answer = await self.run_script(f"""
+from pptx import Presentation
+from pptx.enum.shapes import MSO_CONNECTOR
+from pptx.dml.color import RGBColor
+p = Presentation()
+slide = p.slides.add_slide(p.slide_layouts[6])
+edge = slide.shapes.add_connector(MSO_CONNECTOR.ELBOW, 0, 0, 2000000, 1500000)
+edge.line.tail_end = "triangle"
+edge.line.fill.solid()
+edge.line.fill.fore_color.rgb = RGBColor(35, 67, 89)
+edge.line.width = 12345
+edge.line.width = None
+frame = slide.shapes.add_table(2, 2, 0, 0, 1000000, 1000000)
+try:
+    frame.line.width = 25400
+except Exception as error:
+    print(error)
+p.save({path!r})
+print("saved")
+""", 'Documents')
+        self.assertIn('saved', answer, answer)
+        with zipfile.ZipFile(path) as package:
+            root = ET.fromstring(package.read('ppt/slides/slide1.xml'))
+        ln = root.find('.//{*}cxnSp/{*}spPr/{*}ln')
+        with self.subTest('order'):
+            self.assertEqual([el.tag.split('}')[-1] for el in ln], ['solidFill', 'tailEnd'])
+        with self.subTest('reset'):
+            self.assertNotIn('w', ln.attrib)
+        with self.subTest('owner'):
+            self.assertIsNone(root.find('.//{*}graphicFrame/{*}spPr'))
+            self.assertIn('graphicFrame', answer)
+
+    async def test_line_live_tree_and_picture(self):
+        self.put('circle.svg', b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10">'
+                 b'<circle cx="5" cy="5" r="4"/></svg>')
+        source = self.work + '/circle.svg'
+        output = self.work + '/outline.pptx'
+        answer = await self.run_script(f"""
+from pptx import Presentation
+from pptx.enum.dml import MSO_THEME_COLOR
+from pptx.oxml.xmlchemy import OxmlElement
+p = Presentation()
+slide = p.slides.add_slide(p.slide_layouts[6])
+pic = slide.shapes.add_picture({source!r}, 0, 0, width=914400)
+props = pic.element.find("p:spPr")
+line = pic.line
+assert line.compound is None
+line.reset('dash')
+try:
+    line.width = -1
+except Exception as error:
+    print(error)
+assert props.find('a:ln') is None
+line.width = 0
+ln = props.find('a:ln')
+assert ln.get('w') == '0'
+ln.set('cap', 'sq')
+assert line.cap == 'sq'
+line.cap = 'rnd'
+assert ln.get('cap') == 'rnd'
+line.color.rgb = '123456'
+alpha = OxmlElement('a:alpha')
+alpha.set('val', '75000')
+ln.find('a:solidFill').find('a:srgbClr').append(alpha)
+line.fill.fore_color.theme_color = MSO_THEME_COLOR.ACCENT_2
+assert ln.find('a:solidFill').find('a:schemeClr').find('a:alpha').get('val') == '75000'
+line.width = 25400
+p.save({output!r})
+p.close()
+try:
+    line.width = 12700
+except Exception as error:
+    print("closed", error)
+print("saved")
+""", 'Documents')
+        self.assertIn('saved', answer, answer)
+        self.assertIn('closed', answer)
+        self.assertIn('EMU', answer)
+        with zipfile.ZipFile(output) as package:
+            root = ET.fromstring(package.read('ppt/slides/slide1.xml'))
+        ln = root.find('.//{*}pic/{*}spPr/{*}ln')
+        self.assertEqual(ln.attrib, {'w': '25400', 'cap': 'rnd'})
+        self.assertEqual(ln[0][0][0].get('val'), '75000')
+
+    async def test_office_line_properties_and_resets(self):
+        from modules.documents.lib import microviz
+        paths = [os.path.join(self.work, 'lines.' + ext) for ext in ('docx', 'xlsx', 'pptx')]
+        answer = await self.run_script(f"""
+from docx import Document
+from openpyxl import Workbook, load_workbook
+from pptx import Presentation
+from pptx.util import Pt
+from pptx.enum.shapes import MSO_CONNECTOR
+from pptx.enum.dml import MSO_LINE, MSO_LINE_DASH_STYLE
+word, sheet, deck = {paths!r}
+doc = Document()
+book = Workbook()
+prs = Presentation()
+slide = prs.slides.add_slide(prs.slide_layouts[6])
+edges = [slide.shapes.add_connector(MSO_CONNECTOR.ELBOW, 0, 0, 2000000, 1500000)]
+for shapes in [doc.add_drawing_canvas(4000000,3000000), book.active.drawing_shapes]:
+    edges.append(shapes.add_connector('bentConnector3', 0, 0, 2000000, 1500000))
+for edge in edges:
+    line = edge.line
+    line.compound = 'dbl'
+    line.width = Pt(4)
+    line.tail_end = 'stealth'
+    line.tail_width = 'lg'
+    line.head_length = 'sm'
+    line.head_end = 'diamond'
+    line.miter_limit = 6
+    line.cap = 'rnd'
+    line.dash_style = MSO_LINE.DASH
+    line.color.rgb = '1B4265'
+    assert line.dash_style == MSO_LINE_DASH_STYLE.DASH
+    line.custom_dash = [(2, 1), (1, 1)]
+    assert line.dash_style is None
+doc.save(word)
+book.save(sheet)
+prs.save(deck)
+doc = Document(word)
+book = load_workbook(sheet)
+prs = Presentation(deck)
+for edge in [doc.drawing_canvases[0][0], book.active.drawing_shapes[0], prs.slides[0].shapes[0]]:
+    line = edge.line
+    assert line.compound == 'dbl' and line.width.pt == 4 and line.cap == 'rnd'
+    assert line.join == 'miter' and line.miter_limit == 6
+    assert line.head_end == 'diamond' and line.head_length == 'sm'
+    assert line.tail_end == 'stealth' and line.tail_width == 'lg'
+    assert line.custom_dash == [(2, 1), (1, 1)]
+    try:
+        line.custom_dash = [(2, 1), (-1, 0)]
+    except Exception as error:
+        print(error)
+    assert line.custom_dash == [(2, 1), (1, 1)]
+    line.dash_style = 'solid'
+    assert line.custom_dash is None and line.dash_style == MSO_LINE.SOLID
+    line.reset('dash')
+    assert line.dash_style is None
+    line.join = 'bevel'
+    assert line.miter_limit is None
+    line.reset('head')
+    assert line.head_end == 'none' and line.head_length is None
+doc.save(word)
+book.save(sheet)
+prs.save(deck)
+print('lines verified')
+""", 'Documents')
+        self.assertIn('lines verified', answer, answer)
+        self.assertEqual(answer.count('custom_dash requires'), 3, answer)
+        for path, part in zip(paths, ('word/document.xml', 'xl/drawings/drawing1.xml',
+                                      'ppt/slides/slide1.xml')):
+            with self.subTest(part=part):
+                with zipfile.ZipFile(path) as package:
+                    root = ET.fromstring(package.read(part))
+                line = root.find('.//{*}spPr/{*}ln')
+                self.assertEqual(line.attrib, {'cmpd': 'dbl', 'w': '50800', 'cap': 'rnd'})
+                self.assertEqual([el.tag.split('}')[-1] for el in line], ['solidFill', 'bevel', 'tailEnd'])
+                self.assertEqual(line[-1].attrib, {'type': 'stealth', 'w': 'lg'})
+                with open(path, 'rb') as source:
+                    page = microviz.open(source.read()).pages[0]
+                self.assertIn('1B4265', str(page.svg()).upper())
+                self.assertTrue(page.render(dpi=96).png().startswith(b'\x89PNG'))
+
+    async def test_connector_adjustment_survives_reopen(self):
+        target = self.work + '/connector.pptx'
+        result = await self.run_script(f"""
+from pptx import Presentation
+from pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
+from pptx.util import Pt
+p = Presentation()
+slide = p.slides.add_slide(p.slide_layouts[6])
+c = slide.shapes.add_connector(MSO_CONNECTOR.ELBOW, Pt(200), Pt(10), Pt(30), Pt(110))
+upper = slide.shapes.add_shape(MSO_SHAPE.OVAL, Pt(180), Pt(10), Pt(40), Pt(40))
+lower = slide.shapes.add_shape(MSO_SHAPE.OVAL, Pt(10), Pt(150), Pt(40), Pt(40))
+c.begin_connect(upper, 4)
+c.end_connect(lower, 0)
+assert len(c.adjustments) == 1
+assert c.adjustments[0] == 0.5
+c.adjustments[0] = -0.25
+p.save({target!r})
+c = Presentation({target!r}).slides[0].shapes[0]
+assert c.adjustments[0] == -0.25
+multi = slide.shapes.add_connector(MSO_CONNECTOR.CURVE, 0, 0, 1000000, 2000000, preset="curvedConnector5")
+assert len(multi.adjustments) == 3
+multi.adjustments[1] = -1.25
+multi.adjustments[2] = 1.75
+multi.adjustments.reset(1)
+assert multi.adjustments[1] == 0.5 and multi.adjustments[2] == 1.75
+c.adjustments.reset(0)
+assert c.adjustments[0] == 0.5
+print("connector verified")
+""", 'Documents')
+        self.assertIn('connector verified', result, result)
+        with zipfile.ZipFile(target) as package:
+            root = ET.fromstring(package.read('ppt/slides/slide1.xml'))
+        shape = root.find('.//{*}cxnSp')
+        self.assertEqual(shape.find('.//{*}stCxn').attrib, {'id': '3', 'idx': '4'})
+        self.assertEqual(shape.find('.//{*}endCxn').attrib, {'id': '4', 'idx': '0'})
+        self.assertEqual(shape.find('.//{*}xfrm').get('flipH'), '1')
+        self.assertEqual(shape.find('.//{*}gd').get('fmla'), 'val -25000')
+
     async def test_merge_keeps_page_order_and_bookmark_targets_after_failed_insert(self):
         from tests.stand.documents.test_tools import _pdf_objects
         from modules.documents.lib import micropdf
