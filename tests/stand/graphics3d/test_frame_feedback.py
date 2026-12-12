@@ -3,11 +3,37 @@
 """Finished pixels, camera bounds and their connection to the public render tools."""
 import unittest
 from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 
 
 class PixelFeedbackTests(unittest.TestCase):
+    def test_native_viewport_keeps_suspicious_readback_and_refuses_a_lost_device(self):
+        from modules.graphics3d.lib import micro3d
+        from modules.graphics3d.lib.micro3d.core.errors import GpuLostError, GpuReadbackWarning
+        from modules.graphics3d.lib.micro3d.render import native
+
+        scene = micro3d.Scene()
+        scene.add_box(name='subject')
+        device = SimpleNamespace(software=False, close=Mock())
+        engine = native.FastNativeAcceleratedRenderer(scanline_fallback=False)
+
+        def flat_readback(_device, framebuffer, *_args):
+            framebuffer.clear(0.25, 0.25, 0.25, 1)
+
+        with patch.object(native, 'gpu_open', return_value=device), patch.object(native, '_draw', side_effect=flat_readback), \
+                patch.object(engine, '_scanline', side_effect=AssertionError('unexpected scanline')):
+            with self.assertWarnsRegex(GpuReadbackWarning, 'uniform readback'):
+                frame = engine.render(scene, width=64, height=48, mode=micro3d.RenderMode('shaded'))
+            self.assertEqual('native', frame.render_engine)
+            device.close.assert_called_once()
+
+        with patch.object(native, 'gpu_open', side_effect=GpuLostError('lost device')), \
+                patch.object(engine, '_scanline', side_effect=AssertionError('unexpected scanline')):
+            with self.assertRaisesRegex(GpuLostError, 'lost device'):
+                engine.render(scene, width=64, height=48)
+
     def test_exposure_warning_uses_surface_samples_and_inclusive_stops(self):
         from modules.graphics3d.effectors.frame_feedback import exposure_warning
         from modules.graphics3d.schema import FrameWarningSettings

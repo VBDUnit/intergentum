@@ -10,7 +10,7 @@ For a ready scene and a specified camera, verify that frame at delivery aspect a
 
 ## Choosing an operation
 
-Inspect units, subject, materials, lights and cameras. Reuse what works. Load `threed-camera` to compose a shot and `threed-lighting` before setting up lights. Auto exposure is the default for shaded shots. For a power or material comparison, save a control with `bpy.context.scene.view_settings.auto_exposure = False` and one manual exposure, then make both versions from it.
+Inspect units, subject, materials, lights and cameras. Reuse what works. Load `threed-camera` to compose a shot, `threed-lighting` before editing the lights, and `threed-materials` before editing a finish or texture. Auto exposure is the default for shaded shots. For a power or material comparison, save a control with `bpy.context.scene.view_settings.auto_exposure = False` and one manual exposure, then make both versions from it.
 
 Use a dedicated tool when it completes the operation. For linked edits with known inputs, group 2–5 changes in a saved ThreeD script (at most 10). Inspect the result when the next decision depends on it. Check
 `describe_package(package="ThreeD", section="settings")` for supported calls and signatures.
@@ -35,8 +35,7 @@ visibility, take one OBJECT-marked view with that camera and read the subject pi
 
 When a shaded test loses detail, record the scene revision, camera and actual engine. For a suspect
 GPU frame use a small scanline viewport of the same view (`markup=false, hardware=false`).
-If both show the defect, return to GPU for previews and inspect subject visibility, light and exposure. Use `images-color-diagnostics`
-to compare the affected region with the background. Change one cause and recheck from the same camera.
+If both show the defect, return to GPU for previews and inspect subject visibility, light and exposure. When the silhouette is hard to read, use `images-color-diagnostics` with `rect` on a patch of the subject and on the nearby background. Compare colour and brightness. Check clipping on the part that appears blown out. Recheck one correction from the same camera.
 
 ## Working with scene versions
 
@@ -734,12 +733,10 @@ import bpy
 m3d.load(feed_attachments_dir + "/" + attachment_filenames[source], replace=True)
 scene = bpy.context.scene
 scene.camera = bpy.data.objects["Cam"]
-scene.render.resolution_x = 960
-scene.render.resolution_y = 540
 m3d.save(feed_attachments_dir + "/render-ready.m3d")
 ```
 
-**Separate tool.** Test the crop at the same aspect ratio, then launch the heavy final as its own `render_scene(scene="<scene attachment ID>", camera="Cam", engine="CYCLES", resolution_x="960", resolution_y="540", samples="4")`. Follow progress and inspect the delivered PNG.
+**Separate tools.** Use `get_viewport_screenshot` from `threed-looking` on the saved revision and camera, with `markup="false"`, `hardware="true"` and the final aspect. Then call `render_scene(scene="<new scene attachment ID>", camera="Cam", engine="CYCLES", resolution_x="960", resolution_y="540", samples="4")`. Follow progress and inspect the delivered PNG.
 
 For a designed render, use `threed-lighting` and `threed-camera` to choose a light setup and shot.
 Load `threed-diagnostics` if a defect in the test frame needs investigation.
@@ -762,10 +759,9 @@ The render tool has its own longer deadline and can stream previews in its feed.
 shares the script's time and work limits. Its renderer does not publish those previews in the stock Typhon feed.
 A single expensive frame can hit the script deadline even after the scene is ready.
 
-1. Use the script to build the scene, set the delivery camera, and save `m3d.save(feed_attachments_dir + "/render-ready.m3d")`.
-2. Call `render_scene` with the attachment's full ID, the intended camera and engine, and a small or low-sample
-   test first. If a work-budget refusal occurs at a fixed delivery size, try fewer samples at the same size.
-3. Run the final separately and follow the tool feed. If it stops, keep the saved scene and any returned frames.
+1. Save the verified camera, lights, materials, exposure and any supported scene post effects with the scene.
+2. Use a small viewport for framing and basic light checks. Test the final engine at low cost when the desired effect depends on it.
+3. Run the final separately with engine, size, samples and seed for this request. If a work-budget refusal occurs at fixed delivery size, try fewer samples at that size. If it stops, keep the saved scene and any returned frames.
    Use the reported reason and last progress update to decide what to change before retrying.
 
 For a pixel-processing script or a file-based integration test, the [pixel fixture](scripts/preview_scene_lighting.py) shows how to write a thumbnail from a named camera. ThreeD also provides `m3d.svg` for line art and `m3d.ascii` for a text view.

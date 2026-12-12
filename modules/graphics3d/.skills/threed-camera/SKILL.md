@@ -48,7 +48,7 @@ Compare camera alternatives from the same accepted scene. Group position, aim an
 
 Write your script once with `write_file` in the temporary folder your role permits. Run its path with `run_python_file`, `packages: ThreeD`, and the inputs, attachments and paths it needs. After an error or feedback on the output, inspect the relevant lines with `read_file_lines`, patch the same .py with `apply_diff` and rerun it on the input for that edit.
 
-Open the verified scene in the saved script to set the camera pose, target and lens. Inspect the subject with `get_object_info` and preview the named camera with `render_scene`.
+Open the verified scene in the saved script to set the camera pose, target and lens. Load `threed-looking` to preview the named camera with `get_viewport_screenshot` from the saved edit.
 
 ```tool-grants
 tools:
@@ -321,7 +321,7 @@ bpy.context.scene.camera = cam
 m3d.save(feed_attachments_dir + "/top.m3d")
 ```
 
-**Separate tool.** With `threed-rendering` loaded, call `render_scene(scene="<scene attachment ID>", camera="Top candidate", engine="EEVEE", resolution_x="320", resolution_y="240")`. Decide whether the opening and rim fit before changing the lens again.
+**Separate tool.** With `threed-looking` loaded, call `get_viewport_screenshot(scene="<new scene attachment ID>", camera="Top candidate", level="OBJECT", markup="false", hardware="true", layout="frames", max_size="320", resolution_x="320", resolution_y="240")`. Decide whether the opening and rim fit before changing the lens again.
 
 1. [ ] Identify the shot's job. A hero image shows the form and one important detail. A dimensional view makes sizes or alignment easy to read. A detail shot isolates one feature. Give each view a reason to exist.
 2. [ ] Frame the part with the existing camera in the saved script. For a hero view, compare a three-quarter angle with one alternative that changes the height or azimuth. An elevated angle can reveal an opening. A lower angle can show a side wall or emphasize height. Keep both versions small and use the same aspect ratio and light.
@@ -329,7 +329,7 @@ m3d.save(feed_attachments_dir + "/top.m3d")
 4. [ ] Place the visual anchor. On a symmetrical object, a centered plan or elevation is often the clearest choice. For an asymmetric frame or space for a title, try putting the main feature near an intersection of the thirds grid, roughly 33% or 67% across. Try 38% or 62% for a gentler offset. Use thirds and the golden ratio as alternatives and choose by the resulting balance.
 5. [ ] Follow the visible lines. Let diagonals, repeated edges, seams or a shadow lead toward the main feature. Keep the horizon and important verticals steady unless a tilt is intentional. Move the camera or backdrop to clear tangencies where the outline just touches another edge. Watch for lines that lead straight out of frame or cross the feature you want to show.
 6. [ ] Check the frame edges. Leave breathing room around the silhouette, especially toward an implied direction. Check that holes, contours and the contact shadow have room. Crop tightly only where the cutoff looks deliberate. Compare at thumbnail size to judge the distribution of mass and empty space.
-7. [ ] Preview the selected named camera with scene materials visible. For example, use `render_scene(scene="<scene attachment ID>", camera="Cam1", engine="EEVEE", resolution_x="480", resolution_y="360")` for a 4:3 test. Use a small CYCLES test when reflections or shadow composition determine the choice. Record which feature became clearer before choosing.
+7. [ ] Use a small shaded viewport of the candidate revision at delivery aspect. Use a small test on the delivery engine when transmission, reflected detail or indirect light determines the choice. Record which feature became clearer before choosing.
 
 ## Verify
 

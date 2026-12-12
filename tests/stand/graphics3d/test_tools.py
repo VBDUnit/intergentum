@@ -205,13 +205,19 @@ class ToolsStand(_ToolCalls):
         found_single, width_single = single[1][0].meta.find_visible('image.width')
         if found and found_single:
             self.assertGreaterEqual(width, width_single, 'коллаж 2×2 — не уже одного вида')
-        text, (frame,) = await self.answer('get_viewport_screenshot', scene='desk.m3d', max_size='128',
-                                           views='sides', markup='false', hardware='true')
+        text, chunks = await self.answer('get_viewport_screenshot', scene='desk.m3d', max_size='128',
+                                         views='sides', markup='false', hardware='true')
+        if not chunks:
+            self.assertIn('GPU viewport could not render:', text)
+            self.assertIn('hardware=false', text)
+            return
+        (frame,) = chunks
         self.assertIn('normal quality', text)
         found, engines = frame.meta.find_visible('graphics3d.render_engines')
         self.assertTrue(found and engines)
-        expected = {'native': 'graphics card', 'native_software': 'software GPU driver', 'projection': 'scanline'}
+        expected = {'native': 'graphics card', 'native_software': 'software GPU driver'}
         for engine in engines:
+            self.assertIn(engine, expected)
             self.assertIn(expected[engine], text.splitlines()[0])
         self.assertNotIn('In the picture', text, 'без разметки — без легенды граней')
         self.assertEqual(frame.type_hint, 'image/bgra8')
@@ -303,6 +309,31 @@ class ToolsStand(_ToolCalls):
                 else:
                     self.assertNotIn('samples per pixel side', text.lower())
                 self.assertFalse(frame.meta.find_visible('graphics3d.manifest')[1], 'финал — без разметки')
+
+    async def test_scene_lit_render_applies_saved_postprocessing(self):
+        scene = self.m3d.Scene()
+        scene.auto_exposure = False
+        scene.add_box(material=self.m3d.StandardMaterial('Red', base_color=(0.8, 0.1, 0.05)))
+        scene.add_camera(name='Front', translation=(0, 0, 4))
+        png = importlib.import_module('modules.graphics3d.lib.micro3d.image.png')
+        organism = importlib.import_module('modules.graphics3d.lib.micro3d.core.limits').Homeostasis
+        scene.set_postprocess([self.m3d.Saturation(s=0)])
+        self.attach('gray', self.m3d.encode_m3d(scene))
+        scene.set_postprocess([])
+        self.attach('color', self.m3d.encode_m3d(scene))
+        for engine, samples in (('RAYCAST', None), ('PROGRESSIVE', '2')):
+            with self.subTest(engine=engine):
+                pixels = []
+                for source in ('gray.m3d', 'color.m3d'):
+                    options = dict(samples=samples) if samples else {}
+                    _, (frame,) = await self.answer('render_scene', scene=source, engine=engine, camera='Front',
+                                                     resolution_x='64', resolution_y='48', **options)
+                    result = png.decode_png(bytes(await frame.read_all_async()), organism())
+                    pixels.append(result.texel(32, 24))
+                gray, color = pixels
+                self.assertEqual(gray[0], gray[1])
+                self.assertEqual(gray[1], gray[2])
+                self.assertGreater(color[0] - color[1], 12)
 
     async def test_render_scene_shows_its_progress_in_its_feed(self):
         """Ход — новыми сообщениями: опорные кадры целиком и между ними новые тайлы кусками; кусок совпадает с тем же

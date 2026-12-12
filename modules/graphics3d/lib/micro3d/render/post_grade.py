@@ -118,6 +118,8 @@ class WhiteBalance(PostMacro):
     приводится к белому 6504 K — множители 1/`kelvin_rgb(T, tint)`, нормированные так, что яркость
     Rec.709 серого под этим светом не меняется. (6504, 0) — множители ровно 1."""
 
+    persist = ("temperature", "tint", "source", "display")
+
     def __init__(self, temperature=6504.0, tint=0.0, source="beauty.surface", display=True):
         k = kelvin_rgb(temperature, tint)
         n = (_KR * k[0] + _KG * k[1] + _KB * k[2]) / (_KR + _KG + _KB)
@@ -478,6 +480,10 @@ class Levels(_DisplayColor):
         self.ob = _num("Levels.out_black", out_black); self.ow = _num("Levels.out_white", out_white)
         self.source = source
 
+    def persist_args(self):
+        return {"in_black": self.ib, "in_white": self.iw, "gamma": self.g, "out_black": self.ob,
+                "out_white": self.ow, "source": self.source, "encoded": self.encoded}
+
     def _one(self, x):
         t = (x - self.ib) / (self.iw - self.ib)
         t = 0.0 if t < 0.0 else (1.0 if t > 1.0 else t)
@@ -491,6 +497,8 @@ class Levels(_DisplayColor):
 
 class Saturation(_DisplayColor):
     """Насыщенность вокруг яркости Rec.709: Y + s·(x − Y); s = 0 — ч/б, 1 — тождество."""
+
+    persist = ("s", "source", "encoded")
 
     def __init__(self, s=1.0, source="color", encoded=True):
         self._enc(encoded)
@@ -509,6 +517,9 @@ class Contrast(_DisplayColor):
         self._enc(encoded)
         self.c = _num("Contrast.c", c, 0.0, 16.0); self.p = _num("Contrast.pivot", pivot, 0.0, 1.0)
         self.source = source
+
+    def persist_args(self):
+        return {"c": self.c, "pivot": self.p, "source": self.source, "encoded": self.encoded}
 
     def _rgb(self, r, g, b):
         c = self.c; p = self.p
@@ -713,6 +724,8 @@ class ChromaticAberration(_DisplaySpatial):
     """Хроматическая аберрация: R берётся в c + (p − c)(1 − k), B — в c + (p − c)(1 + k), k =
     pixels/|угол − c| (`pixels` — сдвиг в углу кадра); G и альфа — как есть."""
 
+    persist = ("pixels", "source")
+
     def __init__(self, pixels=0.0, source="color"):
         self.pixels = _num("ChromaticAberration.pixels", pixels, 0.0, 256.0)
         self.source = source
@@ -748,6 +761,7 @@ class Grain(PostProcessor):
     (зерно ровное на глаз; над линейным оно огромно в тенях и пропадает в светах — найдено осмотром
     П6), зажим [0, 1], затем ×a."""
     locality = PIXEL
+    persist = ("amount", "size", "seed", "source", "encoded")
 
     def __init__(self, amount=0.0, size=1, seed=0, source="color", encoded=True):
         self.encoded = bool(encoded)
@@ -811,6 +825,8 @@ def _gauss(radius):
 class Sharpen(_DisplaySpatial):
     """Нерезкая маска: x + amount·(x − гаусс(x)), гаусс σ = radius/2 в окне (2·radius + 1)² (зажим
     края), зажим [0, a]; альфа — как есть."""
+
+    persist = ("amount", "radius", "source")
 
     def __init__(self, amount=0.0, radius=1, source="color"):
         self.amount = _num("Sharpen.amount", amount, 0.0, 16.0)

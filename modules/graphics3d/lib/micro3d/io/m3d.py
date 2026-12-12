@@ -30,6 +30,7 @@ from ..core.persist import persist_args_of, _persist_get  # noqa: F401 — об�
 from ..core.errors import DecodeError, MalformedError, UnsupportedError
 from ..core.limits import _builder_h
 from ..core.linalg import Mat4, Quat, Vec3
+from ..render.scene_post import scene_post_from_specs, scene_post_spec
 from .common import Format, ImportResult, Report, as_bytes, json_guarded, register
 from .m3d_registry import CLASSES, CONSTANTS, ENUMS, NAME_OF
 from ..scene.entity import Node, _shadow_flags
@@ -244,6 +245,8 @@ def _encode_scene(w, scene, node):
            "surfaces": scene.surfaces.as_dict()}           # настройки поверхностей (ТЗ_MVP М3)
     if not scene.auto_exposure or scene.exposure_compensation:
         doc["view_exposure"] = [scene.auto_exposure, scene.exposure_compensation]
+    if scene.postprocess:
+        doc["postprocess"] = w.value([scene_post_spec(effect) for effect in scene.postprocess])
     if not scene.axes.identity:
         doc["up"] = scene.up                                # оси сцены (АРХ_ОСИ §2): только не-Y — Y-файл прежний
     w.report.note("nodes", len(rows))
@@ -620,6 +623,11 @@ def decode_m3d(data, scene=None, name="m3d", limits=None, parent=None, *, scene_
             env = r.value(doc.get("environment"))
             if env is not None:
                 scene.environment = env
+            if "postprocess" in doc:
+                try:
+                    scene.set_postprocess(scene_post_from_specs(r.value(doc["postprocess"])))
+                except MalformedError as e:
+                    raise DecodeError("m3d: %s" % e) from None
             fonts = doc.get("fonts")
             if fonts is not None:
                 if not isinstance(fonts, dict):
@@ -642,6 +650,8 @@ def decode_m3d(data, scene=None, name="m3d", limits=None, parent=None, *, scene_
                     raise DecodeError("m3d: check settings — %s" % e) from None
         else:
             rep.skip("environment, camera, fonts, face names", "import into an existing scene — its own ones")
+            if "postprocess" in doc:
+                rep.skip("scene postprocess", "import into an existing scene — its own chain")
             up = doc.get("up", "Y")
             if up != scene.up:                            # как `set_up` (АРХ_ОСИ §6 п.5): позы — координаты
                 rep.skip("file axes (%s up)" % up, "scene %s up: poses as in the file, generators stand along the scene vertical" % scene.up)

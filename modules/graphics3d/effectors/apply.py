@@ -662,13 +662,13 @@ def step_texture(scene, cont, step):
     if target == 'normal':
         texture = micro3d.NormalMap(texture)
     settings = masks.blender.material_settings(node.material) if node.material is not None else {}
-    lost = [key for key, value in settings.items() if value == 'texture' and key != target]
+    lost = [key for key, value in settings.items() if value in ('texture', 'graph') and key != target]
     kept = {key: value for key, value in settings.items()
-            if key not in ('kind', 'texture') and value != 'texture' and key in MATERIAL_KEYS}
+            if key in MATERIAL_KEYS and value not in ('texture', 'graph')}
     kept[target] = texture
     masks.blender.assign_materials(scene, node, masks.blender.principled_material(**kept))
     note = f'{node.name}: {kind.lower()} texture in {target} ({mapping_name.lower()} mapping)'
-    return note + (f'; textures dropped from: {", ".join(lost)}' if lost else '')
+    return note + (f'; texture or graph inputs dropped from: {", ".join(lost)}' if lost else '')
 
 
 #: Ключи Principled, которые переносятся при замене одного входа.

@@ -299,6 +299,8 @@ class Bloom(PostMacro):
     прибавка × `intensity` к источнику; `display=True` — пересвод в `color`. intensity 0 или порог
     выше всего — тождество."""
 
+    persist = ("threshold", "knee", "intensity", "radius", "source", "display")
+
     def __init__(self, threshold=1.0, knee=0.5, intensity=0.1, radius=16, source="beauty.surface", display=True):
         self.threshold = _pos("Bloom.threshold", threshold)
         self.knee = _pos("Bloom.knee", knee, allow_zero=True)
@@ -402,6 +404,8 @@ class Glare(PostMacro):
     """Блик-звезда: яркое над порогом → `streaks` ОДНОСТОРОННИХ лучей (любое n в [2, 16]; первый —
     под углом `angle`) длиной `length` пикселей (`GlareRays`) → прибавка × intensity (энергия всех
     лучей = intensity · поток яркого)."""
+
+    persist = ("threshold", "knee", "intensity", "length", "streaks", "angle", "source", "display")
 
     def __init__(self, threshold=1.0, knee=0.5, intensity=0.1, length=32, streaks=4, angle=0.0,
                  source="beauty.surface", display=True):

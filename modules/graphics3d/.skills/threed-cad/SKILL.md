@@ -70,8 +70,8 @@ Write your script once with `write_file` in the temporary folder your role permi
 - Positive lengths are in scene units, up to 1,000,000. Use decimal numbers or lowercase scientific notation.
   Check the local sketch or face frame before placing features.
 - `get_object_info` and `analyze_model` report geometry and sizes. `get_viewport_screenshot` makes a quick
-  overview, from 64 to 2048 pixels on the longest side. The viewport tries the configured GPU path and
-  falls back to scanline when it fails. `export_model` returns a requested supported format as attachments.
+  overview, from 64 to 2048 pixels on the longest side. Use `hardware=false` to check the same view on
+  scanline after a GPU warning or failure. `export_model` returns a requested supported format as attachments.
 
 ## Chamfers and cuts
 

@@ -3,5 +3,6 @@
 name = "micro3d"
 version = "1.0.3"
 source_repo = "https://github.com/VBDUnit/micro3d"
-source_commit = "2a169ddcdc10969a8928ccd2a5ed554935fe0512"
+# Поставка Intergentum дополнена настройкой seed для трассировщиков.
+source_commit = "bba41a396277e97bc2f9158ae8fb6c2a64d312db"
 status = "ready"

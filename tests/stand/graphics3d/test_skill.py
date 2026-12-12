@@ -202,6 +202,73 @@ class CadSkillStand(SkillsStandCase):
                                    (('image', (png,)), ('rect', '2x1+1+0'), ('sampling', 'full')))
         self.assertIn('255: 100% (2)', measured.text)
 
+    async def test_artist_repairs_one_script_and_renders_the_saved_look(self):
+        names = ('files', 'threed-rendering', 'threed-looking', 'images-color-diagnostics')
+        for name in names:
+            await self.wait_skill(name)
+        self.allow_loud('roles.grouping_overflow')
+        self.register(self.kernel, 'finish_task', arguments=(A('answer'), A('attachments', 'chunks', optional=True)))
+        artist = self.agent()
+        await self.call_module_async('roles', 'roles_set', artist, 'graphics3d.artist')
+        for name in names:
+            loaded = await self.call_from_feed(artist, 'load_skill', skill_name=name)
+            self.assertIn(f'Skill {name} loaded.', loaded.chunks[0].text)
+
+        micro3d = importlib.import_module('modules.graphics3d.lib.micro3d')
+        scene = micro3d.Scene(up='Z')
+        scene.add_box(name='Subject', material=micro3d.StandardMaterial('Finish', roughness=0.35))
+        scene.add_camera(name='Review', translation=(0, 0, 5))
+        before = Path(self.workspace, 'baseline.m3d')
+        before.write_bytes(micro3d.encode_m3d(scene))
+        path = str(Path(self.workspace, 'lighting.py'))
+        destination = Path(self.workspace, 'lighting.m3d')
+        script = '''import bpy
+m3d.load(source, replace=True)
+scene = bpy.context.scene
+scene.view_settings.auto_exposure = False
+scene.view_settings.exposure = "half a stop"
+world = bpy.data.worlds.new("Stage")
+scene.world = world
+world.use_nodes = True
+bg = world.node_tree.nodes["Background"]
+assert bg.type == "BACKGROUND"
+bg.inputs[0].default_value = (0.25, 0.1, 0.08, 1)
+m3d.set_postprocess([dict(effect="saturation", s=0.5)])
+m3d.save(destination)
+print("saved look")
+'''
+        await self.call_from_feed(artist, 'write_file', path=path, text=script)
+        args = dict(path=path, packages='ThreeD', inputs=f'source: {before}\ndestination: {destination}',
+                    paths=f'{self.workspace} rw')
+        refused = await self.call_from_feed(artist, 'run_python_file', **args)
+        self.assertIn('exposure must be a number', refused.chunks[0].text)
+        self.assertFalse(destination.exists())
+        line = 'scene.view_settings.exposure = "half a stop"'
+        excerpt = await self.call_from_feed(artist, 'read_file_lines', path=path, from_line='5', to_line='5')
+        self.assertIn(line, excerpt.chunks[0].text)
+        diff = f'<<<<<<< SEARCH\n{line}\n=======\nscene.view_settings.exposure = 0.5\n>>>>>>> REPLACE'
+        await self.call_from_feed(artist, 'apply_diff', path=path, diff=diff)
+        saved = await self.call_from_feed(artist, 'run_python_file', **args)
+        text = '\n'.join(c.text for c in saved.chunks if isinstance(c, TextChunk))
+        self.assertIn('saved look', text)
+
+        restored = micro3d.decode_m3d(destination.read_bytes()).scene
+        self.assertEqual(restored.exposure_compensation, 0.5)
+        self.assertEqual(restored.postprocess[0].s, 0.5)
+        self.assertAlmostEqual(restored.environment.constant[0], 0.25)
+        subject, = [node for node in restored.iter_nodes() if node.name == 'Subject']
+        self.assertEqual(subject.material.effective_params()['roughness'], 0.35)
+        view = dict(scene=str(destination), camera='Review', resolution_x='96', resolution_y='64')
+        preview = await self.call_from_feed(artist, 'get_viewport_screenshot', **view,
+                                            markup='false', hardware='false', level='OBJECT', max_size='96')
+        raw, = [c for c in preview.chunks if isinstance(c, BinaryChunk)]
+        self.assertEqual(raw.type_hint, 'image/bgra8')
+        rendered = await self.call_from_feed(artist, 'render_scene', **view, engine='RAYCAST')
+        png, = [c for c in rendered.chunks if isinstance(c, BinaryChunk)]
+        measured = await self.call_from_feed(artist, 'image_color_diagnostics', image=f'{png.id}.{png.extension}',
+                                             rect='8x8+32+24', sampling='full')
+        self.assertIn('64', measured.chunks[0].text)
+
     async def test_worker_font_file_and_bundled_fallback(self):
         from modules.graphics3d.lib import micro3d
         skill = 'threed-modeling'

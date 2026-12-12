@@ -50,7 +50,11 @@ Keep one script focused on a testable group such as creating, placing and assign
 
 ## Tools you get and their limits
 
-Write your script once with `write_file` in the temporary folder your role permits (for example, `temp/scene.py`). Run its path with `run_python_file`, `packages: ThreeD`, and the inputs, attachments and paths it needs. After an error or feedback on the output, inspect the relevant lines with `read_file_lines`, patch the same .py with `apply_diff` and rerun it on the input for that edit.
+Use `run_python` for a one-off probe. When you expect to revise a script, load `files` and keep one source file in a writable folder.
+
+1. Use `write_file(path="scene.py", text=code)` to create the script. Run `run_python_file(path="scene.py", packages="ThreeD", …)` with the exact input revision and a distinct output.
+2. If a call fails or a check calls for a local edit, read the affected lines with `read_file_lines(path="scene.py", from_line=…, to_line=…)`. Use an `apply_diff` SEARCH/REPLACE block on the same path.
+3. Rerun the same file with the same input revision and a fresh destination. Check the property that prompted the edit before moving on.
 
 - `describe_package` — documentation for the same packages allowed in `run_python_file.packages`. Before using a
   package, request its overview, then the relevant named `section` for full API details.
@@ -1467,8 +1471,8 @@ thin or hidden feature (a frame corner, a hole, a joint), use a targeted view fo
 - `projection="PERSP"` shows depth. `ORTHO` helps locate features and joints.
 - Use `level="SURFACE"` to identify surfaces and `POLYGON` for a narrow check of individual polygons. If
   the preview reports too many legend entries, use a coarser level or a smaller object or set of views.
-- `get_viewport_screenshot` and `render_preview` already use the configured viewport acceleration and
-  fall back to scanline. Set `hardware` on the screenshot only to override that setting.
+- `get_viewport_screenshot` uses the configured viewport renderer. Use `hardware=false` to check the
+  same view on scanline after a GPU warning or failure.
 - In text input the scene also has ASCII views with headings such as `[top]`. If a feature is hard to read
   in the ASCII collage, request its view on its own (`views="top"`) and match it to the written report.
 

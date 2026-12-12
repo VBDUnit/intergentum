@@ -61,13 +61,13 @@ def render_ssaa(scene, camera_node=None, width=400, height=300, samples=2,
 
 def render_ascii(scene, camera_node=None, cols=90, rows=40, char_aspect=2.0,
                  ambient=0.10, background=(0.0, 0.0, 0.0, 0.0),
-                 ramp=" .:-=+*#%@", invert=False, shading="gouraud", luma=True, renderer=None,
+                 ramp=" .:-=+*#%@", invert=False, shading=None, luma=None, renderer=None,
                  mode="brightness", on_progress=None, progress_every=None, **kw):
     """
     Полноценный текстовый рендер: сцена → ASCII-арт (str) с указываемым
     разрешением. Кодирование фреймбуфера, работает с любым рендерером.
-    Дефолт затенения — **gouraud** (гладко + дёшево), luma-выход (цвет всё равно
-    схлопывается в яркость). Для гранёного стиля — shading="flat".
+    Простой путь по умолчанию использует **gouraud** и luma. Явный рендерер
+    берёт свои умолчания. Переданные shading и luma применяются на обоих путях.
     `renderer=` (АРХ_ПОСТПРОЦЕСС §3.2) — любой рендерер: кадр cols·4 × rows·4·char_aspect, текст —
     режимами microimg (`mode=`: brightness | block | block5 | block3) поверх наложения на белое.
     `on_progress(доля, ход)` (ТЗ_ПРОГРЕСС) — ход по тайлам кадра; `ход.frame()` — ПРОМЕЖУТОЧНЫЙ ТЕКСТ
@@ -79,20 +79,25 @@ def render_ascii(scene, camera_node=None, cols=90, rows=40, char_aspect=2.0,
     if renderer is not None:
         W = int(cols) * 4; H = int(round(rows * 4 * char_aspect))
         text = lambda res: to_ascii(res, cols=cols, mode=mode, aspect=True, ramp=ramp, invert=invert)  # noqa: E731
+        if shading is not None:
+            kw["shading"] = shading
+        if luma is not None:
+            kw["luma"] = luma
         if on_progress is not None:
             kw.update(on_progress=_text_observer(on_progress, text), progress_every=progress_every)
         res = renderer.render(scene, camera_node, W, H, elements=["color"], background=background,
                               ambient=ambient, **kw)
         return text(res)
     aspect = cols / (rows * float(char_aspect))
-    pk = {}                                            # прежний путь: прочие аргументы — не его
+    kw.setdefault("aspect", aspect)
     if on_progress is not None:
-        pk.update(on_progress=_text_observer(
+        kw.update(on_progress=_text_observer(
             on_progress, lambda res: ascii_of(res["color"].data, res["depth"].data, int(cols), int(rows),
                                               ramp, invert, scene.h)), progress_every=progress_every)
     fb = render_projection(scene, camera_node=camera_node, width=cols, height=rows,
-                           background=background, ambient=ambient, aspect=aspect,
-                           shading=shading, luma=luma, **pk)
+                           background=background, ambient=ambient,
+                           shading="gouraud" if shading is None else shading,
+                           luma=True if luma is None else luma, **kw)
     return fb.to_ascii(ramp, invert=invert)
 
 

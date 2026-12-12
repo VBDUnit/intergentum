@@ -1743,8 +1743,7 @@ def assign_materials(scene, node, materials):
 
 
 def material_settings(material):
-    """Материал словами Principled BSDF: kind ('PRINCIPLED', 'GLASS', 'SHADOW_CATCHER',
-    'MULTI'), base_color, metallic, roughness, alpha, emission… Текстура — 'texture'."""
+    """Эффективные параметры материала после наследования. Текстура — 'texture'."""
     if material is None:
         return None
 
@@ -1753,26 +1752,29 @@ def material_settings(material):
             return "texture"
         if isinstance(v, (tuple, list)):
             return tuple(float(x) for x in v)
-        return v
+        if v is None or isinstance(v, (str, bool, int, float)):
+            return v
+        return "graph"
     if isinstance(material, _m.MultiMaterial):
         return {"kind": "MULTI", "name": material.name,
                 "slots": [material_settings(x) for x in material.submaterials]}
     if isinstance(material, _m.MatteShadowMaterial):
         return {"kind": "SHADOW_CATCHER", "name": material.name}
-    п = dict(getattr(material, "params", {}) or {})
+    п = material.effective_params()
     if isinstance(material, _m.GlassMaterial):
         return {"kind": "GLASS", "name": material.name,
-                "color": знач(п.get("color", (1.0, 1.0, 1.0))), "ior": п.get("ior", 1.5),
-                "roughness": знач(п.get("roughness", 0.0))}
-    база = п.get("base_color", (0.8, 0.8, 0.8))
+                "color": знач(п["color"]), "ior": знач(п["ior"]), "roughness": знач(п["roughness"])}
+    if not isinstance(material, _m.StandardMaterial):
+        return {"kind": material.type_name, "name": material.name,
+                "parameters": {key: знач(value) for key, value in п.items()}}
+    база = п["base_color"]
     итог = {"kind": "PRINCIPLED", "name": material.name, "base_color": знач(база),
-            "metallic": знач(п.get("metallic", 0.0)), "roughness": знач(п.get("roughness", 0.5)),
+            "metallic": знач(п["metallic"]), "roughness": знач(п["roughness"]),
             "alpha": (float(база[3]) if isinstance(база, (tuple, list)) and len(база) == 4
                       else 1.0),
             "alpha_mode": {"MASK": "CLIP"}.get(material.alpha_mode, material.alpha_mode)}
-    e = п.get("emissive")
-    if e is not None:
-        итог["emission"] = знач(e)
+    if п["emissive"] is not None:
+        итог["emission"] = знач(п["emissive"])
     return итог
 
 

@@ -57,7 +57,7 @@ class Scene:
 
     __slots__ = ("_axes", "_active_h", "_live_bytes", "_limits", "root", "_next_id", "_next_salt",
                  "node_count", "_active_camera", "unit", "_environment", "_fonts", "_names", "_check",
-                 "_check_sig", "_surfaces", "auto_exposure", "exposure_compensation")
+                 "_check_sig", "_surfaces", "auto_exposure", "exposure_compensation", "_postprocess")
 
     def __init__(self, limits=None, unit=1.0, up="Y", *, _h=None):
         """unit — метров в одной единице сцены (1.0 — метры, как glTF; 0.001 — мм). Читает его
@@ -76,6 +76,7 @@ class Scene:
             raise MalformedError("unit: a positive finite number (meters per scene unit)")
         self.auto_exposure = True
         self.exposure_compensation = 0.0
+        self._postprocess = ()
         self.unit = u
         self._limits = limits if limits is not None else DEFAULT
         self._active_h = None                  # существо ТЕКУЩЕГО процесса (или None)
@@ -94,6 +95,26 @@ class Scene:
         with self._process(shared=_h):
             self.root = self._mk_node("<root>", Empty("<root>"))
             self.root.parent = None
+
+    @property
+    def postprocess(self):
+        """Native effects authored for the scene's shaded renders, in execution order."""
+        return self._postprocess
+
+    def set_postprocess(self, effects):
+        """Replace the saved effects. Frame size and render sampling are request settings."""
+        from ..render.scene_post import MAX_SCENE_POST_EFFECTS, SCENE_POST_NAMES
+
+        with self._process() as h:
+            if not isinstance(effects, (list, tuple)) or len(effects) > MAX_SCENE_POST_EFFECTS:
+                raise MalformedError(f"scene postprocess: expected up to {MAX_SCENE_POST_EFFECTS} native effects")
+            h.stress()
+            h.stress_amount(len(effects))
+            h.charge(len(effects) * 8)
+            for effect in effects:
+                if type(effect) not in SCENE_POST_NAMES:
+                    raise MalformedError("scene postprocess: %s is not a saved effect" % type(effect).__name__)
+            self._postprocess = tuple(effects)
 
     @property
     def fonts(self):
@@ -189,15 +210,21 @@ class Scene:
                 g = getattr(nd.payload, "mesh", nd.payload)
                 geo.append((nd.id, id(g), nd.world_matrix().m))
         geo = tuple(geo)
-        view = (getattr(camera_node, "id", None), camera_node.world_matrix().m if camera_node else None,
-                round(float(aspect), 6) if aspect else None)
+        optical = getattr(camera_node, "payload", None)
+        if not isinstance(optical, Camera):
+            view = None
+        else:
+            projection = optical.projection_matrix(aspect) if optical.linear else None
+            view = (camera_node.id, camera_node.world_matrix().m, type(optical), projection,
+                    optical.near, optical.far)
         last = self._check_sig or (None, None)
         if geo == last[0] and view == last[1]:
             return None
         scope = "all" if geo != last[0] else "view"
-        self._check_sig = (geo, view)
         with self._process() as h:
-            return _emit_findings(SceneCheck(self, camera_node, aspect).run(h, scope))
+            findings = SceneCheck(self, camera_node, aspect).run(h, scope)
+        self._check_sig = (geo, view)
+        return _emit_findings(findings)
 
     def changes(self, since=0):
         """События после отметки: node_created/node_deleted, created/deleted/modified, split

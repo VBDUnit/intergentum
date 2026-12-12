@@ -72,10 +72,10 @@ def multiplier_field(value):
     return Field('multiplier', 'float', default=float(value))
 
 
-def renderer(hardware, engine=''):
+def renderer(hardware, engine='', *, scanline_fallback=True):
     """Existing engine selection, shared by automatic views and explicit diagnostic renders."""
     if engine == 'EEVEE':
-        return micro3d.FastNativeAcceleratedRenderer()
+        return micro3d.FastNativeAcceleratedRenderer(scanline_fallback=scanline_fallback)
     if engine in ('CYCLES', 'PROGRESSIVE'):
         return micro3d.PathtraceRenderer()
     if engine == 'RAYCAST':
@@ -84,7 +84,8 @@ def renderer(hardware, engine=''):
         return micro3d.RaytraceRenderer()
     if engine == 'WORKBENCH':
         return micro3d.ProjectionRenderer()
-    return micro3d.FastNativeAcceleratedRenderer() if hardware else micro3d.ProjectionRenderer()
+    return (micro3d.FastNativeAcceleratedRenderer(scanline_fallback=scanline_fallback)
+            if hardware else micro3d.ProjectionRenderer())
 
 
 class Warnings:

@@ -33,14 +33,16 @@ DESCRIPTION = {
           'материалы раскрашены и подписаны теми же короткими именами и цветами, что в отчётах тулов: сверьте отчёт с '
           'картинкой и берите имя с картинки в следующее действие. Без разметки (markup=false) — нормальное качество: '
           'материалы, лампы и мир сцены. Стандартные виды собираются в коллаж; камеры и виды можно смешивать '
-          'для отдельных кадров. layout задаёт форму выдачи. Для быстрого просмотра используйте GPU (hardware=true), резерв — сканлайн. Отвечает '
-          'картинкой и списком: короткое имя — объект, цвет, пиксели. Финальный кадр — render_scene.',
+          'для отдельных кадров. layout задаёт форму выдачи. Для быстрого просмотра используйте GPU (hardware=true). '
+          'Если GPU вернул подозрительный кадр или отказ, сравните тот же ракурс через hardware=false (сканлайн). '
+          'Отвечает картинкой и списком: короткое имя — объект, цвет, пиксели. Финальный кадр — render_scene.',
     'en': 'A test render of the scene — a look after an edit. With markup (the default) faces, surfaces, parts or '
           'materials are coloured and labelled with the same short names and colours as in tool reports: check the '
           'report against the picture and take a name from the picture into the next action. Without markup '
           '(markup=false) — normal quality: the scene materials, lamps and world. Standard views make a labelled '
-          'collage. Mix cameras and views for separate frames, or choose the output with layout. Use the GPU (hardware=true) for fast previews with '
-          'scanline fallback. Answers with the picture and a list: short name — '
+          'collage. Mix cameras and views for separate frames, or choose the output with layout. Use the GPU (hardware=true) '
+          'for fast previews. If the GPU frame looks suspect or the GPU fails, try the same view with hardware=false '
+          '(scanline). Answers with the picture and a list: short name — '
           'object, colour, pixels. A final frame — render_scene.',
 }
 SCENE_HELP = {'ru': 'какая сцена: полный ID вложения или путь к файлу. Для SAT укажите .m3d из ответа import_model',
@@ -57,8 +59,8 @@ VIEWS_HELP = {'ru': 'ракурсы через запятую, как в Blender
                     'camera:Cam selects a camera'}
 MARKUP_HELP = {'ru': 'true — разметка с подписями (по умолчанию); false — нормальное качество',
                'en': 'true — markup with labels (the default); false — normal quality'}
-HARDWARE_HELP = {'ru': 'true — быстрый просмотр на GPU с резервом на сканлайне. Выберите false для проверки подозрительного кадра на сканлайне',
-                 'en': 'true for fast GPU previews with scanline fallback. Use false to check a suspect frame on scanline'}
+HARDWARE_HELP = {'ru': 'true — GPU. false — сканлайн, в том числе для ручной проверки подозрительного кадра GPU',
+                 'en': 'true — GPU. false — scanline, including for a manual comparison with a suspect GPU frame'}
 CAMERA_HELP = {'ru': 'имя камеры или список через запятую, имя с запятой заключите в двойные кавычки',
                'en': 'camera name or comma-separated list, with double quotes around names containing commas'}
 LAYOUT_HELP = {'ru': 'frames — отдельный файл на ракурс, collage — один коллаж',
@@ -196,7 +198,7 @@ async def get_viewport_screenshot(scene, level, max_size, views=None, camera=Non
     frame, batch = await viewport_output(
         chunk, {'level': marking, 'views': views, 'camera': camera, 'width': side, 'height': side,
                 'camera_width': cw, 'camera_height': ch, 'layout': layout,
-                'markup': with_markup, 'hardware': on_card}, base, visible(chunk) or scene)
+                'markup': with_markup, 'hardware': on_card, 'scanline_fallback': False}, base, visible(chunk) or scene)
     if batch is not None:
         return batch
     result = named(frame, base)
@@ -286,7 +288,8 @@ RENDER_DESCRIPTION = {
           'RAYCAST, RAYTRACE — между ними. PROGRESSIVE — трассировка путей проходами (samples — число проходов). '
           'Передавайте камеры и стандартные виды вместе. Для отдельных кадров размеры задаются на каждый кадр. '
           'Список стандартных видов обычно даёт коллаж, layout=frames выдаёт виды по отдельности, включая PROGRESSIVE. '
-          'Для взгляда по ходу работы берите '
+          'Освещённый рендер использует экспозицию и сохранённую цепочку эффектов сцены. Движок, размеры, '
+          'выборки и seed задаются для этого вызова. Для взгляда по ходу работы берите '
           'get_viewport_screenshot — он быстрее.',
     'en': 'For a final raster image call render_scene as a separate tool so the user can follow render progress. engine (Blender '
           'names): WORKBENCH — scanline with the default light (seconds). EEVEE — GPU renderer with scanline '
@@ -294,7 +297,8 @@ RENDER_DESCRIPTION = {
           'side; RAYCAST, RAYTRACE — in between. PROGRESSIVE traces paths in passes (samples is the number of passes). '
           'Pass scene cameras and standard views together. With separate frames the resolution is per shot. '
           'A list of standard views usually produces a collage. Use layout=frames for separate views, including '
-          'PROGRESSIVE. For a look while '
+          'PROGRESSIVE. Scene-lit frames use the saved exposure and post-processing chain. Engine, size, samples '
+          'and seed belong to this request. For a look while '
           'working take get_viewport_screenshot — it is faster.',
 }
 ENGINE_HELP = {'ru': 'WORKBENCH, EEVEE, CYCLES, RAYCAST, RAYTRACE или PROGRESSIVE',

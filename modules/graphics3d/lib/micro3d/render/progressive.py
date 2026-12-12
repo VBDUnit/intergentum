@@ -74,6 +74,7 @@ def render_progressive(scene, camera_node=None, width=400, height=300, renderer=
         acc = {}
         first = None
         k = 0
+        kw.setdefault("scene_postprocess", kw.get("scene_exposure", False))
         while True:
             res = renderer.render(scene, camera_node, w, ht, elements=names, pool=pool, workers=workers,
                                   pass_index=k, **kw)

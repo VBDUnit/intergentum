@@ -77,6 +77,131 @@ class FacadeStand(HeavyStandCase):
         self.assertEqual(text.casefold().count('omit both for the active camera'), 3, text)
         self.assertIn('The native active camera remains available to m3d', text)
 
+    async def test_node_collections_and_saved_appearance(self):
+        from modules.graphics3d.lib import micro3d
+
+        await self.catalog_ready()
+        path = str(Path(self.work, 'appearance.m3d'))
+        script = '''import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cube_add()
+subject = bpy.context.object
+finish = bpy.data.materials.new("Finish")
+finish.use_nodes = True
+tree = finish.node_tree
+shader = tree.nodes["Principled BSDF"]
+assert shader.type == "BSDF_PRINCIPLED"
+assert shader.bl_idname == "ShaderNodeBsdfPrincipled"
+assert shader.inputs[7].name == "Subsurface Weight"
+assert shader.inputs[-1].name == "Thin Film IOR"
+assert shader.inputs.find("Transmission") == 17
+assert shader.inputs[28].identifier == shader.inputs["Thin Film Thickness"].identifier
+assert shader.inputs.get("absent", 17) == 17
+try:
+    shader.inputs["absent"]
+except Exception as exc:
+    assert "available keys" in str(exc)
+else:
+    assert False, "unknown sockets need a lookup error"
+try:
+    shader.inputs[6].default_value = 0.25
+except Exception as exc:
+    assert "Weight" in str(exc)
+else:
+    assert False, "an unsupported input accepted a change"
+shader.inputs[0].default_value = (0.25, 0.35, 0.55, 1)
+shader.inputs[2].default_value = 0.6
+subject.active_material = finish
+world = bpy.data.worlds.new("Studio")
+bpy.context.scene.world = world
+world.use_nodes = True
+bg = world.node_tree.nodes["Background"]
+assert bg.type == "BACKGROUND"
+bg.inputs[0].default_value = (0.1, 0.2, 0.3, 1)
+bg.inputs[1].default_value = 0.8
+mix = tree.nodes.new("ShaderNodeMixShader")
+assert mix.inputs[1].name == mix.inputs[2].name
+assert mix.inputs[1].identifier != mix.inputs[2].identifier
+assert mix.inputs["Shader"].identifier == mix.inputs[1].identifier
+assert tree.links.new(shader.outputs[0], mix.inputs[1])
+try:
+    tree.links.new(shader.outputs[0], shader.inputs[18])
+except Exception as exc:
+    assert "Coat Weight" in str(exc)
+else:
+    assert False, "an unsupported input accepted a link"
+scene = bpy.context.scene
+scene.use_nodes = True
+comp = scene.node_tree
+ex = comp.nodes.new("CompositorNodeExposure")
+ex.inputs["Exposure"].default_value = 1.0
+comp.links.new(comp.nodes["Render Layers"].outputs[0], ex.inputs["Image"])
+comp.links.new(ex.outputs[0], comp.nodes["Composite"].inputs["Image"])
+m3d.save(path)
+print("saved")
+'''
+        _, answer = await self.call(script=script,
+                                    inputs=f'path: {path}', packages='ThreeD', paths=f'{self.work} rw')
+        self.assertEqual(self.script_output(answer, 'stdout'), ['saved\n'], self.text_of(answer))
+        scene = micro3d.decode_m3d(Path(path).read_bytes()).scene
+        self.assertAlmostEqual(scene.environment.strength, 0.8)
+        self.assertEqual(scene.postprocess[0].persist_args()['in_white'], 0.5)
+
+        _, answer = await self.call(packages='ThreeD', paths=f'{self.work} r', inputs=f'path: {path}',
+                                    script='''import bpy
+m3d.load(path, replace=True)
+obj = bpy.data.objects["Cube"]
+finish = obj.active_material
+assert finish.name == "Finish"
+assert obj.material_slots[0].material.name == finish.name
+assert abs(finish.roughness - 0.6) < 0.001
+finish.use_nodes = True
+assert finish.node_tree.nodes["Principled BSDF"].inputs[0].default_value[2] == 0.55
+assert m3d.postprocess()[0]["effect"] == "levels"
+print("reopened")
+''')
+        self.assertEqual(self.script_output(answer, 'stdout'), ['reopened\n'], self.text_of(answer))
+
+    async def test_transform_apply_bakes_a_mesh_and_preserves_its_world_positions(self):
+        from modules.graphics3d.lib import micro3d
+
+        await self.catalog_ready()
+        _, answer = await self.call(packages='ThreeD', paths=f'{self.work} rw', inputs=f'folder: {self.work}',
+                                    script='''import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+mesh = bpy.data.meshes.new("Mesh")
+mesh.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+obj = bpy.data.objects.new("Raw", mesh)
+bpy.context.collection.objects.link(obj)
+bpy.context.view_layer.objects.active = obj
+obj.select_set(True)
+obj.location = (1, 2, 3)
+obj.rotation_euler = (0.6, 0.1, 0.3)
+obj.rotation_mode = "QUATERNION"
+assert obj.rotation_mode == "QUATERNION"
+obj.scale = (2, 3, 4)
+m3d.save(folder + "/before.m3d")
+bpy.ops.object.transform_apply(location=False, rotation=True, scale=False)
+m3d.save(folder + "/after.m3d")
+print("baked")
+''')
+        self.assertEqual(self.script_output(answer, 'stdout'), ['baked\n'], self.text_of(answer))
+
+        def loaded(name):
+            scene = micro3d.decode_m3d(Path(self.work, name + '.m3d').read_bytes()).scene
+            return next(node for node in scene.iter_nodes() if node.name == 'Raw')
+
+        before, after = loaded('before'), loaded('after')
+        self.assertEqual(tuple(before.translation), tuple(after.translation))
+        self.assertEqual(tuple(before.scale), tuple(after.scale))
+        q = after.rotation
+        self.assertEqual((q.x, q.y, q.z, q.w), (0, 0, 0, 1))
+        for i in range(0, 9, 3):
+            p = before.world_matrix().transform_point(*before.payload.positions[i:i + 3])
+            q = after.world_matrix().transform_point(*after.payload.positions[i:i + 3])
+            for a, b in zip(p, q):
+                self.assertAlmostEqual(a, b, places=5)
+
     async def test_describe_package_documents_matrix_products(self):
         await self.catalog_ready()
         _, answer = await self.call('describe_package', package='ThreeD', section='bpy_edit')

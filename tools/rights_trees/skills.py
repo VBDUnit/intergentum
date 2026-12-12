@@ -206,7 +206,10 @@ def door_python(facades, modes):
 
 def door_python_file(facades, modes):
     _, direct = door_python(facades, modes)
-    args = {'path': any_('assert: path.inside\ndir: "{{global.working_dir}}"', 'assert: path.on_virtual')}
+    args = {
+        'hidden_script': f'assert: "str.length_in_range"\nmin: 1\nmax: {SCRIPT_CHARS}',
+        'path': any_('assert: path.inside\ndir: "{{global.working_dir}}"', 'assert: path.on_virtual'),
+    }
     args.update((key, value) for key, value in direct.items() if key != 'script')
     return 'run_python_file', args
 

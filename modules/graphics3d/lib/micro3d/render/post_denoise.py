@@ -549,6 +549,12 @@ class Denoise(PostMacro):
         self.spp = spp
         self.expand()                                   # параметры звеньев — проверка сразу
 
+    def persist_args(self):
+        return {"method": self.method, "source": self.source, "iterations": self.iterations, "search": self.search,
+                "patch": self.patch, "k": self.k, "sigma_l": self.sl, "sigma_n": self.sn, "sigma_z": self.sz,
+                "sigma_a": self.sa, "strength": self.strength, "demodulate": self.demodulate, "display": self.display,
+                "spp": self.spp}
+
     def expand(self):
         out = []
         if self.strength == 0.0:                        # нулевая сила — тождество (АРХ §2.7)

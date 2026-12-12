@@ -11,7 +11,7 @@
     `eval_iso_parts` по сетке (n·l, n·v), отклик на окружение `albedo_mu(n·v)`; зеркальная часть
     лепестков — этап F3 (до него `color` — approx).
   * Приближённое кадра (тени, площадные лампы, поля материалов…) — `GpuApproxWarning` с перечнем.
-  * Нет устройства или оно потеряно — `GpuFallbackWarning` и кадр сканлайна теми же аргументами.
+  * По умолчанию при отказе устройства — `GpuFallbackWarning` и кадр сканлайна теми же аргументами.
 
 Ни одного вызова API видеокарты: только контракт слоя (`gpu.device`, `gpu.shader`).
 """
@@ -21,8 +21,8 @@ import math
 import struct as _struct
 import warnings as _warnings
 
-from ..core.errors import (GpuApproxWarning, GpuExecutionError, GpuFallbackWarning, GpuLostError, LimitExceededError, MalformedError,
-                           UnsupportedError)
+from ..core.errors import (GpuApproxWarning, GpuExecutionError, GpuFallbackWarning, GpuLostError, GpuReadbackWarning,
+                           LimitExceededError, MalformedError, UnsupportedError)
 from ..gpu.device import gpu_limits, gpu_open
 from ..gpu.shader import Shader
 from ..core.linalg import _mat4_inverse
@@ -1099,7 +1099,9 @@ def _fill(fb, name, comps, raw, first=0, into=0, stride=None, rect=None, src=Non
 class FastNativeAcceleratedRenderer(Renderer):
     """Растр на видеокарте (`АРХ_РЕНДЕР_GPU.md`): Windows — Direct3D 11 (видеокарта → WARP), Linux —
     OpenGL 4.3 (драйвер → llvmpipe), macOS — Metal. Интерфейс тот же, что у растров; выход — тот же
-    `RenderResult`, постпроцесс и манифест — общие. Нет устройства — сканлайн с `GpuFallbackWarning`.
+    `RenderResult`, постпроцесс и манифест — общие. По умолчанию при отказе устройства — сканлайн с
+    `GpuFallbackWarning`. При `scanline_fallback=False` отказ возвращается вызывающему, а подозрительный
+    результат остаётся кадром GPU с `GpuReadbackWarning`.
     На устройстве — все элементы растра (стопка материала, поля, картинки, тени картами и лучами, MIS, небо,
     прозрачность, стекло экранным преломлением, Matte/Shadow, id и разметка, оверлеи и рёбра, AO, ключи
     вершин, свет по лампам); нелинейные камеры — кубом, линза — накоплением; кадр — регионами по потолку
@@ -1107,8 +1109,9 @@ class FastNativeAcceleratedRenderer(Renderer):
     name = "native"
     shades = True
 
-    def __init__(self, reflect_environment=True):
+    def __init__(self, reflect_environment=True, *, scanline_fallback=True):
         super().__init__(reflect_environment=reflect_environment)
+        self._scanline_fallback = scanline_fallback
         self._batch_depth = 0
         self._fallback_reason = None
 
@@ -1137,7 +1140,7 @@ class FastNativeAcceleratedRenderer(Renderer):
     def _render_frame_and_engine(self, scene, camera_node, width, height, want_normal=False, **kw):
         """Маршрут кадра — как у растров (АРХ_СВЕТ_КАМЕРЫ §4.1, `render/cube.py`): нелинейная камера — кубом из 6
         проходов на устройстве, глубина резкости — накоплением проходов по линзе; иначе — один проход. Устройство —
-        одно на все проходы; что не нарисовано на нём — весь кадр сканлайном с `GpuFallbackWarning`."""
+        одно на все проходы; при включённом резерве отказ устройства переводит весь кадр на сканлайн."""
         cam = resolve_camera(scene, camera_node, kw.get("aspect") or width / float(height))
         # канон §5: пугаемся до действия — нижняя оценка цены кадра (пиксели, без сэмплов и целей; полная —
         # в `_regions`) ДО открытия устройства: запуск процесса GPU — секунды, абсурдный кадр гибнет раньше
@@ -1150,7 +1153,8 @@ class FastNativeAcceleratedRenderer(Renderer):
         notes = set()
 
         def one(scene_, node, w, h_, want_normal=False, **pkw):
-            fb_ = _native_frame(dev, scene_, node, w, h_, want_normal, notes=notes, **pkw)
+            fb_ = _native_frame(dev, scene_, node, w, h_, want_normal, notes=notes,
+                                confirm_suspicion=self._scanline_fallback, **pkw)
             if isinstance(fb_, str):
                 raise _NotOnDevice(fb_)
             return fb_
@@ -1165,8 +1169,12 @@ class FastNativeAcceleratedRenderer(Renderer):
             else:
                 fb = one(scene, cam, width, height, want_normal=want_normal, **kw)
         except _NotOnDevice as e:
+            if not self._scanline_fallback:
+                raise GpuExecutionError(str(e)) from e
             why = str(e)
         except (GpuLostError, GpuExecutionError) as e:
+            if not self._scanline_fallback:
+                raise
             why = "GPU execution failed: %s" % e
         except SuspiciousFrame as e:
             suspicion = e.check
@@ -1211,7 +1219,7 @@ def _native_frame(dev, scene, camera_node, width, height, want_normal=False, bac
                   point_size=1, line_mode="adaptive", line_width=1.0, line_z_test=True, wu_threshold=100000,
                   edges=None, edge_color=(0.0, 0.0, 0.0), edge_width=1.0, edge_z_test=True, edge_bias_px=0.75,
                   edge_hard_angle=30.0, edge_vis_filter=False, mesh_pass="shaded", ao_radius=None, ao_samples=16,
-                  notes=None, reflect_environment=True, **rest):
+                  notes=None, reflect_environment=True, confirm_suspicion=True, **rest):
     """Кадр на устройстве слоя → кадр с плоскостями элементов и планом цепочки (как у `_mesh_pass`)."""
     ignored = sorted(k for k, v in rest.items() if v not in (None, False, (), [], 0))
     if shading not in FREQS:
@@ -1277,7 +1285,9 @@ def _native_frame(dev, scene, camera_node, width, height, want_normal=False, bac
                   mesh_pass, stages)
             check = inspect_frame(fb, h, geometry=bool(len(pkg.tri_node)))
             if check.reason:
-                raise SuspiciousFrame(check)
+                if confirm_suspicion:
+                    raise SuspiciousFrame(check)
+                _warnings.warn(GpuReadbackWarning(f"GPU samples before postprocessing: {check.reason}"), stacklevel=3)
         except _MissOutside as e:
             fb.close_shm()
             return str(e)

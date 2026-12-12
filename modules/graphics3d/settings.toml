@@ -146,7 +146,7 @@ max_size = 800
 #@ default = ["front", "right", "top", "iso"]
 views = ["front", "right", "top", "iso"]
 #@ title = { ru = "Аппаратное ускорение", en = "Hardware acceleration" }
-#@ help = { ru = "Быстрые диагностические рендеры и автоматический обзор на видеокарте; при отказе — сканлайн. Выключено — сразу сканлайн. get_viewport_screenshot сохраняет явный аргумент hardware.", en = "Fast diagnostic renders and automatic views use the GPU, with scanline fallback on failure. Off means scanline immediately. get_viewport_screenshot keeps its explicit hardware argument." }
+#@ help = { ru = "По умолчанию быстрые диагностические рендеры используют GPU. В get_viewport_screenshot сканлайн выбирается через hardware=false. Автоматический обзор и render_preview могут перейти на сканлайн при отказе GPU. Выключено — по умолчанию сразу сканлайн.", en = "Fast previews use the GPU by default. In get_viewport_screenshot, choose scanline with hardware=false. Automatic views and render_preview can fall back to scanline on GPU failure. Off selects scanline by default." }
 #@ default = true
 hardware = true
 

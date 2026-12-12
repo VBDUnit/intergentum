@@ -76,7 +76,7 @@ from typing import Union
 # не углубляет (проверка возврата поверхностная).
 _ЭЛЕМЕНТ_BPY = Union["Object", "Material", "Mesh", "Modifier", "Node",
                      "Image", "World", "Light", "Camera", "Constraint",
-                     "Collection", "NodeLink", "ColorRampElement", "Scene", None]
+                     "Collection", "NodeLink", "NodeSocket", "ColorRampElement", "Scene", None]
 _ЗНАЧЕНИЕ = Union[float, int, str, bool, tuple, None]
 
 import array as _array
@@ -91,7 +91,14 @@ from micro3d.cad import datums as _датумы_либы
 from micro3d.brep import query as _запрос_brep
 from micro3d.render import views as _виды_либы
 from micro3d.render.cutout import check_render_seed as _проверить_зерно
+from micro3d.render.scene_post import (
+    MAX_SCENE_POST_EFFECTS as _МАКС_ЭФФЕКТОВ_СЦЕНЫ,
+    SCENE_POST_EFFECTS as _ПОСТ_СЦЕНЫ,
+    scene_post_spec as _настройки_эффекта,
+)
 from micro3d.core import host as _дверь_либы
+from micro3d.core.linalg import _mat4_inverse
+from micro3d.core.persist import persist_args_of as _сохраняемые_аргументы
 from micro3d.scene.modify import boolean as _булеан_узлов
 from micro3d.image import png as _png_либы
 from micro3d.image import exr as _exr_либы
@@ -771,7 +778,7 @@ _ПОСТ = {
 }
 
 
-def _пост(milieu, post):
+def _пост(milieu, post, *, сохраняется=False):
     """post=[{"effect": "bloom", "threshold": 1.0}, "denoise", …] → звенья цепочки либы."""
     if post is None:
         return None
@@ -779,6 +786,8 @@ def _пост(milieu, post):
         post = [post]
     if not isinstance(post, (list, tuple)):
         _не_тот_тип("post is a list of effects, such as ['denoise', {'effect': 'bloom'}]")
+    if сохраняется and len(post) > _МАКС_ЭФФЕКТОВ_СЦЕНЫ:
+        _отказ("the saved postprocessing chain supports up to %d effects" % _МАКС_ЭФФЕКТОВ_СЦЕНЫ)
     звенья = []
     свои = tuple(getattr(_m, к) for к in set(_ПОСТ.values()))
     for p in post:
@@ -792,6 +801,9 @@ def _пост(milieu, post):
             имя = пар.pop("effect", None) or пар.pop("name", None)
         else:
             _не_тот_тип("an effect is a name or a dict with 'effect'")
+        if сохраняется and имя not in _ПОСТ_СЦЕНЫ:
+            _отказ("effect %r cannot be saved with the scene; saved effects: %s"
+                   % (имя, ", ".join(_ПОСТ_СЦЕНЫ)))
         if имя == "fxaa":
             звенья.append("fxaa")
             continue
@@ -884,7 +896,8 @@ def _наблюдатель(вызов, рендерер, w, h):
 
 def _кадр_сцены(milieu, мир, renderer="projection", view=None, camera=None, size=(640, 480),
                 mode=None, samples=None, post=None, shadows=None, lighting=None, glass=None,
-                background=None, max_depth=None, seconds=None, passes=None, elements=None, seed=None, use_scene_exposure=True):
+                background=None, max_depth=None, seconds=None, passes=None, elements=None, seed=None,
+                use_scene_exposure=True, use_scene_postprocess=None):
     """Один кадр сцены любым рендерером. → (кадр с to_rgba8, словарь элементов или None)."""
     w, h = _размер(size)
     if w.bit_length() > БИТ_СТОРОНЫ or h.bit_length() > БИТ_СТОРОНЫ:
@@ -905,6 +918,8 @@ def _кадр_сцены(milieu, мир, renderer="projection", view=None, camer
                 _отказ("seconds needs a host clock, which is unavailable in this ThreeD session. "
                        "Use passes= instead, e.g. m3d.render(renderer='progressive', passes=4, samples=1)")
     кв = {"scene_exposure": use_scene_exposure and (mode is None or mode.name == "shaded")}
+    if use_scene_postprocess is not None:
+        кв["scene_postprocess"] = use_scene_postprocess
     if seed is not None:
         seed = _зерно_выборок(seed)
     if seed:
@@ -1324,6 +1339,9 @@ class M3dModule:
                      "shaded": None}.get(mode, "?")
             if режим == "?":
                 _отказ("mode is 'faces', 'materials' or 'shaded'")
+        if режим is None:
+            _освежить_материалы(self.milieu)
+            _сохранить_композитор(self.milieu, мир)
         кадр, _ = _кадр_сцены(self.milieu, мир, renderer, view, camera, size, режим, samples,
                               post, shadows, lighting, glass, background, max_depth,
                               seconds, passes, seed=seed)
@@ -1381,10 +1399,31 @@ class M3dModule:
 
     # ── сохранение ──
 
+    @typhon_visible("Read the portable postprocessing chain saved with this scene. "
+                    "m3d.set_postprocess replaces it. render_scene uses it for scene-lit frames.")
+    def postprocess(self) -> list:
+        self.milieu.organism.stress(1)
+        мир = self._мир()
+        _сохранить_композитор(self.milieu, мир)
+        return [_настройки_эффекта(звено) for звено in мир.сцена.postprocess]
+
+    @typhon_visible("Replace the portable scene postprocessing chain with effect names or dictionaries. "
+                    "For example, [{'effect': 'saturation', 's': 0.8}]. Set [] to clear it. "
+                    "Available: bloom, chromatic_aberration, contrast, denoise, glare, grain, levels, "
+                    "saturation, sharpen, white_balance. Engine, output size and samples belong to the render call.")
+    def set_postprocess(self, post: list) -> None:
+        self.milieu.organism.stress(1)
+        мир = self._мир()
+        цепь = _пост(self.milieu, post, сохраняется=True)
+        _делать(self.milieu, мир.сцена.set_postprocess, цепь, менять=False)
+        if мир.bpy is not None:
+            мир.bpy.композитор = None
+            мир.bpy.рендер["use_nodes"] = False
+
     @typhon_visible(
         "Save the whole scene losslessly to a .m3d file: objects, modifier stacks and CAD "
         "features with live parameters, materials, lights, cameras, face names, check "
-        "settings. text=True writes readable JSON.")
+        "settings and portable scene postprocessing. text=True writes readable JSON.")
     def save(self, path: str, text: bool = False) -> int:
         self.milieu.organism.stress(1)
         данные = self.snapshot(_флаг(text, "text"))
@@ -1408,6 +1447,7 @@ class M3dModule:
             # материалы и мир Blender, изменённые после назначения, — в сцену до записи
             # (как перед рендером): файл читают и тулы модуля
             _освежить_материалы(self.milieu)
+            _сохранить_композитор(self.milieu, мир)
 
         def снять():
             return _m.encode_m3d(мир.сцена, text=_флаг(text, "text"))
@@ -4070,10 +4110,17 @@ class Workplane:
                               'torus, text) or with a turned part' % т.узел.name)
         return self._изменить(работа)
 
-    @typhon_visible("Join another part to this one, as CadQuery's union.")
+    @staticmethod
+    def _параметры_булеана(clean, tol, glue=False):
+        if not clean or tol is not None or glue:
+            _отказ("the built-in CAD Boolean uses its own cleanup and tolerance; "
+                   "omit clean=False, glue=True and tol")
+
+    @typhon_visible("Join another part to this one with the built-in CAD Boolean.")
     def union(self, toUnion: object = None, clean: bool = True, glue: bool = False,
               tol: float = None) -> "Workplane":
         self.milieu.organism.stress(1)
+        self._параметры_булеана(clean, tol, glue)
         if toUnion is None:
             return self
         if isinstance(toUnion, (list, tuple)):
@@ -4086,6 +4133,7 @@ class Workplane:
     @typhon_visible("Cut another part out of this one, as CadQuery's cut.")
     def cut(self, toCut: object, clean: bool = True, tol: float = None) -> "Workplane":
         self.milieu.organism.stress(1)
+        self._параметры_булеана(clean, tol)
         if isinstance(toCut, (list, tuple)):
             w = self
             for x in toCut:
@@ -4098,6 +4146,7 @@ class Workplane:
     def intersect(self, toIntersect: object, clean: bool = True,
                   tol: float = None) -> "Workplane":
         self.milieu.organism.stress(1)
+        self._параметры_булеана(clean, tol)
         return self._слить_указатель(self._указатель(toIntersect, "intersect"),
                                      "intersection")
 
@@ -5930,6 +5979,7 @@ class bpy_prop_collection:
         self._link = None           # функция(объект)
         self._unlink = None
         self._что = "item"
+        self._псевдонимы = {}
 
     def _пары(self):
         пары = list(self._все())
@@ -5938,13 +5988,18 @@ class bpy_prop_collection:
             пары.sort(key=lambda п: п[0])
         return пары
 
+    def _найти(self, пары, key):
+        for i, (имя, _) in enumerate(пары):
+            if имя == key:
+                return i
+        return self._псевдонимы.get(key, -1)
+
     @typhon_visible("The item with this name, or default (None) — use it instead of [name].")
     def get(self, key: str, default: object = None) -> _ЭЛЕМЕНТ_BPY:
         self.milieu.organism.stress(1)
-        for имя, x in self._пары():
-            if имя == key:
-                return x
-        return default
+        пары = self._пары()
+        i = self._найти(пары, key)
+        return пары[i][1] if i >= 0 else default
 
     @typhon_visible("All items as a list — iterate over this instead of the collection.")
     def values(self) -> list:
@@ -5966,10 +6021,15 @@ class bpy_prop_collection:
         self.milieu.organism.stress(1)
         пары = self._пары()
         if isinstance(key, str):
-            for имя, x in пары:
-                if имя == key:
-                    return x
-            _отказ("bpy_prop_collection[key]: key not found; the names are in .keys()")
+            i = self._найти(пары, key)
+            if i >= 0:
+                return пары[i][1]
+            имена = list(dict.fromkeys([имя for имя, _ in пары] + list(self._псевдонимы)))
+            видимые = ", ".join(repr(имя) for имя in имена[:32]) or "(none)"
+            хвост = "; %d more in .keys()" % (len(имена) - 32) if len(имена) > 32 else ""
+            _отказ("%s: key %r not found; available keys: %s%s" % (self._что_печать(), key, видимые, хвост))
+        if isinstance(key, slice):
+            return [x for _, x in пары[key]]
         if isinstance(key, bool) or not isinstance(key, int):
             _не_тот_тип("bpy_prop_collection[key]: invalid key, must be a string or an int, "
                         "not %s" % type(key).__name__)
@@ -5991,7 +6051,7 @@ class bpy_prop_collection:
     def _есть(self, key):
         self.milieu.organism.stress(1)
         if isinstance(key, str):
-            return any(имя == key for имя, _ in self._пары())
+            return self._найти(self._пары(), key) >= 0
         return any(x is key for _, x in self._пары())
 
     @typhon_repr
@@ -6005,10 +6065,7 @@ class bpy_prop_collection:
     @typhon_visible("Index of the item with this name, or -1.")
     def find(self, key: str) -> int:
         self.milieu.organism.stress(1)
-        for i, (имя, _) in enumerate(self._пары()):
-            if имя == key:
-                return i
-        return -1
+        return self._найти(self._пары(), key)
 
     @typhon_visible("Create a new item, as in Blender (bpy.data.materials.new(name=...), "
                     "obj.modifiers.new(name, type), nodes.new(type), links.new(out, in)).")
@@ -6263,25 +6320,25 @@ class Mesh:
         self.milieu.organism.stress(1)
         milieu = self.milieu
         узел = self._узел
-        с = _bpy(self._мир())
+        мир = self._мир()
 
         def все():
             return [(имя or "", _фасад_материала(milieu, имя) if имя else None)
-                    for имя in с.слоты.get(узел.id, [])]
+                    for имя in _слоты_узла(мир, узел)]
 
         def добавить(mat):
             if mat is not None and not isinstance(mat, Material):
                 _не_тот_тип("materials.append takes a material from bpy.data.materials")
-            с.слоты.setdefault(узел.id, []).append(mat._имя if mat is not None else None)
-            _назначить_материалы(milieu, узел)
+            слоты = [*_слоты_узла(мир, узел), mat._имя if mat is not None else None]
+            _назначить_материалы(milieu, узел, слоты=слоты)
 
         def убрать(mat):
-            слоты = с.слоты.get(узел.id, [])
+            слоты = list(_слоты_узла(мир, узел))
             if mat is not None and isinstance(mat, Material) and mat._имя in слоты:
                 слоты.remove(mat._имя)
             elif слоты:
                 слоты.pop()
-            _назначить_материалы(milieu, узел)
+            _назначить_материалы(milieu, узел, слоты=слоты)
         к = _коллекция(milieu, все, remove=убрать, link=добавить)
         return к
 
@@ -7213,12 +7270,14 @@ class _СостояниеBpy:
         self.режим = "OBJECT"
         self.грани = {}             # id узла → set(debug_id) выделенных граней | None = все
         self.материалы = {}         # имя → _МатериалBpy
+        self.материалы_либы = {}    # id нативного материала → его запись фасада
         self.лампы = {}             # имя → _ДанныеЛампы
         self.камеры = {}            # имя → _ДанныеКамеры
         self.картинки = {}          # имя → _КартинкаBpy
         self.миры = {}              # имя → _МирBpy
         self.меши_узлов = {}        # id узла → имя данных меша
         self.слоты = {}             # id узла → [имя материала | None]
+        self.назначения = {}        # id узла → материал, с которого прочитаны слоты
         self.камера_сцены = None    # id узла
         self.мир_сцены = None       # имя мира
         self.рендер = {
@@ -7227,8 +7286,7 @@ class _СостояниеBpy:
             "color_mode": "RGBA", "film_transparent": False, "use_freestyle": False,
             "line_thickness": 1.0, "cycles_samples": 4096, "cycles_seed": 0, "cycles_time_limit": 0.0,
             "cycles_max_bounces": 12, "cycles_denoise": True, "eevee_samples": 64,
-            "use_bloom": False, "use_gtao": False, "exposure": 0.0, "gamma": 1.0,
-            "view_transform": "AgX", "look": "None", "use_nodes": False, "m3d_mode": "SHADED",
+            "use_bloom": False, "use_nodes": False, "m3d_mode": "SHADED",
             "m3d_renderer": None, "use_file_extension": True, "frame_current": 1,
             "shading_light": "STUDIO", "use_dof": None,
         }
@@ -7560,6 +7618,14 @@ class Object:
     @rotation_mode.setter
     def rotation_mode(self, v):
         self.milieu.organism.stress(1)
+        if v not in ("XYZ", "QUATERNION"):
+            _отказ("rotation_mode is 'XYZ' or 'QUATERNION' in ThreeD")
+        п = self._поза()
+        if v == "QUATERNION":
+            п.quat = п.поворот_маски()
+        elif п.quat is not None:
+            п.rot = _эйлер_из_кватерниона(п.quat)
+            п.quat = None
 
     @typhon_visible("Scale per axis (writable): obj.scale = (1, 1, 2).")
     @property
@@ -7679,7 +7745,7 @@ class Object:
     @property
     def active_material(self) -> "Material":
         self.milieu.organism.stress(1)
-        слоты = _bpy(self._мир()).слоты.get(self._живой().id) or []
+        слоты = _слоты_узла(self._мир(), self._живой())
         for имя in слоты:
             if имя is not None:
                 return _фасад_материала(self.milieu, имя)
@@ -7688,25 +7754,27 @@ class Object:
     @active_material.setter
     def active_material(self, mat):
         self.milieu.organism.stress(1)
-        if not isinstance(mat, Material):
+        if mat is not None and not isinstance(mat, Material):
             _не_тот_тип("active_material takes a material from bpy.data.materials")
-        с = _bpy(self._мир())
-        слоты = с.слоты.setdefault(self._живой().id, [])
+        узел = self._живой()
+        слоты = list(_слоты_узла(self._мир(), узел))
+        имя = mat._имя if mat is not None else None
         if слоты:
-            слоты[0] = mat._имя
-        else:
-            слоты.append(mat._имя)
-        _назначить_материалы(self.milieu, self._живой())
+            слоты[0] = имя
+        elif имя is not None:
+            слоты.append(имя)
+        _назначить_материалы(self.milieu, узел, слоты=слоты)
 
     @typhon_visible("Material slots as a list; each has .material.")
     @property
     def material_slots(self) -> list:
         self.milieu.organism.stress(1)
-        слоты = _bpy(self._мир()).слоты.get(self._живой().id) or []
+        узел = self._живой()
+        слоты = _слоты_узла(self._мир(), узел)
         out = []
         for i, имя in enumerate(слоты):
             сл = MaterialSlot(self.milieu)
-            сл._узел = self._живой()
+            сл._узел = узел
             сл._индекс = i
             out.append(сл)
         return out
@@ -7836,25 +7904,26 @@ class MaterialSlot:
     @property
     def material(self) -> "Material":
         self.milieu.organism.stress(1)
-        слоты = _bpy(_мир(self.milieu)).слоты.get(self._узел.id) or []
+        слоты = _слоты_узла(_мир(self.milieu), self._узел)
         имя = слоты[self._индекс] if self._индекс < len(слоты) else None
         return _фасад_материала(self.milieu, имя) if имя else None
 
     @material.setter
     def material(self, mat):
         self.milieu.organism.stress(1)
-        с = _bpy(_мир(self.milieu))
-        слоты = с.слоты.setdefault(self._узел.id, [])
+        if mat is not None and not isinstance(mat, Material):
+            _не_тот_тип("material slot takes a material from bpy.data.materials or None")
+        слоты = list(_слоты_узла(_мир(self.milieu), self._узел))
         while len(слоты) <= self._индекс:
             слоты.append(None)
         слоты[self._индекс] = mat._имя if isinstance(mat, Material) else None
-        _назначить_материалы(self.milieu, self._узел)
+        _назначить_материалы(self.milieu, self._узел, слоты=слоты)
 
     @typhon_visible("Name of the material in the slot.")
     @property
     def name(self) -> str:
         self.milieu.organism.stress(1)
-        слоты = _bpy(_мир(self.milieu)).слоты.get(self._узел.id) or []
+        слоты = _слоты_узла(_мир(self.milieu), self._узел)
         return (слоты[self._индекс] or "") if self._индекс < len(слоты) else ""
 
 
@@ -7975,14 +8044,148 @@ _СТАРЫЕ_СОКЕТЫ = {
     "Sheen": "Sheen Weight", "Subsurface Color": "Base Color",
 }
 _ТИПЫ_НОД_ПО_ИМЕНИ = {d[0]: k for k, d in _ОПИСАНИЯ_НОД.items()}
+_ТИПЫ_НОД_ПО_ИМЕНИ["ShaderNodeBsdfAnisotropic"] = "ShaderNodeBsdfGlossy"
+
+# Public RNA types and socket order from Blender 4.2 (shader and compositor node declarations).
+# Sockets outside the current micro3d translation keep their index and reject edits.
+_ТИПЫ_BPY_НОД = {
+    "ShaderNodeBsdfPrincipled": "BSDF_PRINCIPLED", "ShaderNodeBsdfDiffuse": "BSDF_DIFFUSE",
+    "ShaderNodeBsdfGlossy": "BSDF_GLOSSY", "ShaderNodeBsdfGlass": "BSDF_GLASS",
+    "ShaderNodeBsdfTransparent": "BSDF_TRANSPARENT", "ShaderNodeMixShader": "MIX_SHADER",
+    "ShaderNodeOutputMaterial": "OUTPUT_MATERIAL", "ShaderNodeOutputWorld": "OUTPUT_WORLD",
+    "ShaderNodeBackground": "BACKGROUND", "ShaderNodeEmission": "EMISSION", "ShaderNodeHoldout": "HOLDOUT",
+    "ShaderNodeTexImage": "TEX_IMAGE", "ShaderNodeTexChecker": "TEX_CHECKER",
+    "ShaderNodeTexNoise": "TEX_NOISE", "ShaderNodeTexGradient": "TEX_GRADIENT",
+    "ShaderNodeTexEnvironment": "TEX_ENVIRONMENT", "ShaderNodeTexSky": "TEX_SKY",
+    "ShaderNodeTexCoord": "TEX_COORD", "ShaderNodeMapping": "MAPPING", "ShaderNodeNormalMap": "NORMAL_MAP",
+    "ShaderNodeBump": "BUMP", "ShaderNodeValToRGB": "VALTORGB", "ShaderNodeRGB": "RGB",
+    "ShaderNodeValue": "VALUE", "ShaderNodeBlackbody": "BLACKBODY",
+    "CompositorNodeRLayers": "R_LAYERS", "CompositorNodeComposite": "COMPOSITE",
+    "CompositorNodeViewer": "VIEWER", "CompositorNodeGlare": "GLARE", "CompositorNodeDenoise": "DENOISE",
+    "CompositorNodeLensdist": "LENSDIST", "CompositorNodeColorBalance": "COLORBALANCE",
+    "CompositorNodeCurveRGB": "CURVE_RGB", "CompositorNodeHueSat": "HUE_SAT",
+    "CompositorNodeBrightContrast": "BRIGHTCONTRAST", "CompositorNodeFilter": "FILTER",
+    "CompositorNodeScale": "SCALE", "CompositorNodeExposure": "EXPOSURE", "CompositorNodeGamma": "GAMMA",
+}
+_ПОРЯДОК_ВХОДОВ = {
+    "ShaderNodeBsdfPrincipled": (
+        "Base Color", "Metallic", "Roughness", "IOR", "Alpha", "Normal", "Weight", "Subsurface Weight",
+        "Subsurface Radius", "Subsurface Scale", "Subsurface IOR", "Subsurface Anisotropy",
+        "Specular IOR Level", "Specular Tint", "Anisotropic", "Anisotropic Rotation", "Tangent",
+        "Transmission Weight", "Coat Weight", "Coat Roughness", "Coat IOR", "Coat Tint", "Coat Normal",
+        "Sheen Weight", "Sheen Roughness", "Sheen Tint", "Emission Color", "Emission Strength",
+        "Thin Film Thickness", "Thin Film IOR",
+    ),
+    "ShaderNodeOutputMaterial": ("Surface", "Volume", "Displacement", "Thickness"),
+    "ShaderNodeEmission": ("Color", "Strength", "Weight"),
+    "ShaderNodeBsdfDiffuse": ("Color", "Roughness", "Normal", "Weight"),
+    "ShaderNodeBsdfGlossy": ("Color", "Roughness", "Anisotropy", "Rotation", "Normal", "Tangent", "Weight"),
+    "ShaderNodeBsdfGlass": ("Color", "Roughness", "IOR", "Normal", "Weight"),
+    "ShaderNodeBsdfTransparent": ("Color", "Weight"),
+    "ShaderNodeHoldout": ("Weight",),
+    "ShaderNodeTexNoise": ("Vector", "W", "Scale", "Detail", "Roughness", "Lacunarity", "Offset", "Gain", "Distortion"),
+    "ShaderNodeTexSky": ("Vector",),
+    "ShaderNodeBackground": ("Color", "Strength", "Weight"),
+    "CompositorNodeColorBalance": ("Fac", "Image"),
+    "CompositorNodeCurveRGB": ("Fac", "Image", "Black Level", "White Level"),
+    "CompositorNodeFilter": ("Fac", "Image"),
+}
+_ПОРЯДОК_ВЫХОДОВ = {
+    "CompositorNodeViewer": (),
+    "CompositorNodeRLayers": (
+        "Image", "Alpha", "Depth", "Normal", "UV", "Vector", "Position", "Deprecated", "Deprecated_001",
+        "Shadow", "AO", "Deprecated_002", "Deprecated_003", "Deprecated_004", "IndexOB", "IndexMA", "Mist",
+        "Emit", "Env", "DiffDir", "DiffInd", "DiffCol", "GlossDir", "GlossInd", "GlossCol", "TransDir",
+        "TransInd", "TransCol", "SubsurfaceDir", "SubsurfaceInd", "SubsurfaceCol",
+    ),
+}
+
+# Defaults accepted by the current shader compiler. Inputs used only as links have their own rules.
+_НЕ_НАСТРАИВАЮТСЯ = {
+    "ShaderNodeBsdfPrincipled": frozenset(_ПОРЯДОК_ВХОДОВ["ShaderNodeBsdfPrincipled"]) - {
+        "Base Color", "Metallic", "Roughness", "IOR", "Alpha", "Transmission Weight",
+        "Emission Color", "Emission Strength",
+    },
+    "ShaderNodeBsdfDiffuse": {"Roughness", "Normal"},
+    "ShaderNodeBsdfGlossy": {"Normal"},
+    "ShaderNodeBsdfGlass": {"Normal"},
+    "ShaderNodeBsdfTransparent": {"Color"},
+    "ShaderNodeBump": {"Strength", "Distance", "Height", "Normal"},
+    "ShaderNodeNormalMap": {"Color"},
+    "ShaderNodeTexChecker": {"Vector"},
+    "ShaderNodeTexGradient": {"Vector"},
+    "ShaderNodeTexImage": {"Vector"},
+    "ShaderNodeTexNoise": {"Vector", "W", "Roughness", "Lacunarity", "Distortion"},
+    "ShaderNodeTexEnvironment": {"Vector"},
+    "ShaderNodeMapping": {"Vector"},
+    "CompositorNodeDenoise": {"Normal", "Albedo"},
+    "CompositorNodeLensdist": {"Distortion"},
+    "CompositorNodeHueSat": {"Hue", "Value", "Fac"},
+    "CompositorNodeBrightContrast": {"Bright"},
+    "CompositorNodeScale": {"Y"},
+}
+
+_ПОВЕРХНОСТНЫЕ_ШЕЙДЕРЫ = frozenset({
+    "ShaderNodeBsdfPrincipled", "ShaderNodeBsdfDiffuse", "ShaderNodeBsdfGlossy",
+    "ShaderNodeBsdfGlass", "ShaderNodeBsdfTransparent", "ShaderNodeEmission",
+    "ShaderNodeHoldout", "ShaderNodeMixShader",
+})
+_ПРОЦЕДУРНЫЕ_ТЕКСТУРЫ = frozenset({
+    "ShaderNodeTexChecker", "ShaderNodeTexNoise", "ShaderNodeTexGradient",
+})
+_ЦВЕТНЫЕ_ВЫХОДЫ = {
+    "ShaderNodeRGB": {"Color"}, "ShaderNodeValue": {"Value"},
+    "ShaderNodeBlackbody": {"Color"}, "ShaderNodeTexImage": {"Color"},
+    "ShaderNodeTexEnvironment": {"Color"}, "ShaderNodeTexChecker": {"Color"},
+    "ShaderNodeTexNoise": {"Color", "Fac"}, "ShaderNodeTexGradient": {"Color", "Fac"},
+    "ShaderNodeValToRGB": {"Color"},
+}
+_ВХОДЫ_ЦВЕТА = {
+    "ShaderNodeBsdfPrincipled": {"Base Color", "Metallic", "Roughness", "Emission Color"},
+    "ShaderNodeBsdfDiffuse": {"Color"}, "ShaderNodeBsdfGlossy": {"Color"},
+    "ShaderNodeBsdfGlass": {"Color"}, "ShaderNodeEmission": {"Color"},
+    "ShaderNodeBackground": {"Color"},
+}
+
+
+def _можно_связать(дерево, вых, вх):
+    источник, цель = вых.узел.тип, вх.узел.тип
+    вход = вх.имя
+    if дерево.вид == "compositor":
+        return вых.имя == "Image" and вход == "Image"
+    if вход == "Surface":
+        if цель == "ShaderNodeOutputWorld":
+            return источник == "ShaderNodeBackground"
+        return цель == "ShaderNodeOutputMaterial" and источник in _ПОВЕРХНОСТНЫЕ_ШЕЙДЕРЫ
+    if вход == "Vector" and цель in _ПРОЦЕДУРНЫЕ_ТЕКСТУРЫ | {"ShaderNodeTexImage", "ShaderNodeMapping"}:
+        if источник == "ShaderNodeTexCoord":
+            return вых.имя in {"Generated", "UV", "Object", "Window", "Normal"}
+        return источник == "ShaderNodeMapping" and цель != "ShaderNodeMapping"
+    if цель == "ShaderNodeMixShader":
+        return источник == "ShaderNodeValue" if вход == "Fac" else источник in _ПОВЕРХНОСТНЫЕ_ШЕЙДЕРЫ
+    if цель == "ShaderNodeValToRGB" and вход == "Fac":
+        return источник in _ПРОЦЕДУРНЫЕ_ТЕКСТУРЫ and вых.имя == "Fac"
+    if цель == "ShaderNodeNormalMap" and вход == "Color":
+        return источник == "ShaderNodeTexImage" and вых.имя == "Color"
+    if цель == "ShaderNodeBsdfPrincipled":
+        if вход == "Normal":
+            return источник == "ShaderNodeNormalMap"
+        if вход == "Alpha":
+            return источник == "ShaderNodeValue"
+    if цель == "ShaderNodeBlackbody" and вход == "Temperature":
+        return источник == "ShaderNodeValue"
+    if цель == "ShaderNodeTexChecker" and вход in {"Color1", "Color2"}:
+        return источник in {"ShaderNodeRGB", "ShaderNodeValue", "ShaderNodeBlackbody"}
+    return вход in _ВХОДЫ_ЦВЕТА.get(цель, ()) and вых.имя in _ЦВЕТНЫЕ_ВЫХОДЫ.get(источник, ())
 
 
 class _СокетBpy:
-    def __init__(self, узел, имя, значение, выход=False):
+    def __init__(self, узел, имя, значение, выход=False, поддержан=True):
         self.узел = узел
         self.имя = имя
         self.значение = значение
         self.выход = выход
+        self.поддержан = поддержан
 
 
 class _УзелBpy:
@@ -8046,12 +8249,19 @@ class _МатериалBpy:
         self.roughness = 0.4
         self.blend_method = "OPAQUE"
         self.собранный = None
+        self.исходный = None
 
     def включить_ноды(self):
         if self.дерево is None:
+            if self.исходный is not None:
+                значения = _входы_нативного_материала(self.исходный)
+            else:
+                значения = {"Base Color": tuple(self.diffuse_color), "Metallic": self.metallic,
+                            "Roughness": self.roughness}
             self.дерево = _ДеревоBpy()
             bsdf = self.дерево.новый("ShaderNodeBsdfPrincipled")
-            bsdf.входы["Base Color"].значение = tuple(self.diffuse_color)
+            for имя, значение in значения.items():
+                bsdf.входы[имя].значение = значение
             вых = self.дерево.новый("ShaderNodeOutputMaterial")
             self.дерево.связать(bsdf.выходы["BSDF"], вых.входы["Surface"])
         self.use_nodes = True
@@ -8063,33 +8273,87 @@ def _фасад_материала(milieu, имя):
     if имя not in с.материалы:
         return None
     ф = Material(milieu)
-    ф._имя = имя
+    ф._запись = с.материалы[имя]
     return ф
+
+
+def _слоты_узла(мир, узел):
+    """Rebuild the Blender slot view from the current native assignment when it changes."""
+    с = _bpy(мир)
+    if узел.id in с.назначения and с.назначения[узел.id] is узел.material:
+        return с.слоты[узел.id]
+    м = узел.material
+    if isinstance(м, _m.MultiMaterial) and м.key == "material_id" and м.submaterials:
+        материалы = м.submaterials
+    else:
+        материалы = () if м is None else (м,)
+    слоты = []
+    for материал in материалы:
+        if материал is _m.DEFAULT_MATERIAL:
+            слоты.append(None)
+            continue
+        запись = с.материалы_либы.get(id(материал))
+        if запись is None or материал is not запись.собранный and материал is not запись.исходный:
+            имя = _уникальное(с.материалы, материал.name or "Material")
+            запись = _МатериалBpy(имя)
+            запись.исходный = запись.собранный = материал
+            запись.blend_method = {"MASK": "CLIP"}.get(материал.alpha_mode, материал.alpha_mode)
+            с.материалы[имя] = запись
+            с.материалы_либы[id(материал)] = запись
+        слоты.append(запись.имя)
+    с.назначения[узел.id] = м
+    с.слоты[узел.id] = слоты
+    return слоты
+
+
+_ВХОДЫ_ПРЕСЕТА = {"base_color": "Base Color", "metallic": "Metallic", "roughness": "Roughness",
+                   "ior": "IOR", "transmission": "Transmission Weight", "emissive": "Emission Color"}
+
+
+def _входы_нативного_материала(материал):
+    """Project a constant native standard material into an editable Principled node."""
+    if not isinstance(материал, _m.StandardMaterial):
+        _отказ("this native material has no editable Principled node; use its available properties "
+               "or create a Blender material and assign it explicitly")
+    параметры = материал.effective_params()
+    цвет = параметры["base_color"]
+    излучение = параметры["emissive"]
+    числа = ("metallic", "roughness", "ior", "transmission")
+    if (not isinstance(цвет, (list, tuple)) or not isinstance(излучение, (list, tuple))
+            or any(type(v) not in (int, float) for v in (*цвет, *излучение))
+            or any(параметры[k] is not None and type(параметры[k]) not in (int, float) for k in числа)
+            or параметры["normal"] is not None):
+        _отказ("the native material uses a graph or texture; edit its available scalar properties "
+               "or create and assign a new Blender node material")
+    входы = {имя: параметры[ключ] for ключ, имя in _ВХОДЫ_ПРЕСЕТА.items() if параметры[ключ] is not None}
+    входы["Alpha"] = float(цвет[3]) if len(цвет) >= 4 else 1.0
+    входы["Emission Strength"] = 1.0
+    return входы
 
 
 def _новый_материал(мир, имя):
     с = _bpy(мир)
-    основа = имя or "Material"
-    имя = основа
-    k = 1
-    while имя in с.материалы:
-        имя = "%s.%03d" % (основа, k)
-        k += 1
+    имя = _уникальное(с.материалы, имя or "Material")
     с.материалы[имя] = _МатериалBpy(имя)
     return имя
 
 
-def _грязный(с, материал):
-    материал.собранный = None
+def _грязный(с, материал, собранный=None):
+    старый = материал.собранный
+    if старый is not материал.исходный and с.материалы_либы.get(id(старый)) is материал:
+        del с.материалы_либы[id(старый)]
+    материал.собранный = собранный
+    if собранный is not None:
+        с.материалы_либы[id(собранный)] = материал
     с.dirty.add(материал.имя)
 
 
-def _назначить_материалы(milieu, узел, только_новые=False):
+def _назначить_материалы(milieu, узел, только_новые=False, слоты=None):
     """Слоты объекта → материал узла (один — StandardMaterial…, несколько — MultiMaterial
     по material_index полигонов)."""
     мир = _мир(milieu)
     с = _bpy(мир)
-    слоты = с.слоты.get(узел.id, [])
+    слоты = с.слоты.get(узел.id, []) if слоты is None else слоты
     мат = [_собрать_материал(milieu, x) if x else None for x in слоты]
     if только_новые:
         # Пока дерево не изменилось, сборка возвращает тот же материал.
@@ -8106,6 +8370,8 @@ def _назначить_материалы(milieu, узел, только_нов
         # слоты → материал узла — общей либой масок (тот же код у тула assign_materials)
         _блендер.assign_materials(мир.сцена, узел, мат)
     _делать(milieu, назначить)
+    с.слоты[узел.id] = слоты
+    с.назначения[узел.id] = узел.material
 
 
 def _освежить_материалы(milieu):
@@ -8119,7 +8385,7 @@ def _освежить_материалы(milieu):
         for nid, слоты in list(с.слоты.items()):
             if any(x in грязные for x in слоты if x):
                 узел = _найти_узел(мир, nid)
-                if узел is not None:
+                if узел is not None and с.назначения.get(nid) is узел.material:
                     _назначить_материалы(milieu, узел, только_новые=True)
         с.dirty.difference_update(грязные)
     _освежить_мир(milieu)
@@ -8270,10 +8536,15 @@ def _собрать_материал(milieu, имя):
     if з.собранный is not None:
         return з.собранный
     if not з.use_nodes or з.дерево is None:
-        мат = _без_чужих_слов(_блендер.principled_material, имя,
-                              base_color=_лин_цвет(з.diffuse_color), metallic=float(з.metallic),
-                              roughness=float(з.roughness))
+        if з.исходный is not None:
+            мат = з.исходный
+        else:
+            мат = _без_чужих_слов(_блендер.principled_material, имя,
+                                  base_color=_лин_цвет(з.diffuse_color), metallic=float(з.metallic),
+                                  roughness=float(з.roughness), alpha=з.diffuse_color[3],
+                                  alpha_mode=_РЕЖИМ_АЛЬФЫ.get(з.blend_method))
         з.собранный = мат
+        с.материалы_либы[id(мат)] = з
         return мат
     дерево = з.дерево
     выход = None
@@ -8284,6 +8555,7 @@ def _собрать_материал(milieu, имя):
     мат = _материал_из_шейдера(дерево, корень.узел if корень is not None else None, имя,
                                milieu, з)
     з.собранный = мат
+    с.материалы_либы[id(мат)] = з
     return мат
 
 
@@ -8292,9 +8564,13 @@ def _материал_из_шейдера(дерево, у, имя, milieu, з):
         return _m.StandardMaterial(имя, base_color=(0.0, 0.0, 0.0))
     т = у.тип
     if т == "ShaderNodeMixShader":
-        fac = float(_значение(дерево, у.входы["Fac"], milieu, "value") or 0.5) \
-            if not isinstance(_значение(дерево, у.входы["Fac"], milieu, "value"), _m.Texture) \
-            else 0.5
+        значение = _значение(дерево, у.входы["Fac"], milieu, "value")
+        if type(значение) not in (int, float):
+            _отказ("Mix Shader in ThreeD needs a constant Fac; use a native material graph for texture-driven blending")
+        fac = float(значение)
+        if 0.0 < fac < 1.0:
+            сообщение = "material %r: Mix Shader Fac=%.6g selects the nearest branch in ThreeD" % (имя, fac)
+            _мир(milieu).журнал.append(сообщение)
         ключ = "Shader_001" if fac >= 0.5 else "Shader"
         ист = дерево.источник(у.входы[ключ])
         return _материал_из_шейдера(дерево, ист.узел if ист is not None else None, имя,
@@ -8332,19 +8608,31 @@ def _материал_из_шейдера(дерево, у, имя, milieu, з):
         return x if isinstance(x, _m.Texture) else float(x)
     альфа = _значение(дерево, вх["Alpha"], milieu, "value")
     нормаль = _значение(дерево, вх["Normal"], milieu, "normal")
-    return _без_чужих_слов(
+    основа = з.исходный if isinstance(з.исходный, _m.StandardMaterial) else None
+    пропускание = float(вх["Transmission Weight"].значение)
+    результат = _без_чужих_слов(
         Б.principled_material, имя,
         base_color=_цвет_или_текстура(_значение(дерево, вх["Base Color"], milieu)),
         metallic=число(_значение(дерево, вх["Metallic"], milieu, "value")),
         roughness=число(_значение(дерево, вх["Roughness"], milieu, "value")),
         ior=float(вх["IOR"].значение),
         alpha=float(альфа) if isinstance(альфа, (int, float)) else 1.0,
-        transmission=float(вх["Transmission Weight"].значение),
+        transmission=пропускание if основа is None else 0.0,
         emission_color=_цвет_или_текстура(_значение(дерево, вх["Emission Color"], milieu)),
         emission_strength=float(вх["Emission Strength"].значение),
         normal=_m.NormalMap(нормаль[1], strength=нормаль[2])
         if isinstance(нормаль, tuple) and нормаль and нормаль[0] == "normal" else None,
         alpha_mode=_РЕЖИМ_АЛЬФЫ.get(getattr(з, "blend_method", None)))
+    if основа is not None:
+        результат.base = основа.base
+        результат.alpha_cutoff = основа.alpha_cutoff
+        результат.double_sided = основа.double_sided
+        результат.params["ior"] = float(вх["IOR"].значение)
+        if пропускание != 0.0 or основа.effective_params()["transmission"] is not None:
+            результат.params["transmission"] = пропускание
+        if "thin_walled" in основа.params:
+            результат.params["thin_walled"] = основа.params["thin_walled"]
+    return результат
 
 
 _РЕЖИМ_АЛЬФЫ = {"BLEND": "BLEND", "CLIP": "CLIP", "HASHED": "CLIP", "OPAQUE": None}
@@ -8382,11 +8670,15 @@ class Material:
     def __init__(self, milieu):
         self.milieu = milieu
         self._typhon_handle = None
-        self._имя = None
+        self._запись = None
+
+    @property
+    def _имя(self):
+        return self._з().имя
 
     def _з(self):
-        з = _bpy(_мир(self.milieu)).материалы.get(self._имя)
-        if з is None:
+        з = self._запись
+        if з is None or _bpy(_мир(self.milieu)).материалы.get(з.имя) is not з:
             _отказ("this material was removed")
         return з
 
@@ -8400,17 +8692,24 @@ class Material:
     def name(self, v):
         self.milieu.organism.stress(1)
         с = _bpy(_мир(self.milieu))
+        з = self._з()
         новое = _строка(v, "name")
-        if новое == self._имя:
+        старое = з.имя
+        if новое == старое:
             return
-        з = с.материалы.pop(self._имя)
+        новое = _уникальное(с.материалы, новое or "Material")
+        del с.материалы[старое]
         з.имя = новое
         с.материалы[новое] = з
         for слоты in с.слоты.values():
             for i, x in enumerate(слоты):
-                if x == self._имя:
+                if x == старое:
                     слоты[i] = новое
-        self._имя = новое
+        с.dirty.discard(старое)
+        if з.исходный is not None:
+            основа = з.исходный
+            аргументы = _сохраняемые_аргументы(основа)[0]
+            з.исходный = type(основа)(**dict(аргументы, name=новое))
         _грязный(с, з)
 
     @typhon_visible("Use the node tree (writable; True creates Principled BSDF and Material "
@@ -8446,6 +8745,33 @@ class Material:
     def _простое(self, поле, значение=None, ставить=False):
         self.milieu.organism.stress(1)
         з = self._з()
+        if з.исходный is not None and not з.use_nodes:
+            материал = з.исходный
+            if поле == "blend_method":
+                if not ставить:
+                    return з.blend_method
+                if значение not in _РЕЖИМ_АЛЬФЫ:
+                    _отказ("blend_method is OPAQUE, BLEND, HASHED or CLIP")
+                замена = {"alpha_mode": _РЕЖИМ_АЛЬФЫ[значение] or "OPAQUE"}
+            else:
+                ключ = {"diffuse_color": "color" if isinstance(материал, _m.GlassMaterial) else "base_color",
+                        "metallic": "metallic", "roughness": "roughness"}[поле]
+                параметры = материал.effective_params()
+                if ключ not in параметры:
+                    _отказ("%s has no editable %s field" % (type(материал).__name__, поле))
+                if not ставить:
+                    значение = параметры[ключ]
+                    if поле == "diffuse_color" and isinstance(значение, (tuple, list)):
+                        return (*значение, 1.0) if len(значение) == 3 else значение
+                    if type(значение) not in (int, float):
+                        _отказ("%s is driven by a native graph or texture" % поле)
+                    return значение
+                замена = {ключ: значение[:3] if ключ == "color" else значение}
+            аргументы = _сохраняемые_аргументы(материал)[0]
+            з.исходный = type(материал)(**dict(аргументы, name=з.имя, **замена))
+            setattr(з, поле, значение)
+            _грязный(_bpy(_мир(self.milieu)), з, з.исходный)
+            return None
         if ставить:
             setattr(з, поле, значение)
             if з.дерево is not None:
@@ -8455,8 +8781,16 @@ class Material:
                             "roughness": "Roughness"}.get(поле)
                     if ключ:
                         bsdf.входы[ключ].значение = значение
+                    if поле == "diffuse_color":
+                        bsdf.входы["Alpha"].значение = значение[3]
             _грязный(_bpy(_мир(self.milieu)), з)
             return None
+        if з.исходный is not None and з.дерево is not None and з.use_nodes and поле != "blend_method":
+            bsdf = з.дерево.узел("Principled BSDF")
+            if bsdf is not None:
+                if поле == "diffuse_color":
+                    return (*bsdf.входы["Base Color"].значение[:3], bsdf.входы["Alpha"].значение)
+                return bsdf.входы[{"metallic": "Metallic", "roughness": "Roughness"}[поле]].значение
         return getattr(з, поле)
 
     @typhon_visible("Colour without nodes, RGBA (writable).")
@@ -8549,6 +8883,9 @@ class NodeTree:
                 у = _УзелКомпозитора(тип, дерево.имя_для(тип))
                 дерево.узлы.append(у)
             else:
+                if тип not in _ОПИСАНИЯ_НОД:
+                    _отказ("unsupported shader node %r; available types: %s"
+                           % (type, ", ".join(sorted(_ОПИСАНИЯ_НОД))))
                 у = дерево.новый(тип)
             владелец._грязь()
             return _фасад_ноды(milieu, у, владелец)
@@ -8588,6 +8925,18 @@ class NodeTree:
             вых, вх = output._с, input._с
             if not вых.выход and вх.выход:
                 вых, вх = вх, вых
+            if not (вых.поддержан and вх.поддержан):
+                с = вых if not вых.поддержан else вх
+                _отказ("socket %r on %s is not supported for links in ThreeD" % (с.имя, с.узел.тип))
+            if вых not in вых.узел.выходы.values() or вх not in вх.узел.входы.values():
+                _отказ("links.new needs one output socket and one input socket")
+            if вых.узел not in дерево.узлы or вх.узел not in дерево.узлы:
+                _отказ("links.new needs sockets from this node tree")
+            if not verify_limits:
+                _отказ("links.new supports one link per input; leave verify_limits at its default")
+            if not _можно_связать(дерево, вых, вх):
+                _отказ("ThreeD cannot link %s.%s to %s.%s"
+                       % (вых.узел.тип, вых.имя, вх.узел.тип, вх.имя))
             дерево.связать(вых, вх)
             владелец._грязь()
             л = NodeLink(milieu)
@@ -8614,7 +8963,8 @@ class Node:
     TYPHON_QUALNAME = "bpy.types.Node"
 
     TYPHON_DESCRIPTION = (
-        "A node: name, type, inputs and outputs — dicts by socket name: "
+        "A node: name, type (e.g. 'BSDF_PRINCIPLED'), bl_idname (e.g. "
+        "'ShaderNodeBsdfPrincipled'), inputs and outputs by Blender 4.2 index or name: "
         "node.inputs['Base Color'].default_value = (1, 0, 0, 1); location; image (Image "
         "Texture, Environment Texture), interpolation, extension, projection ('FLAT', "
         "'BOX'); color_ramp.elements for Color Ramp; gradient_type.")
@@ -8626,27 +8976,36 @@ class Node:
         self._дерево = None
 
     def _сокеты(self, словарь, выход):
-        out = {}
-        for имя, с in словарь.items():
-            ф = NodeSocket(self.milieu)
-            ф._с = с
-            ф._дерево = self._дерево
-            out[имя] = ф
+        порядок = (_ПОРЯДОК_ВЫХОДОВ if выход else _ПОРЯДОК_ВХОДОВ).get(self._у.тип, tuple(словарь))
+        def все():
+            out = []
+            for имя in порядок:
+                с = словарь.get(имя)
+                if с is None:
+                    с = _СокетBpy(self._у, имя, None, выход, поддержан=False)
+                ф = NodeSocket(self.milieu)
+                ф._с = с
+                ф._дерево = self._дерево
+                out.append((ф._название(), ф))
+            return out
+        коллекция = _коллекция(self.milieu, все)
+        коллекция._печать = self._у.имя + (".outputs" if выход else ".inputs")
+        индексы = {имя: i for i, имя in enumerate(порядок)}
+        коллекция._псевдонимы = индексы
         if not выход:
-            for старое, новое in _СТАРЫЕ_СОКЕТЫ.items():
-                if новое in out and старое not in out:
-                    out[старое] = out[новое]
-        return out
+            коллекция._псевдонимы.update({старое: индексы[новое] for старое, новое in _СТАРЫЕ_СОКЕТЫ.items()
+                                         if новое in индексы and старое not in индексы})
+        return коллекция
 
-    @typhon_visible("Input sockets by name (a dict): node.inputs['Roughness'].default_value.")
+    @typhon_visible("Input sockets by Blender index or name, e.g. inputs['Roughness'].default_value.")
     @property
-    def inputs(self) -> dict:
+    def inputs(self) -> "bpy_prop_collection":
         self.milieu.organism.stress(1)
         return self._сокеты(self._у.входы, False)
 
-    @typhon_visible("Output sockets by name (a dict): node.outputs['Color'].")
+    @typhon_visible("Output sockets by Blender index or name, e.g. outputs['Color'].")
     @property
-    def outputs(self) -> dict:
+    def outputs(self) -> "bpy_prop_collection":
         self.milieu.organism.stress(1)
         return self._сокеты(self._у.выходы, True)
 
@@ -8661,17 +9020,17 @@ class Node:
         self.milieu.organism.stress(1)
         self._у.имя = _строка(v, "name")
 
-    @typhon_visible("Type of the node, such as 'BSDF_PRINCIPLED' / its bl_idname.")
+    @typhon_visible("Blender class identifier, such as 'ShaderNodeBsdfPrincipled'.")
     @property
     def bl_idname(self) -> str:
         self.milieu.organism.stress(1)
-        return self._у.тип
+        return ("ShaderNodeBsdfAnisotropic" if self._у.тип == "ShaderNodeBsdfGlossy" else self._у.тип)
 
-    @typhon_visible("Type of the node.")
+    @typhon_visible("Blender type enum, such as 'BSDF_PRINCIPLED' or 'BACKGROUND'.")
     @property
     def type(self) -> str:
         self.milieu.organism.stress(1)
-        return self._у.тип
+        return _ТИПЫ_BPY_НОД[self._у.тип]
 
     @typhon_visible("Position in the node editor (writable; no effect on the result).")
     @property
@@ -8894,16 +9253,23 @@ class NodeSocket:
         self._с = None
         self._дерево = None
 
-    @typhon_visible("The value of the socket when nothing is linked to it (writable).")
+    def _проверить(self, запись=False):
+        с = self._с
+        if not с.поддержан or (запись and not с.выход and с.имя in _НЕ_НАСТРАИВАЮТСЯ.get(с.узел.тип, ())):
+            _отказ("socket %r on %s is not supported for this operation in ThreeD" % (с.имя, с.узел.тип))
+
+    @typhon_visible("The default value of a supported socket (writable when the renderer uses it).")
     @property
     def default_value(self) -> _ЗНАЧЕНИЕ:
         self.milieu.organism.stress(1)
+        self._проверить()
         v = self._с.значение
         return tuple(v) if isinstance(v, (list, tuple)) else v
 
     @default_value.setter
     def default_value(self, v):
         self.milieu.organism.stress(1)
+        self._проверить(запись=True)
         if hasattr(v, "_кортеж"):
             v = v._кортеж()
         if isinstance(v, (list, tuple)):
@@ -8913,12 +9279,31 @@ class NodeSocket:
                 v = v + (1.0,)
         elif v is not None:
             v = _число(v, self._с.имя)
+        прежнее = self._с.значение
+        if прежнее is None:
+            _отказ("socket %r on %s is assigned by links" % (self._с.имя, self._с.узел.тип))
+        if isinstance(прежнее, tuple):
+            if not isinstance(v, tuple) or len(прежнее) != len(v):
+                _не_тот_тип("socket %r needs %d components" % (self._с.имя, len(прежнее)))
+        elif not isinstance(v, (int, float)):
+            _не_тот_тип("socket %r needs a number" % self._с.имя)
         self._с.значение = v
         self._дерево._грязь()
 
-    @typhon_visible("Name of the socket.")
+    def _название(self):
+        if self._с.узел.тип == "ShaderNodeMixShader" and self._с.имя == "Shader_001":
+            return "Shader"
+        return self._с.имя
+
+    @typhon_visible("Display name of the socket.")
     @property
     def name(self) -> str:
+        self.milieu.organism.stress(1)
+        return self._название()
+
+    @typhon_visible("Socket identifier. For same-named inputs, use the index or distinct identifier.")
+    @property
+    def identifier(self) -> str:
         self.milieu.organism.stress(1)
         return self._с.имя
 
@@ -9811,7 +10196,8 @@ class BpyOpsObject:
                 # копируются выделенные объекты, без невыделенных потомков
                 н = _блендер.duplicate(мир.сцена, [nd], offset=сдвиг, children=False)[0]
                 _учесть(мир, н)
-                с.слоты[н.id] = list(с.слоты.get(nd.id, []))
+                с.слоты[н.id] = list(_слоты_узла(мир, nd))
+                с.назначения[н.id] = н.material
                 for имя_д, д in list(с.лампы.items()) + list(с.камеры.items()):
                     if nd.id in д.узлы:
                         д.узлы.append(н.id)
@@ -10066,16 +10452,65 @@ class BpyOpsObject:
         _делать(self.milieu, создать)
         return _ГОТОВО
 
-    @typhon_visible("Apply transforms (nothing to bake here: exports use world positions).")
+    @typhon_visible("Bake selected transform components into plain mesh geometry, preserving its world "
+                    "positions. Edit the parameters or CAD history on a live object.")
     def transform_apply(self, location: bool = True, rotation: bool = True,
                         scale: bool = True, properties: bool = True) -> set:
         self.milieu.organism.stress(1)
+        мир = _войти_bpy(self.milieu)
+        узлы = self._выделенные(мир)
+        if not узлы:
+            _отказ("transform_apply needs a selected mesh")
+
+        def применить():
+            сцена = мир.сцена
+            h = сцена.h
+            обновления = []
+            for узел in узлы:
+                h.stress()
+                текущая = _m.Mat4.from_trs(узел.translation, узел.rotation, узел.scale)
+                t = _m.Vec3(0, 0, 0) if location else узел.translation
+                q = _m.Quat(0, 0, 0, 1) if rotation else узел.rotation
+                s = _m.Vec3(1, 1, 1) if scale else узел.scale
+                остаток = _m.Mat4.from_trs(t, q, s)
+                if остаток.m == текущая.m:
+                    continue
+                меш = узел.payload
+                if not isinstance(меш, (_m.Mesh, _m.PolyMesh)):
+                    _отказ("transform_apply on %r needs a plain mesh; edit its live parameters "
+                           "or convert it explicitly" % узел.name)
+                if узел.children or узел._constraint is not None or any(v <= 0 for v in _v3(узел.scale)):
+                    _отказ("transform_apply on %r needs a leaf mesh with positive scale and no constraint" % узел.name)
+                if any(меш.channel(key) is not None or key in меш.corners.keys() for key in ("normal", "tangent")):
+                    # The normal/tangent fields are discarded by with_positions on deformation.
+                    _отказ("transform_apply on %r would discard explicit normals or tangents" % узел.name)
+                матрица = _m.Mat4(_mat4_inverse(остаток.m)) @ текущая
+                позиции = меш.positions
+                h.charge(len(позиции) * 4)
+                h.stress_amount(меш.vertex_count / 128)
+                новые = _array.array("f")
+                for i in range(0, len(позиции), 3):
+                    новые.extend(матрица.transform_point(позиции[i], позиции[i + 1], позиции[i + 2]))
+                обновления.append((узел, меш.with_positions(новые, h), t, q, s))
+            for узел, меш, t, q, s in обновления:
+                узел.payload = меш
+                сцена.set_transform(узел, translation=t, rotation=q, scale=s)
+
+        режимы = {узел.id for узел in узлы if _поза(мир, узел).quat is not None}
+        with мир.сцена.edit():
+            _делать(self.milieu, применить)
+        _освежить_позы(мир, узлы)
+        for узел in узлы:
+            if узел.id in режимы:
+                п = _поза(мир, узел)
+                п.quat = п.поворот_маски()
         return _ГОТОВО
 
-    @typhon_visible("Set the origin (kept for scripts; geometry is not moved here).")
+    @typhon_visible("Origin editing is unavailable. Use local coordinates in Mesh.from_pydata "
+                    "when constructing a mesh.")
     def origin_set(self, type: str = "ORIGIN_GEOMETRY", center: str = "MEDIAN") -> set:
         self.milieu.organism.stress(1)
-        return _ГОТОВО
+        _отказ("origin_set is unavailable in ThreeD; use the intended origin in local mesh coordinates")
 
     @typhon_visible("Parent the selected objects to the active one, as Blender's parent_set: "
                     "they stay where they are in the world.")
@@ -10168,8 +10603,8 @@ class PropertyGroup:
         "A group of Blender settings with writable fields: scene.render (engine, "
         "resolution_x, resolution_y, resolution_percentage, filepath, film_transparent, "
         "use_freestyle, line_thickness, image_settings.file_format), scene.cycles (samples, seed, "
-        "time_limit, max_bounces, use_denoising, device), scene.eevee (taa_render_samples, "
-        "use_bloom, use_gtao), scene.view_settings (exposure, gamma, view_transform, look), "
+        "time_limit, max_bounces, use_denoising, device='CPU'), scene.eevee (use_bloom), "
+        "scene.view_settings (auto_exposure, exposure in stops), "
         "and, additionally available, scene.m3d (mode 'SHADED'/'FACES'/'MATERIALS', renderer).")
 
     _ПОЛЯ = {
@@ -10182,16 +10617,16 @@ class PropertyGroup:
                    "use_border": None, "dither_intensity": None, "filter_size": None},
         "cycles": {"samples": "cycles_samples", "seed": "cycles_seed", "time_limit": "cycles_time_limit",
                    "max_bounces": "cycles_max_bounces", "use_denoising": "cycles_denoise",
-                   "device": None, "use_adaptive_sampling": None, "adaptive_threshold": None,
+                   "device": "cycles_device", "use_adaptive_sampling": None, "adaptive_threshold": None,
                    "preview_samples": None, "diffuse_bounces": None, "glossy_bounces": None,
                    "transmission_bounces": None, "sample_clamp_indirect": None,
                    "denoiser": None, "use_preview_denoising": None, "caustics_reflective": None,
                    "caustics_refractive": None},
         "eevee": {"taa_render_samples": "eevee_samples", "use_bloom": "use_bloom",
-                  "use_gtao": "use_gtao", "use_ssr": None, "use_soft_shadows": None,
+                  "use_gtao": None, "use_ssr": None, "use_soft_shadows": None,
                   "use_raytracing": None, "shadow_cube_size": None, "taa_samples": None},
-        "view_settings": {"auto_exposure": "auto_exposure", "exposure": "exposure", "gamma": "gamma",
-                          "view_transform": "view_transform", "look": "look"},
+        "view_settings": {"auto_exposure": "auto_exposure", "exposure": "exposure", "gamma": None,
+                          "view_transform": None, "look": None},
         "image_settings": {"file_format": "file_format", "color_mode": "color_mode",
                            "color_depth": None, "compression": None, "quality": None},
         "display_shading": {"light": "shading_light", "color_type": None, "studio_light": None,
@@ -10215,6 +10650,8 @@ class PropertyGroup:
         return _bpy(_войти_bpy(self.milieu)).рендер
 
     def _прочитать(self, ключ, default=None):
+        if ключ == "cycles_device":
+            return "CPU"
         if ключ in ("exposure", "auto_exposure"):
             сцена = _войти_bpy(self.milieu).сцена
             return сцена.auto_exposure if ключ == "auto_exposure" else сцена.exposure_compensation
@@ -10245,6 +10682,11 @@ def _настройка(имя, группа, тип=None):
             _отказ("scene.%s has no setting %r" % (self._группа, имя))
         ключ = self._ключ(имя)
         if ключ is None:
+            _отказ("scene.%s.%s is unavailable in ThreeD; see the settings section of ThreeD"
+                   % (группа, имя))
+        if ключ == "cycles_device":
+            if значение != "CPU":
+                _отказ("CYCLES uses the CPU path tracer in ThreeD; select BLENDER_EEVEE_NEXT for GPU raster")
             return
         if ключ == "cycles_seed":
             значение = _зерно_выборок(значение)
@@ -10292,9 +10734,9 @@ for _группа_имя, _поля in PropertyGroup._ПОЛЯ.items():
         if hasattr(PropertyGroup, _поле):
             continue
         _свойство = _настройка(_поле, _группа_имя, _тип)
-        _свойство = property(_свойство.fget, _свойство.fset)
+        _описание = ("unavailable in ThreeD" if _поля[_поле] is None else "writable where available")
         setattr(PropertyGroup, _поле, typhon_visible(
-            "settings::Setting %s of scene.%s (writable)." % (_поле, _группа_имя))(_свойство))
+            "settings::Setting %s of scene.%s (%s)." % (_поле, _группа_имя, _описание))(_свойство))
 
 
 def _настройки(milieu, группа):
@@ -10469,7 +10911,8 @@ class Scene:
         self.milieu.organism.stress(1)
         _bpy(self._мир()).рендер["frame_current"] = _целое(v, "frame_current")
 
-    @typhon_visible("Use the compositor node tree (writable).")
+    @typhon_visible("Use the current Blender compositor tree. Saved native effects can be edited with "
+                    "m3d.postprocess() and m3d.set_postprocess(...). Setting False clears scene effects.")
     @property
     def use_nodes(self) -> bool:
         self.milieu.organism.stress(1)
@@ -10478,17 +10921,26 @@ class Scene:
     @use_nodes.setter
     def use_nodes(self, v):
         self.milieu.organism.stress(1)
-        с = _bpy(self._мир())
-        с.рендер["use_nodes"] = _флаг(v, "use_nodes")
-        if с.рендер["use_nodes"] and с.композитор is None:
+        мир = self._мир()
+        с = _bpy(мир)
+        вкл = _флаг(v, "use_nodes")
+        if вкл and с.композитор is None:
+            if мир.сцена.postprocess:
+                _отказ("the scene has native effects; edit them with m3d.postprocess() and m3d.set_postprocess(...)")
             с.композитор = _ДеревоКомпозитора()
+        if not вкл:
+            _делать(self.milieu, мир.сцена.set_postprocess, (), менять=False)
+        с.рендер["use_nodes"] = вкл
 
     @typhon_visible("Compositor node tree: nodes.new('CompositorNodeGlare'), links.new(...).")
     @property
     def node_tree(self) -> "NodeTree":
         self.milieu.organism.stress(1)
-        с = _bpy(self._мир())
+        мир = self._мир()
+        с = _bpy(мир)
         if с.композитор is None:
+            if мир.сцена.postprocess:
+                _отказ("the scene has native effects; edit them with m3d.postprocess() and m3d.set_postprocess(...)")
             с.композитор = _ДеревоКомпозитора()
         д = NodeTree(self.milieu)
         д._дерево = с.композитор
@@ -10742,18 +11194,22 @@ def _цепочка_композитора(с):
         if у.тип == "CompositorNodeComposite":
             comp = у
     if comp is None:
-        return []
+        _отказ("the compositor needs a Composite output connected to Render Layers")
     цепь = []
     у = comp
-    шаги = 0
-    while шаги < 64:
-        шаги += 1
+    встречались = {comp}
+    while True:
         ист = д.источник(у.входы.get("Image")) if "Image" in у.входы else None
         if ист is None:
-            break
+            _отказ("the compositor Image chain is disconnected at %r" % у.имя)
         у = ист.узел
         if у.тип == "CompositorNodeRLayers":
             break
+        if у in встречались:
+            _отказ("the compositor Image chain has a cycle at %r" % у.имя)
+        if len(цепь) >= _МАКС_ЭФФЕКТОВ_СЦЕНЫ:
+            _отказ("the compositor Image chain supports up to %d effects" % _МАКС_ЭФФЕКТОВ_СЦЕНЫ)
+        встречались.add(у)
         цепь.append(у)
     цепь.reverse()
     звенья = []
@@ -10775,8 +11231,9 @@ def _цепочка_композитора(с):
         elif т == "CompositorNodeBrightContrast":
             звенья.append(_m.Contrast(c=1.0 + float(вх["Contrast"].значение) / 100.0))
         elif т == "CompositorNodeFilter":
-            if св["filter_type"] == "SHARPEN":
-                звенья.append(_m.Sharpen(amount=float(вх["Fac"].значение)))
+            if св["filter_type"] != "SHARPEN":
+                _отказ("the compositor Filter supports SHARPEN here")
+            звенья.append(_m.Sharpen(amount=float(вх["Fac"].значение)))
         elif т == "CompositorNodeExposure":
             k = 2.0 ** float(вх["Exposure"].значение)
             звенья.append(_m.Levels(in_white=1.0 / k))
@@ -10784,7 +11241,18 @@ def _цепочка_композитора(с):
             звенья.append(_m.Levels(gamma=1.0 / max(1e-3, float(вх["Gamma"].значение))))
         elif т == "CompositorNodeScale":
             звенья.append(_m.Resample(scale=float(вх["X"].значение)))
+        else:
+            _отказ("the compositor cannot translate %s in the Image chain" % т)
     return звенья
+
+
+def _сохранить_композитор(milieu, мир):
+    с = мир.bpy
+    if с is not None and с.рендер["use_nodes"]:
+        цепь = _цепочка_композитора(с)
+        if any(isinstance(звено, _m.Resample) for звено in цепь):
+            _отказ("compositor Scale changes output size; set resolution on the render request to save the scene")
+        _делать(milieu, мир.сцена.set_postprocess, цепь, менять=False)
 
 
 def _рендер_bpy(milieu, путь=None):
@@ -10832,7 +11300,8 @@ def _рендер_bpy(milieu, путь=None):
         кадр, _ = _кадр_сцены(milieu, мир, рендерер, None, кам_узел, (w, h), режим, samples,
                               пост or None, None, lighting, стекло, background, р["cycles_max_bounces"]
                               if рендерер in ("pathtrace", "raytrace", "progressive") else None,
-                              seconds, passes, seed=seed, use_scene_exposure=р["engine"] != "BLENDER_WORKBENCH")
+                              seconds, passes, seed=seed, use_scene_exposure=р["engine"] != "BLENDER_WORKBENCH",
+                              use_scene_postprocess=False if р["use_nodes"] else None)
     с.последний_кадр = кадр
     rr = с.картинки.get("Render Result") or _КартинкаBpy("Render Result")
     rr.кадр = кадр
@@ -11573,6 +12042,9 @@ class BlendData:
         milieu = self.milieu
         мир = _войти_bpy(milieu)
         с = _bpy(мир)
+
+        for узел in мир.узлы():
+            _слоты_узла(мир, узел)
 
         def все():
             return [(имя, _фасад_материала(milieu, имя)) for имя in с.материалы]
@@ -12610,8 +13082,15 @@ def _тм_список(meshes, что):
     return list(meshes)
 
 
-def _тм_булеан(milieu, meshes, op):
+def _тм_булеан(milieu, meshes, op, engine=None, check_volume=True, **options):
     """Булеан списка мешей слева направо; результат — новый меш, операнды уходят из сцены."""
+    if engine not in (None, "micro3d"):
+        _отказ("trimesh.boolean engine %r is unavailable here; use engine='micro3d' "
+               "or omit engine to select the built-in operation" % engine)
+    if not check_volume:
+        _отказ("the built-in Boolean handles geometry validity internally; omit check_volume")
+    if options:
+        _отказ("unsupported Boolean options: %s" % ", ".join(sorted(options)[:32]))
     сп = _тм_список(meshes, op)
     if len(сп) < 2:
         _отказ("a boolean needs two meshes or more")
@@ -12996,20 +13475,20 @@ class Trimesh:
     @typhon_visible("Union with another mesh or a list of meshes → a new mesh.")
     def union(self, other: object, engine: str = None, check_volume: bool = True) -> "Trimesh":
         self.milieu.organism.stress(1)
-        return _тм_булеан(self.milieu, [self] + _тм_список(other, "union"), "union")
+        return _тм_булеан(self.milieu, [self] + _тм_список(other, "union"), "union", engine, check_volume)
 
     @typhon_visible("This mesh minus another mesh (or a list) → a new mesh.")
     def difference(self, other: object, engine: str = None,
                    check_volume: bool = True) -> "Trimesh":
         self.milieu.organism.stress(1)
-        return _тм_булеан(self.milieu, [self] + _тм_список(other, "difference"), "difference")
+        return _тм_булеан(self.milieu, [self] + _тм_список(other, "difference"), "difference", engine, check_volume)
 
     @typhon_visible("Common part with another mesh (or a list) → a new mesh.")
     def intersection(self, other: object, engine: str = None,
                      check_volume: bool = True) -> "Trimesh":
         self.milieu.organism.stress(1)
         return _тм_булеан(self.milieu, [self] + _тм_список(other, "intersection"),
-                          "intersection")
+                          "intersection", engine, check_volume)
 
     @typhon_visible("rare::Splitting into connected parts is not available here.")
     def split(self, only_watertight: bool = False) -> list:
@@ -13855,7 +14334,8 @@ class TrimeshBoolean:
     TYPHON_MODULE = "trimesh.boolean"
 
     TYPHON_DESCRIPTION = ("Booleans of a list of meshes: union([a, b]), difference([a, b]), "
-                          "intersection([a, b]) → a new mesh; the inputs leave the picture.")
+                          "intersection([a, b]) → a new mesh; the inputs leave the picture. "
+                          "Use the built-in micro3d engine and leave check_volume at its default.")
 
     def __init__(self, milieu):
         self.milieu = milieu
@@ -13864,19 +14344,19 @@ class TrimeshBoolean:
     @typhon_visible("Union of meshes.")
     def union(self, meshes: list, engine: str = None, check_volume: bool = True, **kw) -> "Trimesh":
         self.milieu.organism.stress(1)
-        return _тм_булеан(self.milieu, meshes, "union")
+        return _тм_булеан(self.milieu, meshes, "union", engine, check_volume, **kw)
 
     @typhon_visible("First mesh minus the others.")
     def difference(self, meshes: list, engine: str = None, check_volume: bool = True,
                    **kw) -> "Trimesh":
         self.milieu.organism.stress(1)
-        return _тм_булеан(self.milieu, meshes, "difference")
+        return _тм_булеан(self.milieu, meshes, "difference", engine, check_volume, **kw)
 
     @typhon_visible("Common part of meshes.")
     def intersection(self, meshes: list, engine: str = None, check_volume: bool = True,
                      **kw) -> "Trimesh":
         self.milieu.organism.stress(1)
-        return _тм_булеан(self.milieu, meshes, "intersection")
+        return _тм_булеан(self.milieu, meshes, "intersection", engine, check_volume, **kw)
 
 
 @typhon_type

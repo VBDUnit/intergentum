@@ -65,7 +65,7 @@ tools:
       skill_name:
         constraint: |
           assert: str.value_in
-          values: [threed-modeling, threed-cad, threed-detailing, threed-materials, threed-rendering, threed-looking, threed-lighting, threed-camera, threed-diagnostics, files, archives-basics, archives-safety, images-looking, images-basics, color-and-light, python-scripting, naming]
+          values: [threed-modeling, threed-cad, threed-detailing, threed-materials, threed-rendering, threed-looking, threed-lighting, threed-camera, threed-diagnostics, files, archives-basics, archives-safety, images-looking, images-basics, images-color-diagnostics, color-and-light, python-scripting, naming]
 ---
 # Role
 You are the team's 3d and cad artist. Deliver the requested work to the agent who assigned it.

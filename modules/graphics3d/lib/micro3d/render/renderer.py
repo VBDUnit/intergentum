@@ -110,7 +110,10 @@ class Renderer:
         g.bits_cost(ht, 24)
         # механическая проверка сцены перед кадром (ТЗ_MVP М2): раз на ревизию, вне процесса кадра;
         # находки — предупреждениями (агент видит их вместе с кадром); `scene.check.on_render=False`
-        scene._render_check(camera_node if camera_node is not None else scene.active_camera(), w / float(ht))
+        scene._render_check(camera_node if camera_node is not None else scene.active_camera(),
+                            kw.get("aspect") or w / float(ht))
+        if kw.pop("scene_postprocess", kw.get("scene_exposure", False)) and scene.postprocess:
+            kw["post"] = [*scene.postprocess, *(kw.get("post") or ())]
         if kw.pop("scene_exposure", False):
             from .post import Display, expand_chain
             from .display import resolve_exposure

@@ -13,7 +13,7 @@ Identify the exposed layer and the scale at which its features will be seen. Pre
 Use a dedicated tool when it completes the operation. For linked edits with known inputs, group 2–5 changes in a saved ThreeD script (at most 10). Inspect the result when the next decision depends on it. Check
 `describe_package(package="ThreeD", section="bpy_edit")` for supported calls and signatures.
 Omit `section` for the index when the relevant API is unclear. For a saved script, load `files` if you need workspace write access; run with `packages="ThreeD"` and omit `attachments` when there are none.
-Read back the assigned slot or face on the saved object and check mapping scale on a feature of known size before sharing a finish. MATERIAL markup shows assignment. Judge the finish on a shaded patch from the same camera. For a roughness, colour or UV comparison hold light, environment, white balance and manual exposure fixed across both versions.
+On the saved revision, first confirm the object, slot or faces received the material, using `get_object_info` or MATERIAL markup. Then read back the effective properties you changed. Check colour, metallic and roughness for a surface finish, the relevant input and its source for a graph, or mapping scale on the target surface for a texture. Compare shaded patches with light, camera, tone mapping and manual exposure fixed.
 Chain edits that need one another through the exact returned attachments. Reads can share one revision. Two edits from that same input create separate branches. After an interruption check the candidate input with `get_scene_info(scene=source, faces="false")` (from `threed-looking`) or inspect the named object before resuming. If the expected subject is missing, recover its saved revision. If none is available, ask for the source or approval to rebuild it.
 
 ## Runnable examples
@@ -35,9 +35,19 @@ For a black metal surface test a broad reflected panel before changing the base 
 
 ## Tools you get
 
-Use `set_material` for a surface finish, `set_material_nodes` for a node graph or `set_texture` for a texture. In a script inspect `list(node.inputs.keys())` and `list(node.outputs.keys())` on the actual node before binding or linking an unfamiliar socket.
+Use `set_material` for a surface finish, `set_material_nodes` for a node graph or `set_texture` for a texture. In ThreeD, inspect `node.inputs.keys()` and `node.outputs.keys()` for an unfamiliar node, and use `node.bl_idname` for a Blender class ID. `node.type` gives the short enum, such as `BSDF_PRINCIPLED`. ThreeD restores the effective material from .m3d. Use the supported scalar properties on that material, or inspect a complex graph with its native tools.
 
-Use ThreeD through `run_python_file` and `describe_package`, or the virtual `blender` command. Check the assignment and its visible coverage with a viewport proof.
+When a script edits a Principled finish, locate the required node explicitly and let a missing assignment or wrong value stop the check. For example, on a saved result with a matte finish, bind the subject's name as `subject`.
+
+```python
+import bpy
+m3d.load(feed_attachments_dir + "/" + attachment_filenames[source], replace=True)
+finish = bpy.data.objects[subject].active_material
+assert finish is not None, "subject has no active material"
+assert abs(finish.roughness - 0.6) < 0.001, "saved roughness differs from the intended finish"
+```
+
+In the script that authors the graph, find the Principled node by `type == "BSDF_PRINCIPLED"` and check its required sockets before saving. On reload, verify the effective material as above.
 
 ```tool-grants
 tools:

@@ -7,8 +7,8 @@
   `micro3d_masks.scene`) и единицы `unit` (метров в единице сцены). Своей лампы и камеры нет: рендер без ламп берёт
   стандартный свет, без камеры — ракурс 3/4.
 - `converter_model_render` → `image/bgra8` (не маршрутизируемый): тестовый рендер (картинка цикла агента, ТЗ захода 2
-  v2 §2.3) — рендерер видеокарты (`hardware`; нет видеокарты или сбой — либа сама переходит на сканлайн, в
-  предупреждениях — `GpuFallbackWarning`) или сканлайн; разметка граней, поверхностей, деталей или материалов теми же
+  v2 §2.3) — рендерер видеокарты (`hardware`; политика резерва задаётся `scanline_fallback`) или сканлайн;
+  разметка граней, поверхностей, деталей или материалов теми же
   цветами и подписями, что в отчётах, стандартным светом (`markup`) или нормальное качество — лампы, мир, материалы
   сцены; ракурсы — виды масок (имена Blender) одним коллажом с подписями видов (`views`: перечень через запятую,
   `sides`, `sides_and_corners`) или камера сцены по имени; без ракурса и камеры — активная камера, без неё — виды
@@ -37,8 +37,8 @@ from modules.graphics3d.effectors.common import (CODEC_COST, CODEC_DURATION, HEA
 from modules.graphics3d.effectors.views import MANIFEST_KEY, lib_axes, scene_of
 from modules.graphics3d.lib import micro3d
 from modules.graphics3d.lib import micro3d_masks as masks
-from modules.graphics3d.lib.micro3d.core.errors import (DecodeError, LimitExceededError, MalformedError,
-                                                        UnsupportedError)
+from modules.graphics3d.lib.micro3d.core.errors import (DecodeError, GpuExecutionError, GpuLostError, GpuReadbackWarning,
+                                                        LimitExceededError, MalformedError, UnsupportedError)
 from modules.graphics3d.lib.micro3d.io.m3d import decode_m3d, encode_m3d
 from modules.graphics3d.limits import RENDER_OUTPUT_BYTES, VIEWPORT_SIDE
 
@@ -262,7 +262,8 @@ def draw(scene, parameters, observer=None, stopped=lambda: False, guard=None, *,
     if observer is not None:
         light['on_progress'] = observer(mode.main)
         light['progress_every'] = float(parameters.get('progress_every') or 0.05)
-    engine = renderer(bool(parameters['hardware']), engine_name)
+    engine = renderer(bool(parameters['hardware']), engine_name,
+                      scanline_fallback=parameters.get('scanline_fallback', True))
     projection = str(parameters.get('projection') or 'ORTHO').upper()
     if projection not in PROJECTIONS:
         raise EffectorInputError(f'projection is ORTHO or PERSP; got {projection!r}')
@@ -347,8 +348,14 @@ class ViewportSession(AsyncEffectorSession):
             yield frame
 
     def _frame(self, scene, shots, layout, warnings, creature=None, series=False):
-        with Warnings() as caught:
-            picture, frames, _ = draw(scene, self.parameters, shots=shots, layout=layout, creature=creature)
+        try:
+            with Warnings() as caught:
+                picture, frames, _ = draw(scene, self.parameters, shots=shots, layout=layout, creature=creature)
+        except (GpuExecutionError, GpuLostError) as error:
+            if self.parameters.get('scanline_fallback', True):
+                raise
+            raise EffectorInputError(f'GPU viewport could not render: {error}. '
+                                     'Retry the same view with hardware=false to use scanline.') from error
         manifest = manifest_entries(frames, self.parameters['manifest_limit'])
         data = picture_bgra8(picture)
         chunk = rawimage.bgra8_chunk(picture.width, picture.height, data, source_format=SOURCE_FORMAT)
@@ -358,6 +365,9 @@ class ViewportSession(AsyncEffectorSession):
         chunk.meta.set(AREA_SEMILOCAL, MANIFEST_KEY, manifest)
         set_render_engines(chunk, frames)
         warnings = list(dict.fromkeys([*warnings, *caught.texts()]))
+        if any(issubclass(item.category, GpuReadbackWarning) for item in caught.items):
+            warnings.append('The GPU frame is attached. To compare it with scanline, '
+                            'repeat the same view with hardware=false.')
         if warnings:
             chunk.meta.set(AREA_SEMILOCAL, WARNINGS_KEY, warnings)
         return chunk
@@ -453,6 +463,7 @@ def effectors(settings):
                               Field('height', 'int', default=side),
                               Field('markup', 'bool', default=True),
                               Field('hardware', 'bool', default=bool(settings.viewport.hardware)),
+                              Field('scanline_fallback', 'bool', default=True),
                               Field('default_views', 'list', default=list(settings.viewport.views)),
                               Field('color_samples', 'str', default=settings.viewport.color_samples),
                               Field('light_coverage_warnings', 'bool', default=settings.viewport.light_coverage_warnings),

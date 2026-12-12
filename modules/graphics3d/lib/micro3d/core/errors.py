@@ -130,6 +130,10 @@ class GpuFallbackWarning(Micro3DWarning, RuntimeWarning):
     устройство потеряно — работа сделана программным путём (медленнее)."""
 
 
+class GpuReadbackWarning(Micro3DWarning, RuntimeWarning):
+    """A valid GPU readback looks suspicious in a bounded sample."""
+
+
 class GpuApproxWarning(Micro3DWarning, RuntimeWarning):
     """Кадр рендерера на видеокарте приближён (`АРХ_РЕНДЕР_GPU.md` §6а п.5): то, чего этап ещё не
     умеет (тени, площадные лампы, поля материалов…), перечислено в тексте — агент видит, что кадр
