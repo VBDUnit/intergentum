@@ -28,6 +28,7 @@ EXPECTED = {
     'read_multiple_files': {'paths', 'max_len_each', 'context', 'encoding'},
     'calculate': {'expression', 'inputs', 'context'},
     'create_agent': {'role', 'task', 'attachments'},
+    'create_agent_room': {'role', 'task', 'attachments', 'isolation'},
     'send_message': {'target_activity_id', 'text', 'chunks', 'variants'},
     'list_descendants': {'max_generations', 'agents', 'tools', 'rooms'},
     'ask_user': {'question', 'variants'},
@@ -62,7 +63,7 @@ class ConciergeRoleTest(RolesStandCase):
     async def test_rights_cover_every_argument_of_the_tools(self):
         rights = {right['tool']: set(right.get('arguments', {})) for right in self.role().tools}
         self.assertEqual(rights, EXPECTED)
-        for tool in ('create_agent',):
+        for tool in ('create_agent', 'create_agent_room'):
             self.assertFalse(rights[tool] & NOT_GIVEN, 'модель субагентам консьерж не выбирает')
 
     async def test_every_constraint_is_a_tree_of_the_kernel(self):

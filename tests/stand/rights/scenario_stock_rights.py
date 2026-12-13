@@ -18,7 +18,7 @@ import os
 import shutil
 import tempfile
 
-from kernel.entities.activity import AgentActivityParams
+from kernel.entities.activity import AgentActivityParams, RoomActivity, ToolLaunchParams
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.launch_config import LaunchConfiguration
@@ -141,14 +141,15 @@ CASES = {
     ('*', 'max_generations'): (['1', '2', '5', '9', '09'], ['0', '10', 'inf', '0.5', '-1', '', '2 ']),
     ('*', 'question'): (['Какой формат?', 'Файл 1992 строк — делить?', 'x' * 1992, 'а\nб', '?'],
                         ['', 'x' * 1993, 'x' * 19920, LONG, 'y' * 5000]),
-    # Раскладка 05.11: консьерж создаёт роли из явного списка (worker, reviewer, skill_author, верхи исследования).
+    # Создание агента и комнаты ограничено явными списками ролей.
     ('concierge', 'role'): (['worker', 'reviewer', 'skill_author', 'consultant', 'universal_access.research.tiny',
-                             'Worker'],
-                            ['concierge', 'CONCIERGE', 'documents.operator', 'images.operator',
+                             'Worker', 'concierge', 'CONCIERGE'],
+                            ['documents.operator', 'images.operator',
                              'universal_access.research.large.searcher', '/home/x/modules/roles/.roles/concierge.md',
                              '../x', '', 'a b', 'a.b.c.d.e.f.g.h.i.j']),
     ('*', 'task'): (['Нарисуй график.', '1. собери\n2. проверь', 'x' * 19920, 'see /mnt/attachments_in_feed_as_files/agent_fixture/a.png', 'Fix it.'],
                     ['', 'x' * 19921, 'x' * 92050, LONG * 10, 'y' * 30000]),
+    ('concierge', 'isolation'): (['local'], ['process', 'container', 'Local', ' local', '', 'remote']),
     ('*', 'isolation'): (['local', 'process'], ['container', 'Local', 'PROCESS', ' local', '', 'remote']),
     ('*', 'query'): (['файл запись', 'path', 'image resize', 'send', 'q' * 205],
                      ['', 'q' * 206, 'q' * 19920, LONG, 'z' * 300]),
@@ -767,19 +768,104 @@ class StockRightsTest(SnapshotsAsyncContractCase):
         проходят без вопроса — ветка с вопросом в «или» не вычисляется."""
         rights = {right['tool']: right.get('arguments') or {}
                   for right in self._rights(os.path.join(ROOT, 'modules', 'roles/.roles/concierge.md'))}
-        role = rights['create_agent']['role']['constraint']
         self.assertNotIn('finish_task', rights)
-        self.assertIn(CONFIRM, role)
+        for tool in ('create_agent', 'create_agent_room'):
+            role = rights[tool]['role']['constraint']
+            self.assertIn(CONFIRM, role)
+            with as_module('tester'):
+                role_tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(role, 'yaml', strict=True)
+            for name in ('worker', 'reviewer', 'skill_author', 'consultant', 'universal_access.research.tiny', 'Worker',
+                         'literature.author', 'concierge', 'orchestrator', 'documents.editor', 'images.artist',
+                         'graphics3d.artist', 'video_audio.editor'):
+                self.assertIs(await self.check(role_tree, {'value': name}), True, (tool, name))
+            for name in ('universal_access.research.medium', 'universal_access.research.large',
+                         'universal_access.research.large.searcher', 'literature.chapter_author', 'literature.line_editor',
+                         'it_cto', 'it_coder', 'coder', 'CODER', ''):
+                value = {'value': name, 'task': 'Implement the requested game feature.'}
+                self.assertIsNot(await self.check(role_tree, value), True, (tool, name))
+
+    async def test_concierge_room_grants(self):
         with as_module('tester'):
-            role_tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(role, 'yaml', strict=True)
-        for name in ('worker', 'reviewer', 'skill_author', 'consultant', 'universal_access.research.tiny', 'Worker',
-                     'literature.author'):
-            self.assertIs(await self.check(role_tree, {'value': name}), True, name)
-        for name in ('universal_access.research.medium', 'universal_access.research.large', 'concierge',
-                     'universal_access.research.large.searcher', 'literature.chapter_author', 'literature.line_editor',
-                     'it_cto', 'it_coder', 'coder', 'CODER', ''):
-            value = {'value': name, 'task': 'Implement the requested game feature.'}
-            self.assertIsNot(await self.check(role_tree, value), True, name)
+            await self.kernel.modules.kernel_call_module_function_async('roles', 'roles_set', self.caller, 'concierge')
+            brief = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(b'brief')
+
+        async def allowed(role='concierge', **arguments):
+            with as_module('tester'):
+                result = await self.kernel.modules.kernel_call_module_function_async(
+                    'recognizer', 'recognizer_check_tool_call_async', self.caller, 'create_agent_room',
+                    dict(role=role, **arguments))
+            self.assertTrue(result['checked'], result)
+            return result['allowed']
+
+        self.assertTrue(await allowed())
+        self.assertTrue(await allowed('documents.editor', isolation='local', task='Read.', attachments=(brief,)))
+        self.assertTrue(await allowed(attachments=(brief,) * 16))
+        self.assertFalse(await allowed(attachments=(brief,) * 17))
+        self.assertFalse(await allowed('hardware_inspector', task='Inspect.'))
+        self.assertFalse(await allowed('coder'))
+        for isolation in ('process', 'container', 'Local', 'remote'):
+            self.assertFalse(await allowed(isolation=isolation), isolation)
+        for key in ('additional_roles', 'model', 'provider', 'generation_params'):
+            self.assertFalse(await allowed(**{key: 'coder'}), key)
+
+    def _feed_contains(self, agent, text):
+        return any(text in chunk.text for msg in self.kernel.activities.kernel_get_feed_messages_non_atomic(agent)
+                   for chunk in msg.chunks_non_atomic() if isinstance(chunk, TextChunk))
+
+    async def _open_background_room(self, role, **arguments):
+        acts = self.kernel.activities
+
+        def rooms():
+            return {aid for aid in acts.kernel_get_descendants_atomic(self.room_id)
+                    if isinstance(acts.kernel_find_activity_atomic(aid), RoomActivity)}
+
+        before = rooms()
+        payload = ToolLaunchParams('create_agent_room', (('role', role), ('isolation', 'local'), *arguments.items()))
+        call = self.kernel.kernel_generate_tool_call_text_atomic('run_in_background', (), payload=payload)
+        self._post_call(self.caller, call)
+        self.assertTrue(await self.wait_for(lambda: rooms() - before), call)
+        room, = rooms() - before
+        self.assertTrue(await self.wait_for(lambda: self._feed_contains(self.caller, room.value)))
+        return acts.kernel_get_activity_info_atomic(room).root_activity_id
+
+    async def test_concierge_starts_three_background_rooms_and_an_agent_here(self):
+        acts = self.kernel.activities
+        with as_module('tester'):
+            await self.kernel.modules.kernel_call_module_function_async('roles', 'roles_set', self.caller, 'concierge')
+            brief = acts.kernel_create_binary_chunk_from_bytes_atomic(b'only for the third room')
+            acts.kernel_add_message_atomic(self.caller, Message((brief,), author=self.root))
+
+        empty = await self._open_background_room('concierge')
+        travel = await self._open_background_room('concierge', task='Plan a trip.')
+        project = await self._open_background_room('concierge', task='Read the attached brief.', attachments=(brief,))
+        self.assertTrue(await self.wait_for(lambda: self._received(project, brief)))
+        self.assertTrue(self._feed_contains(travel, 'Plan a trip.'))
+        self.assertFalse(any(self._received(root, brief) for root in (empty, travel)))
+        local = await self._delegate(self.caller, 'concierge', brief, 'Discuss this brief here.')
+        self.assertEqual(acts.kernel_get_activity_info_atomic(local).room_id, self.room_id)
+        for agent in (empty, travel, project, local):
+            with as_module('tester'):
+                role = self.kernel.modules.kernel_call_module_function_atomic('roles', 'roles_identify', agent)
+            self.assertIsNotNone(role)
+            self.assertEqual(role[0], 'concierge')
+        self.assertFalse(any(msg.meta.find_visible('roles.task')[0]
+                             for msg in acts.kernel_get_feed_messages_non_atomic(empty)))
+        ids = {acts.kernel_get_activity_info_atomic(root).room_id for root in (empty, travel, project, local)}
+        self.assertEqual(len(ids), 4)
+
+    async def test_background_specialist_returns_report_and_attachment(self):
+        acts = self.kernel.activities
+        with as_module('tester'):
+            await self.kernel.modules.kernel_call_module_function_async('roles', 'roles_set', self.caller, 'concierge')
+        editor = await self._open_background_room('documents.editor', task='Prepare the reading list.')
+        self.assertTrue(await self.wait_for(lambda: self._feed_contains(editor, 'Prepare the reading list.')))
+        with as_module('tester'):
+            result = acts.kernel_create_binary_chunk_from_bytes_atomic(b'reading list')
+            acts.kernel_add_message_atomic(editor, Message((result,), author=self.root))
+        self._post_call(editor, f'tool: finish_task\nanswer: Delivered the list.\nattachments: {result.attachment_reference}')
+        self.assertTrue(await self.wait_for(lambda: self._received(self.caller, result)))
+        self.assertTrue(self._feed_contains(self.caller, 'Delivered the list.'))
+        self.assertFalse(acts.kernel_activity_exists_atomic(editor))
 
     async def test_coder_execution_rights(self):
         role = os.path.join(ROOT, 'modules', 'roles', '.roles', 'coder.md')

@@ -768,7 +768,7 @@ tools:
               key: value
               inner:
                 assert: str.value_in
-                values: [worker, skill_author, consultant, documents.editor, images.artist, graphics3d.artist, video_audio.editor, reviewer, universal_access.research.tiny, orchestrator]
+                values: [concierge, worker, skill_author, consultant, documents.editor, images.artist, graphics3d.artist, video_audio.editor, reviewer, universal_access.research.tiny, orchestrator]
                 case_sensitive: false
             - assert: bool.all
               inners:
@@ -849,6 +849,88 @@ tools:
                   assert: chunk.size_in_range
                   min: 0
                   max: 2147483647
+  - tool: create_agent_room
+    arguments:
+      additional_roles:
+        grant: none
+      generation_params:
+        grant: none
+      model:
+        grant: none
+      provider:
+        grant: none
+      role:
+        uses:
+          - task
+        constraint: |
+          assert: bool.at_least_n
+          n: 1
+          inners:
+            - assert: dict.value_asserts
+              key: value
+              inner:
+                assert: str.value_in
+                values: [concierge, worker, skill_author, consultant, documents.editor, images.artist, graphics3d.artist, video_audio.editor, reviewer, universal_access.research.tiny, orchestrator]
+                case_sensitive: false
+            - assert: bool.all
+              inners:
+                - assert: dict.value_asserts
+                  key: value
+                  inner:
+                    assert: str.value_in
+                    values: [universal_access.research.medium, universal_access.research.large]
+                    case_sensitive: false
+                - assert: gui.user_confirmed
+            - assert: bool.all
+              inners:
+                - assert: dict.value_asserts
+                  key: value
+                  inner:
+                    assert: str.value_in
+                    values: [coder]
+                    case_sensitive: false
+                - assert: dict.value_asserts
+                  key: task
+                  inner:
+                    assert: bool.all
+                    inners:
+                      - assert: str.length_in_range
+                        min: 1
+                        max: 600
+                      - assert: bool.not
+                        inner:
+                          assert: str.chars_only_from
+                          chars: " \t\r\n"
+                - assert: gui.user_confirmed
+            - assert: bool.all
+              inners:
+                - assert: dict.value_asserts
+                  key: value
+                  inner:
+                    assert: str.value_in
+                    values: [literature.author]
+                    case_sensitive: false
+                - assert: roles.module_loaded
+                  module: literature
+      task:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 19920
+      attachments:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 0
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
+      isolation:
+        constraint: |
+          assert: str.value_in
+          values: [local]
+          case_sensitive: true
   - tool: send_message
     arguments:
       target_activity_id:
@@ -1085,6 +1167,14 @@ First look at what you have: your tools and the skills loaded in your feed (each
 - **You have the tools for the work** — do it yourself, following the instructions of the loaded skill.
 - **You do not** — hand it out.
 
+Use `create_agent` in this room. Open separate rooms only on the human's explicit request. For each room
+send one pair of calls in the same message: `run_in_background`, then `---` on its own line, then
+`create_agent_room` with `isolation: local`. Check the launch receipt. A direct call waits for the room to close.
+
+Create another `concierge` only when the human asks for one or for a new conversation. For an empty chat
+omit `task`. Otherwise pass just that chat's brief and materials. Never pass on the instruction to create
+the chats. A concierge stays available to the human, so skip the report template and do not wait for a report.
+
 For production work choose one available specialist when one person can deliver and check the result.
 If the task needs a team, create one orchestrator with the whole brief and materials. The orchestrator plans,
 selects the team and coordinates handoffs. If a specialist discovers a composite task, pass the completed
@@ -1119,7 +1209,7 @@ in that feed until the consultation ends.
 Create a `coder` only when the human explicitly asks to build or change a program, script, or game. This also
 applies when a worker forwards the request: verify the human's original request, or ask the human to state it
 if you cannot see it. Questions about code and requests to inspect or explain it stay on their usual routes.
-Use `create_agent` directly, with a short task that names the project and the requested change. The tool asks
+Give the coder a short task naming the project and the requested change. Both creation tools ask
 the human to confirm this specific call. If the human declines or the call is refused, stop that delegation.
 
 Give a web researcher a public question. Keep private user material out of external queries.
@@ -1154,7 +1244,7 @@ a deliverable, give the brief to the orchestrator.
 
 # Task for a sub-agent
 
-A sub-agent sees neither your feed nor the conversation with the human. The task must stand on its own:
+For a one-off assignment, give the sub-agent a self-contained task. It cannot see your conversation with the human.
 
 GOAL / WHY / CONTEXT (facts, file paths, the human's requirements word for word) / SCOPE / OUT_OF_SCOPE / DONE_WHEN /
 REPORT / IF_UNCLEAR. Start REPORT with "When you are done, call the tool finish_task. Put your report in its answer argument."
