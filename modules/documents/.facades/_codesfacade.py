@@ -17,42 +17,40 @@ microimg (растр). TyphonHeavy 0.7.1 / 0.8.0.
 заданной маске microbarcode даёт ту же матрицу (проверено на 192 сочетаниях). Растр — точные
 пиксели: модуль — `box_size` пикселей, рамка — `border` модулей.
 
-**Картинки других фасадов.** `pyzbar.decode` берёт картинку фасада Pillow (`Image.open(...)`)
-или cv2 (`cv2.imread(...)`): у них зовутся их же видимые методы (`convert`, `tobytes`, `size` /
-`shape`) — обмен стандартными значениями. Можно и имя файла.
+**Картинки других фасадов.** Для Pillow передать результат convert("RGB") через
+кортеж (rgb.tobytes(), ширина, высота). Можно также передать путь или байты файла.
 
 **Существо.** Обе либы принимают внешний организм из четырёх методов; им отдаётся существо
 прогона через переходник, округляющий дробные цены вверх (существо берёт только целые).
 """
 
+import math
 import re
+from contextlib import contextmanager
+
+from _documents_runtime import (
+    microimg as _img,
+    ImageBudget as _ИмгМост,
+    temporary as _temporary,
+    read_stream as _прочитать_открытый,
+    units as _целая,
+)
 
 _ИМЕНА_КИТА = ("Facade", "FacadeRefusal", "Group", "typhon_release", "typhon_type",
                "typhon_visible", "typhon_constructor", "typhon_getitem", "typhon_iter",
                "typhon_len", "typhon_repr", "typhon_str", "typhon_exclude", "is_script_file",
-               "script_file_read", "script_file_write", "script_file_name", "ScriptFileToken")
+               "script_file_write", "script_file_name")
 try:
     from typhon_heavy import facade_kit as _кит
 except ImportError:                                            # голый Python
     import facade_kit as _кит
 (Facade, FacadeRefusal, Group, typhon_release, typhon_type, typhon_visible, typhon_constructor,
  typhon_getitem, typhon_iter, typhon_len, typhon_repr, typhon_str, typhon_exclude,
- is_script_file, script_file_read, script_file_write, script_file_name, ScriptFileToken) = (
+ is_script_file, script_file_write, script_file_name) = (
     getattr(_кит, _и) for _и in _ИМЕНА_КИТА)
 
 import microbarcode as _mb
 import microqrdetect as _mq
-
-try:
-    import microimg as _img
-except ImportError:              # без microimg — только SVG; растр отказывает с рецептом
-    _img = None
-
-if _img is not None:
-    try:
-        _img.set_system_fonts(False)
-    except Exception:            # noqa: BLE001
-        pass
 
 БИТ_ДЛИНЫ = 32
 
@@ -60,17 +58,6 @@ if _img is not None:
 def _оплатить(организм, длина):
     организм.stress_magnitude(длина, БИТ_ДЛИНЫ)
     организм.stress(длина)
-
-
-def _целая(x):
-    if isinstance(x, bool):
-        return int(x)
-    if isinstance(x, int):
-        return x
-    x = float(x)
-    if x != x or x > 1e18:
-        return 10 ** 18
-    return int(-(-x // 1)) if x > 0 else 0
 
 
 class _Переходник:
@@ -90,35 +77,6 @@ class _Переходник:
 
     def release(self, n):
         self._о.release(_целая(n))
-
-
-if _img is not None:
-    class _ИмгМост(_img.Homeostasis):
-        """Существо microimg, тратящее из существа прогона (как в фасаде Pillow)."""
-
-        def __init__(self, организм):
-            self._общий = организм
-            self._живое = 0
-            super().__init__(_img.Limits())
-
-        def stress(self, n=1):
-            super().stress(n)
-            self._общий.stress(_целая(n))
-
-        @property
-        def cortisol(self):
-            return self._живое
-
-        @cortisol.setter
-        def cortisol(self, значение):
-            старое = self._живое
-            if значение > старое:
-                прирост = значение - старое
-                self._общий.charge(прирост)
-            elif значение < старое:
-                убыль = старое - значение
-                self._общий.release(убыль)
-            self._живое = значение
 
 
 # ═════════════════════════ отказы и файлы ═════════════════════════
@@ -148,23 +106,6 @@ def _либа(функция, *арг, **кв):
         raise
     except _ОШИБКИ_ЛИБ as беда:
         _отказ(_текст_либы(беда))
-
-
-def _прочитать_открытый(milieu, fp):
-    """Файл, открытый скриптом в 'rb': целиком, кусками; заряд чтения отпускается."""
-    куски = []
-    всего = 0
-    while True:
-        кусок = script_file_read(fp, 1 << 20)
-        if not кусок:
-            break
-        куски.append(кусок)
-        всего += len(кусок)
-        milieu.organism.stress_magnitude(всего, БИТ_ДЛИНЫ)
-    if isinstance(fp, ScriptFileToken):
-        milieu.organism.release(всего)
-    _оплатить(milieu.organism, всего)
-    return b"".join(куски)
 
 
 def _прочитать(milieu, путь):
@@ -364,36 +305,40 @@ def _растр_матрицы(организм, матрица, бокс, ра�
     """Матрица модулей → (ширина, высота, bgra-байты): модуль — бокс×бокс пикселей."""
     n = len(матрица)
     сторона = (n + 2 * рамка) * бокс
-    _оплатить(организм, сторона)
-    т = bytes((тёмный[0][2], тёмный[0][1], тёмный[0][0], тёмный[1]))
-    с = bytes((светлый[0][2], светлый[0][1], светлый[0][0], светлый[1]))
-    поле = с * (рамка * бокс)
-    пустая = с * сторона
-    строки = [пустая] * (рамка * бокс)
-    for ряд in матрица:
-        линия = поле + b"".join((т if к else с) * бокс for к in ряд) + поле
-        строки.extend([линия] * бокс)
-    строки.extend([пустая] * (рамка * бокс))
-    return сторона, сторона, b"".join(строки)
+    _оплатить(организм, сторона * сторона * 4)
+    # Буфер сборки и результат join одновременно живы до передачи картинки.
+    резерв = сторона * сторона * 8
+    организм.charge(резерв)
+    try:
+        т = bytes((тёмный[0][2], тёмный[0][1], тёмный[0][0], тёмный[1]))
+        с = bytes((светлый[0][2], светлый[0][1], светлый[0][0], светлый[1]))
+        поле = с * (рамка * бокс)
+        пустая = с * сторона
+        строки = [пустая] * (рамка * бокс)
+        for ряд in матрица:
+            линия = поле + b"".join((т if к else с) * бокс for к in ряд) + поле
+            строки.extend([линия] * бокс)
+        строки.extend([пустая] * (рамка * бокс))
+        return сторона, сторона, b"".join(строки)
+    finally:
+        организм.release(резерв)
 
 
 def _закодировать(milieu, ш, в, bgra, формат):
     _нужен_растр()
-    мост = _ИмгМост(milieu.organism)
-    кадр = _img.Frame(_img.FrameMeta(ш, в, "bgra8"), bgra)
-    if формат in ("jpeg", "jpg"):
-        кадр = _img.convert(кадр, "bgr8", homeostasis=мост)
-        return bytes(_img.encode_jpeg(кадр, homeostasis=мост))
-    if формат == "bmp" and hasattr(_img, "encode_bmp"):
-        return bytes(_img.encode_bmp(кадр, homeostasis=мост))
-    if формат == "gif" and hasattr(_img, "encode_gif"):
-        return bytes(_img.encode_gif(кадр, homeostasis=мост))
-    return bytes(_img.encode_png(кадр, homeostasis=мост))
+    with _ИмгМост(milieu.organism) as мост:
+        кадр = _img.Frame(_img.FrameMeta(ш, в, "bgra8"), bgra)
+        if формат in ("jpeg", "jpg"):
+            кадр = _img.convert(кадр, "bgr8", homeostasis=мост)
+            with _temporary(milieu.organism, len(кадр.data)):
+                return bytes(_img.encode_jpeg(кадр, homeostasis=мост))
+        if формат == "gif" and hasattr(_img, "encode_gif"):
+            return bytes(_img.encode_gif(кадр, homeostasis=мост))
+        return bytes(_img.encode_png(кадр, homeostasis=мост))
 
 
 def _svg_в_растр(milieu, svg, ш, в):
     _нужен_растр()
-    мост = _ИмгМост(milieu.organism)
     # размер — заявленный в самом SVG (у microbarcode он и есть пиксели модулей); если
     # просили другой — корень переписывается под него с viewBox прежнего размера
     м = re.search(r'<svg\b[^>]*?\bwidth="([\d.]+)"[^>]*?\bheight="([\d.]+)"', svg)
@@ -405,9 +350,15 @@ def _svg_в_растр(milieu, svg, ш, в):
         голова = re.sub(r'\bwidth="[\d.]+"', 'width="%d"' % ш, голова, count=1)
         голова = re.sub(r'\bheight="[\d.]+"', 'height="%d"' % в, голова, count=1)
         svg = голова + svg[м.end():]
-    холст = _img.render_svg(svg, homeostasis=мост, fit_max=None)
-    кадр = _img.convert(холст.to_frame(), "bgra8", homeostasis=мост)
-    return кадр.width, кадр.height, bytes(кадр.data)
+    with _ИмгМост(milieu.organism) as мост:
+        холст = _img.render_svg(svg, homeostasis=мост, fit_max=None)
+        with _temporary(milieu.organism, 2 * len(холст.data)):
+            return холст.width, холст.height, bytes(холст.data)
+
+
+def _encode_temporary(milieu, frame, fmt):
+    with _temporary(milieu.organism, len(frame[2])):
+        return _закодировать(milieu, *frame, fmt)
 
 
 def _формат_по_имени(имя, формат):
@@ -417,8 +368,8 @@ def _формат_по_имени(имя, формат):
         ф = имя.rsplit(".", 1)[-1].lower() if "." in имя else "png"
     if ф == "jpg":
         ф = "jpeg"
-    if ф not in ("png", "jpeg", "bmp", "gif", "svg"):
-        _отказ("unknown file extension: save as .png, .jpg, .bmp, .gif or .svg")
+    if ф not in ("png", "jpeg", "gif", "svg"):
+        _отказ("unknown file extension: save as .png, .jpg, .gif or .svg")
     return ф
 
 
@@ -652,7 +603,119 @@ class QRCode:
         имя = фабрика._имя if isinstance(фабрика, ImageFactory) else "PilImage"
         if фабрика is not None and not isinstance(фабрика, ImageFactory):
             _не_тот_тип("image_factory must be one of qrcode.image.* factories")
+        allowed = {"fill_color", "fill", "back_color", "back"}
+        if имя == "StyledPilImage":
+            allowed.update(("module_drawer","eye_drawer","color_mask","embeded_image_path","embedded_image_path"))
+        if имя == "SvgFragmentImage":
+            allowed.difference_update(("back_color", "back"))
+        _options(kwargs, allowed)
+        for left, right in (("fill","fill_color"), ("back","back_color"), ("embeded_image_path","embedded_image_path")):
+            if left in kwargs and right in kwargs:
+                _отказ("use either %s or %s" % (left, right))
         return PilImage(self.milieu, self, имя, dict(kwargs))
+
+
+def _options(options, allowed):
+    for key in options:
+        if key not in allowed:
+            _отказ("unsupported option %s; available: %s" % (key, ", ".join(sorted(allowed))))
+
+
+def _raster_format(name, fmt):
+    fmt = _формат_по_имени(name, fmt)
+    if fmt == "svg":
+        _отказ("use SVGWriter or an SVG QR factory for vector output")
+    return fmt
+
+
+@typhon_type
+class RasterImage:
+    TYPHON_DESCRIPTION = ("Local Codes image. Dimensions in pixels. tobytes() returns raw channels; "
+                          "to_png() returns a file. decode(image) accepts a QR raster.")
+
+    def __init__(self, milieu, frame=None):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._w, self._h, pixels = frame
+        self._pixels = None
+        _оплатить(milieu.organism, len(pixels))
+        with _temporary(milieu.organism, len(pixels) // 4):
+            self._channels = 3 if pixels[3::4].count(255) == self._w*self._h else 4
+        milieu.organism.charge(len(pixels))
+        self._pixels = pixels
+
+    @typhon_visible("Release the pixel buffer after saving or decoding.")
+    @typhon_release
+    def close(self) -> None:
+        if self._pixels is not None:
+            self.milieu.organism.release(len(self._pixels))
+            self._pixels = None
+        self.milieu.organism.stress(1)
+
+    def _live(self):
+        self.milieu.organism.stress(1)
+        if self._pixels is None:
+            _отказ("the image was closed")
+        return self._pixels
+
+    @typhon_visible("Pixel width.")
+    @property
+    def width(self) -> int:
+        self._live()
+        return self._w
+
+    @typhon_visible("Pixel height.")
+    @property
+    def height(self) -> int:
+        self._live()
+        return self._h
+
+    @typhon_visible("Pixel dimensions (width, height).")
+    @property
+    def size(self) -> tuple:
+        return self.width, self.height
+
+    @typhon_visible("RGB or RGBA.")
+    @property
+    def mode(self) -> str:
+        self._live()
+        return "RGBA"[:self._channels]
+
+    @typhon_visible("Pixel at (x, y), as a tuple in mode order.")
+    def getpixel(self, xy: tuple) -> tuple:
+        data = self._live()
+        if len(xy) != 2 or any(type(n) is not int for n in xy):
+            _не_тот_тип("getpixel expects two integer coordinates")
+        x, y = xy
+        if not -self._w <= x < self._w or not -self._h <= y < self._h:
+            _отказ("pixel is outside the image")
+        start = ((y % self._h)*self._w + x % self._w)*4
+        return tuple(data[start+k] for k in (2,1,0,3)[:self._channels])
+
+    @typhon_visible("Raw RGB or RGBA bytes, in row order.")
+    def tobytes(self) -> bytes:
+        data = self._live()
+        _оплатить(self.milieu.organism, len(data))
+        channels = self._channels
+        size = self._w * self._h * channels
+        self.milieu.organism.charge(2 * size)
+        try:
+            out = bytearray(size)
+            for i, k in enumerate((2, 1, 0, 3)[:channels]):
+                out[i::channels] = data[k::4]
+            return bytes(out)
+        finally:
+            self.milieu.organism.release(2 * size)
+
+    @typhon_visible("Encoded PNG file bytes.")
+    def to_png(self) -> bytes:
+        return _закодировать(self.milieu, self._w, self._h, self._live(), "png")
+
+    @typhon_visible("Save a raster to a file name or an open binary stream as PNG, JPEG or GIF.")
+    def save(self, stream: object, format: str = None) -> None:
+        name = script_file_name(stream) if is_script_file(stream) else stream
+        fmt = _raster_format(name or "", format)
+        _записать(self.milieu, stream, _закодировать(self.milieu, self._w, self._h, self._live(), fmt))
 
 
 @typhon_type
@@ -662,7 +725,7 @@ class PilImage:
     TYPHON_QUALNAME = "qrcode.image.pil.PilImage"
     TYPHON_DESCRIPTION = (
         "A drawn QR code: save('qr.png') or save(f) into a file opened with 'wb' (PNG, JPEG, "
-        "BMP, GIF; an SVG factory saves SVG), size, pixel_size, box_size, border, width. To "
+        "GIF; an SVG factory saves SVG), size, pixel_size, box_size, border, width. To "
         "work on it with Pillow, save it and open the file with Image.open().")
 
     def __init__(self, milieu, код=None, фабрика=None, параметры=None):
@@ -899,22 +962,29 @@ class PilImage:
             if self._ф == "StyledPilImage":
                 return self._стильный_svg(True).encode("utf-8")
             return self._простой_svg().encode("utf-8")
+        return _encode_temporary(self.milieu, self._frame(), формат)
+
+    def _frame(self):
+        if self._ф in _ФАБРИКИ_SVG:
+            _отказ("SVG has no pixels. Create a raster with qrcode.make(data) instead.")
+        side = self._пиксели()
         if self._ф == "StyledPilImage":
-            сторона = self._пиксели()
-            ш, в, bgra = _svg_в_растр(self.milieu, self._стильный_svg(False), сторона, сторона)
-            return _закодировать(self.milieu, ш, в, bgra, формат)
-        тёмный, светлый = self._цвета()
-        ш, в, bgra = _растр_матрицы(self.milieu.organism, self._матрица, self._бокс,
-                                    self._рамка, (_rgb(тёмный[0]), тёмный[1]),
-                                    (_rgb(светлый[0]), светлый[1]))
-        return _закодировать(self.milieu, ш, в, bgra, формат)
+            return _svg_в_растр(self.milieu, self._стильный_svg(False), side, side)
+        dark, light = self._цвета()
+        return _растр_матрицы(self.milieu.organism, self._матрица, self._бокс, self._рамка,
+                              (_rgb(dark[0]), dark[1]), (_rgb(light[0]), light[1]))
 
     @typhon_visible("Save to a file: save('qr.png') or save(f) with a file opened with 'wb'; "
                     "the format follows the extension or format='PNG'. An SVG factory writes "
                     "SVG.")
     def save(self, stream: object, format: str = None, **kwargs) -> None:
         self.milieu.organism.stress(1)
+        _options(kwargs, ("kind",))
+        if format is not None and "kind" in kwargs:
+            _отказ("specify either kind or format")
         if self._ф in _ФАБРИКИ_SVG:
+            if str(format or kwargs.get("kind", "svg")).lower() != "svg":
+                _отказ("an SVG factory writes SVG only")
             ф = "svg"
         else:
             имя = script_file_name(stream) if is_script_file(stream) else stream
@@ -961,12 +1031,15 @@ class PilImage:
         self.milieu.organism.stress(1)
         return len(self._матрица)
 
-    @typhon_visible("Restricted here: save the image to a file and open it with "
-                    "Image.open().")
-    def get_image(self) -> object:
+    @typhon_visible("Raster image in pixels. QR width is in modules; get_image().width is in pixels.")
+    def get_image(self) -> "RasterImage":
         self.milieu.organism.stress(1)
-        _отказ("get_image() is not available: save the image to a file, then open it with "
-               "Image.open()")
+        return RasterImage(self.milieu, self._frame())
+
+    @typhon_visible("Encoded PNG bytes from a raster factory. For SVG use to_string().")
+    def to_png(self) -> bytes:
+        self.milieu.organism.stress(1)
+        return _encode_temporary(self.milieu, self._frame(), "png")
 
     @typhon_visible("Restricted here: there is no screen; save the image instead.")
     def show(self) -> None:
@@ -1139,10 +1212,14 @@ _ПИСАТЕЛЬ = {"module_width": 0.2, "module_height": 15.0, "quiet_zone": 6
              "foreground": "black", "write_text": True, "dpi": 300, "center_text": True}
 
 
-def _контрольная(тело):
-    """Контрольная цифра EAN/UPC (вес 3 у нечётных справа)."""
-    сумма = sum(int(ц) * (3 if i % 2 == 0 else 1) for i, ц in enumerate(reversed(тело)))
-    return str((10 - сумма % 10) % 10)
+def _writer_number(key, value):
+    positive = key in ("module_width", "module_height", "dpi")
+    if type(value) not in (int, float):
+        _не_тот_тип(key + " must be a number")
+    if ((type(value) is int and value.bit_length() > 1023) or not math.isfinite(value)
+            or value < 0 or (positive and value == 0)):
+        _отказ(key + (" must be positive and finite" if positive else " must be non-negative and finite"))
+    return value
 
 
 @typhon_type
@@ -1156,7 +1233,7 @@ class BarcodeWriter:
         self._вид = вид
         self._формат = формат
 
-    @typhon_visible("Output format of an ImageWriter: 'PNG' or 'JPEG'.")
+    @typhon_visible("Output format of an ImageWriter: 'PNG' or 'JPEG' or 'GIF'.")
     @property
     def format(self) -> str:
         self.milieu.organism.stress(1)
@@ -1171,8 +1248,8 @@ class Barcode:
     TYPHON_DESCRIPTION = (
         "A barcode: save('name', options=None) writes 'name.svg' (or .png with ImageWriter) "
         "and returns the file name; write(f) writes into a file opened with 'wb'; "
-        "get_fullcode() gives the number with its check digit; render() returns the file "
-        "bytes.")
+        "get_fullcode() gives the number with its check digit; render() returns SVG "
+        "bytes or an ImageWriter raster.")
 
     def __init__(self, milieu, имя=None, символика=None, код=None, писатель=None):
         self.milieu = milieu
@@ -1196,17 +1273,24 @@ class Barcode:
 
     def _svg(self, о, text):
         мм_в_пк = о["dpi"] / 25.4 if self._писатель._вид == "image" else 96 / 25.4
-        модуль = max(1, int(round(о["module_width"] * мм_в_пк)))
-        высота = max(1, int(round(о["module_height"] * мм_в_пк)))
-        поле = max(0, int(round(о["quiet_zone"] * мм_в_пк / модуль)))
-        тёмный = _цвет(о["foreground"], "foreground")[0]
-        светлый = _цвет(о["background"], "background")[0]
-        шрифт = max(1, int(round(о["font_size"] * мм_в_пк * 25.4 / 72)))
+        if text is not None and not isinstance(text, str):
+            _не_тот_тип("text must be a string")
+
+        def pixels(key, scale=1):
+            value = о[key] * мм_в_пк * scale
+            if not math.isfinite(value):
+                _отказ(key + " is too large at this resolution")
+            return round(value)
+
+        модуль = max(1, pixels("module_width"))
+        высота = max(1, pixels("module_height"))
+        поле = pixels("quiet_zone", 1 / модуль)
+        шрифт = max(1, pixels("font_size", 25.4 / 72))
         код = _либа(_mb.get, self._символика, self._код, module_px=модуль,
-                    quiet_zone=поле, height=высота, dark=тёмный, light=светлый,
+                    quiet_zone=поле, height=высота, dark=о["foreground"], light=о["background"],
                     show_text=bool(о["write_text"] and о["font_size"]), font_px=шрифт,
                     homeostasis=_Переходник(self.milieu.organism))
-        return _либа(код.to_svg, text=text, text_gap=round(о["text_distance"] * мм_в_пк))
+        return _либа(код.to_svg, text=text, text_gap=pixels("text_distance"))
 
     def _параметры(self, options):
         о = dict(_ПИСАТЕЛЬ)
@@ -1216,28 +1300,49 @@ class Barcode:
             for к, з in options.items():
                 if к not in _ПИСАТЕЛЬ and к not in ("format", "text"):
                     _отказ("unsupported writer option: %s" % к)
-                if к == "center_text" and not з:
-                    _отказ("barcode labels use centered text; center_text=False is unsupported")
-                if к == "format" and self._писатель._вид == "svg" and str(з).lower() != "svg":
-                    _отказ("SVGWriter writes SVG; use ImageWriter for a raster format")
+                if к == "dpi" and self._писатель._вид == "svg":
+                    _отказ("dpi applies only to ImageWriter")
+                if к in ("write_text", "center_text"):
+                    if type(з) is not bool:
+                        _не_тот_тип(к + " must be a boolean")
+                    if к == "center_text" and not з:
+                        _отказ("barcode labels use centered text; center_text=False is unsupported")
+                elif к == "format":
+                    if not isinstance(з, str) or not з:
+                        _не_тот_тип("format must be a non-empty string")
+                    if self._писатель._вид == "svg" and з.lower() != "svg":
+                        _отказ("SVGWriter writes SVG; use ImageWriter for a raster format")
+                elif к == "text":
+                    if not isinstance(з, str):
+                        _не_тот_тип("text must be a string")
+                elif к not in ("foreground", "background"):
+                    _writer_number(к, з)
                 о[к] = з
+        for key in ("foreground", "background"):
+            if isinstance(о[key], str):
+                _оплатить(self.milieu.organism, len(о[key]))
+            о[key], alpha = _цвет(о[key], key)
+            if alpha != 255:
+                _отказ(key + " must be an opaque RGB color")
         return о
 
-    @typhon_visible("The file bytes (SVG text or picture) without writing a file: "
-                    "render(writer_options=None).")
-    def render(self, writer_options: dict = None, text: str = None) -> bytes:
+    @typhon_visible("SVGWriter returns SVG bytes. ImageWriter returns a raster with size, save() and to_png().")
+    def render(self, writer_options: dict = None, text: str = None) -> bytes | RasterImage:
         self.milieu.organism.stress(1)
-        return self._байты(self._параметры(writer_options), text)[0]
+        data, fmt = self._render(self._параметры(writer_options), text)
+        return data if fmt == "svg" else RasterImage(self.milieu, data)
 
-    def _байты(self, о, text):
-        svg = self._svg(о, о.get("text") if text is None else text)
-        if self._писатель._вид == "svg":
-            return svg.encode("utf-8"), "svg"
-        м = re.search(r'width="(\d+)" height="(\d+)"', svg)
-        ш, в, bgra = _svg_в_растр(self.milieu, svg, int(м.group(1)), int(м.group(2)))
-        ф = str(о.get("format") or self._писатель._формат).lower()
-        ф = "jpeg" if ф in ("jpg", "jpeg") else ф
-        return _закодировать(self.milieu, ш, в, bgra, ф), ("jpeg" if ф == "jpeg" else ф)
+    def _render(self, options, text):
+        vector = self._писатель._вид == "svg"
+        fmt = "svg" if vector else _raster_format("", options.get("format", self._писатель._формат))
+        svg = self._svg(options, options.get("text") if text is None else text)
+        if vector:
+            return svg.encode("utf-8"), fmt
+        return _svg_в_растр(self.milieu, svg, None, None), fmt
+
+    def _байты(self, options, text):
+        data, fmt = self._render(options, text)
+        return (data if fmt == "svg" else _encode_temporary(self.milieu, data, fmt)), fmt
 
     @typhon_visible("Write the barcode: save('ean', options=None) writes 'ean.svg' (or "
                     "'ean.png' with ImageWriter) and returns the full file name. options: "
@@ -1265,6 +1370,7 @@ class Barcode:
 def _штрихкод(milieu, имя, код, writer):
     if not isinstance(имя, str):
         _не_тот_тип("barcode name must be a string such as 'ean13'")
+    _оплатить(milieu.organism, len(имя))
     ключ = имя.lower().replace("_", "").replace("-", "") if имя.lower() not in \
         ("ean13-guard", "ean8-guard") else имя.lower()
     if ключ in ("ean13guard", "ean8guard"):
@@ -1284,17 +1390,16 @@ def _штрихкод(milieu, имя, код, writer):
             _не_тот_тип("code must be a string of digits")
     _оплатить(milieu.organism, len(код))
     if длина is not None:
-        if not код.isdigit():
+        if not код.isascii() or not код.isdigit():
             _отказ("%s code can only contain numbers" % имя.upper())
         if ключ in ("isbn13", "isbn") and not код.startswith(("978", "979")):
             _отказ("ISBN must start with 978 or 979")
-        if len(код) == длина:
-            код = код + _контрольная(код)
-        elif len(код) == длина + 1:
-            if код[-1] != _контрольная(код[:-1]):
-                код = код[:-1] + _контрольная(код[:-1])      # как python-barcode 0.16
-        else:
+        if len(код) not in (длина, длина + 1):
             _отказ("%s must have %d digits, received %d" % (_КЛАССЫ[ключ], длина, len(код)))
+        # python-barcode recomputes even an explicitly supplied check digit.
+        # UPCA exposes twelve digits, microbarcode stores the leading EAN zero internally.
+        код = _либа(_mb.get, символика, код[:длина],
+                    homeostasis=_Переходник(milieu.organism)).data[-(длина + 1):]
     return Barcode(milieu, _КЛАССЫ[ключ], символика, код, writer or BarcodeWriter(milieu))
 
 
@@ -1343,14 +1448,14 @@ class BarcodeModule:
         self.milieu.organism.stress(1)
         return BarcodeWriter(self.milieu, "svg")
 
-    @typhon_visible("Write pictures: ImageWriter(format='PNG') — also 'JPEG'.")
+    @typhon_visible("Write pictures: ImageWriter(format='PNG') — also 'JPEG' and 'GIF'.")
     def ImageWriter(self, format: str = "PNG", mode: str = "RGB") -> "BarcodeWriter":
         self.milieu.organism.stress(1)
         if mode != "RGB":
             _отказ("ImageWriter supports RGB mode")
         ф = str(format).upper()
-        if ф not in ("PNG", "JPEG", "JPG", "BMP", "GIF"):
-            _отказ("ImageWriter format must be 'PNG' or 'JPEG'")
+        if ф not in ("PNG", "JPEG", "JPG", "GIF"):
+            _отказ("ImageWriter format must be 'PNG' or 'JPEG' or 'GIF'")
         return BarcodeWriter(self.milieu, "image", "JPEG" if ф == "JPG" else ф)
 
     def _класс(имя_пакета, ключ):                               # noqa: N805
@@ -1375,75 +1480,65 @@ class BarcodeModule:
 
 # ═════════════════════════ pyzbar ═════════════════════════
 
-def _пиксели(milieu, image):
-    """Картинка для чтения → (bgr8-байты, ширина, высота).
+@contextmanager
+def _bgr(host, data, width, height, stride, offsets):
+    """Keep the converted bytes charged until the decoder has consumed them."""
+    _оплатить(host, len(data))
+    count = width * height
+    with _temporary(host, 3 * count):
+        with _temporary(host, 4 * count):  # channel scratch + mutable output
+            buffer = bytearray(3 * count)
+            for channel, offset in enumerate(offsets):
+                buffer[channel::3] = data[offset::stride]
+            pixels = bytes(buffer)
+            del buffer
+        yield pixels, width, height
 
-    Имя файла; картинка фасада Pillow (её методы convert/tobytes/size); картинка фасада cv2
-    (shape/tobytes, BGR или серая); кортеж (байты серого, ширина, высота), как у pyzbar."""
+
+@contextmanager
+def _пиксели(milieu, image):
+    """A local raster owns its buffer, a freshly rendered PIL frame does not."""
+    host = milieu.organism
+    if isinstance(image, PilImage):
+        w, h, data = image._frame()
+        with _temporary(host, len(data)):
+            with _bgr(host, data, w, h, 4, (0, 1, 2)) as result:
+                yield result
+        return
+    if isinstance(image, RasterImage):
+        with _bgr(host, image._live(), image.width, image.height, 4, (0, 1, 2)) as result:
+            yield result
+        return
     if isinstance(image, str):
-        _нужен_растр()
-        данные = _прочитать(milieu, image)
-        мост = _ИмгМост(milieu.organism)
-        try:
-            кадр = _img.decode(данные, homeostasis=мост).frames[0]
-        except Exception:                                      # noqa: BLE001
-            _отказ("cannot identify image file: the picture could not be decoded")
-        кадр = _img.convert(кадр, "bgr8", homeostasis=мост)
-        return bytes(кадр.data), кадр.width, кадр.height
+        image = _прочитать(milieu, image)
     if isinstance(image, (bytes, bytearray)):
-        # байты файла картинки (PNG, JPEG…)
         _нужен_растр()
-        мост = _ИмгМост(milieu.organism)
-        try:
-            кадр = _img.decode(bytes(image), homeostasis=мост).frames[0]
-        except Exception:                                      # noqa: BLE001
-            _отказ("cannot identify image file: the bytes are not a picture file; for raw "
-                   "pixels pass (img.tobytes(), width, height)")
-        кадр = _img.convert(кадр, "bgr8", homeostasis=мост)
-        return bytes(кадр.data), кадр.width, кадр.height
+        with _ИмгМост(host) as bridge:
+            try:
+                with _temporary(host, len(image)):
+                    frame = _img.decode(bytes(image), homeostasis=bridge).frames[0]
+                with _temporary(host, len(frame.data)):
+                    frame = _img.convert(frame, "bgr8", homeostasis=bridge)
+            except _img.LimitExceededError:
+                raise
+            except _img.ImageError as error:
+                _отказ("cannot decode image file; for raw pixels pass (data, width, height): " + str(error))
+        with _temporary(host, len(frame.data)):
+            yield bytes(frame.data), frame.width, frame.height
+        return
     if isinstance(image, (tuple, list)) and len(image) == 3:
-        данные, ш, в = image
-        if not isinstance(данные, (bytes, bytearray)) or not isinstance(ш, int) or \
-                not isinstance(в, int) or ш <= 0 or в <= 0:
+        data, w, h = image
+        if (not isinstance(data, (bytes, bytearray)) or type(w) is not int or type(h) is not int
+                or not 0 < w <= len(data) or not 0 < h <= len(data)):
             _не_тот_тип("a (pixels, width, height) tuple needs raw pixel bytes and the size")
-        данные = bytes(данные)
-        каналов = len(данные) // (ш * в) if len(данные) % (ш * в) == 0 else 0
-        if каналов == 1:
-            bgr = bytearray(len(данные) * 3)
-            bgr[0::3] = данные
-            bgr[1::3] = данные
-            bgr[2::3] = данные
-            return bytes(bgr), ш, в
-        if каналов in (3, 4):          # RGB / RGBA, как отдаёт img.tobytes() у Pillow
-            bgr = bytearray(ш * в * 3)
-            bgr[0::3] = данные[2::каналов]
-            bgr[1::3] = данные[1::каналов]
-            bgr[2::3] = данные[0::каналов]
-            return bytes(bgr), ш, в
-        _не_тот_тип("pixel bytes must be width*height bytes long for L, *3 for RGB or *4 "
-                    "for RGBA")
-    if hasattr(image, "convert") and hasattr(image, "tobytes") and hasattr(image, "size"):
-        rgb = image.convert("RGB")
-        ш, в = rgb.size
-        сырьё = bytes(rgb.tobytes())
-        bgr = bytearray(сырьё)
-        bgr[0::3] = сырьё[2::3]
-        bgr[2::3] = сырьё[0::3]
-        return bytes(bgr), ш, в
-    if hasattr(image, "shape") and hasattr(image, "tobytes"):
-        форма = image.shape
-        сырьё = bytes(image.tobytes())
-        if len(форма) == 2:
-            return _пиксели(milieu, (сырьё, форма[1], форма[0]))
-        if len(форма) == 3 and форма[2] == 3:
-            return сырьё, форма[1], форма[0]
-        if len(форма) == 3 and форма[2] == 4:
-            bgr = bytearray(форма[0] * форма[1] * 3)
-            bgr[0::3] = сырьё[0::4]
-            bgr[1::3] = сырьё[1::4]
-            bgr[2::3] = сырьё[2::4]
-            return bytes(bgr), форма[1], форма[0]
-    _не_тот_тип("decode() takes a picture from Image.open() or cv2.imread(), or a file name")
+        stride, remainder = divmod(len(data), w * h)
+        if remainder or stride not in (1, 3, 4):
+            _не_тот_тип("pixel bytes must be width*height bytes long for L, *3 for RGB or *4 for RGBA")
+        offsets = (0, 0, 0) if stride == 1 else (2, 1, 0)
+        with _bgr(host, data, w, h, stride, offsets) as result:
+            yield result
+        return
+    _не_тот_тип("decode expects a Codes raster, local file, file bytes or (raw pixels, width, height)")
 
 
 class _Кортеж:
@@ -1540,8 +1635,8 @@ class Decoded:
     @property
     def data(self) -> bytes:
         self.milieu.organism.stress(1)
-        т = self._н.text
-        return т.encode("utf-8") if isinstance(т, str) else bytes(т)
+        _оплатить(self.milieu.organism, len(self._н.data))
+        return self._н.data
 
     @typhon_visible("Kind of code: 'QRCODE'.")
     @property
@@ -1632,8 +1727,8 @@ class PyzbarModule:
 
     @typhon_visible(
         "Find and read codes in a picture: decode(image, symbols=None). image is a file "
-        "name, a file opened with 'rb', the bytes of a picture file, or raw pixels as "
-        "(img.tobytes(), width, height) in L, RGB or RGBA — for img = Image.open(...) write "
+        "name, a file opened with 'rb', encoded bytes, a Codes raster, or raw pixels as "
+        "(img.tobytes(), width, height) in L, RGB or RGBA — for Pillow set img = image.convert('RGB') first. Use "
         "decode((img.tobytes(), img.width, img.height)). Returns a list of Decoded, empty "
         "when nothing is found.")
     def decode(self, image: object, symbols: object = None, scan_locations: bool = False,
@@ -1645,10 +1740,10 @@ class PyzbarModule:
             return []
         if is_script_file(image):
             image = _прочитать(self.milieu, image)
-        bgr, ш, в = _пиксели(self.milieu, image)
-        _оплатить(self.milieu.organism, len(bgr))
-        найдено = _либа(_mq.read_all, bgr, ш, в, "bgr8",
-                        homeostasis=_Переходник(self.milieu.organism))
+        with _пиксели(self.milieu, image) as (bgr, ш, в):
+            _оплатить(self.milieu.organism, len(bgr))
+            найдено = _либа(_mq.read_all, bgr, ш, в, "bgr8",
+                            homeostasis=_Переходник(self.milieu.organism))
         return [Decoded(self.milieu, н) for н in найдено]
 
     @typhon_visible("Code kinds: ZBarSymbol.QRCODE…")
@@ -1666,7 +1761,7 @@ class PyzbarModule:
         "QR codes and barcodes: python-qrcode (`qrcode`: make and style QR codes, save "
         "PNG/JPEG/SVG), python-barcode (`barcode`: EAN-13, EAN-8, UPC-A, Code 128), pyzbar "
         "(`pyzbar`: read QR codes from pictures)."),
-    objects=[QrcodeModule, QRCode, PilImage, ImageFactory, ModuleDrawer, ColorMask,
+    objects=[QrcodeModule, QRCode, PilImage, RasterImage, ImageFactory, ModuleDrawer, ColorMask,
              BarcodeModule, Barcode, BarcodeWriter,
              PyzbarModule, Decoded, Rect, Point, ZBarSymbol],
     entries={"qrcode": QrcodeModule, "barcode": BarcodeModule, "pyzbar": PyzbarModule},

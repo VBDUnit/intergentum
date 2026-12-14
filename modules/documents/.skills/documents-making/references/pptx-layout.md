@@ -6,7 +6,7 @@ In a saved Documents script, use `doctools.create(feed_attachments_dir + "/repor
 heading and body for a text slide. For custom placement in markup, use a blank slide and give each positioned
 shape `left`, `top`, `width` and `height`. Quote attributes and close each tag. Check the returned markup warnings.
 
-For edits to an existing presentation, open it with the pptx facade. To use the dedicated markup insertion tool, call `edit_document(file_path="report.pptx", at="add-slide:#2", content=…)`.
+For charts, links, shadows and groups see `references/pptx-objects.md`. To insert a slide with markup, call `edit_document(file_path="report.pptx", at="add-slide:#2", content=…)`.
 Pass the slide body as HTML. The number selects an existing layout starting at 1. You can also use its name.
 Headings and body text use the first matching placeholders of that layout. On a blank layout they become text
 boxes. For pictures, include the image attachments in `objects` and use their names in `src`.
@@ -31,7 +31,7 @@ edge.adjustments[0] = 0.75
 edge.line.tail_end = "triangle"
 ```
 
-The adjustment moves a bend in the connector's local axes. Use `len(edge.adjustments)` to check the count and `edge.adjustments.reset(0)` to restore one preset default. For three independent adjustments, pass `preset="bentConnector5"` with ELBOW or `preset="curvedConnector5"` with CURVE. After moving a target in the script, repeat the corresponding connect call to update the stored path before rendering. Save and reopen the deck to check the result.
+The adjustment moves a bend in the connector's local axes. Use `len(edge.adjustments)` to check the count and `edge.adjustments.reset(0)` to restore one preset default. For three independent adjustments, pass `preset="bentConnector5"` with ELBOW or `preset="curvedConnector5"` with CURVE. Moving a shape updates attached ends. To move one end independently, call `edge.begin_disconnect()` or `edge.end_disconnect()` first. Save and reopen the deck to check the result.
 
 When a finished text frame must stay within its existing bounds, call
 `shape.text_frame.fit_text(font_family="Calibri", max_size=24)` after the last text edit.

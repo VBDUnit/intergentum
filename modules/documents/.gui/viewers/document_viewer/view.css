@@ -4,10 +4,12 @@
 :root[data-theme="dark"] { --bg: #1d1d1f; --ink: #e8e8e8; --panel: rgba(30, 30, 32, 0.9); --page-shadow-opacity: .45; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font: 12px/1.3 system-ui, sans-serif; }
 #pages { position: absolute; inset: 0; overflow: auto; padding: 8px 0 36px; box-sizing: border-box; cursor: grab; touch-action: none; user-select: none; overflow-anchor: none; scrollbar-gutter: stable; }
+/* The same percentage is relative to the live scrollport in either layout. */
+#pages { --page-width: max(80px, calc((100% - 24px) * var(--zoom, 1))); }
 #pages.dragging { cursor: grabbing; }
 #pages.overview { display: grid; grid-template-columns: repeat(auto-fill, var(--page-width)); gap: 8px;
   justify-content: safe center; align-content: start; align-items: start; }
-#pages.overview .page { margin: 0; }
+#pages.overview .page { width: 100%; margin: 0; }
 .page { width: var(--page-width); aspect-ratio: var(--placeholder-ratio); margin: 0 auto 8px; background: var(--page); position: relative; isolation: isolate; }
 [data-shadow-shape="portrait"] { --page-shadow: var(--page-shadow-portrait, none); }
 [data-shadow-shape="landscape"] { --page-shadow: var(--page-shadow-landscape, none); }

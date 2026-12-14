@@ -92,17 +92,20 @@ def _mx_items(values, name, organism, holder=None):
                          % (name, type(values).__name__))
     out = []
     while True:
-        organism.stress(_MX_BATCH)
-        _mx_hold(organism, holder, _MX_BATCH * _MX_NUMBER_BYTES)
+        # Include a probe slot so that an iterator exceeding its declared length
+        # is stopped even when the previous batch ended exactly at that length.
+        count = _MX_BATCH if size is None else min(_MX_BATCH, size - len(out) + 1)
+        organism.stress(count)
+        _mx_hold(organism, holder, count * _MX_NUMBER_BYTES)
         batch = 0
         for value in iterator:
             out.append(value)
             batch += 1
-            if batch == _MX_BATCH:
+            if batch == count:
                 break
         if size is not None and len(out) > size:
             raise InputError("%s produced more items than its length" % name)
-        if batch < _MX_BATCH:
+        if batch < count:
             return out
 
 
@@ -128,17 +131,11 @@ def _mx_labels(values, name, organism, holder=None):
 
 
 def _mx_positions(values, name, organism, holder=None):
-    """Bar positions: numbers, or category labels placed at 0, 1, 2...
-
-    Returns (positions, labels); labels is None for numeric positions.
-    """
-    if isinstance(values, (str, bytes)) or values is None:
-        raise InputError("%s must be a sequence" % name)
+    """Read coordinates once. The axes own the mapping of names to positions."""
     items = _mx_items(values, name, organism, holder)
     if items and all(isinstance(v, str) for v in items):
-        labels = _mx_labels(items, name, organism, holder)
-        return [float(i) for i in range(len(labels))], labels
-    return _mx_numbers(items, name, organism, holder), None
+        return None, [_mx_text(v, name, organism, holder) for v in items]
+    return [_mx_number(v, name) for v in items], None
 
 
 def _mx_matrix(data, name, organism, holder=None, allow_none=False):

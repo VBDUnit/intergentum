@@ -139,14 +139,16 @@ TEXTS = {
                     'en': 'This edit is unavailable for {format}. edit_document accepts DOCX, XLSX and PPTX. Use create_document to create a new document from markup.'},
     'edit_at': {'ru': 'Не распознан адрес правки {value!r}. Для Word используйте «paragraph:3», «after-paragraph:3», '
                       '«after-heading:Название», «append», «footer:2:default», «page-number:footer:2:default» или '
-                      '«paragraph-border:3». Для Excel доступны «Лист1!B2», «Лист1!append», «Лист1!row:5». '
+                      '«paragraph-border:3». Для Excel доступны «Лист1!B2», «Лист1!append», «Лист1!row:5», «Лист1!clear-row:5». '
                       'Для PowerPoint используйте «add-slide:#2» или «slide:2». Для замены текста укажите «text:Старая фраза».',
                 'en': 'Unknown edit address {value!r}. For Word use "paragraph:3", "after-paragraph:3", '
                       '"after-heading:Name", "append", "footer:2:default", "page-number:footer:2:default" or '
-                      '"paragraph-border:3". For Excel use "Sheet1!B2", "Sheet1!append" or "Sheet1!row:5". '
+                      '"paragraph-border:3". For Excel use "Sheet1!B2", "Sheet1!append", "Sheet1!row:5" or "Sheet1!clear-row:5". '
                       'For PowerPoint use "add-slide:#2" or "slide:2". For text replacement use "text:Old phrase".'},
     'edit_not_found': {'ru': 'текст «{text}» в документе не найден.',
                        'en': 'text "{text}" is not in the document.'},
+    'edit_row_content': {'ru': 'Для row и clear-row оставьте content пустым. Для записи значения укажите адрес ячейки.',
+                         'en': 'Leave content empty for row and clear-row. To write a value, specify the cell address.'},
     'edit_slide_content': {'ru': 'Для перемещения слайда укажите в content «to:номер». Пустой content удаляет слайд.',
                            'en': 'To move a slide, set content to "to:number". Empty content deletes the slide.'},
     'edit_input': {'ru': 'Не удалось выполнить правку по адресу {at!r}. {error}',

@@ -828,6 +828,23 @@ def implied_start_point(commands):
         return (0.0, source[1])
     return None
 
+
+def markdown_literal(value, *, cell=False):
+    """Quote data before adding Markdown structure. Decode entities only after tokenization."""
+    value = value.replace("\r\n", "\n").replace("\r", "\n")
+    out = []
+    for i, char in enumerate(value):
+        if char == "\n":
+            out.append("<br>" if cell else "\n")
+        elif char == "|" and cell:
+            out.append("\\|")
+        elif (char in "&<>\\`*_[]" or (cell and
+              ((i == 0 and char in "='^") or (char.isspace() and i in (0, len(value)-1))))):
+            out.append("&#%d;" % ord(char))
+        else:
+            out.append(char)
+    return "".join(out)
+
 # ---- core_opc ----
 from xml.parsers import expat as opc_expat
 
@@ -1478,6 +1495,7 @@ class MicroimgOrganism(object):
         self._budget = budget
         self._mi = mi
         self._note = note
+        self._refusal = None
         self._op_num = 0
         self._totals = {}
 
@@ -1495,19 +1513,30 @@ class MicroimgOrganism(object):
         return attr
 
     # --- серотонин -----------------------------------------------------
+    def _request(self, operation, *args):
+        # A decoder may translate an arbitrary Exception to an image error,
+        # or recover from it. Neither changes a refusal by the caller.
+        if self._refusal is not None:
+            raise self._refusal
+        try:
+            return operation(*args)
+        except Exception as refusal:
+            self._refusal = refusal
+            raise
+
     def stress(self, n=1):
-        self._budget.stress(n)
+        self._request(self._budget.stress, n)
 
     spend = stress
 
     def bit_gate(self, x, keep=24):
         extra = int(x).bit_length() - keep
         if extra > 0:
-            self._budget.stress(extra * extra)
+            self.stress(extra * extra)
 
     @contextmanager
     def descend(self):
-        self._budget.descend()
+        self._request(self._budget.descend)
         try:
             yield self
         finally:
@@ -1515,11 +1544,11 @@ class MicroimgOrganism(object):
 
     def note_repair(self, reason):
         if self._note is not None:
-            self._note(reason)
+            self._request(self._note, reason)
 
     # --- кортизол -------------------------------------------------------
     def charge(self, n):
-        self._budget.charge(n)
+        self._request(self._budget.charge, n)
 
     def release(self, n):
         self._budget.release(n)
@@ -1533,24 +1562,24 @@ class MicroimgOrganism(object):
             self._budget.settle(mark)
 
     def alloc_bytes(self, n):
-        self._budget.charge(n)
+        self.charge(n)
         return bytearray(n)
 
     def alloc_ints32(self, n):
-        self._budget.charge(n * 4)
+        self.charge(n * 4)
         return array.array("i", bytes(4 * n))
 
     def alloc_uint16(self, n):
-        self._budget.charge(n * 2)
+        self.charge(n * 2)
         return array.array("H", bytes(2 * n))
 
     def alloc_intlist(self, n, fill=0):
-        self._budget.charge(n * self._INT_COST)
+        self.charge(n * self._INT_COST)
         return [fill] * n
 
     # --- ворота фазы ------------------------------------------------------
     def require_geometry(self, width, height, fmt):
-        self._budget.stress(1)
+        self.stress(1)
         if width <= 0 or height <= 0:
             raise getattr(self._mi, "MalformedError", ValueError)(
                 "non-positive dimensions %dx%d" % (width, height))
@@ -1559,13 +1588,13 @@ class MicroimgOrganism(object):
         pixels = width * height
         need = pixels * self._WORST_BPP
         # Пробный заряд: упрётся в потолок кортизола ДО выделения (§25).
-        self._budget.charge(need)
+        self.charge(need)
         self._budget.release(need)
         return pixels
 
     def expect_decode(self, *args, **kwargs):
         # НИЧЕГО: серотонин только списывается, потолок статичен.
-        self._budget.stress(1)
+        self.stress(1)
 
     # --- только чтение ----------------------------------------------------
     @property
@@ -1591,7 +1620,7 @@ class MicroimgOrganism(object):
         # сохраняя текущий объём и проверку потолка.
         if value > self._budget.memory_peak:
             extra = value - self._budget.memory_live
-            self._budget.charge(extra)
+            self.charge(extra)
             self._budget.release(extra)
 
     max_pixels = None
@@ -1609,6 +1638,7 @@ def microimg_call(budget, mi, fn, *args, **kwargs):
     budget.stress(1)
     mi_limit = getattr(mi, "LimitExceededError", ())
     mi_image = getattr(mi, "ImageError", ())
+    bridge = kwargs.get("homeostasis")
     mark = budget.memory_live
     try:
         return fn(*args, **kwargs)
@@ -1626,6 +1656,9 @@ def microimg_call(budget, mi, fn, *args, **kwargs):
         return None
     finally:
         budget.settle(mark)
+        if isinstance(bridge, MicroimgOrganism) and bridge._refusal is not None:
+            refusal, bridge._refusal = bridge._refusal, None
+            raise refusal from None
 
 # ---- core_svgsize ----
 _SVGSIZE_ROOT = re.compile(r"<svg\b[^>]*", re.I)
@@ -2711,7 +2744,7 @@ def tokenize(src, budget):
 
 
 # Элементы, содержимое которых — сырой текст (как <script>/<style> в HTML).
-_RAWTEXT_TAGS = frozenset(("blob", "md"))
+_RAWTEXT_TAGS = frozenset(("blob", "md", "script", "style"))
 
 
 def _read_rawtext(src, i, n, tag, budget):
@@ -4894,6 +4927,17 @@ def _autolink_href(inner):
     return None
 
 
+_MD_ENTITY = re.compile(r"&#([0-9]{1,7});|&(lt|gt|amp|quot|apos);")
+_MD_NAMES = {"lt": "<", "gt": ">", "amp": "&", "quot": '"', "apos": "'"}
+
+
+def _md_entity(match):
+    if match[2]:
+        return _MD_NAMES[match[2]]
+    n = int(match[1])
+    return chr(n) if 32 <= n <= 0x10ffff and not 0xd800 <= n <= 0xdfff or n == 9 else match[0]
+
+
 def _inline_segments(s):
     """markdown-инлайн -> список сегментов (текст, bold, italic, code).
 
@@ -4911,7 +4955,13 @@ def _inline_segments(s):
 
     while i < n:
         c = s[i]
-        if c == "`":
+        if c == "&" and (entity := _MD_ENTITY.match(s, i)):
+            buf.append(_md_entity(entity))
+            i = entity.end()
+        elif c == "\\" and i+1 < n and s[i+1] in "\\`*_[]|<>":
+            buf.append(s[i+1])
+            i += 2
+        elif c == "`":
             flush()
             j = s.find("`", i + 1)
             if j == -1:
@@ -4925,6 +4975,11 @@ def _inline_segments(s):
             if close != -1:
                 inner = s[i + 1:close]
                 low = inner.lstrip().lower()
+                if low in ("br", "br/", "br /"):
+                    flush()
+                    segs.append(("\n", bold, ital, False, None))
+                    i = close + 1
+                    continue
                 if low.startswith("img ") or low.startswith("img/") or low == "img":
                     flush()
                     # raw-сегмент: href="raw:" + полный тег, _inline выведет как есть
@@ -4951,7 +5006,7 @@ def _inline_segments(s):
                         buf.pop()               # убрать '!' из текста
                     flush()
                     label = s[i + 1:close]
-                    url = s[close + 2:url_end]
+                    url = _MD_ENTITY.sub(_md_entity, s[close + 2:url_end])
                     if is_img:
                         # картинка: текст = alt, href помечен префиксом img:
                         segs.append((label or " ", False, False, False,
@@ -4982,7 +5037,9 @@ def _inline(s):
         if linked:
             out.append('<a href="%s">' % xml_attr(target.href))
         for text, bold, italic, code, _target in segments:
-            if code:
+            if text == "\n" and not code:
+                out.append("<br/>")
+            elif code:
                 out.append("<code>" + xml_escape(text) + "</code>")
             elif target == "\x00raw":
                 out.append(text)
@@ -5026,21 +5083,34 @@ def _same_list_kind(lines_a, lines_b):
     return a is not None and a == b
 
 
-def _mdh_split_row(line):
+def _mdh_split_row(line, *, merge_markers=False):
     t = line.strip()
     if t.startswith("|"):
         t = t[1:]
-    if t.endswith("|"):
-        t = t[:-1]
     cells, buf, i = [], [], 0
+    boundary = False
     while i < len(t):
         c = t[i]
+        boundary = False
         if c == "\\" and i + 1 < len(t):
-            buf.append(t[i + 1]); i += 2; continue
+            nxt = t[i + 1]
+            if merge_markers and nxt in "^<":
+                buf.append("\x00" + nxt)
+            elif nxt in ("|", "\\"):
+                buf.append(nxt)
+            else:
+                buf.extend((c, nxt))
+            i += 2
+            continue
         if c == "|":
-            cells.append("".join(buf).strip()); buf = []; i += 1; continue
-        buf.append(c); i += 1
-    cells.append("".join(buf).strip())
+            cells.append("".join(buf).strip())
+            buf = []
+            boundary = True
+        else:
+            buf.append(c)
+        i += 1
+    if not boundary:
+        cells.append("".join(buf).strip())
     return cells
 
 
@@ -5080,8 +5150,17 @@ def _split_atx(chunks):
     «# Итоги\nТекст» давал заголовок «Итоги Текст»)."""
     for raw in chunks:
         part = []
-        for line in raw.split("\n"):
-            if line.lstrip().startswith("#"):
+        lines = raw.split("\n")
+        in_table = False
+        for index, line in enumerate(lines):
+            begins = ("|" in line and index+1 < len(lines) and "|" in lines[index+1]
+                      and _mdh_is_table_sep(_mdh_split_row(lines[index+1])))
+            if begins or (in_table and "|" not in line):
+                if part:
+                    yield "\n".join(part)
+                    part = []
+                in_table = begins
+            if line.lstrip().startswith("#") and not in_table:
                 if part:
                     yield "\n".join(part)
                 yield line
@@ -5216,6 +5295,92 @@ def _emit_table(header, aligns, body):
         parts.append("<tr>%s</tr>" % rc)
     parts.append("</table>")
     return "".join(parts)
+
+
+def markdown_table(rows, budget):
+    """Emit already escaped cells; bound rectangular expansion before padding ragged rows."""
+    budget.stress(1)
+    if not rows:
+        return ""
+    width = max(1, max(map(len, rows)))
+    size = (len(rows) + 1) * width
+    budget.stress(size)
+    budget.charge(8 * size)
+    lines = []
+    for i, row in enumerate(rows):
+        budget.stress(1 + len(row))
+        lines.append("| " + " | ".join(row + [""] * (width-len(row))) + " |")
+        if not i:
+            lines.append("| " + " | ".join(["---"] * width) + " |")
+    return "\n".join(lines)
+
+
+def markdown_from_html(source, budget):
+    """Convert the project HTML tree to blocks. No resource resolver or executable content."""
+    budget.stress(1)
+    budget.stress(len(source))
+    source = re.sub(r"^\s*<!doctype\s+html\s*>", "", source, flags=re.I)
+    source = re.sub(r"&(?![A-Za-z]+;|#(?:\d+|[xX][0-9a-fA-F]+);)", "&amp;", source)
+    root = parse_tree(source, budget, void_tags=frozenset(("br","hr","img","link","meta","input","source","wbr")))
+    ignored = ("head", "style", "script", "template", "iframe", "object")
+
+    def render(node, cell=False):
+        budget.stress(1)
+        if node.kind == "text":
+            return markdown_literal(" ".join(node.text.splitlines()), cell=cell)
+        tag = node.tag
+        if tag in ignored:
+            return ""
+        if tag == "br":
+            return "<br>"
+        if tag == "img":
+            return markdown_literal(node.attrs.get("alt", ""), cell=cell)
+        if tag == "table":
+            if cell:
+                raise MalformedError("Nested tables need HTML. Use the HTML input directly.")
+            rows = []
+            for group in node.children:
+                if group.tag == "caption":
+                    raise MalformedError("A table caption needs HTML. Use the HTML input directly.")
+                for row in (group.children if group.tag in ("thead", "tbody", "tfoot") else [group]):
+                    budget.stress(1)
+                    if row.tag != "tr":
+                        continue
+                    values = []
+                    for item in row.children:
+                        if item.tag not in ("th", "td"):
+                            continue
+                        if any(item.attrs.get(name, "1") != "1" for name in ("rowspan", "colspan")):
+                            raise MalformedError("Markdown cannot preserve merged cells. Use the HTML input directly.")
+                        values.append(render(item, True).strip())
+                    rows.append(values)
+            return "\n\n" + markdown_table(rows, budget) + "\n\n"
+        if tag in ("ul", "ol"):
+            lines = []
+            for item in node.children:
+                if item.tag == "li":
+                    prefix = "- " if tag == "ul" else str(len(lines)+1) + ". "
+                    lines.append(prefix + render(item, cell).strip())
+            return "\n\n" + "\n".join(lines) + "\n\n"
+        content = "".join(render(child, cell) for child in node.children)
+        if tag == "a" and node.attrs.get("href"):
+            href = node.attrs["href"].strip()
+            if re.match(r"(?i)^(javascript|data|vbscript):", href):
+                return content
+            target = "".join("&#%d;" % ord(c) if c in "()&| " else c for c in href)
+            return "[" + (content or markdown_literal(href, cell=cell)) + "](" + target + ")"
+        if tag in ("b", "strong", "em", "i"):
+            mark = "**" if tag in ("b","strong") else "*"
+            return mark + content + mark
+        if tag in ("h1","h2","h3","h4","h5","h6"):
+            return "\n\n" + "#" * int(tag[1]) + " " + content.strip() + "\n\n"
+        if tag in ("p","div","section","article","main","header","footer"):
+            return "\n\n" + content.strip() + "\n\n"
+        if tag in ("td","th"):
+            return re.sub(r"\n+", "<br>", content.strip())
+        return content
+
+    return re.sub(r"\n[ \t]*\n(?:[ \t]*\n)*", "\n\n", render(root)).strip()
 
 # ---- ir_providers ----
 def ir_profile_of(profile):

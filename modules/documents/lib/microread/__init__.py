@@ -839,6 +839,23 @@ def implied_start_point(commands):
         return (0.0, source[1])
     return None
 
+
+def markdown_literal(value, *, cell=False):
+    """Quote data before adding Markdown structure. Decode entities only after tokenization."""
+    value = value.replace("\r\n", "\n").replace("\r", "\n")
+    out = []
+    for i, char in enumerate(value):
+        if char == "\n":
+            out.append("<br>" if cell else "\n")
+        elif char == "|" and cell:
+            out.append("\\|")
+        elif (char in "&<>\\`*_[]" or (cell and
+              ((i == 0 and char in "='^") or (char.isspace() and i in (0, len(value)-1))))):
+            out.append("&#%d;" % ord(char))
+        else:
+            out.append(char)
+    return "".join(out)
+
 # ---- core_opc ----
 from xml.parsers import expat as opc_expat
 
@@ -1489,6 +1506,7 @@ class MicroimgOrganism(object):
         self._budget = budget
         self._mi = mi
         self._note = note
+        self._refusal = None
         self._op_num = 0
         self._totals = {}
 
@@ -1506,19 +1524,30 @@ class MicroimgOrganism(object):
         return attr
 
     # --- серотонин -----------------------------------------------------
+    def _request(self, operation, *args):
+        # A decoder may translate an arbitrary Exception to an image error,
+        # or recover from it. Neither changes a refusal by the caller.
+        if self._refusal is not None:
+            raise self._refusal
+        try:
+            return operation(*args)
+        except Exception as refusal:
+            self._refusal = refusal
+            raise
+
     def stress(self, n=1):
-        self._budget.stress(n)
+        self._request(self._budget.stress, n)
 
     spend = stress
 
     def bit_gate(self, x, keep=24):
         extra = int(x).bit_length() - keep
         if extra > 0:
-            self._budget.stress(extra * extra)
+            self.stress(extra * extra)
 
     @contextmanager
     def descend(self):
-        self._budget.descend()
+        self._request(self._budget.descend)
         try:
             yield self
         finally:
@@ -1526,11 +1555,11 @@ class MicroimgOrganism(object):
 
     def note_repair(self, reason):
         if self._note is not None:
-            self._note(reason)
+            self._request(self._note, reason)
 
     # --- кортизол -------------------------------------------------------
     def charge(self, n):
-        self._budget.charge(n)
+        self._request(self._budget.charge, n)
 
     def release(self, n):
         self._budget.release(n)
@@ -1544,24 +1573,24 @@ class MicroimgOrganism(object):
             self._budget.settle(mark)
 
     def alloc_bytes(self, n):
-        self._budget.charge(n)
+        self.charge(n)
         return bytearray(n)
 
     def alloc_ints32(self, n):
-        self._budget.charge(n * 4)
+        self.charge(n * 4)
         return array.array("i", bytes(4 * n))
 
     def alloc_uint16(self, n):
-        self._budget.charge(n * 2)
+        self.charge(n * 2)
         return array.array("H", bytes(2 * n))
 
     def alloc_intlist(self, n, fill=0):
-        self._budget.charge(n * self._INT_COST)
+        self.charge(n * self._INT_COST)
         return [fill] * n
 
     # --- ворота фазы ------------------------------------------------------
     def require_geometry(self, width, height, fmt):
-        self._budget.stress(1)
+        self.stress(1)
         if width <= 0 or height <= 0:
             raise getattr(self._mi, "MalformedError", ValueError)(
                 "non-positive dimensions %dx%d" % (width, height))
@@ -1570,13 +1599,13 @@ class MicroimgOrganism(object):
         pixels = width * height
         need = pixels * self._WORST_BPP
         # Пробный заряд: упрётся в потолок кортизола ДО выделения (§25).
-        self._budget.charge(need)
+        self.charge(need)
         self._budget.release(need)
         return pixels
 
     def expect_decode(self, *args, **kwargs):
         # НИЧЕГО: серотонин только списывается, потолок статичен.
-        self._budget.stress(1)
+        self.stress(1)
 
     # --- только чтение ----------------------------------------------------
     @property
@@ -1602,7 +1631,7 @@ class MicroimgOrganism(object):
         # сохраняя текущий объём и проверку потолка.
         if value > self._budget.memory_peak:
             extra = value - self._budget.memory_live
-            self._budget.charge(extra)
+            self.charge(extra)
             self._budget.release(extra)
 
     max_pixels = None
@@ -1620,6 +1649,7 @@ def microimg_call(budget, mi, fn, *args, **kwargs):
     budget.stress(1)
     mi_limit = getattr(mi, "LimitExceededError", ())
     mi_image = getattr(mi, "ImageError", ())
+    bridge = kwargs.get("homeostasis")
     mark = budget.memory_live
     try:
         return fn(*args, **kwargs)
@@ -1637,6 +1667,9 @@ def microimg_call(budget, mi, fn, *args, **kwargs):
         return None
     finally:
         budget.settle(mark)
+        if isinstance(bridge, MicroimgOrganism) and bridge._refusal is not None:
+            refusal, bridge._refusal = bridge._refusal, None
+            raise refusal from None
 
 # ---- core_svgsize ----
 _SVGSIZE_ROOT = re.compile(r"<svg\b[^>]*", re.I)
@@ -9129,6 +9162,16 @@ class XmlNode:
         self.parent = None
         self._nsc = None            # кэш карты префикс->URI (лениво)
 
+    def detach(self):
+        """Unlink both directions, returning the original sibling position."""
+        parent = self.parent
+        if parent is None:
+            raise MalformedError("cannot detach root")
+        index = parent.children.index(self)
+        parent.children.pop(index)
+        self.parent = None
+        return parent, index
+
     def is_element(self):
         return self.kind == _ELEM
 
@@ -14606,6 +14649,7 @@ def master_style_for(master_xml, ph_type, *, budget):
 
 def pptx_body_properties(shape, matches, budget):
     """Resolve the text frame properties in master, layout and shape order."""
+    budget.stress(1)
     body = empty_body()
     for match in reversed(matches):
         if match is not None:
@@ -14629,10 +14673,13 @@ def pptx_text_levels(defaults, master, ph_type, matches, shape, budget):
     return merge_level_maps(*chain)
 
 
-def dml_paragraph_props(ppr, levels, budget):
+def dml_paragraph_props(ppr, levels, budget, shape_color=None):
+    """Apply the shape style before local paragraph defaults and run overrides."""
     budget.stress(1)
     lvl = (attr_int(ppr, "lvl") or 0) + 1
     inherited = levels.get(lvl) or levels.get(1) or empty_props()
+    if shape_color is not None:
+        inherited = merge_props(inherited, {"color": shape_color})
     return merge_props(inherited, parse_lvl_props(ppr, budget=budget))
 
 
@@ -17847,7 +17894,7 @@ class _DocxRenderer:
                     self.ready.extend(self.builder.on_page_break())
             else:
                 self._ensure_para_prefix()
-                self._emit_text("  \n")
+                self._emit_text("<br>" if self._cell is not None else "  \n")
         elif ln == "lastRenderedPageBreak":
             if self._cell is None:
                 self.ready.extend(self.builder.on_page_break())
@@ -17994,7 +18041,7 @@ class _DocxRenderer:
             return
         if self._cell is not None:
             self._ensure_para_prefix()
-            wrapped = self._wrap(md_escape(s))
+            wrapped = self._wrap(markdown_literal(s, cell=True))
             self._emit_text(wrapped)
         elif self._para_started:
             self._ensure_para_prefix()
@@ -18045,7 +18092,7 @@ class _DocxRenderer:
             return
 
         def fmt_cell(c):
-            c = c.replace("|", "\\|").replace("\n", " ").strip()
+            c = c.strip().replace("\n", "<br>")
             return c if c else " "
 
         lines = []
@@ -18870,7 +18917,7 @@ def emit_region(cells, radius, budget, cfg, state):
 
 
 def _md_cell(text):
-    return text.replace("|", "\\|").replace("\n", " ")
+    return markdown_literal(text, cell=True)
 
 
 def _office_font_css(font):
@@ -21357,15 +21404,15 @@ def _pptx_text_styles(budget, xml, defaults, table_styles, layout, master, theme
         for para in body.elements():
             if not para.matches(a, "p"):
                 continue
-            paragraph = dml_paragraph_props(para.first_ns(a, "pPr"), levels, budget)
+            paragraph = dml_paragraph_props(para.first_ns(a, "pPr"), levels, budget, shape_color)
             for run in para.elements():
                 if run.local() not in ("r", "fld", "br"):
                     continue
                 budget.stress(1)
                 index += 1
                 rpr = run.first_ns(a, "rPr")
-                eff, direct = dml_run_props(rpr, paragraph, budget)
-                color = direct["color"] or shape_color or paragraph["color"]
+                eff, _ = dml_run_props(rpr, paragraph, budget)
+                color = eff["color"]
                 fg = opaque(color)
                 highlight = rpr.first_ns(a, "highlight") if rpr is not None else None
                 bg = opaque(highlight) if highlight is not None else backing
@@ -21851,7 +21898,7 @@ class _PptxSlide:
             return
 
         def fc(c):
-            c = c.replace("|", "\\|").replace("\n", " ").strip()
+            c = markdown_literal(c, cell=True)
             return c if c else " "
         lines = []
         head = rows[0]

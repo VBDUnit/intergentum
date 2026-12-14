@@ -276,11 +276,11 @@ def edit_at():
                                                                  node('num.in_range', min=1, max=1048576))))))
     sheet = all_of(length(1, 31), node('str.contains_none_of_chars', chars=':\\/?*[]' + CONTROL))
     xlsx = all_of(
-        length(2, 48), parts_at_most(['!'], 2),
+        length(2, 49), parts_at_most(['!'], 2),
         any_of(node('str.contains_none_of_chars', chars='!'),
                node('str.split_nth_asserts', separators=['!'], n=1, inner=sheet)),
         node('str.split_nth_asserts', separators=['!'], n=1, from_end=True,
-             inner=any_of(values(('append',)), numbered(('row',), 1048576), cell)))
+             inner=any_of(values(('append',)), numbered(('row', 'clear-row'), 1048576), cell)))
     replace = all_of(node('str.starts_with', prefix='text:', case_sensitive=False), length(6, NOTE_CHARS))
     return all_of(length(2, NOTE_CHARS),
                   any_of(all_of(node('str.starts_with', prefix='add-sheet:', case_sensitive=False),

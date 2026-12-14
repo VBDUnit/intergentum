@@ -85,30 +85,40 @@ class Session:
 
     # --------------------------------------------------------------- figures
 
-    def _make_figure(self, figsize, dpi, facecolor, num=None):
+    def _make_figure(self, figsize, dpi, facecolor, num=None, *, grid=None, ignored=()):
+        """Only publish a new figure after its initial grid and options succeeded."""
+        if num is not None:
+            current = self.find_figure(num)
+            if current is not None:
+                # Activation reorders the session. Pay before touching the figure.
+                self.organism.stress(1 + len(self._figures))
+                if grid is not None:
+                    rows = current.add_grid(*grid)
+                self._activate(current, prepaid=True)
+                return current if grid is None else (current, rows)
+        self.organism.stress(1 + len(self._figures))
         figure = _mx_Figure(self, self.organism,
                             figsize=(6.4, 4.8) if figsize is None else figsize,
                             dpi=dpi, facecolor=facecolor, theme=self._theme)
-        self.organism.stress(1 + len(self._figures))
+        try:
+            for key in ignored:
+                figure._mx_ignored("figure" if grid is None else "subplots", key)
+            if grid is not None:
+                rows = figure.add_grid(*grid)
+        except BaseException:
+            figure._release()
+            raise
         figure.number = num if type(num) is int else max((f.number for f in self._figures), default=0) + 1
         figure.label = num if isinstance(num, str) else ""
         self._figures.append(figure)
         self._figure = figure
-        self._axes = None
-        return figure
+        self._axes = figure.current_axes
+        return figure if grid is None else (figure, rows)
 
     @_mx_public
     def figure(self, figsize=None, dpi=100, facecolor=None, num=None, **kwargs):
         """A new figure, which becomes the current one."""
-        if num is not None:
-            current = self.find_figure(num)
-            if current is not None:
-                self._activate(current)
-                return current
-        figure = self._make_figure(figsize, dpi, facecolor, num)
-        for key in kwargs:
-            figure._mx_ignored("figure", key)
-        return figure
+        return self._make_figure(figsize, dpi, facecolor, num, ignored=kwargs)
 
     def find_figure(self, key):
         self.organism.stress(1 + len(self._figures))
@@ -119,8 +129,9 @@ class Session:
         return next((f for f in self._figures if
                      (f.number if type(key) is int else f.label) == key), None)
 
-    def _activate(self, figure):
-        self.organism.stress(1 + len(self._figures))
+    def _activate(self, figure, *, prepaid=False):
+        if not prepaid:
+            self.organism.stress(1 + len(self._figures))
         self._figures.remove(figure)
         self._figures.append(figure)
         self._figure = figure
@@ -135,12 +146,11 @@ class Session:
         One axes when 1x1 and squeeze is on; a row or column as a list when
         one dimension is 1; otherwise a grid indexed a[i][j] or a[i, j].
         """
-        figure = self.figure(figsize=figsize, dpi=dpi, num=kwargs.pop("num", None))
-        for key in kwargs:
-            figure._mx_ignored("subplots", key)
-        rows = figure.add_grid(nrows, ncols, projection)
+        squeeze = _mx_flag(squeeze, "squeeze")
+        figure, rows = self._make_figure(figsize, dpi, None, kwargs.pop("num", None),
+                                         grid=(nrows, ncols, projection), ignored=kwargs)
         self._axes = figure.current_axes = rows[0][0]
-        if _mx_flag(squeeze, "squeeze"):
+        if squeeze:
             if len(rows) == 1 and len(rows[0]) == 1:
                 return figure, rows[0][0]
             if len(rows) == 1:
@@ -199,12 +209,15 @@ class Session:
     def _mx_forget(self, figure):
         """A figure closed: drop it, and if it was current, the most recent
         figure still open becomes current, as in matplotlib."""
-        self.organism.stress(len(self._figures) + 1)
+        # Figure.close() has already released the data. A failed charge must
+        # never leave this session pointing to a released figure.
+        cost = len(self._figures) + 1
         if figure in self._figures:
             self._figures.remove(figure)
         if figure is self._figure:
             self._figure = self._figures[-1] if self._figures else None
             self._axes = self._figure.current_axes if self._figure else None
+        self.organism.stress(cost)
 
     @_mx_public
     def savefig(self, fname=None, **kwargs):
@@ -224,15 +237,22 @@ class Session:
     def set_style_profile(self, name):
         """The look for figures created from now on: 'clean' (default),
         'default' (matplotlib's), 'ggplot', 'fivethirtyeight'."""
+        self._mx_apply_profile(name)
+
+    def _mx_apply_profile(self, name):
+        # Shared by the paid setter and by cleanup of a scoped style. Cleanup
+        # must restore the previous profile before the host can interrupt it.
         self._theme = _mx_choice(name, "name", _mx_theme_names())
 
     @_mx_public
     def linspace(self, start, stop, num=50, endpoint=True):
-        return _mx_linspace(start, stop, num, endpoint, self.organism)
+        with self.organism.scope():
+            return _mx_linspace(start, stop, num, endpoint, self.organism)
 
     @_mx_public
     def arange(self, start, stop=None, step=1):
-        return _mx_arange(start, stop, step, self.organism)
+        with self.organism.scope():
+            return _mx_arange(start, stop, step, self.organism)
 
     # --------------------------------------------- the current axes, pyplot
 
@@ -341,12 +361,12 @@ class Session:
         return self.gca().set_title(label, **kwargs)
 
     @_mx_public
-    def xlim(self, left=None, right=None):
-        return self.gca().set_xlim(left, right)
+    def xlim(self, left=None, right=None, auto=False):
+        return self.gca().set_xlim(left, right, auto)
 
     @_mx_public
-    def ylim(self, bottom=None, top=None):
-        return self.gca().set_ylim(bottom, top)
+    def ylim(self, bottom=None, top=None, auto=False):
+        return self.gca().set_ylim(bottom, top, auto)
 
     @_mx_public
     def xscale(self, value, **kwargs):
@@ -358,12 +378,25 @@ class Session:
 
     @_mx_public
     def xticks(self, ticks=None, labels=None, **kwargs):
-        if ticks is None:
-            if labels is not None or kwargs:
-                self.gcf()._mx_warn(
-                    "xticks: labels and options need tick positions")
-            return None
-        return self.gca().set_xticks(ticks, labels, **kwargs)
+        axes = self.gca()
+        if ticks is not None:
+            axes.set_xticks(ticks,labels,**kwargs)
+        elif labels is not None:
+            raise InputError("xticks: labels need tick positions")
+        elif kwargs:
+            axes.tick_params("x", **kwargs)
+        return axes.ticks("x")
+
+    @_mx_public
+    def yticks(self, ticks=None, labels=None, **kwargs):
+        axes = self.gca()
+        if ticks is not None:
+            axes.set_yticks(ticks,labels,**kwargs)
+        elif labels is not None:
+            raise InputError("yticks: labels need tick positions")
+        elif kwargs:
+            axes.tick_params("y", **kwargs)
+        return axes.ticks("y")
 
     @_mx_public
     def grid(self, visible=True, which="major", axis="both", **kwargs):

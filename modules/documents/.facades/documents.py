@@ -19,6 +19,11 @@ if _LIBS not in sys.path:
 
 _spec = importlib.util.spec_from_file_location('documents_documentsfacade', os.path.join(_HERE, '_documentsfacade.py'))
 _facade = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_facade)
+# The support module is private to the facades, outside the installed libraries.
+sys.path.insert(0, _HERE)
+try:
+    _spec.loader.exec_module(_facade)
+finally:
+    sys.path.remove(_HERE)
 
 ФАСАД = _facade.ФАСАД

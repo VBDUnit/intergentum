@@ -568,7 +568,10 @@ def edit(data, steps, password=None, *, images=None):
             commands.append_row(step['sheet'] or _first_sheet(commands), list(step['values']), formulas=step.get('formulas', False))
             done.append(len(step['values']))
         elif op == 'delete_row':
-            commands.delete_row(step['sheet'] or _first_sheet(commands), int(step['row']))
+            commands.delete_row(step['sheet'] or _first_sheet(commands), step['row'])
+            done.append(step['row'])
+        elif op == 'clear_row':
+            commands.clear_row(step['sheet'] or _first_sheet(commands), step['row'])
             done.append(step['row'])
         elif op == 'insert_paragraph':
             commands.insert_paragraph(int(step['index']), step['text'], style=step.get('style'))

@@ -843,6 +843,23 @@ def implied_start_point(commands):
         return (0.0, source[1])
     return None
 
+
+def markdown_literal(value, *, cell=False):
+    """Quote data before adding Markdown structure. Decode entities only after tokenization."""
+    value = value.replace("\r\n", "\n").replace("\r", "\n")
+    out = []
+    for i, char in enumerate(value):
+        if char == "\n":
+            out.append("<br>" if cell else "\n")
+        elif char == "|" and cell:
+            out.append("\\|")
+        elif (char in "&<>\\`*_[]" or (cell and
+              ((i == 0 and char in "='^") or (char.isspace() and i in (0, len(value)-1))))):
+            out.append("&#%d;" % ord(char))
+        else:
+            out.append(char)
+    return "".join(out)
+
 # ---- core_opc ----
 from xml.parsers import expat as opc_expat
 
@@ -1493,6 +1510,7 @@ class MicroimgOrganism(object):
         self._budget = budget
         self._mi = mi
         self._note = note
+        self._refusal = None
         self._op_num = 0
         self._totals = {}
 
@@ -1510,19 +1528,30 @@ class MicroimgOrganism(object):
         return attr
 
     # --- серотонин -----------------------------------------------------
+    def _request(self, operation, *args):
+        # A decoder may translate an arbitrary Exception to an image error,
+        # or recover from it. Neither changes a refusal by the caller.
+        if self._refusal is not None:
+            raise self._refusal
+        try:
+            return operation(*args)
+        except Exception as refusal:
+            self._refusal = refusal
+            raise
+
     def stress(self, n=1):
-        self._budget.stress(n)
+        self._request(self._budget.stress, n)
 
     spend = stress
 
     def bit_gate(self, x, keep=24):
         extra = int(x).bit_length() - keep
         if extra > 0:
-            self._budget.stress(extra * extra)
+            self.stress(extra * extra)
 
     @contextmanager
     def descend(self):
-        self._budget.descend()
+        self._request(self._budget.descend)
         try:
             yield self
         finally:
@@ -1530,11 +1559,11 @@ class MicroimgOrganism(object):
 
     def note_repair(self, reason):
         if self._note is not None:
-            self._note(reason)
+            self._request(self._note, reason)
 
     # --- кортизол -------------------------------------------------------
     def charge(self, n):
-        self._budget.charge(n)
+        self._request(self._budget.charge, n)
 
     def release(self, n):
         self._budget.release(n)
@@ -1548,24 +1577,24 @@ class MicroimgOrganism(object):
             self._budget.settle(mark)
 
     def alloc_bytes(self, n):
-        self._budget.charge(n)
+        self.charge(n)
         return bytearray(n)
 
     def alloc_ints32(self, n):
-        self._budget.charge(n * 4)
+        self.charge(n * 4)
         return array.array("i", bytes(4 * n))
 
     def alloc_uint16(self, n):
-        self._budget.charge(n * 2)
+        self.charge(n * 2)
         return array.array("H", bytes(2 * n))
 
     def alloc_intlist(self, n, fill=0):
-        self._budget.charge(n * self._INT_COST)
+        self.charge(n * self._INT_COST)
         return [fill] * n
 
     # --- ворота фазы ------------------------------------------------------
     def require_geometry(self, width, height, fmt):
-        self._budget.stress(1)
+        self.stress(1)
         if width <= 0 or height <= 0:
             raise getattr(self._mi, "MalformedError", ValueError)(
                 "non-positive dimensions %dx%d" % (width, height))
@@ -1574,13 +1603,13 @@ class MicroimgOrganism(object):
         pixels = width * height
         need = pixels * self._WORST_BPP
         # Пробный заряд: упрётся в потолок кортизола ДО выделения (§25).
-        self._budget.charge(need)
+        self.charge(need)
         self._budget.release(need)
         return pixels
 
     def expect_decode(self, *args, **kwargs):
         # НИЧЕГО: серотонин только списывается, потолок статичен.
-        self._budget.stress(1)
+        self.stress(1)
 
     # --- только чтение ----------------------------------------------------
     @property
@@ -1606,7 +1635,7 @@ class MicroimgOrganism(object):
         # сохраняя текущий объём и проверку потолка.
         if value > self._budget.memory_peak:
             extra = value - self._budget.memory_live
-            self._budget.charge(extra)
+            self.charge(extra)
             self._budget.release(extra)
 
     max_pixels = None
@@ -1624,6 +1653,7 @@ def microimg_call(budget, mi, fn, *args, **kwargs):
     budget.stress(1)
     mi_limit = getattr(mi, "LimitExceededError", ())
     mi_image = getattr(mi, "ImageError", ())
+    bridge = kwargs.get("homeostasis")
     mark = budget.memory_live
     try:
         return fn(*args, **kwargs)
@@ -1641,6 +1671,9 @@ def microimg_call(budget, mi, fn, *args, **kwargs):
         return None
     finally:
         budget.settle(mark)
+        if isinstance(bridge, MicroimgOrganism) and bridge._refusal is not None:
+            refusal, bridge._refusal = bridge._refusal, None
+            raise refusal from None
 
 # ---- core_svgsize ----
 _SVGSIZE_ROOT = re.compile(r"<svg\b[^>]*", re.I)
@@ -3032,7 +3065,7 @@ def tokenize(src, budget):
 
 
 # Элементы, содержимое которых — сырой текст (как <script>/<style> в HTML).
-_RAWTEXT_TAGS = frozenset(("blob", "md"))
+_RAWTEXT_TAGS = frozenset(("blob", "md", "script", "style"))
 
 
 def _read_rawtext(src, i, n, tag, budget):
@@ -5215,6 +5248,17 @@ def _autolink_href(inner):
     return None
 
 
+_MD_ENTITY = re.compile(r"&#([0-9]{1,7});|&(lt|gt|amp|quot|apos);")
+_MD_NAMES = {"lt": "<", "gt": ">", "amp": "&", "quot": '"', "apos": "'"}
+
+
+def _md_entity(match):
+    if match[2]:
+        return _MD_NAMES[match[2]]
+    n = int(match[1])
+    return chr(n) if 32 <= n <= 0x10ffff and not 0xd800 <= n <= 0xdfff or n == 9 else match[0]
+
+
 def _inline_segments(s):
     """markdown-инлайн -> список сегментов (текст, bold, italic, code).
 
@@ -5232,7 +5276,13 @@ def _inline_segments(s):
 
     while i < n:
         c = s[i]
-        if c == "`":
+        if c == "&" and (entity := _MD_ENTITY.match(s, i)):
+            buf.append(_md_entity(entity))
+            i = entity.end()
+        elif c == "\\" and i+1 < n and s[i+1] in "\\`*_[]|<>":
+            buf.append(s[i+1])
+            i += 2
+        elif c == "`":
             flush()
             j = s.find("`", i + 1)
             if j == -1:
@@ -5246,6 +5296,11 @@ def _inline_segments(s):
             if close != -1:
                 inner = s[i + 1:close]
                 low = inner.lstrip().lower()
+                if low in ("br", "br/", "br /"):
+                    flush()
+                    segs.append(("\n", bold, ital, False, None))
+                    i = close + 1
+                    continue
                 if low.startswith("img ") or low.startswith("img/") or low == "img":
                     flush()
                     # raw-сегмент: href="raw:" + полный тег, _inline выведет как есть
@@ -5272,7 +5327,7 @@ def _inline_segments(s):
                         buf.pop()               # убрать '!' из текста
                     flush()
                     label = s[i + 1:close]
-                    url = s[close + 2:url_end]
+                    url = _MD_ENTITY.sub(_md_entity, s[close + 2:url_end])
                     if is_img:
                         # картинка: текст = alt, href помечен префиксом img:
                         segs.append((label or " ", False, False, False,
@@ -5303,7 +5358,9 @@ def _inline(s):
         if linked:
             out.append('<a href="%s">' % xml_attr(target.href))
         for text, bold, italic, code, _target in segments:
-            if code:
+            if text == "\n" and not code:
+                out.append("<br/>")
+            elif code:
                 out.append("<code>" + xml_escape(text) + "</code>")
             elif target == "\x00raw":
                 out.append(text)
@@ -5347,21 +5404,34 @@ def _same_list_kind(lines_a, lines_b):
     return a is not None and a == b
 
 
-def _mdh_split_row(line):
+def _mdh_split_row(line, *, merge_markers=False):
     t = line.strip()
     if t.startswith("|"):
         t = t[1:]
-    if t.endswith("|"):
-        t = t[:-1]
     cells, buf, i = [], [], 0
+    boundary = False
     while i < len(t):
         c = t[i]
+        boundary = False
         if c == "\\" and i + 1 < len(t):
-            buf.append(t[i + 1]); i += 2; continue
+            nxt = t[i + 1]
+            if merge_markers and nxt in "^<":
+                buf.append("\x00" + nxt)
+            elif nxt in ("|", "\\"):
+                buf.append(nxt)
+            else:
+                buf.extend((c, nxt))
+            i += 2
+            continue
         if c == "|":
-            cells.append("".join(buf).strip()); buf = []; i += 1; continue
-        buf.append(c); i += 1
-    cells.append("".join(buf).strip())
+            cells.append("".join(buf).strip())
+            buf = []
+            boundary = True
+        else:
+            buf.append(c)
+        i += 1
+    if not boundary:
+        cells.append("".join(buf).strip())
     return cells
 
 
@@ -5401,8 +5471,17 @@ def _split_atx(chunks):
     «# Итоги\nТекст» давал заголовок «Итоги Текст»)."""
     for raw in chunks:
         part = []
-        for line in raw.split("\n"):
-            if line.lstrip().startswith("#"):
+        lines = raw.split("\n")
+        in_table = False
+        for index, line in enumerate(lines):
+            begins = ("|" in line and index+1 < len(lines) and "|" in lines[index+1]
+                      and _mdh_is_table_sep(_mdh_split_row(lines[index+1])))
+            if begins or (in_table and "|" not in line):
+                if part:
+                    yield "\n".join(part)
+                    part = []
+                in_table = begins
+            if line.lstrip().startswith("#") and not in_table:
                 if part:
                     yield "\n".join(part)
                 yield line
@@ -5537,6 +5616,92 @@ def _emit_table(header, aligns, body):
         parts.append("<tr>%s</tr>" % rc)
     parts.append("</table>")
     return "".join(parts)
+
+
+def markdown_table(rows, budget):
+    """Emit already escaped cells; bound rectangular expansion before padding ragged rows."""
+    budget.stress(1)
+    if not rows:
+        return ""
+    width = max(1, max(map(len, rows)))
+    size = (len(rows) + 1) * width
+    budget.stress(size)
+    budget.charge(8 * size)
+    lines = []
+    for i, row in enumerate(rows):
+        budget.stress(1 + len(row))
+        lines.append("| " + " | ".join(row + [""] * (width-len(row))) + " |")
+        if not i:
+            lines.append("| " + " | ".join(["---"] * width) + " |")
+    return "\n".join(lines)
+
+
+def markdown_from_html(source, budget):
+    """Convert the project HTML tree to blocks. No resource resolver or executable content."""
+    budget.stress(1)
+    budget.stress(len(source))
+    source = re.sub(r"^\s*<!doctype\s+html\s*>", "", source, flags=re.I)
+    source = re.sub(r"&(?![A-Za-z]+;|#(?:\d+|[xX][0-9a-fA-F]+);)", "&amp;", source)
+    root = parse_tree(source, budget, void_tags=frozenset(("br","hr","img","link","meta","input","source","wbr")))
+    ignored = ("head", "style", "script", "template", "iframe", "object")
+
+    def render(node, cell=False):
+        budget.stress(1)
+        if node.kind == "text":
+            return markdown_literal(" ".join(node.text.splitlines()), cell=cell)
+        tag = node.tag
+        if tag in ignored:
+            return ""
+        if tag == "br":
+            return "<br>"
+        if tag == "img":
+            return markdown_literal(node.attrs.get("alt", ""), cell=cell)
+        if tag == "table":
+            if cell:
+                raise MalformedError("Nested tables need HTML. Use the HTML input directly.")
+            rows = []
+            for group in node.children:
+                if group.tag == "caption":
+                    raise MalformedError("A table caption needs HTML. Use the HTML input directly.")
+                for row in (group.children if group.tag in ("thead", "tbody", "tfoot") else [group]):
+                    budget.stress(1)
+                    if row.tag != "tr":
+                        continue
+                    values = []
+                    for item in row.children:
+                        if item.tag not in ("th", "td"):
+                            continue
+                        if any(item.attrs.get(name, "1") != "1" for name in ("rowspan", "colspan")):
+                            raise MalformedError("Markdown cannot preserve merged cells. Use the HTML input directly.")
+                        values.append(render(item, True).strip())
+                    rows.append(values)
+            return "\n\n" + markdown_table(rows, budget) + "\n\n"
+        if tag in ("ul", "ol"):
+            lines = []
+            for item in node.children:
+                if item.tag == "li":
+                    prefix = "- " if tag == "ul" else str(len(lines)+1) + ". "
+                    lines.append(prefix + render(item, cell).strip())
+            return "\n\n" + "\n".join(lines) + "\n\n"
+        content = "".join(render(child, cell) for child in node.children)
+        if tag == "a" and node.attrs.get("href"):
+            href = node.attrs["href"].strip()
+            if re.match(r"(?i)^(javascript|data|vbscript):", href):
+                return content
+            target = "".join("&#%d;" % ord(c) if c in "()&| " else c for c in href)
+            return "[" + (content or markdown_literal(href, cell=cell)) + "](" + target + ")"
+        if tag in ("b", "strong", "em", "i"):
+            mark = "**" if tag in ("b","strong") else "*"
+            return mark + content + mark
+        if tag in ("h1","h2","h3","h4","h5","h6"):
+            return "\n\n" + "#" * int(tag[1]) + " " + content.strip() + "\n\n"
+        if tag in ("p","div","section","article","main","header","footer"):
+            return "\n\n" + content.strip() + "\n\n"
+        if tag in ("td","th"):
+            return re.sub(r"\n+", "<br>", content.strip())
+        return content
+
+    return re.sub(r"\n[ \t]*\n(?:[ \t]*\n)*", "\n\n", render(root)).strip()
 
 # ---- ir_providers ----
 def ir_profile_of(profile):
@@ -15732,14 +15897,15 @@ LINE_JOINS = ("miter", "round", "bevel")
 
 
 class Stroke:
-    __slots__ = ("paint", "width_pt", "dash", "cap", "join")
+    __slots__ = ("paint", "width_pt", "dash", "cap", "join", "miter_limit")
 
-    def __init__(self, paint, width_pt=1.0, dash=None, cap="butt", join="miter"):
+    def __init__(self, paint, width_pt=1.0, dash=None, cap="butt", join="miter", miter_limit=4.0):
         self.paint = paint
         self.width_pt = width_pt
         self.dash = dash               # None | [on, off, ...]
         self.cap = cap
         self.join = join
+        self.miter_limit = miter_limit
 
 
 class Shadow:
@@ -17368,7 +17534,7 @@ class SceneRasterizer:
                 pieces.append((sp, closed))
         if not pieces:
             return
-        polys = _stroke_outline(pieces, wpx, stroke.cap, stroke.join, org=org)
+        polys = _stroke_outline(pieces, wpx, stroke.cap, stroke.join, stroke.miter_limit, org=org)
         if polys:
             fill_polygons_aa(buf, W, H, polys, col, "nonzero", clip, 4, True,
                              org=org)
@@ -17715,28 +17881,10 @@ def image_losses(scene, org):
     return lost
 
 
-class _MicroimgOrg(MicroimgOrganism):
-    """Мост к microimg для слоя рендеринга: ядерный MicroimgOrganism
-    (core_microimg — ОДИН мост на все либы, никаких копий) над бюджетом
-    существа процесса. Серотонин, глубина и scope идут через САМО существо
-    (RenderOrg): у него свои счётчики — общий счётчик глубины (§15) и
-    заметки о починках остаются едиными для всего процесса.
-    """
-
-    def __init__(self, org, mi):
-        MicroimgOrganism.__init__(self, org.budget, mi, org.note_repair)
-        self._org = org
-
-    def stress(self, n=1):
-        self._org.stress(n)
-
-    spend = stress
-
-    def descend(self):
-        return self._org.descend()
-
-    def scope(self):
-        return self._org.scope()
+def _image_call(org, mi, function, data, **options):
+    """RenderOrg delegates work, depth and memory to this same budget."""
+    bridge = MicroimgOrganism(org.budget, mi, org.note_repair)
+    return microimg_call(org.budget, mi, function, data, homeostasis=bridge, **options)
 
 
 def _decode_any(kind, data, org, target=None):
@@ -17766,46 +17914,14 @@ def _decode_any(kind, data, org, target=None):
             return None
         return _render_svg_mi(data, org, target, mi)
     if mi is not None:
-        # Её вегетативный отказ перехватывается ОТДЕЛЬНО и переводится в
-        # наш (различимая паника, канон §28). Её «битый вход» — картинку
-        # не рисуем. Мост к её организму — после её поставки без
-        # expect_decode (скрытый кап); пока она живёт на своём.
-        mi_limit = getattr(mi, "LimitExceededError", ())
-        mi_image = getattr(mi, "ImageError", ())
-        try:
-            if kind in ("emf", "wmf"):
-                # Метафайл Windows -> SVG её конвертером (на НАШЕМ существе),
-                # затем наш вооружённый SVG-рендер. Без microimg метафайл
-                # не рисуется — это видно в предупреждениях сцены.
-                convert = getattr(mi, "%s_to_svg" % kind, None)
-                if convert is None:
-                    return None
-                # Под НАШИМ scope: её учёт может держать заряд за отданный
-                # результат — net-zero операции гарантирует наша сторона.
-                with org.scope():
-                    svg = convert(data, homeostasis=_MicroimgOrg(org, mi))
-                return _render_svg_mi(svg, org, target, mi) if svg else None
-            # Мост: её декодер тратит НАШЕ существо процесса (одно на всё),
-            # через переходник без копий и без поджатий (_MicroimgOrg). Под
-            # нашим scope — net-zero гарантирует наша сторона.
-            with org.scope():
-                res = mi.decode(data, want_format="bgra8",
-                                homeostasis=_MicroimgOrg(org, mi))
-        except mi_limit as exc:
-            # Источник виден по цепочке исключений (`from exc`).
-            raise LimitExceededError(str(exc)) from exc
-        except mi_image as exc:
-            # microimg ЗАВОРАЧИВАЕТ чужие исключения в свою DecodeError
-            # («unexpected LimitExceededError»). Наше истощение, пришедшее
-            # через мост, — не «битый вход»: найти его в цепочке причин и
-            # пробросить (канон §28 — паника различима). Прежде паника
-            # кортизола тонула здесь как «картинка не нарисована».
-            cause = exc
-            while cause is not None:
-                org.stress(1)             # шаг по цепочке — операция, не кеп
-                if isinstance(cause, LimitExceededError):
-                    raise cause
-                cause = cause.__cause__ or cause.__context__
+        if kind in ("emf", "wmf"):
+            convert = getattr(mi, "%s_to_svg" % kind, None)
+            if convert is None:
+                return None
+            svg = _image_call(org, mi, convert, data)
+            return _render_svg_mi(svg, org, target, mi) if svg else None
+        res = _image_call(org, mi, mi.decode, data, want_format="bgra8")
+        if res is None:
             return None
         # decode отдаёт Animation (даже для статичной картинки — один кадр),
         # пиксели лежат в кадре, а не в самом результате.
@@ -17833,28 +17949,13 @@ def _render_svg_mi(data, org, target, mi):
     org.stress(1)
     svg = data.decode("utf-8", "replace") if isinstance(data, bytes) else data
     svg = svg_fit_viewport(svg, target, org)
-    mi_limit = getattr(mi, "LimitExceededError", ())
-    mi_image = getattr(mi, "ImageError", ())
     if target:
         fit = max(int(round(target[0])), int(round(target[1])), 1)
     else:                                      # без цели — натуральный размер
         nw, nh = svg_pixel_size(svg)
         fit = max(int(nw), int(nh), 1)
-    try:
-        with org.scope():
-            canvas = mi.render_svg(svg, homeostasis=_MicroimgOrg(org, mi),
-                                   fit_max=fit)
-    except LimitExceededError:
-        raise
-    except mi_limit as exc:
-        raise LimitExceededError(str(exc)) from exc
-    except mi_image as exc:
-        cause = exc
-        while cause is not None:
-            org.stress(1)                     # шаг по цепочке — операция
-            if isinstance(cause, LimitExceededError):
-                raise cause
-            cause = cause.__cause__ or cause.__context__
+    canvas = _image_call(org, mi, mi.render_svg, svg, fit_max=fit)
+    if canvas is None:
         return None
     w = getattr(canvas, "width", 0)
     h = getattr(canvas, "height", 0)
@@ -17988,7 +18089,7 @@ def _stroke_j(s):
     if s is None:
         return None
     return {"paint": _paint_j(s.paint), "w": s.width_pt, "dash": s.dash,
-            "cap": s.cap, "join": s.join}
+            "cap": s.cap, "join": s.join, "miter_limit": s.miter_limit}
 
 
 def _decor_j(it, base):
@@ -18167,7 +18268,7 @@ def _paint_from_j(j):
 def _stroke_from_j(j):
     if j is None:
         return None
-    return Stroke(_paint_from_j(j["paint"]), j["w"], j["dash"], j["cap"], j["join"])
+    return Stroke(_paint_from_j(j["paint"]), j["w"], j["dash"], j["cap"], j["join"], j.get("miter_limit", 4.0))
 
 
 def _clip_from_j(j):
@@ -18505,6 +18606,8 @@ class SceneSvgWriter:
         ends = ((' stroke-linecap="%s"' % cap if cap in ("round", "square") else "")
                 + (' stroke-linejoin="%s"' % join if join in ("round", "bevel")
                    else ""))
+        if join == "miter" and stroke.miter_limit != 4.0:
+            ends += ' stroke-miterlimit="%g"' % stroke.miter_limit
         return ' stroke="%s" stroke-width="%g"%s%s%s' % (col, stroke.width_pt,
                                                          dash, a, ends)
 
@@ -26655,6 +26758,7 @@ class PdfPages(object):
 
     def image_resources(self, index):
         """Yield (resource path, object or inline image, local resources) for one page."""
+        self.budget.stress(1)
         page = self.models[index]
         doc, budget = self.doc, self.budget
         active = set()
@@ -26704,6 +26808,7 @@ class PdfPages(object):
 
     def image_pixels(self, source, resources):
         """Return JPEG bytes or (width, height, BGRA samples) using the PDF image decoder."""
+        self.budget.stress(1)
         if isinstance(source, bytes):
             return "jpeg", source
         def resource(kind, name):
@@ -26852,27 +26957,46 @@ def _merge_page_indices(pages, count, budget):
 # --------------------------------------------------------------------------
 # Источник: открытый PDF и его карты
 # --------------------------------------------------------------------------
-class _MergeSource(object):
-    """Открытый входной PDF: дерево страниц, именованные назначения."""
+class _PdfNavigation:
+    """Общий обход для уже открытого читателя и копировщика страниц."""
 
-    _VEG_EXEMPT = {"close": "отпуск кортизола кеша документа"}
-
-    def __init__(self, data, password, budget):
+    def __init__(self, doc, budget):
         budget.stress(1)
-        if not isinstance(data, (bytes, bytearray, memoryview)):
-            raise MalformedError("pdf data must be bytes")
-        data = bytes(data)
-        budget.stress(len(data) >> 8)
+        self.doc = doc
         self.b = budget
-        self.doc = _open_pdf(data, budget, max(budget.ceiling, 1 << 20),
-                             password)
-        self.pages = collect_page_nodes(self.doc, budget)
-        self.page_keys = [(r.num, r.gen) if isinstance(r, Ref) else None
-                          for r, _attrs in self.pages]
         self._named = None
 
-    def close(self):
-        self.doc.close()
+    def outline(self, visit):
+        self.b.stress(1)
+        root = self.doc.resolve(self.doc.catalog().get("Outlines"))
+        if not isinstance(root, dict):
+            return []
+        return self._items(root.get("First"), visit)
+
+    def _items(self, node, visit):
+        out = []
+        n = 0
+        with DescendScope(self.b):
+            while isinstance(node, Ref):
+                n += 1
+                self.b.stress(1)
+                if n > _MERGE_SIBLINGS_SANE:
+                    _excess_stress(self.b, n, _MERGE_SIBLINGS_SANE)
+                item = self.doc.resolve(node)
+                if not isinstance(item, dict):
+                    break
+                kids = self._items(item.get("First"), visit) if "First" in item else []
+                visit(item, kids, out)
+                node = item.get("Next")
+        return out
+
+    def title(self, item):
+        self.b.stress(1)
+        raw = self.doc.resolve(item.get("Title"))
+        if not isinstance(raw, (bytes, str)):
+            return ""
+        self.b.stress(len(raw))
+        return text_string(raw)
 
     def named_dests(self):
         """Имя -> назначение: /Dests каталога (§12.3.2.3, PDF 1.1) и дерево
@@ -26929,6 +27053,49 @@ class _MergeSource(object):
                 return v
             return None
 
+
+def pdf_outline(doc, page_refs, budget):
+    """Пункты открытого PDF в порядке pypdf. У внешних переходов нет местной страницы."""
+    budget.stress(1)
+    budget.stress(len(page_refs))
+    nav = _PdfNavigation(doc, budget)
+    indices = {(r.num, r.gen): i for i, r in enumerate(page_refs) if isinstance(r, Ref)}
+
+    def read(item, kids, out):
+        budget.stress(1)
+        action = doc.resolve(item.get("A"))
+        target = item.get("Dest")
+        if target is None and isinstance(action, dict) and action.get("S") == "GoTo":
+            target = action.get("D")
+        dest = nav.explicit_dest(target) if target is not None else None
+        index = None
+        if dest and isinstance(dest[0], Ref):
+            index = indices.get((dest[0].num, dest[0].gen))
+        out.append((nav.title(item), index))
+        if kids:
+            out.append(kids)
+
+    return nav.outline(read)
+
+
+class _MergeSource(_PdfNavigation):
+    """Открытый входной PDF: дерево страниц, именованные назначения."""
+
+    _VEG_EXEMPT = {"close": "отпуск кортизола кеша документа"}
+
+    def __init__(self, data, password, budget):
+        budget.stress(1)
+        if not isinstance(data, (bytes, bytearray, memoryview)):
+            raise MalformedError("pdf data must be bytes")
+        data = bytes(data)
+        budget.stress(len(data) >> 8)
+        super().__init__(_open_pdf(data, budget, max(budget.ceiling, 1 << 20), password), budget)
+        self.pages = collect_page_nodes(self.doc, budget)
+        self.page_keys = [(r.num, r.gen) if isinstance(r, Ref) else None
+                          for r, _attrs in self.pages]
+
+    def close(self):
+        self.doc.close()
 
 # --------------------------------------------------------------------------
 # Копировщик объектов в выходной файл
@@ -27137,49 +27304,33 @@ class _MergeCopier(object):
             self.out.patch(fnum, "Kids", [_OutRef(k) for k in kids])
 
     # --- закладки (§12.3.3) ---
-    def outline(self):
-        """Закладки источника -> [(заголовок-словарь, открыта, дети)]; пункт
-        без назначения на перенесённую страницу остаётся, только если под
-        ним есть перенесённые."""
+    def outline(self, warnings=None):
         self.b.stress(1)
-        cat = self.src.doc.catalog()
-        root = self.src.doc.resolve(cat.get("Outlines"))
-        if not isinstance(root, dict):
-            return []
-        return self._items(root.get("First"))
 
-    def _items(self, first):
-        out = []
-        node = first
-        n = 0
-        with DescendScope(self.b):
-            while isinstance(node, Ref):
-                n += 1
-                self.b.stress(1)
-                if n > _MERGE_SIBLINGS_SANE:
-                    _excess_stress(self.b, n, _MERGE_SIBLINGS_SANE)
-                item = self.src.doc.resolve(node)
-                if not isinstance(item, dict):
-                    break
-                kids = self._items(item.get("First"))
-                new = {}
-                for k in ("Title", "C", "F"):
-                    if k in item:
-                        new[k] = self.value(item.get(k))
-                if "Dest" in item:
-                    d = self.dest(item.get("Dest"))
-                    if d is not None:
-                        new["Dest"] = d
-                if "A" in item:
-                    a = self.action(item.get("A"))
-                    if a is not None:
-                        new["A"] = a
+        def copy(item, kids, out):
+            self.b.stress(1)
+            new = {}
+            for k in ("Title", "C", "F"):
+                if k in item:
+                    new[k] = self.value(item.get(k))
+            if "Dest" in item:
+                d = self.dest(item.get("Dest"))
+                if d is not None:
+                    new["Dest"] = d
+            if "A" in item:
+                a = self.action(item.get("A"))
+                if a is not None:
+                    new["A"] = a
+            if ("Dest" in item or "A" in item) and "Dest" not in new and "A" not in new:
+                if warnings is not None:
+                    warnings.append(self.src.title(item))
+                self.b.stress(len(kids))
+                out.extend(kids)
+            elif "Dest" in new or "A" in new or kids:
                 count = self.src.doc.resolve(item.get("Count"))
-                is_open = isinstance(count, int) and count > 0
-                if "Dest" in new or "A" in new or kids:
-                    out.append((new, is_open, kids))
-                node = item.get("Next")
-        return out
+                out.append((new, isinstance(count, int) and count > 0, kids))
+
+        return self.src.outline(copy)
 
 
 def _merge_drop_crypt(d):
@@ -27334,7 +27485,8 @@ def _pdf_real_bytes(x):
 # --------------------------------------------------------------------------
 # Сборка выходного файла из частей
 # --------------------------------------------------------------------------
-def _merge_assemble(sources, picks, budget, parts=None, page_order=None):
+def _merge_assemble(sources, picks, budget, parts=None, page_order=None,
+                    outline_plan=None, outline_warnings=None):
     """sources: [_MergeSource]; picks: [(номер источника, [номера страниц])] —
     по порядку. -> байты PDF."""
     budget.stress(1)
@@ -27375,16 +27527,38 @@ def _merge_assemble(sources, picks, budget, parts=None, page_order=None):
     used = [c for c in copiers if c.page_new]
     # закладки
     items = []
-    for si, num in first.items():
-        c = copiers[si]
-        part = parts[si] if parts is not None else None
-        children = c.outline() if part is None or part.import_outline else []
-        if part is not None and part.outline_item is not None:
-            title = b"\xfe\xff" + part.outline_item.encode("utf-16-be")
-            items.append(({"Title": title, "Dest": [_OutRef(num), _Name("Fit")]}, True, children))
-        else:
-            items.extend(children)
-        c.drain()
+    destinations = []
+    if outline_plan is None:
+        outline_plan = list(first)
+    for entry in outline_plan:
+        budget.stress(1)
+        if type(entry) is int:
+            if entry not in first:
+                raise MalformedError("invalid outline import group")
+            c = copiers[entry]
+            part = parts[entry] if parts is not None else None
+            children = c.outline(outline_warnings) if part is None or part.import_outline else []
+            if part is not None and part.outline_item is not None:
+                items.append(_outline_entry(part.outline_item, _OutRef(first[entry]), children, budget))
+            else:
+                items.extend(children)
+            c.drain()
+            continue
+        title, page, parent = entry
+        if parent is not None and (type(parent) is not int or not 0 <= parent < len(destinations)):
+            raise MalformedError("outline parent must precede its children")
+        target = items if parent is None else destinations[parent]
+        if page is None:
+            # Пропавшая цель не должна перенаправлять детей или менять их порядок.
+            if outline_warnings is not None:
+                outline_warnings.append(title)
+            destinations.append(target)
+            continue
+        if type(page) is not int or not 0 <= page < len(kids):
+            raise MalformedError("outline page out of range")
+        descendants = []
+        target.append(_outline_entry(title, kids[page], descendants, budget))
+        destinations.append(descendants)
     if items:
         catalog["Outlines"] = _merge_outline(out, items, budget)
         catalog["PageMode"] = _Name("UseOutlines")
@@ -27400,23 +27574,25 @@ def _merge_assemble(sources, picks, budget, parts=None, page_order=None):
     return out.build(catalog_num)
 
 
+def _outline_entry(title, ref, children, budget):
+    budget.stress(1)
+    if not isinstance(title, str):
+        raise MalformedError("outline title must be a string")
+    budget.stress(len(title))
+    return ({"Title": b"\xfe\xff" + title.encode("utf-16-be"), "Dest": [ref, _Name("Fit")]},
+            True, children)
+
+
 def _merge_outline(out, items, budget):
     """Дерево закладок -> объекты; /Count — число видимых потомков (у
     закрытого пункта — со знаком минус, §12.3.3, табл. 153)."""
     budget.stress(1)
     root = out.reserve()
 
-    def visible(entries):
-        budget.stress(1)
-        total = 0
-        for _d, is_open, kids in entries:
-            total += 1
-            if is_open:
-                total += visible(kids)
-        return total
-
     def place(entries, parent):
         budget.stress(1)
+        budget.stress(len(entries))
+        total = len(entries)
         nums = [out.reserve() for _ in entries]
         with DescendScope(budget):
             for i, (d, is_open, kids) in enumerate(entries):
@@ -27428,16 +27604,17 @@ def _merge_outline(out, items, budget):
                 if i + 1 < len(nums):
                     node["Next"] = _OutRef(nums[i + 1])
                 if kids:
-                    first, last = place(kids, nums[i])
+                    first, last, n = place(kids, nums[i])
                     node["First"], node["Last"] = _OutRef(first), _OutRef(last)
-                    n = visible(kids)
+                    if is_open:
+                        total += n
                     node["Count"] = n if is_open else -n
                 out.put(nums[i], node)
-        return nums[0], nums[-1]
+        return nums[0], nums[-1], total
 
-    first, last = place(items, root)
+    first, last, count = place(items, root)
     out.put(root, {"Type": _Name("Outlines"), "First": _OutRef(first),
-                   "Last": _OutRef(last), "Count": visible(items)})
+                   "Last": _OutRef(last), "Count": count})
     return _OutRef(root)
 
 
@@ -27577,16 +27754,30 @@ def _merge_parts(parts):
     return out
 
 
-def merge_pdf(parts, password=None, limits=None, *, page_order=None):
+def _page_budget(limits, budget):
+    """Автономный вызов создаёт бюджет. Вложенный работает в бюджете вызывающего."""
+    if budget is None:
+        budget = _organism(limits)
+    elif limits is not None:
+        budget.stress(1)
+        raise MalformedError("use either limits or the caller's budget")
+    budget.stress(1)
+    return budget
+
+
+def merge_pdf(parts, password=None, limits=None, *, page_order=None, outline_plan=None,
+              outline_warnings=None, budget=None):
     """Склеить PDF по порядку -> байты PDF.
 
     parts — перечень: байты PDF (все страницы) или кортеж (байты, pages[,
     пароль]); pages — номер, перечень номеров с 0 или строка диапазонов с 1
     (`"2-4,7"`, `"z"`, см. page_ranges); None — все. password — пароль по
     умолчанию для зашифрованных частей. PdfMergePart также задаёт закладки.
-    page_order — перестановка выбранных экземпляров страниц с 0. Выход не шифруется."""
-    budget = _organism(limits)
-    budget.stress(1)
+    page_order — перестановка выбранных экземпляров страниц с 0. Выход не шифруется.
+    outline_plan — номера частей для импорта и (заголовок, итоговая страница,
+    индекс родителя среди добавленных пунктов). None вместо страницы означает
+    удалённую цель. outline_warnings принимает имена пропущенных переходов."""
+    budget = _page_budget(limits, budget)
     mark = budget.memory_live
     sources, picks = [], []
     try:
@@ -27602,27 +27793,27 @@ def merge_pdf(parts, password=None, limits=None, *, page_order=None):
                           _merge_page_indices(pages, len(src.pages), budget)))
         if not sources:
             raise MalformedError("merge_pdf: no parts")
-        return _merge_assemble(sources, picks, budget, parts, page_order)
+        return _merge_assemble(sources, picks, budget, parts, page_order, outline_plan, outline_warnings)
     finally:
         for s in sources:
             s.close()
         budget.settle(mark)
 
 
-def extract_pdf_pages(data, pages, password=None, limits=None):
+def extract_pdf_pages(data, pages, password=None, limits=None, *, budget=None):
     """Страницы pages одного PDF (номер, перечень с 0 или строка
     диапазонов с 1) -> новый PDF."""
-    return merge_pdf([(data, pages)], password=password, limits=limits)
+    return merge_pdf([(data, pages)], password=password, limits=limits, budget=budget)
 
 
-def split_pdf(data, ranges=None, password=None, limits=None):
+def split_pdf(data, ranges=None, password=None, limits=None, *, budget=None):
     """Разбить PDF -> [байты PDF]. ranges: None — по странице на файл;
     иначе перечень частей, каждая — как pages у extract_pdf_pages."""
-    budget = _organism(limits)
-    budget.stress(1)
+    budget = _page_budget(limits, budget)
     mark = budget.memory_live
-    src = _MergeSource(data, password, budget)
+    src = None
     try:
+        src = _MergeSource(data, password, budget)
         count = len(src.pages)
         if ranges is None:
             groups = [[i] for i in range(count)]
@@ -27637,7 +27828,8 @@ def split_pdf(data, ranges=None, password=None, limits=None):
             out.append(part)
         return out
     finally:
-        src.close()
+        if src is not None:
+            src.close()
         budget.settle(mark)
 
 # ---- pdf_providers ----

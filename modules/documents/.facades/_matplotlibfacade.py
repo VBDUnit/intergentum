@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 # external-environment
-"""Фасад matplotlib над microplotlib 1.0.0 (+ microimg для растра). TyphonHeavy 0.7.1.
+"""Фасад matplotlib над microplotlib и microimg для растра.
 
-**Что видит модель.** `plt` и `sns` — как после `import matplotlib.pyplot as plt` и
-`import seaborn as sns`: импорта в языке нет, имена готовы заранее (точки входа). Пишет она
+**Что видит модель.** `plt` и `sns` — точки входа, доступные также через
+`import matplotlib.pyplot as plt` и `import seaborn as sns`. Пишет она
 по памяти — `plt.subplots`, `ax.set_title`, `plt.savefig("x.png", dpi=150,
 bbox_inches="tight")` — и это обязано работать.
 
@@ -17,9 +17,8 @@ microimg растрирует SVG, когда скрипт просит PNG ил
 фигура и оси, `close('all')`. Одна сессия на прогон, общая для `plt` и `sns` — иначе
 `sns.histplot(...); plt.title(...); plt.savefig(...)` рисовали бы на разных фигурах.
 
-⚠ **Общая сессия хранится в реестре модуля по прогону** (`_ПРОГОНЫ`): у точек входа нет
-общего поля, а `Milieu` — со `__slots__`. Ключ — id среды, и сама среда держится в записи,
-чтобы id не переиспользовался, пока запись жива. Реестр короткий (`_ПРОГОНОВ_ПОМНИТЬ`).
+**Общая сессия** принадлежит точкам входа прогона. Слабый индекс позволяет найти её по
+среде и не продлевает жизнь прогону после освобождения объектов интерпретатором.
 
 **Освобождение.** У самого `plt` метода освобождения нет и быть не может: `plt.close()` в
 matplotlib закрывает ФИГУРУ, а освобождающий метод язык считает концом объекта — после
@@ -28,13 +27,19 @@ matplotlib закрывает ФИГУРУ, а освобождающий мет
 Неявная фигура (`plt.plot(...)` без `plt.figure()`) живёт до `plt.close()` или конца
 прогона — как в matplotlib.
 
-**Сетка осей — обычные значения.** Язык не даёт объектам фасада служебных имён, поэтому
-`axes[0, 0]` по объекту не сделать. `subplots` отдаёт как numpy по форме: одну ось при 1×1,
-список при 1×N и N×1, список строк при N×M — `axes[i][j]`. Описание это говорит прямо.
+**Сетка осей.** Для нескольких осей subplots возвращает ndarray с парным индексом,
+flat и ravel. Результат построения связан с исходными осями вплоть до их закрытия.
 """
 
 import inspect
+import weakref
 import re
+
+from _documents_runtime import (
+    microimg as _img,
+    ImageBudget as _ИмгМост,
+    temporary as _temporary,
+)
 
 _ИМЕНА_КИТА = ("Facade", "FacadeRefusal", "Group", "typhon_release", "typhon_type",
                "typhon_visible", "typhon_getitem", "typhon_setitem", "typhon_iter",
@@ -51,17 +56,7 @@ except ImportError:                                            # голый Pyth
 
 import microplotlib as _plot
 
-try:
-    import microimg as _img           # растр: render_svg, encode_png, encode_jpeg
-    _РАСТР = True
-except ImportError:
-    # Сборка без microimg: PNG и JPEG отказывают с рецептом «сохраните .svg».
-    _img = None
-    _РАСТР = False
-
-if _img is not None:
-    # Песочница не должна знать, что стоит на хозяине, а картинка — зависеть от машины.
-    _img.set_system_fonts(False)
+_РАСТР = _img is not None
 
 
 # ═════════════════════════ пороги по методу §10 канона ═════════════════════════
@@ -70,7 +65,6 @@ if _img is not None:
 # scatter в десятки тысяч точек, мелкая 3D-поверхность. Странное (×10): сотни тысяч точек в
 # одной фигуре. Точку оплачивает сама либа (организм протянут); фасад платит за вызов и за
 # разметку при записи — по знаку: SVG фигуры — десятки килознаков, это дёшево.
-_ПРОГОНОВ_ПОМНИТЬ = 4
 БИТ_ДЛИНЫ = 32                 # длина текста: формулы, разметки SVG
 
 
@@ -137,43 +131,7 @@ def _метод(организм, функция, *арг, **кв):
 
 # ═════════════════════════ дверь в microimg ═════════════════════════
 
-if _img is not None:
-    class _Мост(_img.Homeostasis):
-        """Организм для microimg, тратящий из общего организма TyphonHeavy (как в фасаде
-        Pillow). Кортизол перехвачен свойством: выход из scope() правит поле напрямую."""
-
-        def __init__(self, организм):
-            self._общий = организм
-            self._живое = 0
-            super().__init__(_img.Limits())
-
-        def stress(self, n=1):
-            super().stress(n)
-            self._общий.stress(n)
-
-        @property
-        def cortisol(self):
-            return self._живое
-
-        @cortisol.setter
-        def cortisol(self, значение):
-            старое = self._живое
-            if значение > старое:
-                self._общий.charge(значение - старое)
-            elif значение < старое:
-                self._общий.release(старое - значение)
-            self._живое = значение
-
-
-def _растр(организм, функция, *арг, **кв):
-    """Единственная дверь в microimg: организм — здесь и только здесь."""
-    кв[_имя_организма(функция) or "homeostasis"] = _Мост(организм)
-    return функция(*арг, **кв)
-
-
-# ═════════════════════════ состояние прогона: одна сессия на plt и sns ═════════════════════════
-
-_ПРОГОНЫ = []          # [(milieu, _Прогон)] — последние несколько прогонов воркера
+_ПРОГОНЫ = weakref.WeakValueDictionary()  # id среды → состояние действующего прогона
 
 
 class _Прогон:
@@ -229,13 +187,11 @@ class _Прогон:
 
 
 def _прогон(milieu):
-    for среда, прогон in _ПРОГОНЫ:
-        if среда is milieu:
-            return прогон
-    прогон = _Прогон(milieu)
-    _ПРОГОНЫ.append((milieu, прогон))
-    del _ПРОГОНЫ[:-_ПРОГОНОВ_ПОМНИТЬ]
-    return прогон
+    state = _ПРОГОНЫ.get(id(milieu))
+    if state is None:
+        state = _Прогон(milieu)
+        _ПРОГОНЫ[id(milieu)] = state
+    return state
 
 
 def _родное(значение):
@@ -320,17 +276,23 @@ def _записать(прогон, родная, fname, dpi, format, transparen
         множитель = float(dpi) / float(исходный)
     # fit_max=None: размер — как заказан. По умолчанию microimg ужимает всё, что больше 2048
     # по стороне, и savefig(dpi=300) молча выходил меньше.
-    холст = _растр(организм, _img.render_svg, _в_масштабе(svg, множитель), fit_max=None)
-    кадр = холст.to_frame() if hasattr(холст, "to_frame") else холст
-    if вид == "png":
-        данные = _растр(организм, _img.encode_png, кадр)
-    else:
-        # JPEG без прозрачности: на белое, как matplotlib (фон фигуры уже нарисован в SVG).
-        основа = _img.Canvas(кадр.width, кадр.height, "bgra8")
-        _растр(организм, основа.graphics).fill((255, 255, 255, 255))
-        _растр(организм, основа.graphics).alpha_blit(_img.Canvas.from_frame(кадр), 0, 0)
-        сплошной = _растр(организм, _img.convert, основа.to_frame(), "bgr8")
-        данные = _растр(организм, _img.encode_jpeg, сплошной, quality=качество)
+    with _ИмгМост(организм) as мост:
+        холст = _img.render_svg(_в_масштабе(svg, множитель), fit_max=None, homeostasis=мост)
+        # The returned canvas is caller-owned. Keep it charged during encoding.
+        with _temporary(организм, len(холст.data)):
+            if вид == "png":
+                with _temporary(организм, len(холст.data)):
+                    данные = _img.encode_png(холст.to_frame(), homeostasis=мост)
+            else:
+                основа = _img.Canvas(холст.width, холст.height, "bgra8", homeostasis=мост)
+                with _temporary(организм, len(основа.data)):
+                    слой = основа.graphics(organism=мост)
+                    слой.fill((255, 255, 255, 255))
+                    слой.alpha_blit(холст, 0, 0)
+                    with _temporary(организм, len(основа.data)):
+                        сплошной = _img.convert(основа.to_frame(), "bgr8", homeostasis=мост)
+                    with _temporary(организм, len(сплошной.data)):
+                        данные = _img.encode_jpeg(сплошной, homeostasis=мост, quality=качество)
     _в_файл(прогон.milieu, файл or fname, bytes(данные))
     return None
 
@@ -368,14 +330,13 @@ _РИСОВАНИЕ = {
     "barh": "Horizontal bars: barh(y, width, height=0.8, left=None).",
     "hist": "Histogram of values: hist(x, bins=10); density, color, edgecolor, alpha, label.",
     "pie": "Pie chart of values: pie(x, labels=None, colors=None); autopct='%1.1f%%', "
-           "startangle, explode.",
+           "startangle.",
     "fill_between": "Fill the area between two curves: fill_between(x, y1, y2=0); color, "
                     "alpha, label.",
     "step": "Step plot: step(x, y, where='pre'|'post'|'mid').",
     "errorbar": "Points with error bars: errorbar(x, y, yerr=None, xerr=None); fmt, capsize.",
     "stackplot": "Stacked areas: stackplot(x, y1, y2, ..., labels=[...]).",
-    "boxplot": "Box plot of one or more groups of values: boxplot(data, positions=None); "
-               "labels.",
+    "boxplot": "Box plot of one or more groups of values: boxplot(data, positions=None).",
     "violinplot": "Violin plot of one or more groups: violinplot(dataset, positions=None).",
     "imshow": "fields::Show a 2D grid of numbers as an image: imshow(X, cmap='viridis').",
     "contour": "fields::Contour lines of a 2D grid of numbers: contour(Z, levels=8).",
@@ -389,145 +350,513 @@ _РИСОВАНИЕ = {
 }
 
 
-def _один_цвет(значение):
-    """Один цвет: имя, '#hex' или кортеж из 3–4 чисел."""
-    if isinstance(значение, str):
-        return True
-    return (isinstance(значение, (list, tuple)) and len(значение) in (3, 4)
-            and all(isinstance(ч, (int, float)) and not isinstance(ч, bool) for ч in значение))
+class _Handle:
+    """A view of an artist owned by one open figure, never of the current pyplot figure."""
 
-
-def _цвета_списком(значение, n):
-    """Список цветов по элементу (столбцу, точке): n штук, каждый — один цвет. Кортеж из 3–4
-    чисел — это ОДИН цвет, даже если элементов тоже 3 (как и решает matplotlib для color=)."""
-    if not isinstance(значение, (list, tuple)) or len(значение) != n or n == 0:
-        return False
-    if _один_цвет(значение) and not any(isinstance(ч, (list, tuple, str)) for ч in значение):
-        return False
-    return all(_один_цвет(ч) for ч in значение)
-
-
-_ПО_КАТЕГОРИЯМ = ("plot", "scatter", "step", "fill_between", "errorbar")
-
-
-def _категории(оси, имя, args):
-    """Reuse the axes' category order for methods whose native x input is numeric."""
-    if имя not in _ПО_КАТЕГОРИЯМ or len(args) < 2:
-        return args
-    x = args[0]
-    if not isinstance(x, (list, tuple)) or not x or not all(isinstance(v, str) for v in x):
-        return args
-    return (оси.category_positions("x", x),) + tuple(args[1:])
-
-
-@typhon_type
-class Annotation:
-    TYPHON_QUALNAME = "matplotlib.text.Annotation"
-    TYPHON_DESCRIPTION = "A live bar label; get_text() reads it and set_text() updates the plot."
-
-    def __init__(self, milieu, note=None):
-        self.milieu = milieu
-        self._typhon_handle = None
-        self._note = note
-
-    @typhon_visible("Read this label.")
-    def get_text(self) -> str:
-        self.milieu.organism.stress(1)
-        return self._note.text
-
-    @typhon_visible("Set the text drawn at this bar.")
-    def set_text(self, text: str) -> None:
-        _оплатить_текст(self.milieu.organism, text)
-        self._note.text = text
-
-
-@typhon_type
-class BarContainer:
-    TYPHON_QUALNAME = "matplotlib.container.BarContainer"
-    TYPHON_DESCRIPTION = "The series returned by bar() or barh(). Pass it to bar_label()."
-
-    def __init__(self, milieu, axes=None, bars=None):
+    def __init__(self, milieu, axes=None, item=None):
         self.milieu = milieu
         self._typhon_handle = None
         self._axes = axes
-        self._bars = bars
+        self._ref = weakref.ref(item) if item is not None else None
+
+    def _live(self):
+        org = self.milieu.organism
+        org.stress(1)
+        _метод(org, self._axes._mx_live_organism)
+        obj = self._ref()
+        if obj is None:
+            raise FacadeRefusal("value", "this artist has been removed")
+        return obj
+
+    def _check(self, fn, *args):
+        return _метод(self.milieu.organism, fn, *args)
+
+    @typhon_visible("artists::Axes that own this result.")
+    @property
+    def axes(self) -> "Axes":
+        self._live()
+        return _прогон(self.milieu).ось(self._axes)
+
+    @typhon_visible("artists::Whether this artist is visible.")
+    def get_visible(self) -> bool:
+        return self._live().visible
+
+    @typhon_visible("artists::Show or hide this artist.")
+    def set_visible(self, visible: bool) -> None:
+        item = self._live()
+        item.visible = self._check(self._axes._visible, visible)
+
+
+@typhon_type
+class Annotation(_Handle):
+    TYPHON_QUALNAME = "matplotlib.text.Annotation"
+    TYPHON_DESCRIPTION = "An editable bar or pie label in an open figure."
+
+    @typhon_visible("artists::Read this label.")
+    def get_text(self) -> str:
+        return self._live().text
+
+    @typhon_visible("artists::Change this label.")
+    def set_text(self, text: str) -> None:
+        note = self._live()
+        note.text = self._check(self._axes._caption, text)
+
+
+class _Paint(_Handle):
+    @typhon_visible("artists::Set color: name, hex or an RGB/RGBA tuple.")
+    def set_color(self, color: object) -> None:
+        item = self._live()
+        item.color = self._check(self._axes._colour,color)
+
+    @typhon_visible("artists::Local color, or None for a palette color.")
+    def get_color(self) -> tuple | str | None:
+        return self._live().color
+
+    @typhon_visible("artists::Set opacity from zero to one; None restores the color's alpha.")
+    def set_alpha(self, alpha: float | None) -> None:
+        item = self._live()
+        item.alpha = self._check(self._axes._alpha,alpha)
+
+    @typhon_visible("artists::Explicit opacity, or None.")
+    def get_alpha(self) -> float | None:
+        return self._live().alpha
+
+
+@typhon_type
+class Line2D(_Paint):
+    TYPHON_DESCRIPTION = "Line in the original axes. Edit its data, style, marker or label before saving."
+    TYPHON_QUALNAME = "matplotlib.lines.Line2D"
+
+    @typhon_visible("artists::The series label.")
+    def get_label(self) -> str | None:
+        return self._live().label
+
+    @typhon_visible("artists::Set the label used by legend().")
+    def set_label(self, label: str) -> None:
+        item = self._live()
+        item.label = self._check(self._axes._label,label)
+
+    @typhon_visible("artists::Current line width.")
+    def get_linewidth(self) -> float:
+        return self._live().width
+
+    @typhon_visible("artists::Change line width.")
+    def set_linewidth(self, width: float) -> None:
+        item = self._live()
+        item.width = self._check(self._axes._size,width,"width",False)
+
+    @typhon_visible("artists::Set the dash pattern, e.g. '--' or ':'.")
+    def set_linestyle(self, style: str) -> None:
+        item = self._live()
+        if item.KIND not in ("line","axline","step"):
+            raise FacadeRefusal("value","dash patterns require a line or step plot")
+        self._check(self._axes.set_line_style,item,style)
+
+    @typhon_visible("artists::Current line style.")
+    def get_linestyle(self) -> str:
+        return self._live().linestyle
+
+    @typhon_visible("artists::Current marker, or None.")
+    def get_marker(self) -> str | None:
+        return getattr(self._live(), "marker", None)
+
+    @typhon_visible("artists::Marker 's', 'o' or None.")
+    def set_marker(self, marker: str | None) -> None:
+        item = self._live()
+        if item.KIND not in ("line","errorbar") or marker not in ("s","o",None):
+            raise FacadeRefusal("value","set_marker supports plot and errorbar, using s, o or None")
+        item.marker = marker
+
+    @typhon_visible("artists::X data, retaining category names by default.")
+    def get_xdata(self, orig: bool = True) -> list:
+        item = self._live()
+        if item.KIND=="axline":
+            return [item.value]*2 if item.vertical else [0,1]
+        self.milieu.organism.stress(len(item.xs))
+        return list(item.original_x if orig and getattr(item,"original_x",None) is not None else item.xs)
+
+    @typhon_visible("artists::Return the y coordinates.")
+    def get_ydata(self) -> list:
+        item = self._live()
+        if item.KIND=="axline":
+            return [0,1] if item.vertical else [item.value]*2
+        self.milieu.organism.stress(len(item.ys))
+        return list(item.ys)
+
+    @typhon_visible("artists::Return (x, y).")
+    def get_data(self) -> tuple:
+        return self.get_xdata(),self.get_ydata()
+
+    @typhon_visible("artists::Replace the x and y values on this line or step.")
+    def set_data(self, x: object, y: object) -> None:
+        item = self._live()
+        if item.KIND not in ("line","step"):
+            raise FacadeRefusal("value","set_data requires a plot or step series")
+        self._check(self._axes.update_line,item,x,y)
+
+    @typhon_visible("artists::Replace x values only.")
+    def set_xdata(self, x: object) -> None:
+        self.set_data(x,self.get_ydata())
+
+    @typhon_visible("artists::Replace y values only.")
+    def set_ydata(self, y: object) -> None:
+        self.set_data(self.get_xdata(),y)
+
+
+@typhon_type
+class Text(_Handle):
+    TYPHON_QUALNAME = "matplotlib.text.Text"
+    TYPHON_DESCRIPTION = "A live label or text annotation."
+
+    def __init__(self, milieu, axes=None, item=None, field=None):
+        super().__init__(milieu,axes,item)
+        self._field = field
+
+    @typhon_visible("artists::Get the text.")
+    def get_text(self) -> str:
+        return self._live().text
+
+    @typhon_visible("artists::Set the text.")
+    def set_text(self, text: str) -> None:
+        item = self._live()
+        item.text = self._check(self._axes._caption, text)
+        if self._field and self._field != "tick":
+            setattr(self._axes, self._field, item.text)
+
+    @typhon_visible("artists::Rotate a tick label, free text or annotation in degrees.")
+    def set_rotation(self, degrees: float) -> None:
+        item = self._live()
+        if self._field not in (None, "tick"):
+            raise FacadeRefusal("value", "rotation requires a tick, free text or annotation")
+        self._check(self._axes.rotate_note, item, degrees)
+
+    @typhon_visible("artists::Get the current position of a free text or annotation.")
+    def get_position(self) -> tuple:
+        item = self._live()
+        if self._field:
+            raise FacadeRefusal("value","axis labels use automatic positioning")
+        return item.x,item.y
+
+    @typhon_visible("artists::Place a free text or annotation at (x, y).")
+    def set_position(self, xy: object) -> None:
+        item = self._live()
+        coords = self._check(self._axes._numbers,xy,"position")
+        if self._field or len(coords)!=2:
+            raise FacadeRefusal("value","give a pair of coordinates for a free text or annotation")
+        item.x,item.y = coords
+
+    @typhon_visible("artists::Set the text color.")
+    def set_color(self, color: object) -> None:
+        item = self._live()
+        item.color = self._check(self._axes._colour,color)
+
+    @typhon_visible("artists::Set the font size.")
+    def set_fontsize(self, size: float) -> None:
+        item = self._live()
+        item.size = self._check(self._axes._size,size,"fontsize",False)
+
+
+@typhon_type
+class Patch(_Paint):
+    TYPHON_DESCRIPTION = "One filled area, bar, wedge or layer."
+
+    @typhon_visible("artists::Set the fill color of this part.")
+    def set_facecolor(self, color: object) -> None:
+        self.set_color(color)
+
+
+@typhon_type
+class PathCollection(_Handle):
+    TYPHON_DESCRIPTION = "Scatter points in input order."
+
+    @typhon_visible("artists::Pairs of x and y in source order.")
+    def get_offsets(self) -> list:
+        item = self._live()
+        self.milieu.organism.stress(len(item.xs))
+        return list(zip(item.xs,item.ys))
+
+    @typhon_visible("artists::The marker areas.")
+    def get_sizes(self) -> list:
+        sizes = self._live().size
+        if isinstance(sizes,list):
+            self.milieu.organism.stress(len(sizes))
+            return list(sizes)
+        return [sizes]
+
+    @typhon_visible("artists::Replace marker areas, one or one per point.")
+    def set_sizes(self, sizes: list) -> None:
+        item = self._live()
+        if len(sizes) not in (1,len(item.xs)):
+            raise FacadeRefusal("value","give one size or one per point")
+        item.size = self._check(self._axes._sizes,sizes)
+
+    @typhon_visible("artists::Set a color or list of colors in point order.")
+    def set_facecolor(self, color: object) -> None:
+        item = self._live()
+        item.color = self._check(self._axes._bar_colours,color,"color")
+
+    @typhon_visible("artists::Set marker color or colors.")
+    def set_color(self, color: object) -> None:
+        self.set_facecolor(color)
+
+    @typhon_visible("artists::Set marker opacity from 0 to 1.")
+    def set_alpha(self, alpha: float | None) -> None:
+        item = self._live()
+        item.alpha = self._check(self._axes._alpha,alpha)
+
+
+@typhon_type
+class AxesImage(_Handle):
+    TYPHON_DESCRIPTION = "Image attached to the axes."
+
+    @typhon_visible("artists::Copy the current data.")
+    def get_array(self) -> list:
+        data = self._live().data
+        self.milieu.organism.stress(sum(len(row)+1 for row in data))
+        return [list(row) for row in data]
+
+    @typhon_visible("artists::Replace the grid, preserving the color limits.")
+    def set_data(self, data: list) -> None:
+        item = self._live()
+        self._check(self._axes.update_grid,item,data)
+
+    @typhon_visible("artists::Return the lower and upper color limits.")
+    def get_clim(self) -> tuple:
+        item = self._live()
+        return item.vmin,item.vmax
+
+
+@typhon_type
+class ContourSet(_Handle):
+    TYPHON_DESCRIPTION = "The contour levels and visibility."
+
+    @typhon_visible("artists::Levels used by this plot.")
+    @property
+    def levels(self) -> list:
+        levels = self._live().levels
+        self.milieu.organism.stress(len(levels))
+        return list(levels)
+
+
+@typhon_type
+class HexCollection(_Handle):
+    TYPHON_DESCRIPTION = "Occupied cells of the hexagonal grid."
+
+    @typhon_visible("artists::Counts for the occupied cells, in drawing order.")
+    def get_array(self) -> list:
+        cells = self._live().binned[0]
+        self.milieu.organism.stress(len(cells))
+        return list(cells.values())
+
+
+@typhon_type
+class Quiver(_Handle):
+    TYPHON_DESCRIPTION = "Vector field on its original axes."
+
+    @typhon_visible("artists::Update the horizontal and vertical components.")
+    def set_UVC(self, U: list, V: list) -> None:
+        item = self._live()
+        self._check(self._axes.update_vectors,item,U,V)
+
+    @typhon_visible("artists::Horizontal components.")
+    @property
+    def U(self) -> list:
+        data = self._live().us
+        self.milieu.organism.stress(len(data))
+        return list(data)
+
+    @typhon_visible("artists::Vertical components.")
+    @property
+    def V(self) -> list:
+        data = self._live().vs
+        self.milieu.organism.stress(len(data))
+        return list(data)
+
+
+def _index(value, count, owner="axes grid"):
+    if type(value) is not int:
+        raise FacadeRefusal("type", "only integers can index the " + owner)
+    if not -count <= value < count:
+        raise FacadeRefusal("value", "index is out of bounds for the " + owner)
+    return value % count
+
+
+@typhon_type
+class BarContainer(_Handle):
+    TYPHON_QUALNAME = "matplotlib.container.BarContainer"
+    TYPHON_DESCRIPTION = "The bars in drawing order. Index, iterate or pass to bar_label()."
 
     @property
-    @typhon_visible("Heights of the bars, or widths for horizontal bars.")
+    def _bars(self):
+        return self._live()
+
+    @typhon_visible("artists::Heights or widths in drawing order.")
+    @property
     def datavalues(self) -> list:
-        self.milieu.organism.stress(1 + len(self._bars.values))
-        return list(self._bars.values)
+        item = self._live()
+        data = item._counts if item.KIND=="hist" else item.values
+        self.milieu.organism.stress(len(data))
+        return list(data)
+
+    @typhon_visible("artists::One patch per bar.")
+    @property
+    def patches(self) -> list:
+        parts = self._live().parts
+        self.milieu.organism.stress(len(parts))
+        return [Patch(self.milieu,self._axes,item) for item in parts]
+
+    @typhon_len
+    def __len__(self):
+        return len(self._live().parts)
+
+    @typhon_iter
+    def _items(self):
+        return self.patches
+
+    @typhon_getitem
+    def __getitem__(self, key):
+        parts = self._live().parts
+        if isinstance(key,slice):
+            return self.patches[key]
+        return Patch(self.milieu,self._axes,parts[_index(key, len(parts), "bar container")])
 
 
-def _рисовать(организм, оси, имя, args, kwargs, прогон=None):
-    args = _категории(оси, имя, tuple(args))
-    if имя in ("bar", "barh"):
-        bars = _метод(организм, getattr(оси, имя), *_родное(args), **_родные_кв(kwargs))
-        bars.label_mode = "off"
-        return BarContainer(прогон.milieu, оси, bars)
-    _рисовать_как_есть(организм, оси, имя, args, kwargs)
-    return None
+@typhon_type
+class ErrorbarContainer(_Handle):
+    TYPHON_DESCRIPTION = "Data line, caps and ranges, also available via .lines."
+
+    @typhon_visible("artists::Tuple (data line or None, caps, range collections).")
+    @property
+    def lines(self) -> tuple:
+        item = self._live()
+        line = Line2D(self.milieu, self._axes, item.data_line) if item.data_line else None
+        return (line,tuple(Patch(self.milieu,self._axes,c) for c in item.caps.values()),
+                tuple(Patch(self.milieu,self._axes,c) for c in item.errors.values()))
+
+    @typhon_len
+    def __len__(self):
+        self._live()
+        return 3
+
+    @typhon_iter
+    def _items(self):
+        return list(self.lines)
+
+    @typhon_getitem
+    def __getitem__(self, key):
+        return self.lines[_index(key, 3, "errorbar container")]
 
 
-def _рисовать_как_есть(организм, оси, имя, args, kwargs):
-    """Adapt scatter's per-point colours to the library's per-series colours."""
-    args = _родное(args)
-    kwargs = _родные_кв(kwargs)
-    функция = getattr(оси, имя)
-    if имя == "scatter" and len(args) >= 2 and isinstance(args[0], (list, tuple)):
-        n = len(args[0])
-        ключ = "c" if "c" in kwargs else ("color" if "color" in kwargs else None)
-        if ключ is None and len(args) >= 4:
-            ключ, kwargs = "c", dict(kwargs, c=args[3])
-            args = args[:3]
-        значение = kwargs.get(ключ) if ключ else None
-        if (isinstance(значение, (list, tuple)) and len(значение) == n and n > 0
-                and all(isinstance(ч, (int, float)) and not isinstance(ч, bool) for ч in значение)
-                and not (n in (3, 4) and _один_цвет(значение) and "cmap" not in kwargs)):
-            raise FacadeRefusal("value", "c= with one number per point (colouring by value) is "
-                                         "not available here; give a colour per point instead, "
-                                         "such as c=['red', 'blue', ...], or one colour")
-        if _цвета_списком(значение, n):
-            группы = {}
-            for i, ц in enumerate(значение):
-                организм.stress(1)
-                группы.setdefault(ц if isinstance(ц, str) else tuple(ц), []).append(i)
-            подпись = kwargs.pop("label", None)
-            размеры = kwargs.pop("s", args[2] if len(args) >= 3 else None)
-            первая = True
-            for цвет, номера in группы.items():
-                свои = dict(kwargs)
-                свои[ключ] = цвет
-                if isinstance(размеры, (list, tuple)) and len(размеры) == n:
-                    свои["s"] = [размеры[i] for i in номера]
-                elif размеры is not None:
-                    свои["s"] = размеры
-                if первая and подпись is not None:
-                    свои["label"] = подпись
-                первая = False
-                _метод(организм, функция, [args[0][i] for i in номера],
-                       [args[1][i] for i in номера], **свои)
-            return None
-    _метод(организм, функция, *args, **kwargs)
-    return None
+@typhon_type
+class Legend:
+    TYPHON_DESCRIPTION = "The legend of an axes."
+
+    def __init__(self, milieu, axes=None):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._axes = axes
+
+    @typhon_visible("artists::Show or hide this legend.")
+    def set_visible(self, visible: bool) -> None:
+        self.milieu.organism.stress(1)
+        _метод(self.milieu.organism,self._axes._mx_live_organism)
+        self._axes.legend_on = _метод(self.milieu.organism, self._axes._visible, visible)
+
+    @typhon_visible("artists::Whether the legend is shown.")
+    def get_visible(self) -> bool:
+        self.milieu.organism.stress(1)
+        _метод(self.milieu.organism,self._axes._mx_live_organism)
+        return self._axes.legend_on
+
+
+def _tick_labels(env, axes, axis):
+    positions, notes = _метод(env.organism, axes.tick_notes, axis)
+    env.organism.stress(1 + len(notes))
+    return positions, [Text(env, axes, note, "tick") for note in notes]
+
+
+def _lines(env, axes, artists):
+    env.organism.stress(len(artists)+1)
+    return [Line2D(env,axes,a) for a in artists]
+
+
+def _patches(env, axes, artist):
+    env.organism.stress(len(artist.parts)+1)
+    return [Patch(env,axes,part) for part in artist.parts]
+
+
+def _bars_result(env, axes, artist):
+    artist.label_mode = "off"
+    return BarContainer(env,axes,artist)
+
+
+def _histogram(env, axes, artist):
+    bars = BarContainer(env,axes,artist)
+    return bars.datavalues,list(artist._edges),bars
+
+
+def _pie(env, axes, artist):
+    result = (_patches(env,axes,artist),[Annotation(env, axes, note) for note in artist.labels])
+    if artist.autotexts:
+        result += ([Annotation(env, axes, note) for note in artist.autotexts],)
+    return result
+
+
+def _boxes(env, axes, artist):
+    return {name:_lines(env,axes,lines) for name,lines in artist.components.items()}
+
+
+def _violins(env, axes, artist):
+    return dict(bodies=_patches(env,axes,artist),
+                **{name:Patch(env,axes,part) for name,part in artist.extrema.items()})
+
+
+def _result(name, result, wrap, description):
+    return result,wrap,_РИСОВАНИЕ[name]+" Returns "+description+"."
+
+
+_RESULTS = {
+    name: _result(name, result, wrap, description)
+    for names, result, wrap, description in (
+        (("plot",), list, _lines, "a list of Line2D; line, = ax.plot(x, y)"),
+        (("step",), list, lambda env,axes,a:_lines(env,axes,[a]), "a list containing one line"),
+        (("axhline","axvline"), Line2D, Line2D, "one Line2D"),
+        (("text",), Text, Text, "editable Text"),
+        (("scatter",), PathCollection, PathCollection, "points in input order"),
+        (("bar","barh"), BarContainer, _bars_result, "an indexable BarContainer"),
+        (("hist",), tuple, _histogram, "(counts, edges, bars) for one series"),
+        (("pie",), tuple, _pie, "(wedges, texts), plus autotexts with a numeric autopct string"),
+        (("fill_between",), Patch, Patch, "an editable fill"),
+        (("stackplot",), list, _patches, "a list of filled areas"),
+        (("errorbar",), ErrorbarContainer, ErrorbarContainer, "an ErrorbarContainer with .lines"),
+        (("boxplot",), dict, _boxes, "a dict including medians and whiskers"),
+        (("violinplot",), dict, _violins, "a dict with bodies, cmins, cmaxes and cbars"),
+        (("imshow",), AxesImage, AxesImage, "an editable AxesImage"),
+        (("contour","contourf"), ContourSet, ContourSet, "a contour set with .levels"),
+        (("hexbin",), HexCollection, HexCollection, "a collection with counts in get_array()"),
+        (("quiver",), Quiver, Quiver, "a vector field with set_UVC(U, V)"),
+    ) for name in names
+}
 
 
 def _на_осях(имя):
-    """Метод рисования: у Axes — на себе, у plt — на текущих осях."""
-    описание = _РИСОВАНИЕ[имя]
+    result, wrap, description = _RESULTS[имя]
 
-    @typhon_visible(описание)
+    @typhon_visible(description)
     def метод(self, *args, **kwargs):
-        self.milieu.organism.stress(1)
-        return _рисовать(self.milieu.organism, self._оси_для_рисования(), имя, args, kwargs,
-                         _прогон(self.milieu))
+        org = self.milieu.organism
+        org.stress(1)
+        axes = self._оси_для_рисования()
+        # Cost of building the result (e.g. all histogram bars) can itself
+        # exhaust the caller's budget. Commit only once the handles exist.
+        with axes._series_change():
+            actual = _метод(org, getattr(axes, имя), *_родное(args), **_родные_кв(kwargs))
+            return wrap(self.milieu, axes, actual)
     метод.__name__ = имя
     метод.__qualname__ = имя
-    метод.__annotations__ = {"return": BarContainer if имя in ("bar", "barh") else None}
+    метод.__annotations__ = {"return": result}
     return метод
 
-
-# ═════════════════════════ plt ═════════════════════════
 
 @typhon_type
 class Style:
@@ -544,6 +873,7 @@ class Style:
 
     def __init__(self, milieu):
         self.milieu = milieu
+        self._state = _прогон(milieu)
         self._typhon_handle = None
 
     @typhon_visible("Use a style for figures made from now on: 'default', 'ggplot', "
@@ -587,6 +917,7 @@ class StyleContext:
     def __init__(self, milieu, прежний="clean", настройки=None):
         self.milieu = milieu
         self._typhon_handle = None
+        self._state = _прогон(milieu)
         self._настройки = настройки
         self._прежний = прежний
         self._закрыт = False
@@ -594,12 +925,13 @@ class StyleContext:
     @typhon_visible("End the block: the style before it comes back.")
     @typhon_release
     def close(self) -> None:
-        self.milieu.organism.stress(1)
         if not self._закрыт:
+            state = self._state
+            state.сессия._mx_apply_profile(Style.ТЕМЫ[self._прежний])
+            state.тема = self._прежний
+            state.rc.update(self._настройки)
             self._закрыт = True
-            прогон = _прогон(self.milieu)
-            прогон.стиль(self._прежний)
-            прогон.rc.update(self._настройки)
+        self.milieu.organism.stress(1)
 
 
 # Настройки rcParams, которые здесь действуют; прочие — отказ с рецептом, а не тихо мимо.
@@ -681,39 +1013,31 @@ class ndarray:
         строк, столбцов = self._ф
         return ndarray(self.milieu, self._я[i * столбцов:(i + 1) * столбцов], (столбцов,))
 
-    @staticmethod
-    def _номер(i, n):
-        if isinstance(i, bool) or not isinstance(i, int):
-            raise FacadeRefusal("type", "only integers can index the axes")
-        if not -n <= i < n:
-            raise FacadeRefusal("value", "index is out of bounds for the axes grid")
-        return i % n
-
     @typhon_getitem
     def __getitem__(self, key):
         self.milieu.organism.stress(1)
         if len(self._ф) == 1:
             if isinstance(key, slice):
                 return ndarray(self.milieu, self._я[key], (len(self._я[key]),))
-            return self._я[self._номер(key, self._ф[0])]
+            return self._я[_index(key, self._ф[0])]
         строк, столбцов = self._ф
         if isinstance(key, tuple):
             if len(key) != 2:
                 raise FacadeRefusal("value", "the grid has two dimensions: axes[row, col]")
             i, j = key
             if isinstance(i, slice) or isinstance(j, slice):
-                ряды = range(строк)[i] if isinstance(i, slice) else [self._номер(i, строк)]
-                столб = range(столбцов)[j] if isinstance(j, slice) else [self._номер(j, столбцов)]
+                ряды = range(строк)[i] if isinstance(i, slice) else [_index(i, строк)]
+                столб = range(столбцов)[j] if isinstance(j, slice) else [_index(j, столбцов)]
                 я = [self._я[r * столбцов + c] for r in ряды for c in столб]
                 if isinstance(i, slice) and isinstance(j, slice):
                     return ndarray(self.milieu, я, (len(ряды), len(столб)))
                 return ndarray(self.milieu, я, (len(я),))
-            return self._я[self._номер(i, строк) * столбцов + self._номер(j, столбцов)]
+            return self._я[_index(i, строк) * столбцов + _index(j, столбцов)]
         if isinstance(key, slice):
             ряды = range(строк)[key]
             return ndarray(self.milieu, [self._я[r * столбцов + c] for r in ряды
                                          for c in range(столбцов)], (len(ряды), столбцов))
-        return self._строка(self._номер(key, строк))
+        return self._строка(_index(key, строк))
 
     @typhon_len
     def __len__(self):
@@ -781,8 +1105,74 @@ class ndarray:
         return self.__repr__()
 
 
+class _PlotMethods:
+    """Общий набор операций. Получатель выбирает текущие либо явно заданные оси."""
+
+    plot = _на_осях("plot")
+    scatter = _на_осях("scatter")
+    bar = _на_осях("bar")
+    barh = _на_осях("barh")
+    hist = _на_осях("hist")
+    pie = _на_осях("pie")
+    fill_between = _на_осях("fill_between")
+    step = _на_осях("step")
+    errorbar = _на_осях("errorbar")
+    stackplot = _на_осях("stackplot")
+    boxplot = _на_осях("boxplot")
+    violinplot = _на_осях("violinplot")
+    imshow = _на_осях("imshow")
+    contour = _на_осях("contour")
+    contourf = _на_осях("contourf")
+    hexbin = _на_осях("hexbin")
+    quiver = _на_осях("quiver")
+    axhline = _на_осях("axhline")
+    axvline = _на_осях("axvline")
+    text = _на_осях("text")
+
+    @typhon_visible("Tick style: axis='x', 'y' or 'both', labelsize, labelrotation, labelcolor, length, width, labelbottom, labelleft.")
+    def tick_params(self, axis: str = "both", **kwargs) -> None:
+        _метод(self.milieu.organism,self._оси_для_рисования().tick_params,axis,**kwargs)
+
+    @typhon_visible("Second Y axis on the right, with shared X limits.")
+    def twinx(self) -> "Axes":
+        axes = _метод(self.milieu.organism,self._оси_для_рисования().twinx)
+        return _прогон(self.milieu).ось(axes)
+
+    @typhon_visible("Annotate a data point. xytext uses data or textcoords='offset points'. arrowprops supports arrowstyle and color.")
+    def annotate(self, text: str, xy: object, xytext: object = None, **kwargs) -> "Text":
+        axes = self._оси_для_рисования()
+        note = _метод(self.milieu.organism,axes.annotate,text,xy,xytext,**kwargs)
+        return Text(self.milieu,axes,note)
+
+    @typhon_visible("Show the legend of the series that have a label=: legend(), "
+                    "legend(loc='upper left'). Labels come from label= in plot, bar and the rest.")
+    def legend(self, *args, **kwargs) -> "Legend":
+        self.milieu.organism.stress(1)
+        axes = self._оси_для_рисования()
+        _легенда(self.milieu.organism, axes.legend, args, kwargs)
+        return Legend(self.milieu,axes)
+
+    @typhon_visible("Label only the passed bar series. For example ax.bar_label(bars, fmt='%.1f').")
+    def bar_label(self, container: BarContainer, labels: list = None, fmt: object = None,
+                  padding: float = 0, **kwargs) -> list:
+        axes = self._оси_для_рисования()
+        if not isinstance(container, BarContainer) or container._axes is not axes:
+            raise FacadeRefusal("value", "bar_label expects the result of bar or barh on these axes")
+        if kwargs:
+            raise FacadeRefusal("value", "unsupported bar_label options: " + ", ".join(sorted(kwargs)))
+        if isinstance(fmt, str):
+            # Route numerical formats through the library's bounded formatter.
+            match = re.fullmatch(r"%([.][0-9]+)?([fFeEgG])", fmt)
+            if match:
+                fmt = "{x:" + (match.group(1) or "") + match.group(2) + "}"
+            else:
+                fmt = fmt.replace("{:", "{x:").replace("{}", "{x}")
+        notes = _метод(self.milieu.organism, axes.label_series, container._bars, fmt, labels, padding)
+        return [Annotation(self.milieu, axes, note) for note in notes]
+
+
 @typhon_type
-class Pyplot:
+class Pyplot(_PlotMethods):
     """`plt` — matplotlib.pyplot над Session либы."""
 
     TYPHON_MODULE = "matplotlib.pyplot"
@@ -790,11 +1180,12 @@ class Pyplot:
         "Charts: draw with plt.plot(...) on the current axes, or get objects with fig, ax = "
         "plt.subplots() and draw with ax.plot(...). Save with plt.savefig('chart.png'). "
         "Figures stay in memory until closed: plt.close() after saving, plt.close('all') at "
-        "the end of a loop. `import matplotlib`, matplotlib.use('Agg') and `from "
+        "the end of a loop. Edits to plot results are in section artists. `import matplotlib`, matplotlib.use('Agg') and `from "
         "mpl_toolkits.mplot3d import Axes3D` work as well.")
 
     def __init__(self, milieu):
         self.milieu = milieu
+        self._state = _прогон(milieu)
         self._typhon_handle = None
 
     @typhon_visible("matplotlib.use('Agg'): choose the backend. Figures are always drawn "
@@ -823,7 +1214,7 @@ class Pyplot:
     # ── внутреннее ──
 
     def _прогон(self):
-        return _прогон(self.milieu)
+        return self._state
 
     def _оси_для_рисования(self):
         прогон = self._прогон()
@@ -938,50 +1329,33 @@ class Pyplot:
     def tight_layout(self, pad: float = 1.08, **kwargs) -> None:
         self.gcf().tight_layout(pad, **kwargs)
 
-    # ── рисование на текущих осях ──
-
-    plot = _на_осях("plot")
-    scatter = _на_осях("scatter")
-    bar = _на_осях("bar")
-    barh = _на_осях("barh")
-    hist = _на_осях("hist")
-    pie = _на_осях("pie")
-    fill_between = _на_осях("fill_between")
-    step = _на_осях("step")
-    errorbar = _на_осях("errorbar")
-    stackplot = _на_осях("stackplot")
-    boxplot = _на_осях("boxplot")
-    violinplot = _на_осях("violinplot")
-    imshow = _на_осях("imshow")
-    contour = _на_осях("contour")
-    contourf = _на_осях("contourf")
-    hexbin = _на_осях("hexbin")
-    quiver = _на_осях("quiver")
-    axhline = _на_осях("axhline")
-    axvline = _на_осях("axvline")
-    text = _на_осях("text")
-
     # ── подписи и оформление текущих осей ──
 
     @typhon_visible("Label of the x axis of the current axes: xlabel('time, s').")
-    def xlabel(self, xlabel: str, **kwargs) -> None:
+    def xlabel(self, xlabel: str, **kwargs) -> "Text":
         self.milieu.organism.stress(1)
-        _метод(self.milieu.organism, self._прогон().сессия.xlabel, xlabel, **kwargs)
+        axes = self._оси_для_рисования()
+        note = _метод(self.milieu.organism, axes.set_xlabel, xlabel, **kwargs)
+        return Text(self.milieu,axes,note,"xlabel")
 
     @typhon_visible("Label of the y axis of the current axes: ylabel('value').")
-    def ylabel(self, ylabel: str, **kwargs) -> None:
+    def ylabel(self, ylabel: str, **kwargs) -> "Text":
         self.milieu.organism.stress(1)
-        _метод(self.milieu.organism, self._прогон().сессия.ylabel, ylabel, **kwargs)
+        axes = self._оси_для_рисования()
+        note = _метод(self.milieu.organism, axes.set_ylabel, ylabel, **kwargs)
+        return Text(self.milieu,axes,note,"ylabel")
 
     @typhon_visible("Title of the current axes: title('Sales'); fontsize, color. $...$ inside "
                     "is mathematics.")
-    def title(self, label: str, **kwargs) -> None:
+    def title(self, label: str, **kwargs) -> "Text":
         self.milieu.organism.stress(1)
-        _метод(self.milieu.organism, self._прогон().сессия.title, label, **kwargs)
+        axes = self._оси_для_рисования()
+        note = _метод(self.milieu.organism, axes.set_title, label, **kwargs)
+        return Text(self.milieu,axes,note,"title")
 
     @typhon_visible("Limits of the x axis: xlim(0, 10) or xlim((0, 10)); with no arguments "
                     "returns the current (left, right).")
-    def xlim(self, *args, **kwargs) -> object:
+    def xlim(self, *args, **kwargs) -> tuple:
         self.milieu.organism.stress(1)
         if len(args) == 1 and isinstance(args[0], (list, tuple)):
             args = tuple(args[0])
@@ -989,56 +1363,40 @@ class Pyplot:
 
     @typhon_visible("Limits of the y axis: ylim(0, 5) or ylim((0, 5)); with no arguments "
                     "returns the current (bottom, top).")
-    def ylim(self, *args, **kwargs) -> object:
+    def ylim(self, *args, **kwargs) -> tuple:
         self.milieu.organism.stress(1)
         if len(args) == 1 and isinstance(args[0], (list, tuple)):
             args = tuple(args[0])
         return _метод(self.milieu.organism, self._прогон().сессия.ylim, *args, **kwargs)
 
-    @typhon_visible("Scale of the x axis: xscale('linear' | 'log' | 'symlog' | 'logit').")
+    @typhon_visible("Scale of the x axis: xscale('linear' | 'log').")
     def xscale(self, value: str, **kwargs) -> None:
         self.milieu.organism.stress(1)
         _метод(self.milieu.organism, self._прогон().сессия.xscale, value, **kwargs)
 
-    @typhon_visible("Scale of the y axis: yscale('linear' | 'log' | 'symlog' | 'logit').")
+    @typhon_visible("Scale of the y axis: yscale('linear' | 'log').")
     def yscale(self, value: str, **kwargs) -> None:
         self.milieu.organism.stress(1)
         _метод(self.milieu.organism, self._прогон().сессия.yscale, value, **kwargs)
 
-    @typhon_visible("Tick positions and optional labels on the x axis: xticks([0, 1, 2], "
-                    "['a', 'b', 'c'], rotation=45).")
-    def xticks(self, ticks: object = None, labels: object = None, **kwargs) -> None:
-        self.milieu.organism.stress(1)
-        _метод(self.milieu.organism, self._прогон().сессия.xticks, ticks, labels, **kwargs)
+    @typhon_visible("Get or set x ticks. Returns (positions, editable labels).")
+    def xticks(self, ticks: object = None, labels: object = None, **kwargs) -> tuple:
+        axes = self._оси_для_рисования()
+        if ticks is not None or labels is not None or kwargs:
+            _метод(self.milieu.organism, self._прогон().сессия.xticks, ticks, labels, **kwargs)
+        return _tick_labels(self.milieu, axes, "x")
+
+    @typhon_visible("Get or set y ticks. Returns (positions, editable labels).")
+    def yticks(self, ticks: object = None, labels: object = None, **kwargs) -> tuple:
+        axes = self._оси_для_рисования()
+        if ticks is not None or labels is not None or kwargs:
+            _метод(self.milieu.organism, self._прогон().сессия.yticks, ticks, labels, **kwargs)
+        return _tick_labels(self.milieu, axes, "y")
 
     @typhon_visible("Grid lines on the current axes: grid(True), grid(axis='y', alpha=0.3).")
     def grid(self, visible: object = True, **kwargs) -> None:
         self.milieu.organism.stress(1)
         _метод(self.milieu.organism, self._прогон().сессия.grid, visible, **kwargs)
-
-    @typhon_visible("Show the legend of the series that have a label=: legend(), "
-                    "legend(loc='upper left'). Labels come from label= in plot, bar and the rest.")
-    def legend(self, *args, **kwargs) -> None:
-        self.milieu.organism.stress(1)
-        _легенда(self.milieu.organism, self._прогон().сессия.legend, args, kwargs)
-
-    @typhon_visible("Label only the passed bar series. For example ax.bar_label(bars, fmt='%.1f').")
-    def bar_label(self, container: BarContainer, labels: list = None, fmt: object = None,
-                  padding: float = 0, **kwargs) -> list:
-        axes = self._оси_для_рисования()
-        if not isinstance(container, BarContainer) or container._axes is not axes:
-            raise FacadeRefusal("value", "bar_label expects the result of bar or barh on these axes")
-        if kwargs:
-            raise FacadeRefusal("value", "unsupported bar_label options: " + ", ".join(sorted(kwargs)))
-        if isinstance(fmt, str):
-            # Route numerical formats through the library's bounded formatter.
-            match = re.fullmatch(r"%([.][0-9]+)?([fFeEgG])", fmt)
-            if match:
-                fmt = "{x:" + (match.group(1) or "") + match.group(2) + "}"
-            else:
-                fmt = fmt.replace("{:", "{x:").replace("{}", "{x}")
-        notes = _метод(self.milieu.organism, axes.label_series, container._bars, fmt, labels, padding)
-        return [Annotation(self.milieu, note) for note in notes]
 
 
     # ── оформление и вспомогательное ──
@@ -1190,8 +1548,8 @@ class Figure:
     @typhon_visible("Close this figure and free its memory. Closing twice is harmless.")
     @typhon_release
     def close(self) -> None:
-        self.milieu.organism.stress(1)
         if self._закрыта or self._родное is None:
+            self.milieu.organism.stress(1)
             return None
         self._закрыта = True
         родная = self._родное
@@ -1203,7 +1561,7 @@ class Figure:
 # ═════════════════════════ оси ═════════════════════════
 
 @typhon_type
-class Axes:
+class Axes(_PlotMethods):
     """Оси либы: рисование и подписи, как у matplotlib Axes."""
 
     TYPHON_QUALNAME = "matplotlib.axes.Axes"
@@ -1219,55 +1577,40 @@ class Axes:
     def _оси_для_рисования(self):
         return self._родное
 
-    plot = _на_осях("plot")
-    scatter = _на_осях("scatter")
-    bar = _на_осях("bar")
-    barh = _на_осях("barh")
-    hist = _на_осях("hist")
-    pie = _на_осях("pie")
-    fill_between = _на_осях("fill_between")
-    step = _на_осях("step")
-    errorbar = _на_осях("errorbar")
-    stackplot = _на_осях("stackplot")
-    boxplot = _на_осях("boxplot")
-    violinplot = _на_осях("violinplot")
-    imshow = _на_осях("imshow")
-    contour = _на_осях("contour")
-    contourf = _на_осях("contourf")
-    hexbin = _на_осях("hexbin")
-    quiver = _на_осях("quiver")
-    axhline = _на_осях("axhline")
-    axvline = _на_осях("axvline")
-    text = _на_осях("text")
-
     @typhon_visible("Label of the x axis: set_xlabel('time, s').")
-    def set_xlabel(self, xlabel: str, **kwargs) -> None:
+    def set_xlabel(self, xlabel: str, **kwargs) -> "Text":
         self.milieu.organism.stress(1)
-        _метод(self.milieu.organism, self._родное.set_xlabel, xlabel, **kwargs)
+        axes = self._оси_для_рисования()
+        note = _метод(self.milieu.organism, axes.set_xlabel, xlabel, **kwargs)
+        return Text(self.milieu,axes,note,"xlabel")
 
     @typhon_visible("Label of the y axis: set_ylabel('value').")
-    def set_ylabel(self, ylabel: str, **kwargs) -> None:
+    def set_ylabel(self, ylabel: str, **kwargs) -> "Text":
         self.milieu.organism.stress(1)
-        _метод(self.milieu.organism, self._родное.set_ylabel, ylabel, **kwargs)
+        axes = self._оси_для_рисования()
+        note = _метод(self.milieu.organism, axes.set_ylabel, ylabel, **kwargs)
+        return Text(self.milieu,axes,note,"ylabel")
 
     @typhon_visible("Title of these axes: set_title('Sales'); fontsize, color.")
-    def set_title(self, label: str, **kwargs) -> None:
+    def set_title(self, label: str, **kwargs) -> "Text":
         self.milieu.organism.stress(1)
-        _метод(self.milieu.organism, self._родное.set_title, label, **kwargs)
+        axes = self._оси_для_рисования()
+        note = _метод(self.milieu.organism, axes.set_title, label, **kwargs)
+        return Text(self.milieu,axes,note,"title")
 
     @typhon_visible("Limits of the x axis: set_xlim(0, 10) or set_xlim((0, 10)).")
-    def set_xlim(self, *args, **kwargs) -> None:
+    def set_xlim(self, *args, **kwargs) -> tuple:
         self.milieu.organism.stress(1)
         if len(args) == 1 and isinstance(args[0], (list, tuple)):
             args = tuple(args[0])
-        _метод(self.milieu.organism, self._родное.set_xlim, *args, **kwargs)
+        return _метод(self.milieu.organism, self._родное.set_xlim, *args, **kwargs)
 
     @typhon_visible("Limits of the y axis: set_ylim(0, 5) or set_ylim((0, 5)).")
-    def set_ylim(self, *args, **kwargs) -> None:
+    def set_ylim(self, *args, **kwargs) -> tuple:
         self.milieu.organism.stress(1)
         if len(args) == 1 and isinstance(args[0], (list, tuple)):
             args = tuple(args[0])
-        _метод(self.milieu.organism, self._родное.set_ylim, *args, **kwargs)
+        return _метод(self.milieu.organism, self._родное.set_ylim, *args, **kwargs)
 
     @typhon_visible("Scale of the x axis: set_xscale('log').")
     def set_xscale(self, value: str, **kwargs) -> None:
@@ -1279,11 +1622,37 @@ class Axes:
         self.milieu.organism.stress(1)
         _метод(self.milieu.organism, self._родное.set_yscale, value, **kwargs)
 
-    @typhon_visible("Tick positions on the x axis, with optional labels: set_xticks([0, 1, 2], "
-                    "labels=['a', 'b', 'c']).")
-    def set_xticks(self, ticks: object, labels: object = None, **kwargs) -> None:
-        self.milieu.organism.stress(1)
-        _метод(self.milieu.organism, self._родное.set_xticks, ticks, labels, **kwargs)
+    @typhon_visible("Current x limits, including automatic limits.")
+    def get_xlim(self) -> tuple:
+        return _метод(self.milieu.organism,self._родное.get_xlim)
+
+    @typhon_visible("Editable labels of the x ticks.")
+    def get_xticklabels(self) -> list:
+        return _tick_labels(self.milieu, self._оси_для_рисования(), "x")[1]
+
+    @typhon_visible("Tick values on x.")
+    def get_xticks(self) -> list:
+        return _метод(self.milieu.organism,self._родное.ticks,"x")[0]
+
+    @typhon_visible("Set x positions and optional labels, rotation, fontsize and color.")
+    def set_xticks(self, ticks: object, labels: object = None, **kwargs) -> list:
+        return _метод(self.milieu.organism,self._родное.set_xticks,ticks,labels,**kwargs)
+
+    @typhon_visible("Current y limits, including automatic limits.")
+    def get_ylim(self) -> tuple:
+        return _метод(self.milieu.organism,self._родное.get_ylim)
+
+    @typhon_visible("Editable labels of the y ticks.")
+    def get_yticklabels(self) -> list:
+        return _tick_labels(self.milieu, self._оси_для_рисования(), "y")[1]
+
+    @typhon_visible("Tick values on y.")
+    def get_yticks(self) -> list:
+        return _метод(self.milieu.organism,self._родное.ticks,"y")[0]
+
+    @typhon_visible("Set y positions and optional labels, rotation, fontsize and color.")
+    def set_yticks(self, ticks: object, labels: object = None, **kwargs) -> list:
+        return _метод(self.milieu.organism,self._родное.set_yticks,ticks,labels,**kwargs)
 
     @typhon_visible(("Set several properties at once: set(title=..., xlabel=..., "
                     "ylabel=..., xlim=(a, b), ylim=(a, b), xscale=..., yscale=...)."))
@@ -1291,11 +1660,11 @@ class Axes:
         self.milieu.organism.stress(1)
         что = {"title": "set_title", "xlabel": "set_xlabel", "ylabel": "set_ylabel",
                "xlim": "set_xlim", "ylim": "set_ylim", "xscale": "set_xscale",
-               "yscale": "set_yscale", "xticks": "set_xticks"}
+               "yscale": "set_yscale", "xticks": "set_xticks", "yticks": "set_yticks"}
         for ключ in kwargs:
             if ключ not in что:
                 raise FacadeRefusal("value", "set() takes title, xlabel, ylabel, xlim, ylim, "
-                                             "xscale, yscale, xticks")
+                                             "xscale, yscale, xticks, yticks")
         for ключ, значение in kwargs.items():
             self.milieu.organism.stress(1)
             if ключ in ("xlim", "ylim") and isinstance(значение, (list, tuple)):
@@ -1308,14 +1677,6 @@ class Axes:
     def grid(self, visible: object = True, **kwargs) -> None:
         self.milieu.organism.stress(1)
         _метод(self.milieu.organism, self._родное.grid, visible, **kwargs)
-
-    @typhon_visible("Show the legend of the series drawn with label=: legend(), "
-                    "legend(loc='upper left').")
-    def legend(self, *args, **kwargs) -> None:
-        self.milieu.organism.stress(1)
-        _легенда(self.milieu.organism, self._родное.legend, args, kwargs)
-
-    bar_label = Pyplot.bar_label
 
     @typhon_visible("The figure these axes belong to: ax.get_figure().")
     def get_figure(self) -> "Figure":
@@ -1443,6 +1804,7 @@ class Seaborn:
 
     def __init__(self, milieu):
         self.milieu = milieu
+        self._state = _прогон(milieu)
         self._typhon_handle = None
 
     lineplot = _sns_метод("lineplot")
@@ -1477,11 +1839,14 @@ Pyplot.TYPHON_EXPORTS = {"BarContainer": BarContainer, "Figure": Figure, "Axes":
                  "charts, histograms, 3D, statistics; save as PNG, JPEG or vector SVG. "
                  "Mathematics in any label with $...$. More methods live in the areas listed "
                  "below; request an area by name to see them."),
-    objects=[Pyplot, Figure, Axes, BarContainer, Annotation, Style, StyleContext, RcParams, ndarray, Seaborn],
+    objects=[Pyplot, Figure, Axes, BarContainer, Annotation, Line2D, Text, Patch, PathCollection,
+             AxesImage, ContourSet, HexCollection, Quiver, ErrorbarContainer, Legend, Style, StyleContext, RcParams, ndarray, Seaborn],
     entries={"plt": Pyplot, "sns": Seaborn, "mpl_style": Style},
     python_modules={"matplotlib": "plt", "matplotlib.pyplot": "plt", "matplotlib.style": "mpl_style", "matplotlib.container": "plt",
                     "mpl_toolkits.mplot3d": "plt", "seaborn": "sns"},
     groups=[
+        Group("artists", "Edit a plot before saving. For example line, = ax.plot(x, y), then "
+                         "line.set_color('red'). Closing its figure invalidates the result."),
         Group("fields", "2D fields and images: imshow, contour, contourf, hexbin, quiver, "
                         "heatmap"),
         Group("mpl3d", "3D: plot_surface, plot_wireframe, plot3D, scatter3D, bar3d, "

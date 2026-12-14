@@ -104,7 +104,7 @@ class _mx_Seaborn:
             raise InputError("x and y must have the same length")
         return xs, ys
 
-    def _hue(self, data, hue, count):
+    def _hue(self, data, hue, count, axes):
         if hue is None:
             return None
         column = self._column(data, hue, "hue")
@@ -112,16 +112,13 @@ class _mx_Seaborn:
             raise InputError("hue must name a column or be a sequence")
         if _mx_length(column, self._org) is None:
             raise InputError("hue must have one value per observation")
-        values = _mx_items(column, "hue", self._org)
+        values = _mx_items(column, "hue", self._org, axes.figure)
         if len(values) != count:
             raise InputError("hue must have one value per observation")
-        out = []
         for value in values:
-            if isinstance(value, (str, int, float, bool)) or value is None:
-                out.append(value)
-            else:
+            if value is not None and not isinstance(value, (str, int, float, bool)):
                 raise InputError("hue values must be text or numbers")
-        return out
+        return values
 
     def _accept(self, method, axes, kwargs, names):
         for key in kwargs:
@@ -174,14 +171,15 @@ class _mx_Seaborn:
     def scatterplot(self, x=None, y=None, data=None, hue=None, ax=None,
                     **kwargs):
         axes = self._axes(ax)
-        self._accept("scatterplot", axes, kwargs, ("label",))
-        xs, ys = self._xy(data, x, y, axes)
-        hues = self._hue(data, hue, len(xs))
-        if hues is not None:
-            return self._hued(axes, xs, ys, hues, "scatter")
-        axes.scatter(xs, ys, c=self.theme.colour(0), label=kwargs.get("label"))
-        self._grid(axes)
-        return axes
+        with axes._series_change():
+            self._accept("scatterplot", axes, kwargs, ("label",))
+            xs, ys = self._xy(data, x, y, axes)
+            hues = self._hue(data, hue, len(xs), axes)
+            if hues is not None:
+                return self._hued(axes, xs, ys, hues, "scatter")
+            axes.scatter(xs, ys, c=self.theme.colour(0), label=kwargs.get("label"))
+            self._grid(axes)
+            return axes
 
     @_mx_public
     def lineplot(self, x=None, y=None, data=None, hue=None, estimator="mean",
@@ -193,50 +191,52 @@ class _mx_Seaborn:
         behaviour. With no repeats it is a plain line.
         """
         axes = self._axes(ax)
-        self._accept("lineplot", axes, kwargs, ("label",))
-        xs, ys = self._xy(data, x, y, axes)
-        level = self._ci(errorbar)
-        boots = _mx_count(n_boot, "n_boot", self._org, minimum=1)
-        hues = self._hue(data, hue, len(xs))
-        if hues is not None:
-            return self._hued(axes, xs, ys, hues, "line")
-        unique, means, lists = _mx_aggregate(xs, ys, self._org)
-        colour = self.theme.colour(0)
-        if level is not None and any(len(group) > 1 for group in lists):
-            los = []
-            his = []
-            for group in lists:
-                lo, hi = _mx_bootstrap_ci(group, boots, level, self._org)
-                los.append(lo)
-                his.append(hi)
-            axes.fill_between(unique, his, los, color=colour, alpha=0.2)
-        axes.plot(unique, means, color=colour, label=kwargs.get("label"))
-        self._grid(axes)
-        return axes
+        with axes._series_change():
+            self._accept("lineplot", axes, kwargs, ("label",))
+            xs, ys = self._xy(data, x, y, axes)
+            level = self._ci(errorbar)
+            boots = _mx_count(n_boot, "n_boot", self._org, minimum=1)
+            hues = self._hue(data, hue, len(xs), axes)
+            if hues is not None:
+                return self._hued(axes, xs, ys, hues, "line")
+            unique, means, lists = _mx_aggregate(xs, ys, self._org)
+            colour = self.theme.colour(0)
+            if level is not None and any(len(group) > 1 for group in lists):
+                los = []
+                his = []
+                for group in lists:
+                    lo, hi = _mx_bootstrap_ci(group, boots, level, self._org)
+                    los.append(lo)
+                    his.append(hi)
+                axes.fill_between(unique, his, los, color=colour, alpha=0.2)
+            axes.plot(unique, means, color=colour, label=kwargs.get("label"))
+            self._grid(axes)
+            return axes
 
     @_mx_public
     def barplot(self, x=None, y=None, data=None, hue=None, estimator="mean",
                 errorbar=("ci", 95), n_boot=1000, ax=None, **kwargs):
         """Bars of the group mean with a bootstrap error whisker on each."""
         axes = self._axes(ax)
-        self._accept("barplot", axes, kwargs, ("label",))
-        xs, ys = self._xy(data, x, y, axes, categorical_x=True)
-        level = self._ci(errorbar)
-        boots = _mx_count(n_boot, "n_boot", self._org, minimum=1)
-        unique, means, lists = _mx_aggregate(xs, ys, self._org)
-        axes.bar(unique, means, color=self.theme.colour(0),
-                 label=kwargs.get("label"))
-        if level is not None:
-            positions = [float(i) for i in range(len(unique))] \
-                if unique and isinstance(unique[0], str) else unique
-            for pos, group in zip(positions, lists):
-                if len(group) > 1:
-                    lo, hi = _mx_bootstrap_ci(group, boots, level, self._org)
-                    axes.errorbar([pos], [_mx_mean(group)],
-                                  yerr=[(hi - lo) / 2.0], color="#333333",
-                                  capsize=4)
-        self._grid(axes)
-        return axes
+        with axes._series_change():
+            self._accept("barplot", axes, kwargs, ("label",))
+            xs, ys = self._xy(data, x, y, axes, categorical_x=True)
+            level = self._ci(errorbar)
+            boots = _mx_count(n_boot, "n_boot", self._org, minimum=1)
+            unique, means, lists = _mx_aggregate(xs, ys, self._org)
+            axes.bar(unique, means, color=self.theme.colour(0),
+                     label=kwargs.get("label"))
+            if level is not None:
+                positions = [float(i) for i in range(len(unique))] \
+                    if unique and isinstance(unique[0], str) else unique
+                for pos, group in zip(positions, lists):
+                    if len(group) > 1:
+                        lo, hi = _mx_bootstrap_ci(group, boots, level, self._org)
+                        axes.errorbar([pos], [_mx_mean(group)],
+                                      yerr=[(hi - lo) / 2.0], color="#333333",
+                                      capsize=4)
+            self._grid(axes)
+            return axes
 
     @_mx_public
     def histplot(self, x=None, data=None, bins="auto", kde=False, ax=None,
@@ -247,70 +247,75 @@ class _mx_Seaborn:
         each API keeps the default its own users expect.
         """
         axes = self._axes(ax)
-        self._accept("histplot", axes, kwargs, ("label",))
-        values = self._values(data, x, "x", axes)
-        if values is None:
-            raise InputError("histplot needs x")
-        finite = [v for v in values if _mx_finite(v)]
-        if bins == "auto":
-            count = _mx_bins_auto(finite, self._org)
-        else:
-            count = _mx_count(bins, "bins", self._org, minimum=1)
-        axes.hist(finite, bins=count, color=self.theme.colour(0),
-                  label=kwargs.get("label"))
-        if _mx_flag(kde, "kde") and finite:
-            xs, dens = _mx_kde(finite, organism=self._org)
-            if xs:
-                width = (max(finite) - min(finite)) / count
-                scaled = [d * len(finite) * width for d in dens]
-                axes.plot(xs, scaled, color="#333333")
-        self._grid(axes)
-        return axes
+        with axes._series_change():
+            self._accept("histplot", axes, kwargs, ("label",))
+            values = self._values(data, x, "x", axes)
+            if values is None:
+                raise InputError("histplot needs x")
+            finite = [v for v in values if _mx_finite(v)]
+            if bins == "auto":
+                count = _mx_bins_auto(finite, self._org)
+            else:
+                count = _mx_count(bins, "bins", self._org, minimum=1)
+            axes.hist(finite, bins=count, color=self.theme.colour(0),
+                      label=kwargs.get("label"))
+            if _mx_flag(kde, "kde") and finite:
+                xs, dens = _mx_kde(finite, organism=self._org)
+                if xs:
+                    width = (max(finite) - min(finite)) / count
+                    scaled = [d * len(finite) * width for d in dens]
+                    axes.plot(xs, scaled, color="#333333")
+            self._grid(axes)
+            return axes
 
     @_mx_public
     def kdeplot(self, x=None, data=None, fill=False, bw_adjust=1.0, ax=None,
                 **kwargs):
         """A smooth density curve by Gaussian KDE, Scott's bandwidth."""
         axes = self._axes(ax)
-        self._accept("kdeplot", axes, kwargs, ("label",))
-        values = self._values(data, x, "x", axes)
-        if values is None:
-            raise InputError("kdeplot needs x")
-        finite = [v for v in values if _mx_finite(v)]
-        adjust = _mx_real(bw_adjust, "bw_adjust", self._org)
-        if adjust <= 0:
-            raise InputError("bw_adjust must be positive")
-        xs, dens = _mx_kde(finite, bw_adjust=adjust, organism=self._org)
-        colour = self.theme.colour(0)
-        if xs:
-            if _mx_flag(fill, "fill"):
-                axes.fill_between(xs, dens, 0.0, color=colour, alpha=0.3)
-            axes.plot(xs, dens, color=colour, label=kwargs.get("label"))
-        self._grid(axes)
-        return axes
+        with axes._series_change():
+            self._accept("kdeplot", axes, kwargs, ("label",))
+            values = self._values(data, x, "x", axes)
+            if values is None:
+                raise InputError("kdeplot needs x")
+            finite = [v for v in values if _mx_finite(v)]
+            adjust = _mx_real(bw_adjust, "bw_adjust", self._org)
+            if adjust <= 0:
+                raise InputError("bw_adjust must be positive")
+            xs, dens = _mx_kde(finite, bw_adjust=adjust, organism=self._org)
+            colour = self.theme.colour(0)
+            if xs:
+                if _mx_flag(fill, "fill"):
+                    axes.fill_between(xs, dens, 0.0, color=colour, alpha=0.3)
+                axes.plot(xs, dens, color=colour, label=kwargs.get("label"))
+            self._grid(axes)
+            return axes
 
     @_mx_public
     def heatmap(self, data, annot=False, cmap="viridis", ax=None, **kwargs):
         axes = self._axes(ax)
-        self._accept("heatmap", axes, kwargs, ())
-        axes.heatmap(data, annot=annot, cmap=cmap)
-        return axes
+        with axes._series_change():
+            self._accept("heatmap", axes, kwargs, ())
+            axes.heatmap(data, annot=annot, cmap=cmap)
+            return axes
 
     @_mx_public
     def boxplot(self, data=None, ax=None, **kwargs):
         axes = self._axes(ax)
-        self._accept("boxplot", axes, kwargs, ())
-        axes.boxplot(data, color=self.theme.colour(0))
-        self._grid(axes)
-        return axes
+        with axes._series_change():
+            self._accept("boxplot", axes, kwargs, ())
+            axes.boxplot(data, color=self.theme.colour(0))
+            self._grid(axes)
+            return axes
 
     @_mx_public
     def violinplot(self, data=None, ax=None, **kwargs):
         axes = self._axes(ax)
-        self._accept("violinplot", axes, kwargs, ())
-        axes.violinplot(data, color=self.theme.colour(0))
-        self._grid(axes)
-        return axes
+        with axes._series_change():
+            self._accept("violinplot", axes, kwargs, ())
+            axes.violinplot(data, color=self.theme.colour(0))
+            self._grid(axes)
+            return axes
 
     def _hued(self, axes, xs, ys, hues, kind):
         """One series per hue level, each its own colour, with a legend.
@@ -339,6 +344,6 @@ class _mx_Seaborn:
             else:
                 unique, means, _lists = _mx_aggregate(lx, ly, self._org)
                 axes.plot(unique, means, color=colour, label=label)
-        axes.legend()
         self._grid(axes)
+        axes.legend()
         return axes

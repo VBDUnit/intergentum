@@ -133,15 +133,7 @@ class _mx_Backend:
         return self._defs
 
     def _apply_paint(self, element, style):
-        """Fill, stroke, width, dash -- with opacity split off when needed.
-
-        When the renderer cannot be trusted with fill-opacity/stroke-opacity,
-        an element with different fill and stroke alpha would composite wrong,
-        so a single opacity attribute is used and, if the two alphas disagree,
-        the caller is expected to split the element. Here we take the fill
-        alpha as the element opacity, which is correct for the common case of
-        one translucent colour.
-        """
+        """Keep distinct stroke and fill alphas independent, including in markers."""
         if style.fill is not None:
             element.set("fill", _mx_to_hex(style.fill))
         else:
@@ -157,7 +149,8 @@ class _mx_Backend:
                 element.set("stroke-dasharray",
                             " ".join(_mx_num(v) for v in style.dash))
 
-        if self.caps.fill_opacity:
+        if self.caps.fill_opacity or (style.fill is not None and style.stroke is not None
+                                      and style.fill[3] != style.stroke[3]):
             if style.fill is not None:
                 alpha = _mx_alpha(style.fill)
                 if alpha is not None:
@@ -266,7 +259,7 @@ class _mx_Backend:
 
     def _register_marker(self, marker_path, size, style):
         key = (marker_path, round(size, 3),
-               _mx_to_hex(style.fill), _mx_to_hex(style.stroke),
+               style.fill, style.stroke, style.opacity,
                round(style.width, 3))
         if key in self._marker_ids:
             return self._marker_ids[key]
@@ -298,8 +291,7 @@ class _mx_Backend:
             element.set("font-family", style.font_family)
         elif style.font_family:
             element.set("font-family", style.font_family)
-        if style.fill is not None:
-            element.set("fill", _mx_to_hex(style.fill))
+        self._apply_paint(element, style)
         if rotation:
             element.set("transform",
                         "rotate(%s %s %s)" % (_mx_num(rotation), _mx_num(x),

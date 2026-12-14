@@ -345,8 +345,9 @@ class _Fear(object):
     # ── кортизол ──────────────────────────────────────────────────────────
     def charge(self, nbytes):
         amount = int(max(0, nbytes))
-        self.held += amount
+        # release_all owns only reservations accepted by the host.
         self.organism.charge(amount)
+        self.held += amount
 
     def release(self, nbytes):
         amount = int(max(0, nbytes))
@@ -1094,9 +1095,14 @@ class _BitReader(object):
 def parse_payload(data, version, fear=None):
     """Turn the corrected data codewords into text.
 
-    Modes: numeric, alphanumeric, byte (UTF-8, falling back to Latin-1).
-    Kanji and ECI are recognised and refused rather than mis-read.
+    Byte segments use UTF-8 with a Latin-1 fallback for display.
     """
+    return _payload_parts(data, version, fear)[0]
+
+
+def _payload_parts(data, version, fear):
+    """Keep the original octets alongside display text, including mixed modes."""
+    payload = bytearray()
     reader = _BitReader(data)
     pieces = []
     while reader.left() >= 4:
@@ -1129,6 +1135,7 @@ def parse_payload(data, version, fear=None):
             elif count == 1:
                 piece.append("%d" % reader.read(4))
             pieces.append("".join(piece))
+            payload.extend(pieces[-1].encode("ascii"))
         elif mode == _MODE_ALNUM:
             piece = []
             while count >= 2:
@@ -1139,15 +1146,17 @@ def parse_payload(data, version, fear=None):
             if count == 1:
                 piece.append(_ALNUM_CHARSET[reader.read(6)])
             pieces.append("".join(piece))
+            payload.extend(pieces[-1].encode("ascii"))
         elif mode == _MODE_BYTE:
             raw = bytes(reader.read(8) for _ in range(count))
+            payload.extend(raw)
             try:
                 pieces.append(raw.decode("utf-8"))
             except UnicodeDecodeError:
                 pieces.append(raw.decode("latin-1"))
         else:
             raise CorrectionFailed("kanji segments are not read here")
-    return "".join(pieces)
+    return "".join(pieces), bytes(payload)
 
 
 class Found(object):
@@ -1168,11 +1177,12 @@ class Found(object):
     rectangle holding the four corners, clipped to the frame.
     """
 
-    __slots__ = ("text", "version", "ecc", "mask", "errors", "mirrored",
+    __slots__ = ("text", "data", "version", "ecc", "mask", "errors", "mirrored",
                  "corners", "box")
 
-    def __init__(self, text, version, ecc, mask, errors=0, mirrored=False):
+    def __init__(self, text, version, ecc, mask, errors=0, mirrored=False, data=None):
         self.text = text
+        self.data = text.encode("utf-8") if data is None else data
         self.version = version
         self.ecc = ecc
         self.mask = mask
@@ -1239,8 +1249,8 @@ def _read_once(modules, fear, mirrored):
         restored, count = correct(block_data + block_ecc, len(block_ecc), fear)
         data.extend(restored[:len(block_data)])
         fixed += count
-    text = parse_payload(bytes(data), version, fear)
-    return Found(text, version, ecc, mask, fixed, mirrored)
+    text, payload = _payload_parts(bytes(data), version, fear)
+    return Found(text, version, ecc, mask, fixed, mirrored, payload)
 
 
 # ═══════════════════════════════════════════════════════════════════════════

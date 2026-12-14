@@ -845,6 +845,23 @@ def implied_start_point(commands):
         return (0.0, source[1])
     return None
 
+
+def markdown_literal(value, *, cell=False):
+    """Quote data before adding Markdown structure. Decode entities only after tokenization."""
+    value = value.replace("\r\n", "\n").replace("\r", "\n")
+    out = []
+    for i, char in enumerate(value):
+        if char == "\n":
+            out.append("<br>" if cell else "\n")
+        elif char == "|" and cell:
+            out.append("\\|")
+        elif (char in "&<>\\`*_[]" or (cell and
+              ((i == 0 and char in "='^") or (char.isspace() and i in (0, len(value)-1))))):
+            out.append("&#%d;" % ord(char))
+        else:
+            out.append(char)
+    return "".join(out)
+
 # ---- core_opc ----
 from xml.parsers import expat as opc_expat
 
@@ -1495,6 +1512,7 @@ class MicroimgOrganism(object):
         self._budget = budget
         self._mi = mi
         self._note = note
+        self._refusal = None
         self._op_num = 0
         self._totals = {}
 
@@ -1512,19 +1530,30 @@ class MicroimgOrganism(object):
         return attr
 
     # --- серотонин -----------------------------------------------------
+    def _request(self, operation, *args):
+        # A decoder may translate an arbitrary Exception to an image error,
+        # or recover from it. Neither changes a refusal by the caller.
+        if self._refusal is not None:
+            raise self._refusal
+        try:
+            return operation(*args)
+        except Exception as refusal:
+            self._refusal = refusal
+            raise
+
     def stress(self, n=1):
-        self._budget.stress(n)
+        self._request(self._budget.stress, n)
 
     spend = stress
 
     def bit_gate(self, x, keep=24):
         extra = int(x).bit_length() - keep
         if extra > 0:
-            self._budget.stress(extra * extra)
+            self.stress(extra * extra)
 
     @contextmanager
     def descend(self):
-        self._budget.descend()
+        self._request(self._budget.descend)
         try:
             yield self
         finally:
@@ -1532,11 +1561,11 @@ class MicroimgOrganism(object):
 
     def note_repair(self, reason):
         if self._note is not None:
-            self._note(reason)
+            self._request(self._note, reason)
 
     # --- кортизол -------------------------------------------------------
     def charge(self, n):
-        self._budget.charge(n)
+        self._request(self._budget.charge, n)
 
     def release(self, n):
         self._budget.release(n)
@@ -1550,24 +1579,24 @@ class MicroimgOrganism(object):
             self._budget.settle(mark)
 
     def alloc_bytes(self, n):
-        self._budget.charge(n)
+        self.charge(n)
         return bytearray(n)
 
     def alloc_ints32(self, n):
-        self._budget.charge(n * 4)
+        self.charge(n * 4)
         return array.array("i", bytes(4 * n))
 
     def alloc_uint16(self, n):
-        self._budget.charge(n * 2)
+        self.charge(n * 2)
         return array.array("H", bytes(2 * n))
 
     def alloc_intlist(self, n, fill=0):
-        self._budget.charge(n * self._INT_COST)
+        self.charge(n * self._INT_COST)
         return [fill] * n
 
     # --- ворота фазы ------------------------------------------------------
     def require_geometry(self, width, height, fmt):
-        self._budget.stress(1)
+        self.stress(1)
         if width <= 0 or height <= 0:
             raise getattr(self._mi, "MalformedError", ValueError)(
                 "non-positive dimensions %dx%d" % (width, height))
@@ -1576,13 +1605,13 @@ class MicroimgOrganism(object):
         pixels = width * height
         need = pixels * self._WORST_BPP
         # Пробный заряд: упрётся в потолок кортизола ДО выделения (§25).
-        self._budget.charge(need)
+        self.charge(need)
         self._budget.release(need)
         return pixels
 
     def expect_decode(self, *args, **kwargs):
         # НИЧЕГО: серотонин только списывается, потолок статичен.
-        self._budget.stress(1)
+        self.stress(1)
 
     # --- только чтение ----------------------------------------------------
     @property
@@ -1608,7 +1637,7 @@ class MicroimgOrganism(object):
         # сохраняя текущий объём и проверку потолка.
         if value > self._budget.memory_peak:
             extra = value - self._budget.memory_live
-            self._budget.charge(extra)
+            self.charge(extra)
             self._budget.release(extra)
 
     max_pixels = None
@@ -1626,6 +1655,7 @@ def microimg_call(budget, mi, fn, *args, **kwargs):
     budget.stress(1)
     mi_limit = getattr(mi, "LimitExceededError", ())
     mi_image = getattr(mi, "ImageError", ())
+    bridge = kwargs.get("homeostasis")
     mark = budget.memory_live
     try:
         return fn(*args, **kwargs)
@@ -1643,6 +1673,9 @@ def microimg_call(budget, mi, fn, *args, **kwargs):
         return None
     finally:
         budget.settle(mark)
+        if isinstance(bridge, MicroimgOrganism) and bridge._refusal is not None:
+            refusal, bridge._refusal = bridge._refusal, None
+            raise refusal from None
 
 # ---- core_svgsize ----
 _SVGSIZE_ROOT = re.compile(r"<svg\b[^>]*", re.I)
@@ -2728,7 +2761,7 @@ def tokenize(src, budget):
 
 
 # Элементы, содержимое которых — сырой текст (как <script>/<style> в HTML).
-_RAWTEXT_TAGS = frozenset(("blob", "md"))
+_RAWTEXT_TAGS = frozenset(("blob", "md", "script", "style"))
 
 
 def _read_rawtext(src, i, n, tag, budget):
@@ -4911,6 +4944,17 @@ def _autolink_href(inner):
     return None
 
 
+_MD_ENTITY = re.compile(r"&#([0-9]{1,7});|&(lt|gt|amp|quot|apos);")
+_MD_NAMES = {"lt": "<", "gt": ">", "amp": "&", "quot": '"', "apos": "'"}
+
+
+def _md_entity(match):
+    if match[2]:
+        return _MD_NAMES[match[2]]
+    n = int(match[1])
+    return chr(n) if 32 <= n <= 0x10ffff and not 0xd800 <= n <= 0xdfff or n == 9 else match[0]
+
+
 def _inline_segments(s):
     """markdown-инлайн -> список сегментов (текст, bold, italic, code).
 
@@ -4928,7 +4972,13 @@ def _inline_segments(s):
 
     while i < n:
         c = s[i]
-        if c == "`":
+        if c == "&" and (entity := _MD_ENTITY.match(s, i)):
+            buf.append(_md_entity(entity))
+            i = entity.end()
+        elif c == "\\" and i+1 < n and s[i+1] in "\\`*_[]|<>":
+            buf.append(s[i+1])
+            i += 2
+        elif c == "`":
             flush()
             j = s.find("`", i + 1)
             if j == -1:
@@ -4942,6 +4992,11 @@ def _inline_segments(s):
             if close != -1:
                 inner = s[i + 1:close]
                 low = inner.lstrip().lower()
+                if low in ("br", "br/", "br /"):
+                    flush()
+                    segs.append(("\n", bold, ital, False, None))
+                    i = close + 1
+                    continue
                 if low.startswith("img ") or low.startswith("img/") or low == "img":
                     flush()
                     # raw-сегмент: href="raw:" + полный тег, _inline выведет как есть
@@ -4968,7 +5023,7 @@ def _inline_segments(s):
                         buf.pop()               # убрать '!' из текста
                     flush()
                     label = s[i + 1:close]
-                    url = s[close + 2:url_end]
+                    url = _MD_ENTITY.sub(_md_entity, s[close + 2:url_end])
                     if is_img:
                         # картинка: текст = alt, href помечен префиксом img:
                         segs.append((label or " ", False, False, False,
@@ -4999,7 +5054,9 @@ def _inline(s):
         if linked:
             out.append('<a href="%s">' % xml_attr(target.href))
         for text, bold, italic, code, _target in segments:
-            if code:
+            if text == "\n" and not code:
+                out.append("<br/>")
+            elif code:
                 out.append("<code>" + xml_escape(text) + "</code>")
             elif target == "\x00raw":
                 out.append(text)
@@ -5043,21 +5100,34 @@ def _same_list_kind(lines_a, lines_b):
     return a is not None and a == b
 
 
-def _mdh_split_row(line):
+def _mdh_split_row(line, *, merge_markers=False):
     t = line.strip()
     if t.startswith("|"):
         t = t[1:]
-    if t.endswith("|"):
-        t = t[:-1]
     cells, buf, i = [], [], 0
+    boundary = False
     while i < len(t):
         c = t[i]
+        boundary = False
         if c == "\\" and i + 1 < len(t):
-            buf.append(t[i + 1]); i += 2; continue
+            nxt = t[i + 1]
+            if merge_markers and nxt in "^<":
+                buf.append("\x00" + nxt)
+            elif nxt in ("|", "\\"):
+                buf.append(nxt)
+            else:
+                buf.extend((c, nxt))
+            i += 2
+            continue
         if c == "|":
-            cells.append("".join(buf).strip()); buf = []; i += 1; continue
-        buf.append(c); i += 1
-    cells.append("".join(buf).strip())
+            cells.append("".join(buf).strip())
+            buf = []
+            boundary = True
+        else:
+            buf.append(c)
+        i += 1
+    if not boundary:
+        cells.append("".join(buf).strip())
     return cells
 
 
@@ -5097,8 +5167,17 @@ def _split_atx(chunks):
     «# Итоги\nТекст» давал заголовок «Итоги Текст»)."""
     for raw in chunks:
         part = []
-        for line in raw.split("\n"):
-            if line.lstrip().startswith("#"):
+        lines = raw.split("\n")
+        in_table = False
+        for index, line in enumerate(lines):
+            begins = ("|" in line and index+1 < len(lines) and "|" in lines[index+1]
+                      and _mdh_is_table_sep(_mdh_split_row(lines[index+1])))
+            if begins or (in_table and "|" not in line):
+                if part:
+                    yield "\n".join(part)
+                    part = []
+                in_table = begins
+            if line.lstrip().startswith("#") and not in_table:
                 if part:
                     yield "\n".join(part)
                 yield line
@@ -5234,6 +5313,92 @@ def _emit_table(header, aligns, body):
     parts.append("</table>")
     return "".join(parts)
 
+
+def markdown_table(rows, budget):
+    """Emit already escaped cells; bound rectangular expansion before padding ragged rows."""
+    budget.stress(1)
+    if not rows:
+        return ""
+    width = max(1, max(map(len, rows)))
+    size = (len(rows) + 1) * width
+    budget.stress(size)
+    budget.charge(8 * size)
+    lines = []
+    for i, row in enumerate(rows):
+        budget.stress(1 + len(row))
+        lines.append("| " + " | ".join(row + [""] * (width-len(row))) + " |")
+        if not i:
+            lines.append("| " + " | ".join(["---"] * width) + " |")
+    return "\n".join(lines)
+
+
+def markdown_from_html(source, budget):
+    """Convert the project HTML tree to blocks. No resource resolver or executable content."""
+    budget.stress(1)
+    budget.stress(len(source))
+    source = re.sub(r"^\s*<!doctype\s+html\s*>", "", source, flags=re.I)
+    source = re.sub(r"&(?![A-Za-z]+;|#(?:\d+|[xX][0-9a-fA-F]+);)", "&amp;", source)
+    root = parse_tree(source, budget, void_tags=frozenset(("br","hr","img","link","meta","input","source","wbr")))
+    ignored = ("head", "style", "script", "template", "iframe", "object")
+
+    def render(node, cell=False):
+        budget.stress(1)
+        if node.kind == "text":
+            return markdown_literal(" ".join(node.text.splitlines()), cell=cell)
+        tag = node.tag
+        if tag in ignored:
+            return ""
+        if tag == "br":
+            return "<br>"
+        if tag == "img":
+            return markdown_literal(node.attrs.get("alt", ""), cell=cell)
+        if tag == "table":
+            if cell:
+                raise MalformedError("Nested tables need HTML. Use the HTML input directly.")
+            rows = []
+            for group in node.children:
+                if group.tag == "caption":
+                    raise MalformedError("A table caption needs HTML. Use the HTML input directly.")
+                for row in (group.children if group.tag in ("thead", "tbody", "tfoot") else [group]):
+                    budget.stress(1)
+                    if row.tag != "tr":
+                        continue
+                    values = []
+                    for item in row.children:
+                        if item.tag not in ("th", "td"):
+                            continue
+                        if any(item.attrs.get(name, "1") != "1" for name in ("rowspan", "colspan")):
+                            raise MalformedError("Markdown cannot preserve merged cells. Use the HTML input directly.")
+                        values.append(render(item, True).strip())
+                    rows.append(values)
+            return "\n\n" + markdown_table(rows, budget) + "\n\n"
+        if tag in ("ul", "ol"):
+            lines = []
+            for item in node.children:
+                if item.tag == "li":
+                    prefix = "- " if tag == "ul" else str(len(lines)+1) + ". "
+                    lines.append(prefix + render(item, cell).strip())
+            return "\n\n" + "\n".join(lines) + "\n\n"
+        content = "".join(render(child, cell) for child in node.children)
+        if tag == "a" and node.attrs.get("href"):
+            href = node.attrs["href"].strip()
+            if re.match(r"(?i)^(javascript|data|vbscript):", href):
+                return content
+            target = "".join("&#%d;" % ord(c) if c in "()&| " else c for c in href)
+            return "[" + (content or markdown_literal(href, cell=cell)) + "](" + target + ")"
+        if tag in ("b", "strong", "em", "i"):
+            mark = "**" if tag in ("b","strong") else "*"
+            return mark + content + mark
+        if tag in ("h1","h2","h3","h4","h5","h6"):
+            return "\n\n" + "#" * int(tag[1]) + " " + content.strip() + "\n\n"
+        if tag in ("p","div","section","article","main","header","footer"):
+            return "\n\n" + content.strip() + "\n\n"
+        if tag in ("td","th"):
+            return re.sub(r"\n+", "<br>", content.strip())
+        return content
+
+    return re.sub(r"\n[ \t]*\n(?:[ \t]*\n)*", "\n\n", render(root)).strip()
+
 # ---- ir_providers ----
 def ir_profile_of(profile):
     """Имя профиля -> профиль IR (правила автоформата, умолчания тегов);
@@ -5258,6 +5423,10 @@ class IrMarkdown(MarkupConverter):
 REGISTRY.register("markup", "markdown", IrMarkdown())
 
 # ---- ooxml_pkg ----
+from collections.abc import MutableMapping
+
+
+
 # Фиксированная метка времени для ВСЕХ записей архива (детерминизм).
 # 1980-01-01 00:00:00 — минимальная дата, представимая в формате ZIP.
 _FIXED_TIME = (1980, 1, 1, 0, 0, 0)
@@ -5318,6 +5487,7 @@ REL_TYPES = {
     # xlsx
     "vmlDrawing": _OFFICE + "/vmlDrawing",
     "table": _OFFICE + "/table",
+    "comments": _OFFICE + "/comments",
     "worksheet": _OFFICE + "/worksheet",
     "sharedStrings": _OFFICE + "/sharedStrings",
     "drawing": _OFFICE + "/drawing",
@@ -5387,6 +5557,7 @@ PARTS = {
     "xlsx.workbook": ("xl/workbook.xml", _SML + ".sheet.main+xml",
                       "officeDocument"),
     "xlsx.printDrawing": ("xl/drawings/vmlDrawing{n}.vml", "application/vnd.openxmlformats-officedocument.vmlDrawing", "vmlDrawing"),
+    "xlsx.comments": ("xl/comments/comment{n}.xml", _SML + ".comments+xml", "comments"),
     "xlsx.table": ("xl/tables/table{n}.xml", _SML + ".table+xml", "table"),
     "xlsx.worksheet": ("xl/worksheets/sheet{n}.xml", _SML + ".worksheet+xml",
                        "worksheet"),
@@ -5580,6 +5751,48 @@ def _build_reverse_maps():
         _RT_TO_NAME = {uri: name for name, uri in REL_TYPES.items()}
 
 
+class _PartTrees(MutableMapping):
+    """Current XML documents, indexed in both directions.
+
+    Only document roots are indexed. Moving a block inside a document does
+    not invalidate its descendants. Replacing a part retires the entire tree.
+    """
+    def __init__(self):
+        self._by_name = {}
+        self._by_tree = {}
+
+    def __getitem__(self, name):
+        return self._by_name[name]
+
+    def __iter__(self):
+        return iter(self._by_name)
+
+    def __len__(self):
+        return len(self._by_name)
+
+    def check(self, name, tree):
+        if self._by_tree.get(tree, name) != name:
+            raise MalformedError("an XML tree cannot belong to two package parts")
+
+    def __setitem__(self, name, tree):
+        self.check(name, tree)
+        previous = self._by_name.get(name)
+        if previous is not None:
+            del self._by_tree[previous]
+        self._by_name[name] = tree
+        self._by_tree[tree] = name
+
+    def __delitem__(self, name):
+        del self._by_tree[self._by_name.pop(name)]
+
+    def clear(self):
+        self._by_tree.clear()
+        self._by_name.clear()
+
+    def owner(self, tree):
+        return self._by_tree.get(tree)
+
+
 class OpenPackage:
     """Распакованный пакет OOXML: части (сырые байты) + отношения + типы.
 
@@ -5619,7 +5832,7 @@ class OpenPackage:
         self._budget = budget
         self._order = []            # исходный порядок частей (для стабильности)
         self._source_types = None
-        self.trees = {}
+        self.trees = _PartTrees()
         self._fingerprints = {}
         self._ct_raw = None         # сырьё [Content_Types].xml (байт-в-байт)
         self._rels_raw = {}         # владелец -> сырьё .rels (байт-в-байт)
@@ -5679,6 +5892,17 @@ class OpenPackage:
         self._budget.stress(1)
         return parse(self.part(name), self._budget)
 
+    def part_of(self, node):
+        """Resolve a live node in time proportional to its depth."""
+        self._budget.stress(1)
+        while node is not None and node.parent is not None:
+            self._budget.stress(1)
+            node = node.parent
+        owner = self.trees.owner(node)
+        if owner is None:
+            raise MalformedError("the XML element does not belong to a current part of this document")
+        return owner
+
     def current_tree(self, name):
         self._budget.stress(1)
         if name not in self.trees:
@@ -5694,6 +5918,7 @@ class OpenPackage:
 
     def set_tree(self, name, tree):
         self._budget.stress(1)
+        self.trees.check(name, tree)
         data = to_bytes(tree)
         fingerprint = self._fingerprint(data)
         if self.trees.get(name) is tree and self._fingerprints.get(name) == fingerprint:
@@ -5737,32 +5962,117 @@ class OpenPackage:
         self.rels[owner] = [link for link in links if link[0] != rid]
         self._rels_dirty.add(owner)
 
-    def remove_part(self, name, incoming=None):
-        """Remove a part and its own relationships only after checking other owners."""
+    def check_part_owner(self, name, incoming=None):
+        """Check exclusive ownership before changing a part."""
+        self._check_removal({name: incoming})
+
+    def _check_removal(self, plan):
+        """An incoming relationship must be unique outside the removal set."""
         self._budget.stress(1)
-        if name not in self.parts:
-            raise MalformedError("no part to remove: %s" % name)
+        self._budget.stress(len(plan))
+        for name, incoming in plan.items():
+            if name not in self.parts:
+                raise MalformedError("no such part: %s" % name)
+            if incoming is not None:
+                owner, key = incoming
+                links = self.rels_of(owner)
+                self._budget.stress(1 + len(links))
+                if owner in plan or not any(rid == key and mode != "External" and
+                        resolve_part_target(owner, target) == name for rid, _, target, mode in links):
+                    raise MalformedError("relationship %s in %s does not point to %s" % (key, owner, name))
         for owner, links in self.rels.items():
-            self._budget.stress(len(links))
+            self._budget.stress(1 + len(links))
+            if owner in plan:
+                continue
             for rid, _, target, mode in links:
-                if mode != "External" and resolve_part_target(owner, target) == name:
-                    if owner != name and (owner, rid) != incoming:
+                if mode != "External":
+                    name = resolve_part_target(owner, target)
+                    if name in plan and plan[name] != (owner, rid):
                         raise MalformedError("part %s is still referenced by %s %s" % (name, owner, rid))
-        if incoming is not None:
-            owner, key = incoming
-            if not any(rid == key and mode != "External" and resolve_part_target(owner, target) == name
-                       for rid, _, target, mode in self.rels_of(owner)):
-                raise MalformedError("relationship %s in %s does not point to %s" % (key, owner, name))
-            self.remove_link(owner, key)
-        self._budget.release(len(self.parts.pop(name)))
-        self._order.remove(name)
-        self.trees.pop(name, None)
-        self._fingerprints.pop(name, None)
-        if self.content_types.pop(name, None) is not None:
-            self._ct_raw = None
-        self.rels.pop(name, None)
-        self._rels_raw.pop(name, None)
-        self._rels_dirty.discard(name)
+
+    def remove_part(self, name, incoming=None):
+        self.remove_parts({name: incoming})
+
+    def remove_parts(self, plan):
+        """Prepare replacements before publishing any change to the package."""
+        self._check_removal(plan)
+        # New order, surviving link lists, pending link sets and their mappings.
+        links = sum(len(self.rels_of(owner)) for owner in
+                    {link[0] for link in plan.values() if link is not None})
+        size = 16 * (len(self._order) + links) + 512 * len(plan)
+        self._budget.charge(size)
+        try:
+            self._publish_removal(plan)
+        finally:
+            self._budget.release(size)
+
+    def _publish_removal(self, plan):
+        self._budget.stress(1)
+        unlink = {}
+        for link in plan.values():
+            if link is not None:
+                owner, rid = link
+                unlink.setdefault(owner, set()).add(rid)
+        self._budget.stress(1 + len(self._order) + len(plan))
+        order = [name for name in self._order if name not in plan]
+        retained = {}
+        for owner, ids in unlink.items():
+            links = self.rels_of(owner)
+            self._budget.stress(1 + len(links))
+            retained[owner] = [link for link in links if link[0] not in ids]
+        # No more validation or budget checkpoints after publication starts.
+        self._order = order
+        self.rels.update(retained)
+        self._rels_dirty.update(retained)
+        for name in plan:
+            self._budget.release(len(self.parts.pop(name)))
+            self.trees.pop(name, None)
+            self._fingerprints.pop(name, None)
+            if self.content_types.pop(name, None) is not None:
+                self._ct_raw = None
+            self.rels.pop(name, None)
+            self._rels_raw.pop(name, None)
+            self._rels_dirty.discard(name)
+
+    def owned_parts(self, name, incoming, roles):
+        """Plan removal in owner-first order, keeping descendants still in use."""
+        self._budget.stress(1)
+        self._budget.stress(len(self.rels))
+        # One reverse edge per link, two sets of part names and a pending stack.
+        size = 256 * len(self.parts) + 384 * sum(map(len, self.rels.values()))
+        self._budget.charge(size)
+        try:
+            return self._owned_parts(name, incoming, roles)
+        finally:
+            self._budget.release(size)
+
+    def _owned_parts(self, name, incoming, roles):
+        self._budget.stress(1)
+        owners = {}
+        for owner, links in self.rels.items():
+            self._budget.stress(1 + len(links))
+            for rid, role, target, mode in links:
+                if mode != "External":
+                    dest = resolve_part_target(owner, target)
+                    owners.setdefault(dest, set()).add((owner, rid))
+        queue = [name]
+        plan = {}
+        while queue:
+            part = queue.pop()
+            self._budget.stress(1)
+            if part in plan:
+                continue
+            plan[part] = incoming if part == name else None
+            for rid, role, target, mode in self.rels_of(part):
+                self._budget.stress(1)
+                if mode == "External":
+                    continue
+                dest = resolve_part_target(part, target)
+                owners[dest].discard((part, rid))
+                if (not owners[dest] and role.rsplit("/", 1)[-1] in roles
+                        and self.has_part(dest)):
+                    queue.append(dest)
+        return plan
 
     def new_fragment(self):
         """Писатель может собрать новые части и связи до записи правки."""
@@ -5794,7 +6104,12 @@ class OpenPackage:
                 if mode != "External" and not exists(resolve_part_target(owner, target)):
                     raise MalformedError("missing target %s for %s in %s" % (target, rid, owner))
             links[owner] = existing + additions
+        if trees:
+            self._budget.stress(len(trees))
+            if len(set(trees.values())) != len(trees):
+                raise MalformedError("an XML tree cannot belong to two package parts")
         for owner, tree in (trees or {}).items():
+            self.trees.check(owner, tree)
             if not exists(owner):
                 raise MalformedError("missing edited part: %s" % owner)
             self._check_xml_links(owner, tree, links.get(owner, self.rels_of(owner)), exists)
@@ -5947,25 +6262,48 @@ def _relationships_xml(rels, type_uri):
 
 
 def _zip_bytes(entries, budget):
-    """Детерминированный ZIP из [(имя, bytes | str)]: фиксированные время и
-    права, порядок — как дан. Запись — stress; результат — кортизол за
-    итог (буфер и копия — удвоенно на время сборки)."""
+    """Charge the growing ZIP and the returned bytes separately, even on cancellation."""
     budget.stress(1)
     import io as _io
-    buf = _io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for name, data in entries:
-            budget.stress(1)
-            if isinstance(data, str):
-                data = data.encode("utf-8")
-            zi = zipfile.ZipInfo(name, date_time=_FIXED_TIME)
-            zi.compress_type = zipfile.ZIP_DEFLATED
-            zi.external_attr = _FIXED_ATTR
-            z.writestr(zi, data)
-    data = buf.getvalue()
-    budget.charge(2 * len(data))
-    budget.release(len(data))
-    return data
+
+    class _ZipBuffer(_io.BytesIO):
+        # zipfile seeks back to rewrite headers. Only expansion needs more storage.
+        extent = 0
+
+        def write(self, block):
+            end = self.tell() + len(block)
+            if end > self.extent:
+                budget.charge(end - self.extent)
+                self.extent = end
+            return super().write(block)
+
+    baseline = budget.memory_live
+    keep = 0
+    try:
+        # Keep individual compressor inputs bounded, including for large media.
+        chunk_size = 64 * 1024
+        with _ZipBuffer() as buf:
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+                for name, data in entries:
+                    budget.stress(1)
+                    if isinstance(data, str):
+                        data = data.encode("utf-8")
+                    zi = zipfile.ZipInfo(name, date_time=_FIXED_TIME)
+                    zi.compress_type = zipfile.ZIP_DEFLATED
+                    zi.external_attr = _FIXED_ATTR
+                    zi.file_size = len(data)
+                    with z.open(zi, "w") as stream:
+                        view = memoryview(data)
+                        for offset in range(0, len(data), chunk_size):
+                            chunk = view[offset:offset + chunk_size]
+                            budget.stress(1 + len(chunk) // 256)
+                            stream.write(chunk)
+            budget.charge(buf.extent)
+            result = buf.getvalue()
+            keep = len(result)
+            return result
+    finally:
+        budget.settle(baseline, keep)
 
 
 def unpack(data, budget):
@@ -6101,6 +6439,16 @@ class XmlNode:
         self.self_closing = self_closing
         self.parent = None
         self._nsc = None            # кэш карты префикс->URI (лениво)
+
+    def detach(self):
+        """Unlink both directions, returning the original sibling position."""
+        parent = self.parent
+        if parent is None:
+            raise MalformedError("cannot detach root")
+        index = parent.children.index(self)
+        parent.children.pop(index)
+        self.parent = None
+        return parent, index
 
     def is_element(self):
         return self.kind == _ELEM
@@ -7277,6 +7625,7 @@ def _line_percent(value, key):
 
 
 def _line_value(key, value, budget):
+    budget.stress(1)
     if key not in _LINE_VALUES and key not in ("width", "custom_dash", "miter_limit"):
         raise UnsupportedError("unknown line property: " + key)
     if value is None:
@@ -7296,8 +7645,7 @@ def _line_value(key, value, budget):
             raise MalformedError("custom_dash requires a list of pairs such as [(2, 1)]")
         pairs = []
         for pair in value:
-            if budget is not None:
-                budget.stress(1)
+            budget.stress(1)
             if not isinstance(pair, (tuple, list)) or len(pair) != 2:
                 raise MalformedError("custom_dash needs (dash, space) pairs")
             d, gap = (_line_percent(v, key) for v in pair)
@@ -7336,8 +7684,10 @@ def set_drawing_line_color(ln, tag, value):
 
 def edit_drawing_line(ln, key, value, *, budget):
     """Edit a local declaration. Return a detached line if the owner lacks one."""
-    if budget is not None:
-        budget.stress(1 + (len(ln.children) if ln is not None else 0))
+    budget = budget_or_new(budget)
+    budget.stress(1)
+    if ln is not None:
+        budget.stress(len(ln.children))
     if not isinstance(key, str):
         raise MalformedError("line property must be a name such as 'width' or 'dash'")
     if key in ("head", "tail") and value is None:
@@ -7395,6 +7745,8 @@ def line(width_pt=1.0, color="000000", dash="solid", alpha=None, *,
          cap="flat", compound="sng", alignment="ctr", join="miter",
          custom_dash=None, budget=None):
     """Create a line using the same DrawingML choices as the live editor."""
+    budget = budget_or_new(budget)
+    budget.stress(1)
     if dash == "none" or width_pt <= 0:
         return line_none()
     if custom_dash is not None and dash != "solid":
@@ -7785,11 +8137,11 @@ def graphic_frame(prefix, sid, name, transform, kind, payload, budget):
         "</a:xfrm>", "</%s:xfrm>" % p)
     return ('<{p}:graphicFrame><{p}:nvGraphicFramePr>'
             '<{p}:cNvPr id="{id}" name="{nm}"/><{p}:cNvGraphicFramePr/>'
-            '<{p}:nvPr/></{p}:nvGraphicFramePr>{xf}'
+            '{nv}</{p}:nvGraphicFramePr>{xf}'
             '<a:graphic><a:graphicData uri="{uri}">{payload}</a:graphicData>'
             '</a:graphic></{p}:graphicFrame>'
             .format(p=p, id=sid, nm=xml_escape(name), xf=xf,
-                    uri=GRAPHIC_URI[kind], payload=payload))
+                    uri=GRAPHIC_URI[kind], payload=payload, nv="" if p == "xdr" else "<%s:nvPr/>" % p))
 
 
 def sp_tree(prefix, children, budget):
@@ -8189,6 +8541,9 @@ class Cell:
             return [{"text": self.value, "size": size, "bold": base_bold}]
         out = []
         for text, bold, ital, code, target in _inline_segments(self.value):
+            if text == "\n" and not code:
+                out.append({"text": text, "break": True})
+                continue
             run = {"text": text, "size": size, "bold": bold or base_bold,
                    "italic": ital}
             if link_id and isinstance(target, _MdLink):
@@ -8232,32 +8587,8 @@ def _split_row(line, budget):
     маркерами слияния. Помечаем их служебным префиксом \x00, который снимаем
     уже ПОСЛЕ проверки ячейки на роль маркера."""
     budget.stress(1)
-    t = line.strip()
-    if t.startswith("|"):
-        t = t[1:]
-    if t.endswith("|") and not t.endswith("\\|"):
-        t = t[:-1]
-    cells, buf, i, n = [], [], 0, len(t)
-    while i < n:
-        c = t[i]
-        if c == "\\" and i + 1 < n:
-            nxt = t[i + 1]
-            # \^ и \< — литералы, защищаем от роли маркера служебным префиксом
-            if nxt in ("^", "<"):
-                buf.append("\x00" + nxt)
-            else:
-                buf.append(nxt)
-            i += 2
-            continue
-        if c == "|":
-            cells.append("".join(buf).strip())
-            buf = []
-            i += 1
-            continue
-        buf.append(c)
-        i += 1
-    cells.append("".join(buf).strip())
-    return cells
+    budget.stress(len(line))
+    return _mdh_split_row(line, merge_markers=True)
 
 
 def _is_sep(cells):
@@ -8457,6 +8788,9 @@ def _cell_html(cell):
     """Ячейка -> HTML с развёрнутым markdown (**жир**, *кур*, `код`)."""
     parts = []
     for run in cell.runs():
+        if run.get("break"):
+            parts.append("<br/>")
+            continue
         text = (run["text"].replace("&", "&amp;").replace("<", "&lt;")
                 .replace(">", "&gt;"))
         if run.get("font") == "Consolas":
@@ -8831,6 +9165,13 @@ def parse_grid_style(text, budget, strict=False):
         i = end + 1
     return grid
 
+
+def check_sheet_position(row, column):
+    """Physical worksheet bounds, independent of column label utilities."""
+    for name, value, limit in (("row", row, MAX_ROW), ("column", column, MAX_COL)):
+        if type(value) is not int or not 1 <= value <= limit:
+            raise MalformedError("%s must be an integer in 1..%d" % (name, limit))
+
 # ---- ooxml_chart ----
 _C = "http://schemas.openxmlformats.org/drawingml/2006/chart"
 _A = NS["a"]      # пространство DrawingML — из общего словаря ooxml_xml
@@ -8847,13 +9188,14 @@ CHART_TYPES = ("bar", "line", "pie")
 
 class Series:
     """Одна серия данных: имя + точки (категория, значение)."""
-    __slots__ = ("name", "cats", "vals", "color")
+    __slots__ = ("name", "cats", "vals", "color", "references")
 
     def __init__(self, name=None, color=None):
         self.name = name
         self.cats = []
         self.vals = []
         self.color = color
+        self.references = None  # optional local sheet formulas for title, categories and values
 
     def add_point(self, cat, val):
         self.cats.append(cat)
@@ -8924,13 +9266,18 @@ def _str_lit(cats):
             % (len(cats), pts))
 
 
-def _num_lit(vals):
-    """Значения как числовой литерал c:numLit."""
-    pts = "".join('<c:pt idx="%d"><c:v>%s</c:v></c:pt>' % (i, _fmt_num(v))
-                  for i, v in enumerate(vals))
-    return ('<c:val><c:numLit><c:formatCode>General</c:formatCode>'
-            '<c:ptCount val="%d"/>%s</c:numLit></c:val>'
-            % (len(vals), pts))
+def _numeric_data(tag, vals, formula=None):
+    """One numeric data source for values, X coordinates or Y coordinates."""
+    points = "".join('<c:pt idx="%d"><c:v>%s</c:v></c:pt>' % (i, _fmt_num(v))
+                     for i, v in enumerate(vals) if v is not None)
+    data = ('<c:formatCode>General</c:formatCode><c:ptCount val="%d"/>%s'
+            % (len(vals), points))
+    if formula:
+        content = ('<c:numRef><c:f>%s</c:f><c:numCache>%s</c:numCache></c:numRef>'
+                   % (xml_escape(formula), data))
+    else:
+        content = '<c:numLit>%s</c:numLit>' % data
+    return '<c:%s>%s</c:%s>' % (tag, content, tag)
 
 
 def _fmt_num(v):
@@ -8955,15 +9302,15 @@ def _category_columns(series):
     return columns
 
 
-def _series_tx(name, col, use_ref):
+def _series_tx(name, col, use_ref, formula=None):
     if not name:
         return ""
-    if not use_ref:
+    if not use_ref and not formula:
         return '<c:tx><c:v>%s</c:v></c:tx>' % xml_escape(name)
-    return ('<c:tx><c:strRef><c:f>%s!$%s$1</c:f><c:strCache>'
+    return ('<c:tx><c:strRef><c:f>%s</c:f><c:strCache>'
             '<c:ptCount val="1"/><c:pt idx="0"><c:v>%s</c:v></c:pt>'
             '</c:strCache></c:strRef></c:tx>'
-            % (_DATA_SHEET, col, xml_escape(name)))
+            % (xml_escape(formula or "%s!$%s$1" % (_DATA_SHEET, col)), xml_escape(name)))
 
 
 def _series_color(color):
@@ -8975,27 +9322,20 @@ def _series_color(color):
             % hexv)
 
 
-def _str_ref(cats, col="A"):
+def _str_ref(cats, col="A", formula=None):
     """Категории как c:strRef — ссылка на диапазон листа Data + кэш значений.
     Кэш нужен, чтобы график рисовался без открытия Excel; ссылка — чтобы
     «Изменить данные» связало график с встроенным xlsx."""
     n = len(cats)
     pts = "".join('<c:pt idx="%d"><c:v>%s</c:v></c:pt>' % (i, xml_escape(str(c)))
                   for i, c in enumerate(cats))
-    return ('<c:cat><c:strRef><c:f>%s!$%s$2:$%s$%d</c:f>'
+    return ('<c:cat><c:strRef><c:f>%s</c:f>'
             '<c:strCache><c:ptCount val="%d"/>%s</c:strCache>'
-            '</c:strRef></c:cat>' % (_DATA_SHEET, col, col, n + 1, n, pts))
+            '</c:strRef></c:cat>' % (xml_escape(formula or _data_range(col, n)), n, pts))
 
 
-def _num_ref(vals, col):
-    """Значения как c:numRef — ссылка на диапазон листа Data + кэш."""
-    n = len(vals)
-    pts = "".join('<c:pt idx="%d"><c:v>%s</c:v></c:pt>' % (i, _fmt_num(v))
-                  for i, v in enumerate(vals))
-    return ('<c:val><c:numRef><c:f>%s!$%s$2:$%s$%d</c:f>'
-            '<c:numCache><c:formatCode>General</c:formatCode>'
-            '<c:ptCount val="%d"/>%s</c:numCache>'
-            '</c:numRef></c:val>' % (_DATA_SHEET, col, col, n + 1, n, pts))
+def _data_range(col, n):
+    return "%s!$%s$2:$%s$%d" % (_DATA_SHEET, col, col, n + 1)
 
 
 def _legend_xml(pos, default="b"):
@@ -9007,20 +9347,36 @@ def _legend_xml(pos, default="b"):
     return '<c:legend><c:legendPos val="%s"/></c:legend>' % slot
 
 
-def _ser_xml(ser, idx, category_col, use_ref):
+def _ser_xml(ser, idx, category_col, use_ref, xy=False):
     """Одна c:ser. Порядок по XSD: idx -> order -> tx -> spPr -> cat -> val.
     use_ref=True — cat/val ссылаются на встроенный лист Data (редактируемо);
     иначе литералы (обратная совместимость, данные зашиты в chart)."""
     col = _col_letter(idx + 1)
+    tx, cats, vals = ser.references or (None, None, None)
     if use_ref:
-        cat = _str_ref(ser.cats, _col_letter(category_col))
-        val = _num_ref(ser.vals, col)
+        cats = _data_range(_col_letter(category_col), len(ser.cats))
+        vals = _data_range(col, len(ser.vals))
+    if xy:
+        cat = _numeric_data("xVal", ser.cats, cats)
+    elif cats:
+        cat = _str_ref(ser.cats, formula=cats)
     else:
         cat = _str_lit(ser.cats)
-        val = _num_lit(ser.vals)
+    val = _numeric_data("yVal" if xy else "val", ser.vals, vals)
+    style = _series_color(ser.color)
+    if xy:
+        style = ('<c:spPr><a:ln><a:noFill/></a:ln></c:spPr>'
+                 '<c:marker><c:symbol val="circle"/><c:size val="6"/>%s</c:marker>' % style)
     return ('<c:ser><c:idx val="%d"/><c:order val="%d"/>%s%s%s%s</c:ser>'
-            % (idx, idx, _series_tx(ser.name, col, use_ref), _series_color(ser.color),
-               cat, val))
+            % (idx, idx, _series_tx(ser.name, col, use_ref, tx), style, cat, val))
+
+
+def _scatter_plot(series, use_ref):
+    sers = "".join(_ser_xml(s, i, cat, use_ref, xy=True)
+                   for i, (s, cat) in enumerate(zip(series, _category_columns(series))))
+    return ('<c:scatterChart><c:scatterStyle val="marker"/><c:varyColors val="0"/>%s'
+            '<c:axId val="%d"/><c:axId val="%d"/></c:scatterChart>'
+            % (sers, _AX_CAT, _AX_VAL))
 
 
 def _bar_plot(series, use_ref=False, stacked=False, bar_dir="col"):
@@ -9050,11 +9406,12 @@ def _pie_plot(series, use_ref=False):
             % _ser_xml(series[0], 0, 0, use_ref))
 
 
-def _axes():
+def _axes(xy=False):
     """Оси категорий и значений для bar/line. Взаимные ссылки crossAx."""
-    cat = ('<c:catAx><c:axId val="%d"/><c:scaling><c:orientation val="minMax"/>'
+    x_tag = "valAx" if xy else "catAx"
+    cat = ('<c:%s><c:axId val="%d"/><c:scaling><c:orientation val="minMax"/>'
            '</c:scaling><c:delete val="0"/><c:axPos val="b"/>'
-           '<c:crossAx val="%d"/></c:catAx>' % (_AX_CAT, _AX_VAL))
+           '<c:crossAx val="%d"/></c:%s>' % (x_tag, _AX_CAT, _AX_VAL, x_tag))
     val = ('<c:valAx><c:axId val="%d"/><c:scaling><c:orientation val="minMax"/>'
            '</c:scaling><c:delete val="0"/><c:axPos val="l"/>'
            '<c:majorGridlines/><c:crossAx val="%d"/></c:valAx>'
@@ -9077,8 +9434,14 @@ def chart_xml(chart_type, title, series, budget, data_rid=None,
     xlsx с данными: тогда PowerPoint/Word/Excel даёт «Изменить данные»
     (редактируемая диаграмма). Без него данные видны, но не правятся через UI."""
     budget.stress(1)
+    for ser in series:
+        budget.stress(1 + len(ser.cats) + len(ser.vals))
     use_ref = bool(data_rid)
-    if chart_type == "pie":
+    if chart_type == "scatter":
+        plot = _scatter_plot(series, use_ref)
+        axes = _axes(xy=True)
+        legend_xml = _legend_xml(legend, default="b")
+    elif chart_type == "pie":
         plot = _pie_plot(series, use_ref)
         axes = ""
         legend_xml = _legend_xml(legend, default="r")
@@ -9136,7 +9499,7 @@ def chart_embedded_xlsx(chart_type, title, series, budget):
     categories = _category_columns(series)
     columns = {}
     for i, ser in enumerate(series):
-        columns.setdefault(categories[i], (False, "", ser.cats))
+        columns.setdefault(categories[i], (chart_type == "scatter", "", ser.cats))
         columns[i + 1] = (True, ser.name or "Series %d" % (i + 1), ser.vals)
     nrows = max((len(values) for _, _, values in columns.values()), default=0)
     rows = [[] for _ in range(nrows + 1)]
@@ -9147,6 +9510,8 @@ def chart_embedded_xlsx(chart_type, title, series, budget):
                        % (col, xml_escape(header)))
         for row, value in enumerate(values, 2):
             budget.stress(1)
+            if value is None:
+                continue
             if numeric:
                 cell = '<c r="%s%d"><v>%s</v></c>' % (col, row, _fmt_num(value))
             else:
@@ -9252,7 +9617,7 @@ class Chart:
                  "bar_dir", "smooth", "markers")
 
     def __init__(self, kind="bar", title=None):
-        if kind not in CHART_TYPES:
+        if kind not in CHART_TYPES + ("scatter",):
             raise UnsupportedError("unknown chart kind: %r" % kind)
         self.kind = kind
         self.title = title
@@ -10453,6 +10818,76 @@ def classify_formula(value, mode, address):
     check_cell_formula(value, address)
     return "formula", value
 
+
+# Structural edits need reference analysis even for formulas accepted by the
+# writer. Walk only the subset we can prove independent. Never rewrite a token.
+_A1_TOKEN = re.compile(r"(?:[\w.\$]+)")
+_A1_NUMBER = re.compile(r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?")
+
+
+def sheet_references(body, default_sheet, budget):
+    """Yield (sheet, Range) or refuse an ambiguous reference."""
+    budget.stress(1)
+    budget.stress(len(body))
+    i = 0
+    while i < len(body):
+        ch = body[i]
+        if ch in " \n\t\r=+-*/^%(),;&<>":
+            i += 1
+            continue
+        if ch == '"':
+            literal, i = _quoted(body, i, '"')
+            if literal is None:
+                raise UnsupportedError("unterminated formula string")
+            continue
+        owner = default_sheet
+        if ch == "'":
+            owner, i = _quoted(body, i, "'")
+            if not owner or any(c in owner for c in _PATH_IN_SHEET) or body[i:i+1] != "!":
+                raise UnsupportedError("external or multi-sheet reference")
+            i += 1
+        else:
+            token = _A1_TOKEN.match(body, i)
+            if token is None:
+                raise UnsupportedError("unsupported formula reference")
+            name = token.group()
+            end = token.end()
+            if body[end:end+1] == "!":
+                owner = name
+                i = end + 1
+            else:
+                j = end
+                while j < len(body) and body[j] in _FORMULA_WS:
+                    j += 1
+                if body[j:j+1] == "(":
+                    if function_name(name) not in SAFE_FUNCTIONS:
+                        raise UnsupportedError("unknown or dynamic function " + name)
+                    i = j + 1
+                    continue
+                number = _A1_NUMBER.match(body, i)
+                if number and number.end() >= end and body[number.end():number.end()+1] != ":":
+                    i = number.end()
+                    continue
+                if name.upper() in ("TRUE", "FALSE"):
+                    i = end
+                    continue
+        start = i
+        token = _A1_TOKEN.match(body, i)
+        if token is None:
+            raise UnsupportedError("missing cell address")
+        i = token.end()
+        if body[i:i+1] == ":":
+            token = _A1_TOKEN.match(body, i + 1)
+            if not token or body[token.end():token.end()+1] == "!":
+                raise UnsupportedError("ambiguous or multi-sheet range")
+            i = token.end()
+        address = body[start:i].replace("$", "").upper()
+        try:
+            area = parse_selector(address)
+        except MalformedError:
+            raise UnsupportedError("unknown name or range " + address) from None
+        yield owner, area
+
 # ---- ooxml_sml ----
 _S = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 _R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -10824,11 +11259,11 @@ def _place_table(table, origin_col, origin_row, cells, merges, grid, styles,
                 css, rich = _x_format_text(cell.paras, css, flow, links, kind=kind, address=address)
                 if "\n" in cell.value:
                     css = dict(css, **{"white-space": "normal"})
-            elif kind == "text" and cell.kind == "auto" and "[" in value:
+            elif kind == "text" and cell.kind == "auto" and any(c in value for c in "[<&"):
                 segments = list(_inline_segments(value))
                 links.update(target.href for _, _, _, _, target in segments
                              if isinstance(target, _MdLink))
-                if links:
+                if links or "&" in value or "<br" in value.lower():
                     value = "".join(text for text, *_ in segments)
             xf = styles.cell_xf(_merge_align(css, cell.align))
             if value != "" or kind == "formula":
@@ -10914,6 +11349,7 @@ def _x_font_xml(style, *, rich):
 
 
 def _cell_href(links, address, budget):
+    budget.stress(1)
     if len(links) > 1:
         warnings_of(budget).add(UNSUPPORTED, "xlsx", address,
                                "a cell supports one hyperlink destination; kept the text only")
@@ -11114,6 +11550,7 @@ def _rows_xml(cells, max_col, max_row, grid, styles, budget, shared):
 
 
 def _sheet_hyperlinks(cells, owner, pkg, budget):
+    budget.stress(1)
     entries = []
     rels = {}
     for (col, row), cell in cells.items():
@@ -11250,24 +11687,38 @@ class _ExcelTables:
 
     def write(self, node, bounds, cells, shared, pkg, owner, budget):
         budget.stress(1)
-        name = node.attrs["name"]
+        left, top, right, bottom = bounds
+        titles = []
+        for col in range(left, right + 1):
+            budget.stress(1)
+            cell = cells.get((col, top))
+            title = shared.plain(int(cell.value)) if cell and cell.kind == "text" and cell.value != "" else ""
+            titles.append(title)
+        return self.add(node.attrs["name"], bounds, titles, node.attrs.get("table-style", "TableStyleMedium2"),
+                        pkg, owner, budget)
+
+    def validate(self, name, titles, budget):
+        budget.stress(1)
         if (not name or len(name) > 255 or not (name[0].isalpha() or name[0] == "_")
                 or not all(c.isalnum() or c in "_." for c in name)
                 or re.fullmatch(r"(?:[A-Za-z]{1,3}[1-9][0-9]*|R[0-9]*C[0-9]*|R|C)", name, re.I)):
             raise MalformedError("invalid Excel table name: %r" % name)
         if name.casefold() in self.names:
             raise MalformedError("Excel table or defined name already exists: %r" % name)
-        self.names.add(name.casefold())
-        left, top, right, bottom = bounds
-        headers, used = [], set()
-        for col in range(left, right + 1):
+        used = set()
+        for title in titles:
             budget.stress(1)
-            cell = cells.get((col, top))
-            title = shared.plain(int(cell.value)) if cell and cell.kind == "text" and cell.value != "" else ""
-            if not title.strip() or len(title) > 255 or title.casefold() in used:
+            if not isinstance(title, str) or not title.strip() or len(title) > 255 or title.casefold() in used:
                 raise MalformedError("Excel table %r needs unique text column headings" % name)
             used.add(title.casefold())
-            headers.append('<tableColumn id="%d" name="%s"/>' % (len(headers) + 1, xml_attr(title)))
+
+    def add(self, name, bounds, titles, style, pkg, owner, budget):
+        budget.stress(1)
+        self.validate(name, titles, budget)
+        self.names.add(name.casefold())
+        left, top, right, bottom = bounds
+        headers = ['<tableColumn id="%d" name="%s"/>' % (i, xml_attr(title))
+                   for i, title in enumerate(titles, 1)]
         self.last_id += 1
         part, ct, role = part_spec("xlsx.table", n=self.last_id)
         while pkg.has_part(part):
@@ -11275,7 +11726,6 @@ class _ExcelTables:
             self.last_id += 1
             part, ct, role = part_spec("xlsx.table", n=self.last_id)
         ref = "%s%d:%s%d" % (num_to_col(left), top, num_to_col(right), bottom)
-        style = node.attrs.get("table-style", "TableStyleMedium2")
         pkg.add_part(part, ct, _DECL + '<table xmlns="%s" id="%d" name="%s" displayName="%s" ref="%s" '
                      'totalsRowShown="0"><autoFilter ref="%s"/><tableColumns count="%d">%s</tableColumns>'
                      '<tableStyleInfo name="%s" showRowStripes="1"/></table>'
@@ -11550,11 +12000,17 @@ def _img_anchor(size, sid, rid, index, svg_rid, alt, budget):
     cx, cy = int(round(w * EMU_PER_PT)), int(round(h * EMU_PER_PT))
     pic = picture("xdr", sid, alt or "Picture %d" % sid, xfrm(0, 0, w, h),
                   rid, svg_rid=svg_rid, no_nvpr=True, budget=budget)
+    return sheet_anchor(1, 1 + index * 12, cx, cy, pic, budget)
+
+
+def sheet_anchor(col, row, cx, cy, payload, budget):
+    """oneCellAnchor for an image or chart at zero-based cell coordinates."""
+    budget.stress(1)
     return ('<xdr:oneCellAnchor>'
-            '<xdr:from><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff>'
+            '<xdr:from><xdr:col>%d</xdr:col><xdr:colOff>0</xdr:colOff>'
             '<xdr:row>%d</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>'
             '<xdr:ext cx="%d" cy="%d"/>%s<xdr:clientData/>'
-            '</xdr:oneCellAnchor>' % (1 + index * 12, cx, cy, pic))
+            '</xdr:oneCellAnchor>' % (col, row, cx, cy, payload))
 
 
 def _drawing_xml(anchors):
@@ -12887,6 +13343,8 @@ def ooxml_apply_text_match(spans, match, new):
         tail = value[end:] if index == last else ""
         txt = XmlNode("text", text=xml_escape(head + tail))
         txt.parent = node
+        for old_child in node.children:
+            old_child.parent = None
         node.children[:] = [txt]
         node.set("xml:space", "preserve")
 
@@ -13408,8 +13866,7 @@ def _word_set_ref(section, kind, variant, rid, budget):
     node = _word_nodes('<w:%s w:type="%s" r:id="%s"/>' % (tag, variant, xml_attr(rid)), budget)[0]
     previous = _word_reference(section, kind, variant)
     if previous is not None:
-        index = section.children.index(previous)
-        section.children.pop(index)
+        _, index = previous.detach()
     else:
         other = next((child for child in section.elements()
                       if child.local() not in ("headerReference", "footerReference")
@@ -13481,7 +13938,7 @@ def _word_even_setting(editor, ctx):
     reference = old or root.first_ns(NS["w"], "compat")
     at = root.children.index(reference) if reference is not None else None
     if old is not None:
-        root.children.pop(at)
+        old.detach()
     adopt_xml_nodes(root, [node], at)
     return part, tree, True
 
@@ -13590,8 +14047,7 @@ def _word_upsert(parent, child, order):
     local = child.local()
     previous = parent.first_ns(NS["w"], local)
     if previous is not None:
-        at = parent.children.index(previous)
-        parent.children.pop(at)
+        _, at = previous.detach()
     else:
         later = set(order[order.index(local) + 1:])
         successor = next((n for n in parent.elements()
@@ -13668,10 +14124,10 @@ def _word_expand_simple_field(field, instruction, budget):
             for marker in markers:
                 cloned = parse(source, budget).first_element().first_element()
                 adopt_xml_nodes(marker, [cloned], 0)
-    parent = node.parent
-    index = parent.children.index(node)
-    parent.children.pop(index)
-    adopt_xml_nodes(parent, markers[:-1] + node.children + markers[-1:], index)
+    node.ns_map()
+    parent, index = node.detach()
+    content, node.children = node.children, []
+    adopt_xml_nodes(parent, markers[:-1] + content + markers[-1:], index)
     return markers
 
 
@@ -13746,6 +14202,599 @@ def _format_word_paragraph_border(editor, index, style):
         _word_upsert(borders, node, _WORD_BORDER_ORDER)
     editor._trees[owner] = tree
 
+# ---- ooxml_shift ----
+_GRID_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+
+
+def clear_cell_value(cell, keep_formula=False):
+    """Clear payload and cached type, retaining formatting, extensions and links."""
+    tags = ("v", "is") if keep_formula else ("v", "is", "f")
+    keep = []
+    for child in cell.children:
+        if any(child.matches(_GRID_NS, tag) for tag in tags):
+            child.parent = None
+        else:
+            keep.append(child)
+    cell.children = keep
+    cell.attrs = [(k, v) for k, v in cell.attrs if k != "t"]
+
+
+def _sheet_index(value, limit):
+    if not value or len(value) > 7 or not value.isascii() or not value.isdecimal():
+        raise MalformedError("invalid worksheet index")
+    index = int(value)
+    if not 1 <= index <= limit:
+        raise MalformedError("worksheet index outside 1..%d" % limit)
+    return index
+
+
+class _SheetReferences:
+    """One reader of addresses for edits to a sheet's name, lifetime or grid."""
+    identity = False
+
+    def _depends(self, owner, area):
+        self.b.stress(1)
+        if self.identity:
+            return owner is not None and owner.casefold() == self.sheet.casefold()
+        return (owner is None or owner.casefold() == self.sheet.casefold()) and self._affected(area)
+
+    def _references(self, node, sheet, label):
+        self.b.stress(1)
+        size = 0
+        for child in node.children:
+            self.b.stress(1)
+            if child.kind != "text":
+                self._refuse(label, "unsupported formula content")
+            size += len(child.text)
+        self.b.stress(size)
+        # Joining escaped text and decoding entities both allocate strings.
+        reserved = 16 * size
+        self.b.charge(reserved)
+        try:
+            body = unescape(node.text_content())
+            if node.get("t", "normal") != "normal" or node.get("ref"):
+                raise UnsupportedError("shared, array or range formula")
+            if not body:
+                raise UnsupportedError("empty formula")
+            for owner, area in sheet_references(body, None if self.identity else sheet, self.b):
+                if self._depends(owner, area):
+                    raise UnsupportedError("dependent reference in " + body[:120])
+        except UnsupportedError as exc:
+            self._refuse(label, str(exc))
+        finally:
+            self.b.release(reserved)
+
+    def _location(self, editor, part, node, sheet):
+        """Internal links can point into a different sheet from their own ref."""
+        self.b.stress(1)
+        rid = node.get_ns(NS["r"], "id")
+        if rid:
+            relations = editor._pkg.rels_of(part)
+            self.b.stress(len(relations))
+            if any(key == rid and role.endswith("/hyperlink") and mode == "External"
+                   for key, role, _, mode in relations):
+                return
+        location = node.get("location").removeprefix("#")
+        label = sheet + " hyperlink"
+        try:
+            refs = sheet_references(location, None if self.identity else sheet, self.b)
+            owner, area = next(refs, (None, None))
+            if area is None or next(refs, None) is not None:
+                raise UnsupportedError("ambiguous location")
+        except UnsupportedError as exc:
+            self._refuse(label, str(exc))
+        if self._depends(owner, area):
+            self._refuse(label, location[:120])
+
+    def _dependencies(self, editor, names, removing=()):
+        self.b.stress(1)
+        package = editor._pkg
+        book = package.current_tree(package.main_document())
+        for node in book.iter_ns(_GRID_NS, "definedName"):
+            self.b.stress(1)
+            local = node.get("localSheetId")
+            sheet = None
+            if local is not None:
+                if not local.isdecimal() or len(local) > 7 or int(local) >= len(names):
+                    self._refuse("definedName", "unknown local sheet")
+                sheet, origin = names[int(local)]
+                if origin in removing or (self.identity and sheet == self.sheet and
+                        node.get("name") in ("_xlnm.Print_Area", "_xlnm.Print_Titles")):
+                    # Local names disappear with their owner. Print names are
+                    # rebuilt from validated ranges on rename.
+                    continue
+            self._references(node, sheet, "definedName " + node.get("name", ""))
+        for part in package.part_names():
+            self.b.stress(1)
+            if part in removing:
+                continue
+            kind = package.content_type_of(part) or ""
+            if "calcChain" in kind or "pivotCache" in kind:
+                self._refuse(part, "cached worksheet addresses")
+            if "chart+xml" in kind or "table+xml" in kind:
+                tree = package.current_tree(part)
+                for node in self._nodes(tree):
+                    if node.local() in ("f", "calculatedColumnFormula", "totalsRowFormula"):
+                        self._references(node, None, part)
+
+    def _nodes(self, root):
+        self.b.stress(1)
+        stack = [root]
+        while stack:
+            node = stack.pop()
+            self.b.stress(len(node.children) + 1)
+            yield node
+            stack.extend(n for n in node.children if n.is_element())
+
+    def _outbound(self, editor, part, node, sheet):
+        """Check outbound references even if the host sheet does not change."""
+        self.b.stress(1)
+        tag = node.local()
+        if tag in ("formula", "formula1", "formula2", "f"):
+            label = sheet + " " + tag
+            if tag == "f" and node.parent is not None and node.parent.matches(_GRID_NS, "c"):
+                label = sheet + "!" + node.parent.get("r", "?")
+            self._references(node, sheet, label)
+        if node.matches(_GRID_NS, "hyperlink") and node.get("location"):
+            self._location(editor, part, node, sheet)
+
+
+class _SheetIdentity(_SheetReferences):
+    identity = True
+
+    def __init__(self, budget, sheet, operation):
+        self.b = budget
+        self.sheet = sheet
+        self.operation = operation
+
+    def _refuse(self, owner, reason):
+        self.b.stress(1)
+        raise UnsupportedError("%s %s: %s (%s)" % (self.operation, self.sheet, owner, reason))
+
+    def check(self, editor, removing=()):
+        """Only surviving parts can be left with a dangling sheet reference."""
+        self.b.stress(1)
+        names = list(editor._sheet_parts())
+        self._dependencies(editor, names, removing)
+        for name, part in names:
+            self.b.stress(1)
+            if part in removing:
+                continue
+            for node in self._nodes(editor._tree(part)):
+                self._outbound(editor, part, node, name)
+
+
+class _SheetShift(_SheetReferences):
+    """A plan contains only changed attributes and removed nodes, never a copy of the workbook."""
+
+    def __init__(self, budget, sheet, axis, start, count, delete):
+        self.b = budget
+        self.sheet = sheet
+        self.axis = axis
+        self.limit = MAX_ROW if axis == 0 else MAX_COL
+        self.operation = ("delete_" if delete else "insert_") + ("cols" if axis else "rows")
+        self.start = start
+        if type(start) is not int or not 1 <= start <= self.limit:
+            raise MalformedError("%s index must be in 1..%d" % (self.operation, self.limit))
+        if type(count) is not int or not 0 <= count <= self.limit - start + 1:
+            raise MalformedError("%s amount must be a nonnegative integer within the sheet" % self.operation)
+        self.stop = start + count if delete else start
+        self.delta = -count if delete else count
+        self.changes = []
+        self.removed = {}
+        self.reserved = 0
+
+    def _reserve(self, size):
+        self.b.stress(1)
+        self.b.charge(size)
+        self.reserved += size
+
+    def _change(self, node, key, value):
+        self.b.stress(1)
+        self._reserve(192 + len(node.attrs) * 16)
+        self.changes.append((node, key, value))
+
+    def _remove(self, node):
+        self.b.stress(1)
+        self._reserve(160)
+        self.removed.setdefault(node.parent, set()).add(node)
+
+    def _refuse(self, owner, reason):
+        self.b.stress(1)
+        raise UnsupportedError("%s on %s at %d: %s (%s)" %
+                               (self.operation, self.sheet, self.start, owner, reason))
+
+    def _affected(self, area):
+        self.b.stress(1)
+        return (area.c2 if self.axis else area.r2) >= self.start
+
+    def _columns(self, ws):
+        self.b.stress(1)
+        for cols in ws.children:
+            if not cols.matches(_GRID_NS, "cols"):
+                continue
+            self.b.stress(len(cols.children))
+            for col in cols.children:
+                if not col.matches(_GRID_NS, "col"):
+                    continue
+                lo = _sheet_index(col.get("min"), MAX_COL)
+                hi = _sheet_index(col.get("max"), MAX_COL)
+                if hi < lo:
+                    self._refuse("col", "reversed column interval")
+                if hi < self.start:
+                    continue
+                if lo >= self.start and hi < self.stop:
+                    self._remove(col)
+                    continue
+                # A cut through a compressed run retains the surviving parts.
+                # An insertion inside a run inherits the surrounding properties.
+                left = lo if lo < self.start else max(lo, self.stop) + self.delta
+                right = max(self.stop - 1, hi) + self.delta
+                if right > MAX_COL:
+                    self._refuse("col %d:%d" % (lo, hi), "would end at %d" % right)
+                self._change(col, "min", str(left))
+                self._change(col, "max", str(right))
+
+    def _grid(self, ws, sheet, target):
+        self.b.stress(1)
+        data = ws.first_ns(_GRID_NS, "sheetData")
+        if data is None:
+            raise MalformedError("worksheet has no sheetData")
+        if self.axis and target:
+            self._columns(ws)
+        prev = 0
+        self.b.stress(len(data.children))
+        for row in data.children:
+            if not row.matches(_GRID_NS, "row"):
+                continue
+            r = _sheet_index(row.get("r", str(prev + 1)), MAX_ROW)
+            if r <= prev:
+                self._refuse(sheet, "rows out of order")
+            prev = r
+            drop_row = target and not self.axis and self.start <= r < self.stop
+            nr = r + self.delta if target and not self.axis and r >= self.stop else r
+            if drop_row:
+                self._remove(row)
+            elif nr > MAX_ROW:
+                self._refuse("%s!%d" % (sheet, r), "would become row %d" % nr)
+            elif nr != r:
+                self._change(row, "r", str(nr))
+            prev_col = 0
+            self.b.stress(len(row.children))
+            dirty_span = False
+            for cell in row.children:
+                if not cell.matches(_GRID_NS, "c"):
+                    continue
+                c = prev_col + 1
+                ref = cell.get("r")
+                if ref:
+                    c, actual = parse_cell(ref)
+                    if actual != r or c <= prev_col:
+                        self._refuse(ref, "cell out of order or wrong row")
+                else:
+                    check_sheet_position(r, c)
+                    ref = num_to_col(c) + str(r)
+                prev_col = c
+                self.b.stress(len(cell.children))
+                formula = cell.first_ns(_GRID_NS, "f")
+                if drop_row or (target and self.axis and self.start <= c < self.stop):
+                    if formula is not None and formula.get("t", "normal") != "normal":
+                        self._refuse(ref, "shared or array formula")
+                    if not drop_row:
+                        self._remove(cell)
+                        dirty_span = True
+                    continue
+                nc = c + self.delta if target and self.axis and c >= self.stop else c
+                if nc > MAX_COL:
+                    self._refuse(ref, "would become column %d on row %d" % (nc, nr))
+                if formula is not None:
+                    if (nr, nc) != (r, c):
+                        self._refuse(sheet + "!" + ref, "would move a formula")
+                    self._references(formula, sheet, sheet + "!" + ref)
+                if (nr, nc) != (r, c):
+                    self._change(cell, "r", num_to_col(nc) + str(nr))
+                    dirty_span |= c != nc
+            if dirty_span and row.get("spans") is not None:
+                self._change(row, "spans", None)
+
+    def _drawing(self, editor, part, drawing):
+        """Use the cell references stored in the drawing, independent of pixels.
+
+        A fixed-size drawing has one address, a two-cell drawing has two.
+        Neither a move nor a shift may silently change a dependent anchor.
+        """
+        self.b.stress(1)
+        rid = drawing.get_ns(NS["r"], "id")
+        target = editor._related_parts(part, "drawing").get(rid)
+        if not target or not editor._pkg.has_part(target):
+            self._refuse("drawing", "missing drawing relationship")
+        xdr = NS["xdr"]
+        root = editor._tree(target).first_element()
+        if root is None or not root.matches(xdr, "wsDr"):
+            self._refuse("drawing", "unknown drawing root")
+        self.b.stress(1 + len(root.children))
+        for anchor in root.elements():
+            self.b.stress(1 + len(anchor.children))
+            if anchor.matches(xdr, "absoluteAnchor"):
+                continue
+            if anchor.matches(xdr, "oneCellAnchor"):
+                ends = ("from",)
+            elif anchor.matches(xdr, "twoCellAnchor"):
+                ends = ("from", "to")
+            else:
+                self._refuse("drawing", "unsupported anchor in " + target)
+            points = []
+            for end in ends:
+                markers = [n for n in anchor.children if n.matches(xdr, end)]
+                if len(markers) != 1:
+                    self._refuse("drawing", "expected one " + end + " in " + target)
+                marker = markers[0]
+                self.b.stress(1 + len(marker.children))
+                point = []
+                for key, limit in (("col", MAX_COL), ("row", MAX_ROW)):
+                    fields = [n for n in marker.children if n.matches(xdr, key)]
+                    if len(fields) != 1:
+                        self._refuse("drawing", "expected one " + key + " in " + target)
+                    field = fields[0]
+                    if len(field.children) != 1 or field.children[0].kind != "text":
+                        self._refuse("drawing", "missing " + key + " in " + target)
+                    value = field.children[0].text
+                    self.b.stress(1 + len(value))
+                    value = value.strip()
+                    if not value.isascii() or not value.isdecimal() or len(value) > 7 or int(value) >= limit:
+                        self._refuse("drawing", "invalid " + key + " in " + target)
+                    point.append(int(value) + 1)
+                points.append(point)
+            cols, rows = zip(*points)
+            area = Range(min(cols), min(rows), max(cols), max(rows), SPEC_RECT)
+            if self._affected(area):
+                self._refuse("drawing", "%s anchored at %s" % (target, area))
+
+    def _structures(self, editor, part, ws, sheet, target):
+        self.b.stress(1)
+        # Inspect actual coordinate owners. No rejection for an unrelated filter
+        # or merge wholly before the edit.
+        for child in ws.children:
+            if not child.is_element() or child.matches(_GRID_NS, "sheetData"):
+                continue
+            for node in self._nodes(child):
+                self._outbound(editor, part, node, sheet)
+                if not target:
+                    continue
+                tag = node.local()
+                if node.matches(_GRID_NS, "drawing"):
+                    self._drawing(editor, part, node)
+                elif tag in ("drawing", "legacyDrawing", "objectPr", "oleObject", "pivotTablePart",
+                           "rowBreaks", "colBreaks", "controls", "sortState", "extLst"):
+                    self._refuse(tag, "cannot move its anchors safely")
+                if tag in ("mergeCell", "autoFilter", "hyperlink", "dataValidation",
+                           "conditionalFormatting", "protectedRange", "ignoredError"):
+                    refs = node.get("ref") or node.get("sqref")
+                    if not refs or not refs.strip():
+                        self._refuse(tag, "missing range")
+                    self.b.stress(len(refs))
+                    for ref in refs.split():
+                        if self._affected(parse_selector(ref.replace("$", ""))):
+                            self._refuse(tag, ref)
+
+    def _plan(self, editor):
+        self.b.stress(1)
+        names = list(editor._sheet_parts())
+        if not any(name == self.sheet for name, part in names):
+            raise MalformedError("sheet not found: %r" % self.sheet)
+        self._dependencies(editor, names)
+        for name, part in names:
+            target = name == self.sheet
+            ws = editor._tree(part).first_ns(_GRID_NS, "worksheet")
+            if ws is None:
+                self._refuse(name, "missing worksheet")
+            if target:
+                try:
+                    tables = editor.worksheet_tables(part)
+                except MalformedError as error:
+                    self._refuse("tablePart", str(error))
+                for table in tables:
+                    ref = table.get("ref")
+                    if not ref or self._affected(parse_selector(ref)):
+                        self._refuse(table.get("displayName", "table"), ref or "missing table range")
+            self._structures(editor, part, ws, name, target)
+            self._grid(ws, name, target)
+
+    def apply(self, editor):
+        self.b.stress(1)
+        if not self.delta:
+            return False
+        try:
+            self._plan(editor)
+            # Charge the final passes before touching the first live node.
+            self.b.stress(len(self.changes))
+            for parent in self.removed:
+                self.b.stress(len(parent.children))
+                self._reserve(8 * len(parent.children))
+            for parent, items in self.removed.items():
+                parent.children = [node for node in parent.children if node not in items]
+                for node in items:
+                    node.parent = None
+            for node, key, value in self.changes:
+                if value is None:
+                    node.attrs = [(k, v) for k, v in node.attrs if k != key]
+                else:
+                    node.set(key, value)
+            return bool(self.removed or self.changes)
+        finally:
+            self.b.release(self.reserved)
+
+
+class _RangeMove(_SheetShift):
+    """Check both rectangles against the same dependency owners as a structural edit."""
+
+    def __init__(self, budget, sheet, source, rows, cols):
+        budget.stress(1)
+        super().__init__(budget, sheet, 0, source[0], 1, False)
+        self.operation = "move_range"
+        self.source = source
+        r, c, rr, cc = source
+        self.dest = (r + rows, c + cols, rr + rows, cc + cols)
+        check_sheet_position(*self.dest[:2])
+        check_sheet_position(*self.dest[2:])
+        self.rows, self.cols = rows, cols
+        self.moves = []
+        self.rewrites = []
+
+    def _affected(self, area):
+        self.b.stress(1)
+        return any(r <= area.r2 and rr >= area.r1 and c <= area.c2 and cc >= area.c1
+                   for r, c, rr, cc in (self.source, self.dest))
+
+    def _grid(self, ws, sheet, target):
+        self.b.stress(1)
+        data = ws.first_ns(_GRID_NS, "sheetData")
+        if data is None:
+            return
+        if not target:
+            for formula in data.iter_ns(_GRID_NS, "f"):
+                self._references(formula, sheet, sheet + "!" + formula.parent.get("r","?"))
+            return
+        rows, cells, affected = {}, {}, set()
+        top, left, bottom, right = self.source
+        y, x, yy, xx = self.dest
+        self._reserve(160 * len(data.children))
+        previous = 0
+        for row in data.elements():
+            self.b.stress(1 + len(row.children))
+            if not row.matches(_GRID_NS, "row"):
+                continue
+            r = _sheet_index(row.get("r"), MAX_ROW)
+            if r <= previous:
+                self._refuse(sheet, "rows out of order")
+            rows[r] = row
+            previous = r
+            prev_col = 0
+            for cell in row.elements():
+                if not cell.matches(_GRID_NS, "c"):
+                    continue
+                addr = cell.get("r")
+                if not addr:
+                    self._refuse(sheet, "implicit cell address")
+                c, actual = parse_cell(addr)
+                if actual != r or c <= prev_col:
+                    self._refuse(addr, "invalid cell order")
+                prev_col = c
+                inside = top <= r <= bottom and left <= c <= right
+                f = cell.first_ns(_GRID_NS, "f")
+                if f is not None:
+                    if inside:
+                        self._refuse(addr, "would move a formula")
+                    self._references(f, sheet, sheet + "!" + addr)
+                if not inside and y <= r <= yy and x <= c <= xx:
+                    self._refuse(addr, "destination contains a cell outside the source range")
+                if not (top <= r <= bottom or y <= r <= yy):
+                    continue
+                self._reserve(192)
+                nr, nc = (r + self.rows, c + self.cols) if inside else (r, c)
+                cells.setdefault(nr, []).append((nc, cell))
+                if inside:
+                    affected.update((r, nr))
+                    self.moves.append((cell, num_to_col(nc) + str(nr)))
+        if not self.moves:
+            return
+        prefix = data.tag[:-len("sheetData")]
+        new_rows = {}
+        for r in affected:
+            self.b.stress(1)
+            row = rows.get(r)
+            if row is None:
+                row = XmlNode("elem", prefix + "row", [("r", str(r))])
+                new_rows[r] = row
+            self.b.stress(len(row.children))
+            entries = cells.get(r, [])
+            self.b.stress(len(entries) * (1 + len(entries).bit_length()))
+            content = [cell for _, cell in sorted(entries, key=lambda pair: pair[0])]
+            content.extend(n for n in row.children if not n.matches(_GRID_NS, "c"))
+            self.rewrites.append((row, content))
+        if new_rows:
+            rows.update(new_rows)
+            self.b.stress(len(rows) * (1 + len(rows).bit_length()))
+            content = [rows[r] for r in sorted(rows)]
+            content.extend(n for n in data.children if not n.matches(_GRID_NS, "row"))
+            self.rewrites.append((data, content))
+
+    def apply(self, editor):
+        self.b.stress(1)
+        if not self.rows and not self.cols:
+            return False
+        try:
+            self._plan(editor)
+            self.b.stress(len(self.moves) + sum(len(children)+1 for _, children in self.rewrites))
+            for cell, address in self.moves:
+                cell.set("r", address)
+            for parent, children in self.rewrites:
+                parent.children = children
+                parent.self_closing = not children
+                parent.attrs = [(k, v) for k, v in parent.attrs if k != "spans"]
+                for node in children:
+                    node.parent = parent
+                    node.clear_ns_cache()
+            return bool(self.moves)
+        finally:
+            self.b.release(self.reserved)
+
+
+def sheet_merges(ws, budget, *, validate=False):
+    """Sparse rectangles. A merged cell can own formatting without owning a value."""
+    budget.stress(1)
+    ranges = []
+    found = False
+    for group in ws.children:
+        if not group.matches(_GRID_NS, "mergeCells"):
+            continue
+        if found:
+            raise MalformedError("duplicate mergeCells in worksheet")
+        found = True
+        for item in group.children:
+            budget.stress(1)
+            if not item.matches(_GRID_NS, "mergeCell"):
+                continue
+            ref = item.get("ref", "")
+            budget.stress(len(ref))
+            ends = ref.split(":")
+            if len(ends) not in (1, 2):
+                raise MalformedError("invalid merged range " + ref)
+            x, y = parse_cell(ends[0])
+            xx, yy = parse_cell(ends[-1])
+            if x > xx or y > yy:
+                raise MalformedError("invalid merged range " + ref)
+            area = (y, x, yy, xx)
+            if validate:
+                check_merge_intersection(ranges, area, budget, allow_repeat=False)
+            ranges.append((area, item))
+    return ranges
+
+
+def check_merge_intersection(ranges, area, budget, *, allow_repeat=True):
+    budget.stress(1)
+    top, left, bottom, right = area
+    for old, node in ranges:
+        budget.stress(1)
+        if allow_repeat and old == area:
+            return False
+        y, x, yy, xx = old
+        if left <= xx and x <= right and top <= yy and y <= bottom:
+            raise UnsupportedError("cannot overlap merged range " + node.get("ref", "?"))
+    return True
+
+
+def covered_cell(ranges, row, col, budget, *, writing=False):
+    budget.stress(1)
+    for (y, x, yy, xx), node in ranges:
+        budget.stress(1)
+        if y <= row <= yy and x <= col <= xx and (row, col) != (y, x):
+            if writing:
+                raise UnsupportedError("%s%d is covered by merged range %s; write to %s%d or unmerge first" %
+                                       (num_to_col(col), row, node.get("ref"), num_to_col(x), y))
+            return True
+    return False
+
 # ---- ooxml_edit ----
 _S = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 
@@ -13809,6 +14858,38 @@ class OoxmlEditor:
         return {rid: resolve_part_target(owner, target)
                 for rid, role, target, mode in relations
                 if mode != "External" and role.endswith("/" + kind)}
+
+    def table_registry(self, exclude=None):
+        """One namespace for all sheets and workbook names, including staged edits."""
+        self._budget.stress(1)
+        tables = _ExcelTables()
+        book = self._tree(self._pkg.main_document())
+        for node in book.iter_ns(_S, "definedName"):
+            self._budget.stress(1)
+            tables.names.add(node.get("name", "").casefold())
+        for part in self._pkg.part_names():
+            self._budget.stress(1)
+            if self._pkg.content_type_of(part) == part_spec("xlsx.table")[1]:
+                item = self._tree(part).first_element()
+                if item is not exclude:
+                    tables.names.update(item.get(attr, "").casefold() for attr in ("name", "displayName"))
+                tables.last_id = max(tables.last_id, short_int(item.get("id")))
+        return tables
+
+    def worksheet_tables(self, owner):
+        self._budget.stress(1)
+        ws = self._tree(owner).first_element()
+        links = self._related_parts(owner, "table")
+        result = []
+        for node in ws.iter_ns(_S, "tablePart"):
+            self._budget.stress(1)
+            part = links.pop(node.get_ns(NS["r"], "id"), None)
+            if not part or self._pkg.content_type_of(part) != part_spec("xlsx.table")[1]:
+                raise MalformedError("missing or invalid worksheet table relationship")
+            result.append(self._tree(part).first_element())
+        if links:
+            raise MalformedError("worksheet table has no tablePart")
+        return result
 
     def _load_shared(self):
         self._budget.stress(1)
@@ -13889,6 +14970,8 @@ class OoxmlEditor:
         tree = self._tree(part)
         col, row = parse_cell(ref)
         ref = "%s%d" % (num_to_col(col), row)
+        areas = sheet_merges(tree.first_ns(_S, "worksheet"), self._budget)
+        covered_cell(areas, row, col, self._budget, writing=True)
         self._check_cell_value(value, formulas, sheet, ref)
         cell = self._find_cell(tree, ref)
         if cell is None:
@@ -13903,6 +14986,10 @@ class OoxmlEditor:
         if self.format != "xlsx":
             raise UnsupportedError("get_cell only for xlsx")
         tree = self._read_tree(self._sheet_part(sheet))
+        col, row = parse_cell(ref)
+        areas = sheet_merges(tree.first_ns(_S, "worksheet"), self._budget)
+        if covered_cell(areas, row, col, self._budget):
+            return None
         cell = self._find_cell(tree, ref)
         if cell is None:
             return None
@@ -14095,7 +15182,8 @@ class OoxmlEditor:
                     target = str(self._append_shared_item(clone))
                     for part, tree, cell, value in refs:
                         budget.stress(1)
-                        cell.children[cell.children.index(value)] = _sml_value_node(cell, "v", target)
+                        _, index_in_cell = value.detach()
+                        cell.children.insert(index_in_cell, _sml_value_node(cell, "v", target))
                         self._trees[part] = tree
             self._shared_dirty = True
             self._shared = None
@@ -14169,51 +15257,108 @@ class OoxmlEditor:
             ws.children.insert(ws.children.index(props) + 1 if props is not None else 0, node)
 
 
-def remap_sheet_indices(workbook, previous, current, budget):
-    """Keep local names and book views attached to the same workbook records."""
-    budget.stress(1)
-    positions = {node: i for i, node in enumerate(current)}
-    visible = [i for i, node in enumerate(current) if node.get("state", "visible") == "visible"]
-    for tag, key in (("definedName", "localSheetId"), ("workbookView", "activeTab"), ("workbookView", "firstSheet")):
-        for node in list(workbook.iter_ns(_S, tag)):
-            budget.stress(1)
-            raw = node.get(key, None if tag == "definedName" else "0")
-            if raw is None or not raw.isdigit() or int(raw) >= len(previous):
-                continue
-            old = int(raw)
-            new = positions.get(previous[old])
-            if new is None:
-                if tag == "definedName":
-                    _detach(node)
+class SheetOrder:
+    """Stage local names and book views before inserting, moving or removing a sheet."""
+
+    def __init__(self, workbook, previous, current, budget):
+        budget.stress(1)
+        budget.stress(len(previous) + len(current))
+        self.workbook = workbook
+        self.changes = []
+        self.default_view = None
+        removed = {}
+        positions = {node: i for i, node in enumerate(current)}
+        visible = [i for i, node in enumerate(current) if node.get("state", "visible") == "visible"]
+        if not visible:
+            raise MalformedError("the workbook must keep a visible worksheet")
+        views = list(workbook.iter_ns(_S, "workbookView"))
+        if previous and current[0] is not previous[0] and not views:
+            group = workbook.first_ns(_S, "bookViews")
+            if group is None:
+                group = _sml_node(workbook, "bookViews")
+            view = _sml_node(group, "workbookView")
+            self.default_view = group, view
+            views.append(view)
+        for nodes, key in ((workbook.iter_ns(_S, "definedName"), "localSheetId"),
+                           (views, "activeTab"), (views, "firstSheet")):
+            for node in nodes:
+                budget.stress(1)
+                raw = node.get(key, None if key == "localSheetId" else "0")
+                if raw is None:
                     continue
-                new = next((i for i in visible if i >= old), visible[-1] if visible else 0)
-            if new != old:
-                node.set(key, str(new))
+                if len(raw) > 10 or not raw.isascii() or not raw.isdecimal() or int(raw) >= len(previous):
+                    raise MalformedError("invalid sheet index in " + key)
+                old = int(raw)
+                new = positions.get(previous[old])
+                if new is None and key != "localSheetId":
+                    budget.stress(len(visible))
+                    new = next((i for i in visible if i >= old), visible[-1])
+                if new is None:
+                    removed.setdefault(node.parent, set()).add(node)
+                elif new != old:
+                    self.changes.append((node, key, new))
+        self.groups = []
+        for parent, deleted in removed.items():
+            budget.stress(1 + len(parent.children))
+            self.groups.append((parent, deleted, [c for c in parent.children if c not in deleted]))
+
+    def apply(self):
+        if self.default_view is not None:
+            group, view = self.default_view
+            if group not in self.workbook.children:
+                sheets = self.workbook.first_ns(_S, "sheets")
+                self.workbook.children.insert(self.workbook.children.index(sheets), group)
+            group.self_closing = False
+            group.children.append(view)
+        for parent, deleted, retained in self.groups:
+            parent.children = retained
+            for node in deleted:
+                node.parent = None
+        for node, key, index in self.changes:
+            node.set(key, str(index))
 
 
-def copy_worksheet_links(pkg, staged, source, destination, budget):
+def sheet_formula_prefix(name):
+    return "'" + name.replace("'", "''") + "'!"
+
+
+def _copy_sheet_chart(pkg, staged, source, names, budget):
+    budget.stress(1)
+    if pkg.rels_of(source):
+        raise UnsupportedError("cannot copy a chart with dependent parts")
+    tree = parse(serialize(pkg.current_tree(source)), budget)
+    if names:
+        old, new = map(sheet_formula_prefix, names)
+        for node in tree.iter_ns(NS["c"], "f"):
+            budget.stress(1)
+            formula = text_of(node, collapse=False)
+            if formula.startswith(old) and len(node.children) == 1:
+                node.children[0].text = xml_escape(new + formula[len(old):])
+    n = 1
+    while staged.has_part("xl/charts/chart%d.xml" % n):
+        budget.stress(1)
+        n += 1
+    dest = "xl/charts/chart%d.xml" % n
+    staged.add_part(dest, pkg.content_type_of(source), to_bytes(tree))
+    return dest
+
+
+def copy_worksheet_links(pkg, staged, source, destination, budget, sheet_names=None):
     """Clone sheet-owned tables and drawings. Media are shared, links retain local IDs."""
     budget.stress(1)
-    used = set()
-    last_id = 0
-    book = pkg.current_tree(pkg.main_document())
-    used.update(node.get("name", "").casefold() for node in book.iter_ns(_S, "definedName"))
-    for name in pkg.part_names():
-        budget.stress(1)
-        if (pkg.content_type_of(name) or "").endswith(".table+xml"):
-            node = pkg.current_tree(name).first_element()
-            used.update(node.get(key, "").casefold() for key in ("displayName", "name"))
-            last_id = max(last_id, short_int(node.get("id")))
+    tables = OoxmlEditor(pkg, "xlsx", budget, False).table_registry()
+    used, last_id = tables.names, tables.last_id
     for rid, role, target, mode in pkg.rels_of(source):
         if mode == "External":
             staged.add_rel(destination, rid, role, target, mode)
             continue
         part = resolve_part_target(source, target)
         kind = role.rsplit("/", 1)[-1]
-        if kind not in ("drawing", "table") or not pkg.has_part(part):
+        if kind not in ("drawing", "table", "comments", "vmlDrawing") or not pkg.has_part(part):
             raise UnsupportedError("cannot copy worksheet relationship %s targeting %s" % (role, part))
         n = 1
-        pattern = "xl/%ss/%s%%d.xml" % (kind, kind)
+        spec = "xlsx.printDrawing" if kind == "vmlDrawing" else "xlsx." + kind
+        pattern = part_spec(spec, n="%d")[0]
         while staged.has_part(pattern % n):
             budget.stress(1)
             n += 1
@@ -14235,6 +15380,9 @@ def copy_worksheet_links(pkg, staged, source, destination, budget):
         for key, typ, address, how in pkg.rels_of(part):
             if how == "External":
                 staged.add_rel(new, key, typ, address, how)
+            elif kind == "drawing" and typ.endswith("/chart"):
+                chart = _copy_sheet_chart(pkg, staged, resolve_part_target(part, address), sheet_names, budget)
+                staged.add_rel(new, key, typ, part_target(new, chart))
             elif typ.endswith("/image"):
                 staged.add_rel(new, key, typ, part_target(new, resolve_part_target(part, address)))
             else:
@@ -14358,18 +15506,6 @@ def _num_str(v):
 # ============================================================================
 
 # -- общие операции над узлами дерева ---------------------------------------
-def _detach(node):
-    """Убрать узел из родителя. Возвращает (родитель, индекс) для возможной
-    вставки на то же место."""
-    p = node.parent
-    if p is None:
-        raise MalformedError("cannot detach root")
-    idx = p.children.index(node)
-    p.children.pop(idx)
-    node.parent = None
-    return p, idx
-
-
 def _insert_child(parent, node, index):
     """Вставить node в parent.children на позицию index."""
     node.parent = parent
@@ -14497,7 +15633,7 @@ class _StructMixin:
         if _word_section_end(paras[index]) is not None:
             raise UnsupportedError("paragraph %d ends a Word section; edit the text in that paragraph"
                                    % (index + 1))
-        _detach(paras[index])
+        paras[index].detach()
         return self
 
     def insert_paragraph(self, index, text, style=None):
@@ -14537,7 +15673,7 @@ class _StructMixin:
         if _word_section_end(node) is not None:
             raise UnsupportedError("paragraph %d ends a Word section" % (from_index + 1))
         body = self._body()
-        _detach(node)
+        node.detach()
         paras2 = self.paragraphs()
         if to_index >= len(paras2):
             anchor = paras2[-1] if paras2 else None
@@ -14681,7 +15817,7 @@ class _StructMixin:
             raise UnsupportedError("delete_slide only for pptx")
         _, entries = self._ordered_slide_entries()
         _check_slide_index(index, len(entries))
-        _detach(entries[index])
+        entries[index].detach()
         return self
 
     def _ordered_slide_entries(self):
@@ -14703,7 +15839,7 @@ class _StructMixin:
         _check_slide_index(to_index, len(entries))
         if from_index != to_index:
             node = entries[from_index]
-            _detach(node)
+            node.detach()
             target = listing.children.index(entries[to_index]) + (from_index < to_index)
             _insert_child(listing, node, target)
         return self
@@ -14739,16 +15875,10 @@ class _StructMixin:
         while pkg.has_part(part_spec("xlsx.worksheet", n=n)[0]) or pkg.has_part(_draw_part_path(n)):
             budget.stress(1)
             n += 1
-        tables = _ExcelTables()
-        tables.names.update(el.get("name", "").casefold() for el in workbook.iter_ns(_S, "definedName"))
-        table_ct = part_spec("xlsx.table")[1]
+        tables = self.table_registry()
         chart_seq = [0]
         for part in pkg.part_names():
             budget.stress(1)
-            if pkg.content_type_of(part) == table_ct:
-                table = self._read_tree(part).first_element()
-                tables.names.update(table.get(attr, "").casefold() for attr in ("name", "displayName"))
-                tables.last_id = max(tables.last_id, short_int(table.get("id")))
             match = re.fullmatch(r"xl/(?:charts/chart|embeddings/Microsoft_Excel_Sheet)([0-9]+)\.(?:xml|xlsx)", part)
             if match:
                 chart_seq[0] = max(chart_seq[0], short_int(match.group(1)))
@@ -14778,25 +15908,73 @@ class _StructMixin:
         pkg.attach_fragment(staged, changed)
         return name
 
+    def move_range(self, sheet, source, rows, cols):
+        self._budget.stress(1)
+        if self.format != "xlsx" or type(rows) is not int or type(cols) is not int:
+            raise UnsupportedError("move_range requires a worksheet and integer offsets")
+        plan = _RangeMove(self._budget, sheet, source, rows, cols)
+        return plan.apply(self)
+
+    def check_sheet_rename(self, sheet, title):
+        self._budget.stress(1)
+        if sheet.casefold() != title.casefold():
+            _SheetIdentity(self._budget, sheet, "rename sheet").check(self)
+
+    def remove_sheet_parts(self, sheet, incoming):
+        """Find private drawings etc. before testing references from survivors."""
+        self._budget.stress(1)
+        roles = {"drawing", "chart", "image", "table", "comments", "vmlDrawing"}
+        plan = self._pkg.owned_parts(self._sheet_part(sheet), incoming, roles)
+        _SheetIdentity(self._budget, sheet, "remove sheet").check(self, plan)
+        self._pkg.remove_parts(plan)
+
+    def shift_sheet(self, sheet, axis, index, amount, *, delete):
+        """Shift existing cells only. Returns whether live sheet nodes changed."""
+        self._budget.stress(1)
+        if self.format != "xlsx" or axis not in (0, 1):
+            raise UnsupportedError("expected an xlsx row or column edit")
+        plan = _SheetShift(self._budget, sheet, axis, index, amount, delete)
+        tree = self._tree(self._sheet_part(sheet))
+        changed = plan.apply(self)
+        if changed:
+            self._resized_sheets.add(tree)
+        return changed
+
     def delete_row(self, sheet, row):
-        """Удалить строку листа (1-based r). ВНИМАНИЕ: формулы, ссылающиеся на
-        удалённую/сдвинутые строки, НЕ пересчитываются — это честная граница
-        слоя 3. Адреса ниже НЕ сдвигаются (Excel их подхватит по r=). Для
-        безопасного удаления без формул-зависимостей."""
+        """Remove one row and move the following rows up, without rewriting formulas."""
+        self._budget.stress(1)
+        self.shift_sheet(sheet, 0, row, 1, delete=True)
+        return self
+
+    def clear_row(self, sheet, row):
+        """Clear values and cached results in place. Keep geometry and relationships."""
         self._budget.stress(1)
         if self.format != "xlsx":
-            raise UnsupportedError("delete_row only for xlsx")
-        tree = self._tree(self._sheet_part(sheet))
-        sd = _sml_sheet_data(tree)
+            raise UnsupportedError("clear_row only for xlsx")
+        check_sheet_position(row, 1)
+        sd = _sml_sheet_data(self._tree(self._sheet_part(sheet)))
         if sd is None:
             raise MalformedError("worksheet has no sheetData")
-        self._budget.stress(len(sd.children) // 16)
-        for r in list(sd.children):
-            if r.matches(_S, "row") and r.get("r") == str(row):
-                _detach(r)
-                self._resized_sheets.add(tree)
-                return self
-        raise MalformedError("row not found: %d" % row)
+        self._budget.stress(len(sd.children))
+        current = 0
+        for item in sd.children:
+            if not item.matches(_S, "row"):
+                continue
+            current = short_int(item.get("r", str(current + 1)))
+            if current != row:
+                continue
+            self._budget.stress(len(item.children))
+            for cell in item.children:
+                if cell.matches(_S, "c"):
+                    self._budget.stress(len(cell.children))
+                    formula = cell.first_ns(_S, "f")
+                    if formula is not None and formula.get("t", "normal") != "normal":
+                        raise UnsupportedError("clear_row: shared or array formula at " + cell.get("r", "?"))
+            for cell in item.children:
+                if cell.matches(_S, "c"):
+                    clear_cell_value(cell)
+            break
+        return self
 
     def append_row(self, sheet, values, *, formulas=True):
         """Добавить строку В КОНЕЦ листа. values — список значений (число/текст/
@@ -14817,11 +15995,15 @@ class _StructMixin:
             except (TypeError, ValueError):
                 pass
         values = list(values)
+        check_sheet_position(next_r, max(1, len(values)))
+        areas = sheet_merges(tree.first_ns(_S, "worksheet"), self._budget)
         for column, value in enumerate(values, 1):
+            covered_cell(areas, next_r, column, self._budget, writing=True)
             self._check_cell_value(value, formulas, sheet, "%s%d" % (num_to_col(column), next_r))
         row_node = _sml_node(sd, "row", [("r", str(next_r))])
         sd.self_closing = False
         sd.children.append(row_node)
+        self._resized_sheets.add(tree)
         for ci, val in enumerate(values):
             ref = "%s%d" % (num_to_col(ci + 1), next_r)
             cell = self._insert_cell(tree, ref, ci + 1, next_r)
@@ -14846,9 +16028,7 @@ class _StructMixin:
         else:
             kind, content = "s", str(self._intern_shared(str(value)))
         payload = _sml_value_node(cell, tag, content)
-        cell.children = [child for child in cell.children
-                         if not any(child.matches(_S, item) for item in ("v", "f", "is"))]
-        cell.attrs = [(key, raw) for key, raw in cell.attrs if key != "t"]
+        clear_cell_value(cell)
         if kind is not None:
             cell.set("t", kind)
         extensions = cell.first_ns(_S, "extLst")

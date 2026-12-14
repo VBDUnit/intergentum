@@ -15,6 +15,11 @@ it all into SVG. Axes are placed in fixed rectangles of a grid; there is no
 constraint solver moving them to fit their labels.
 """
 
+import math
+import re
+from contextlib import contextmanager
+from functools import wraps
+
 from ._errors import InputError, ColorError, StateError
 from ._organism import _mx_public
 from ._numfmt import _mx_num
@@ -32,7 +37,7 @@ from ._artist import (_mx_Artist, _mx_Line2D, _mx_Scatter, _mx_Bars, _mx_Fill,
                       _mx_Step, _mx_ErrorBar, _mx_Hist, _mx_Pie, _mx_Heatmap,
                       _mx_Contour, _mx_Surface, _mx_Scatter3D, _mx_Bar3D,
                       _mx_Line3D, _mx_Quiver, _mx_AxLine, _mx_Stack,
-                      _mx_BoxPlot, _mx_Violin, _mx_Hexbin, _MX_DASHES)
+                      _mx_BoxPlot, _mx_Violin, _mx_Hexbin, _mx_BarLabel, _MX_DASHES)
 from ._transforms import _mx_finite, _mx_safe_range
 from ._coords3d import _mx_spherical_grid
 from ._richtext import _mx_draw_rich, _mx_measure_rich
@@ -41,6 +46,8 @@ from ._themes import _mx_theme, _mx_theme_names
 _MX_LINESTYLES = tuple(_MX_DASHES)
 # Live memory of one artist object with its attributes, before its data.
 _MX_ARTIST_BYTES = 512
+# Axes, its layout, style and artist collections, before data.
+_MX_AXES_BYTES = 4096
 
 # text metrics: a rough advance per character at a given size, good enough to
 # reserve margins. A constant width keeps the font tables out of plain axis
@@ -76,13 +83,22 @@ def _mx_key(key):
     return repr(text)
 
 
+def _mx_series(method):
+    @wraps(method)
+    def change(self, *args, **kwargs):
+        with self._series_change():
+            return method(self, *args, **kwargs)
+    return _mx_public(change)
+
+
 class _mx_Axes:
     """One plotting area."""
 
     __slots__ = ("figure", "rect_fraction", "artists", "xlim", "ylim",
                  "xscale", "yscale", "projection_class", "title", "xlabel",
-                 "ylabel", "grid_on", "grid_axis", "legend_on", "legend_loc",
-                 "xticks_override", "categories", "_palette_counter",
+                 "ylabel", "grid_on", "grid_axis", "legend_on", "legend_loc", "_legend_bytes",
+                 "xticks_override", "yticks_override", "_tick_style", "_tick_notes", "_labels", "_left", "_right",
+                 "_last_rect", "categories", "_palette_counter",
                  "_text_notes", "_bar_labels_mode", "_bar_labels_fmt",
                  "_highlight", "xformat", "yformat", "_view_angles")
 
@@ -102,7 +118,13 @@ class _mx_Axes:
         self.grid_axis = "both"
         self.legend_on = False
         self.legend_loc = "best"
-        self.xticks_override = None
+        self._legend_bytes = 0
+        self.xticks_override = self.yticks_override = None
+        self._left = self._right = None
+        self._last_rect = None
+        self._tick_style = {"x": {}, "y": {}}
+        self._tick_notes = {"x": {}, "y": {}}
+        self._labels = {}
         self.categories = {}
         self._palette_counter = 0
         self._text_notes = []
@@ -148,6 +170,53 @@ class _mx_Axes:
                              "%d" % (xname, yname, len(x), len(y)))
         return x, y
 
+    @contextmanager
+    def _series_change(self):
+        """Guard append-only data until the caller has built the result.
+
+        Scopes may nest. Each one owns only its new entries and allocations.
+        Existing series must be updated only after all fallible work is done.
+        """
+        figure = self.figure
+        baseline = figure._live
+        count = len(self.artists)
+        notes = len(self._text_notes)
+        warnings = len(figure.warnings)
+        grid = self.grid_on, self.grid_axis
+        sizes = {key: len(values) for key, values in self.categories.items()}
+        try:
+            yield
+        except BaseException:
+            self.grid_on, self.grid_axis = grid
+            del self.artists[count:]
+            del self._text_notes[notes:]
+            while len(figure.warnings) > warnings:
+                figure._warned.discard(figure.warnings.pop())
+            for key in tuple(self.categories):
+                if key not in sizes:
+                    del self.categories[key]
+                    continue
+                values = self.categories[key]
+                while len(values) > sizes[key]:
+                    values.popitem()
+            figure._mx_drop(figure._live - baseline)
+            raise
+
+    def _series_pair(self, xs, ys, yname="y"):
+        # Category names belong to the axes even after a line changes data.
+        # Keep their index separate from the replaceable arrays.
+        initial = self.figure._live
+        x, labels = _mx_positions(xs, "x", self._org, self.figure)
+        y = self._numbers(ys, yname)
+        count = len(labels if labels is not None else x)
+        if count != len(y):
+            raise InputError("x and %s must have the same length, got %d and %d"
+                             % (yname, count, len(y)))
+        retained = self.figure._live - initial
+        if labels is not None:
+            x = self.category_positions("x", labels)
+        return x, y, labels, retained
+
     def _grid(self, data, name="data"):
         return _mx_matrix(data, name, self._org, self.figure)
 
@@ -188,6 +257,13 @@ class _mx_Axes:
             raise InputError("%s must not be negative, got %r" % (name, value))
         return size
 
+    def _visible(self, value):
+        self._org.stress(1)
+        return _mx_flag(value, "visible")
+
+    def _caption(self, value):
+        return _mx_text(value, "text", self._org, self.figure)
+
     def _label(self, value, name="label"):
         return _mx_text(value, name, self._org, self.figure, allow_none=True)
 
@@ -217,12 +293,15 @@ class _mx_Axes:
 
     def _add(self, artist):
         self.figure._mx_hold(_MX_ARTIST_BYTES)
+        if isinstance(artist, (_mx_BoxPlot, _mx_Violin)):
+            self.figure._mx_hold(len(artist.groups) * _MX_ARTIST_BYTES * 8)
+            artist.prepare()
         self.artists.append(artist)
         return artist
 
     # --------------------------------------------------------- public API
 
-    @_mx_public
+    @_mx_series
     def add_artist(self, artist):
         """Add a custom artist instance: an object derived from Artist."""
         if not isinstance(artist, _mx_Artist):
@@ -230,7 +309,7 @@ class _mx_Axes:
                              % (type(artist).__name__,))
         return self._add(artist)
 
-    @_mx_public
+    @_mx_series
     def plot(self, *args, **kwargs):
         self._accept("plot", kwargs, ("color", "c", "linewidth", "lw",
                                       "linestyle", "ls", "marker",
@@ -245,12 +324,13 @@ class _mx_Axes:
         label = self._label(kwargs.get("label"))
         handles = []
         for xs, ys, fmt in series:
+            original = None
             colour, linestyle, marker = _mx_parse_fmt(fmt)
             if xs is None:
                 y = self._numbers(ys, "y")
                 x = [float(i) for i in range(len(y))]
             else:
-                x, y = self._pair(xs, ys)
+                x, y, original, _ = self._series_pair(xs, ys)
             self._work(len(x))
             handles.append(self._add(_mx_Line2D(
                 x, y,
@@ -260,32 +340,101 @@ class _mx_Axes:
                                           else (linestyle or "-")),
                 marker=self._marker(marker_arg, marker),
                 markersize=size, alpha=alpha, label=label)))
+            handles[-1].original_x = original
         return handles
 
-    @_mx_public
+    @_mx_series
     def scatter(self, x, y, s=None, c=None, **kwargs):
         self._accept("scatter", kwargs, ("marker", "alpha", "edgecolors",
                                          "linewidths", "label", "color"))
-        xs, ys = self._pair(x, y)
+        xs, ys, _, _ = self._series_pair(x, y)
         self._work(len(xs) * 8)
+        if isinstance(s,(tuple,list)) and len(s) not in (1,len(xs)):
+            raise InputError("s must have one size or one per point")
         colour = c if c is not None else kwargs.get("color")
+        if isinstance(colour,(tuple,list)) and len(colour) not in (1,len(xs)) and not all(
+                isinstance(v,(float,int)) for v in colour):
+            raise InputError("c must have one color or one per point")
         return self._add(_mx_Scatter(
-            xs, ys, s=self._size(s, "s"), c=self._colour(colour, "c"),
+            xs, ys, s=self._sizes(s), c=self._bar_colours(colour, "c"),
             marker=self._marker(kwargs.get("marker"), "o"),
             alpha=self._alpha(kwargs.get("alpha")),
-            edgecolors=self._colour(kwargs.get("edgecolors"), "edgecolors"),
+            edgecolors=self._bar_colours(kwargs.get("edgecolors"), "edgecolors"),
             linewidths=self._size(kwargs.get("linewidths"), "linewidths"),
             label=self._label(kwargs.get("label"))))
 
+    def _sizes(self, values):
+        if not isinstance(values, (tuple,list)):
+            return self._size(values, "s")
+        if not values:
+            raise InputError("sizes cannot be empty")
+        self._work(len(values))
+        self.figure._mx_hold(16 * len(values))
+        return [self._size(v, "s", allow_none=False) for v in values]
+
+    def _require_artist(self, artist):
+        self._work(1 + len(self.artists))
+        for item in self.artists:
+            if item is artist or (isinstance(item, _mx_ErrorBar) and item.data_line is artist):
+                return
+        raise InputError("the artist does not belong to these axes")
+
+    @_mx_series
+    def update_line(self, artist, xs, ys):
+        self._require_artist(artist)
+        x, y, original, retained = self._series_pair(xs, ys)
+        artist.xs,artist.ys,artist.original_x = x,y,original
+        self._replace_reservation(artist, retained)
+
+    @_mx_series
+    def update_vectors(self, artist, us, vs):
+        self._require_artist(artist)
+        initial = self.figure._live
+        u,v = self._pair(us,vs,"u","v")
+        if len(u)!=len(artist.xs):
+            raise InputError("supply one vector per position")
+        artist.us,artist.vs = u,v
+        self._replace_reservation(artist, self.figure._live - initial)
+
+    @_mx_series
+    def update_grid(self, artist, values):
+        self._require_artist(artist)
+        initial = self.figure._live
+        grid = self._grid(values, "data")
+        if not grid or not grid[0]:
+            raise InputError("expected a non-empty image")
+        artist.data = grid
+        self._replace_reservation(artist, self.figure._live - initial)
+
+    def _replace_reservation(self, artist, size):
+        # The original artist owns its construction cost. At most one later
+        # version of its data is live, including when a handle is reused.
+        previous = getattr(artist, "_replacement_bytes", 0)
+        artist._replacement_bytes = size
+        self.figure._mx_drop(previous)
+
+    @_mx_public
+    def set_line_style(self, artist, style):
+        artist.linestyle = self._linestyle(style)
+        artist.dash = _MX_DASHES[artist.linestyle]
+
     def _bar_colours(self, value, name):
         if isinstance(value, (tuple, list)) and value and not all(isinstance(v, (int, float)) for v in value):
+            self.figure._mx_hold(96 * len(value))
             return self._colours(value, name)
         return self._colour(value, name)
 
     def category_positions(self, axis, labels):
         self._org.stress(1 + len(labels))
         categories = self.categories.setdefault(axis, {})
-        return [categories.setdefault(label, len(categories)) for label in labels]
+        positions = []
+        for label in labels:
+            if label not in categories:
+                # The dictionary outlives the series data when set_data is called.
+                self.figure._mx_hold(96 + 4 * len(label))
+                categories[label] = len(categories)
+            positions.append(categories[label])
+        return positions
 
     def _bars(self, method, positions_arg, values_arg, thickness, base,
               horizontal, kwargs):
@@ -293,13 +442,15 @@ class _mx_Axes:
                                           else "y", self._org, self.figure)
         values = self._numbers(values_arg, "height" if not horizontal
                                else "width")
-        if len(positions) != len(values):
+        count = len(labels if labels is not None else positions)
+        if count != len(values):
             raise InputError("%s: positions and values must have the same "
                              "length, got %d and %d"
-                             % (method, len(positions), len(values)))
+                             % (method, count, len(values)))
         if labels is not None:
             positions = self.category_positions("y" if horizontal else "x", labels)
         self._work(len(values) * 2)
+        self.figure._mx_hold(len(values) * 128)
         highlight = kwargs.get("highlight")
         index, accent = _mx_highlight(highlight, len(values), self)
         return self._add(_mx_Bars(
@@ -315,31 +466,34 @@ class _mx_Axes:
             label=self._label(kwargs.get("label")),
             highlight_index=index, highlight_color=accent))
 
-    @_mx_public
+    @_mx_series
     def bar(self, x, height, width=0.8, bottom=None, **kwargs):
         self._accept("bar", kwargs, ("color", "edgecolor", "linewidth", "lw",
                                      "alpha", "label", "highlight", "align"))
         return self._bars("bar", x, height, width, bottom, False, kwargs)
 
-    @_mx_public
+    @_mx_series
     def barh(self, y, width, height=0.8, left=None, **kwargs):
         self._accept("barh", kwargs, ("color", "edgecolor", "linewidth", "lw",
                                       "alpha", "label", "highlight", "align"))
         return self._bars("barh", y, width, height, left, True, kwargs)
 
-    @_mx_public
+    @_mx_series
     def step(self, x, y, where="pre", **kwargs):
-        self._accept("step", kwargs, ("color", "linewidth", "lw", "alpha",
+        self._accept("step", kwargs, ("color", "linewidth", "lw", "alpha", "linestyle", "ls",
                                       "label"))
-        xs, ys = self._pair(x, y)
+        xs, ys, original, _ = self._series_pair(x, y)
         self._work(len(xs) * 2)
-        return self._add(_mx_Step(
+        line = _mx_Step(
             xs, ys, where=_mx_choice(where, "where", ("pre", "post", "mid")),
             color=self._colour(kwargs.get("color")),
             linewidth=self._size(_mx_first(kwargs, "linewidth", "lw"),
                                  "linewidth"),
             alpha=self._alpha(kwargs.get("alpha")),
-            label=self._label(kwargs.get("label"))))
+            label=self._label(kwargs.get("label")))
+        line.original_x = original
+        self.set_line_style(line, _mx_first(kwargs, "linestyle", "ls"))
+        return self._add(line)
 
     def _errors(self, value, count, name):
         if value is None:
@@ -352,22 +506,34 @@ class _mx_Axes:
                              % (name, len(errors), count))
         return [abs(e) for e in errors]
 
-    @_mx_public
+    @_mx_series
     def errorbar(self, x, y, yerr=None, xerr=None, **kwargs):
         self._accept("errorbar", kwargs, ("color", "capsize", "linewidth",
                                           "lw", "label", "fmt"))
-        xs, ys = self._pair(x, y)
+        xs, ys, original, _ = self._series_pair(x, y)
         self._work(len(xs) * 4)
-        return self._add(_mx_ErrorBar(
+        fmt = kwargs.get("fmt", "")
+        if not isinstance(fmt, str) or (fmt.lower() != "none" and not _mx_is_fmt(fmt)):
+            raise InputError("use a line format such as '-', 'o', 's--' or 'none'")
+        colour, style, marker = _mx_parse_fmt(fmt)
+        if marker not in ("o", "s", None):
+            raise InputError("errorbar supports markers 'o' and 's'")
+        artist = _mx_ErrorBar(
             xs, ys, yerr=self._errors(yerr, len(xs), "yerr"),
             xerr=self._errors(xerr, len(xs), "xerr"),
-            color=self._colour(kwargs.get("color")),
-            capsize=self._size(kwargs.get("capsize", 3.0), "capsize"),
+            color=self._colour(kwargs.get("color", colour)),
+            capsize=self._size(kwargs.get("capsize", 0.0), "capsize"),
             linewidth=self._size(_mx_first(kwargs, "linewidth", "lw"),
                                  "linewidth"),
-            label=self._label(kwargs.get("label"))))
+            label=self._label(kwargs.get("label")))
+        if fmt.lower() != "none":
+            self.figure._mx_hold(_MX_ARTIST_BYTES + 16 * len(xs))
+            artist.data_line = _mx_Line2D(xs, ys, color=artist.color, linewidth=artist.width,
+                                          marker=marker, linestyle=style or ("none" if marker else "-"))
+            artist.data_line.original_x = original
+        return self._add(artist)
 
-    @_mx_public
+    @_mx_series
     def hist(self, x, bins=10, **kwargs):
         self._accept("hist", kwargs, ("density", "color", "edgecolor",
                                       "alpha", "label", "range"))
@@ -376,7 +542,7 @@ class _mx_Axes:
         self._work(len(values))
         # each bin is counted, kept as an edge and a height, and drawn
         self._work(count * _MX_BIN_COST)
-        self.figure._mx_hold(count * _MX_BIN_BYTES)
+        self.figure._mx_hold(count * (_MX_BIN_BYTES + 128))
         return self._add(_mx_Hist(
             values, bins=count,
             density=_mx_flag(kwargs.get("density", False), "density"),
@@ -396,7 +562,7 @@ class _mx_Axes:
         self._highlight = _mx_count(index, "index", self._org)
         return self
 
-    @_mx_public
+    @_mx_series
     def label_series(self, bars, fmt=None, labels=None, padding=0):
         self._org.stress(1 + len(self.artists))
         if not isinstance(bars, _mx_Bars) or bars not in self.artists:
@@ -445,19 +611,19 @@ class _mx_Axes:
             grid, cmap=self._cmap(kwargs.get("cmap")),
             wireframe=wireframe))
 
-    @_mx_public
+    @_mx_series
     def plot_surface(self, data, **kwargs):
         self._accept("plot_surface", kwargs, ("cmap", "wireframe"))
         return self._surface("plot_surface", data, kwargs,
                              _mx_flag(kwargs.get("wireframe", False),
                                       "wireframe"))
 
-    @_mx_public
+    @_mx_series
     def plot_wireframe(self, data, **kwargs):
         self._accept("plot_wireframe", kwargs, ("cmap",))
         return self._surface("plot_wireframe", data, kwargs, True)
 
-    @_mx_public
+    @_mx_series
     def plot_surface_spherical(self, radii, thetas, phis, **kwargs):
         """A surface in spherical coordinates: radius as a function of angles.
 
@@ -481,7 +647,7 @@ class _mx_Axes:
             wireframe=_mx_flag(kwargs.get("wireframe", False), "wireframe"),
             coords_x=xs, coords_y=ys, color_by=grid))
 
-    @_mx_public
+    @_mx_series
     def bar3d(self, xs, ys, zs, dx=0.8, dy=0.8, dz=None, **kwargs):
         self._accept("bar3d", kwargs, ("cmap",))
         x, y = self._pair(xs, ys, "xs", "ys")
@@ -504,7 +670,7 @@ class _mx_Axes:
             raise InputError("xs, ys and zs must have the same length")
         return x, y, z
 
-    @_mx_public
+    @_mx_series
     def plot3D(self, xs, ys, zs, **kwargs):
         self._accept("plot3D", kwargs, ("color", "linewidth", "lw"))
         x, y, z = self._triple(xs, ys, zs)
@@ -514,7 +680,7 @@ class _mx_Axes:
             linewidth=self._size(_mx_first(kwargs, "linewidth", "lw"),
                                  "linewidth")))
 
-    @_mx_public
+    @_mx_series
     def scatter3D(self, xs, ys, zs, **kwargs):
         self._accept("scatter3D", kwargs, ("c", "s", "color"))
         x, y, z = self._triple(xs, ys, zs)
@@ -524,7 +690,7 @@ class _mx_Axes:
             x, y, z, c=self._colour(colour, "c"),
             s=self._size(kwargs.get("s"), "s")))
 
-    @_mx_public
+    @_mx_series
     def quiver(self, xs, ys, us, vs, **kwargs):
         self._accept("quiver", kwargs, ("color", "scale"))
         x, y = self._pair(xs, ys, "xs", "ys")
@@ -539,23 +705,26 @@ class _mx_Axes:
 
     def _axline(self, method, value, vertical, kwargs):
         self._accept(method, kwargs, ("color", "linewidth", "lw",
-                                      "linestyle", "ls"))
-        return self._add(_mx_AxLine(
+                                      "linestyle", "ls", "label", "alpha"))
+        line = _mx_AxLine(
             _mx_real(value, "y" if not vertical else "x", self._org),
             vertical=vertical, color=self._colour(kwargs.get("color")),
             linewidth=self._size(_mx_first(kwargs, "linewidth", "lw"),
                                  "linewidth"),
-            linestyle=self._linestyle(_mx_first(kwargs, "linestyle", "ls"))))
+            linestyle=self._linestyle(_mx_first(kwargs, "linestyle", "ls")))
+        line.label = self._label(kwargs.get("label"))
+        line.alpha = self._alpha(kwargs.get("alpha"))
+        return self._add(line)
 
-    @_mx_public
+    @_mx_series
     def axhline(self, y=0, **kwargs):
         return self._axline("axhline", y, False, kwargs)
 
-    @_mx_public
+    @_mx_series
     def axvline(self, x=0, **kwargs):
         return self._axline("axvline", x, True, kwargs)
 
-    @_mx_public
+    @_mx_series
     def stackplot(self, x, *ys, **kwargs):
         self._accept("stackplot", kwargs, ("colors", "labels"))
         xs = self._numbers(x, "x")
@@ -572,6 +741,7 @@ class _mx_Axes:
                                  "per x")
             series.append(values)
         self._work(len(xs) * (len(series) + 1) * 2)
+        self.figure._mx_hold(128 * len(series))
         labels = kwargs.get("labels")
         return self._add(_mx_Stack(
             xs, series, colors=self._colours(kwargs.get("colors")),
@@ -596,7 +766,7 @@ class _mx_Axes:
             raise InputError("positions must have one value per group")
         return values
 
-    @_mx_public
+    @_mx_series
     def violinplot(self, dataset, positions=None, **kwargs):
         self._accept("violinplot", kwargs, ("color", "width", "widths"))
         groups = self._groups(dataset, "dataset")
@@ -608,7 +778,7 @@ class _mx_Axes:
             width=self._size(_mx_first(kwargs, "width", "widths") or 0.7,
                              "width")))
 
-    @_mx_public
+    @_mx_series
     def boxplot(self, x, positions=None, **kwargs):
         self._accept("boxplot", kwargs, ("color",))
         groups = self._groups(x, "x")
@@ -618,7 +788,7 @@ class _mx_Axes:
             groups, positions=self._group_positions(positions, len(groups)),
             color=self._colour(kwargs.get("color"))))
 
-    @_mx_public
+    @_mx_series
     def hexbin(self, x, y, gridsize=20, **kwargs):
         self._accept("hexbin", kwargs, ("cmap",))
         xs, ys = self._pair(x, y)
@@ -627,6 +797,7 @@ class _mx_Axes:
         size = _mx_count(gridsize, "gridsize", self._org, minimum=1)
         self._work(size * size * 4)
         self._work(len(pairs) * 2)
+        self.figure._mx_hold(len(pairs) * 128)
         return self._add(_mx_Hexbin(
             [p[0] for p in pairs], [p[1] for p in pairs], gridsize=size,
             cmap=self._cmap(kwargs.get("cmap"))))
@@ -635,8 +806,10 @@ class _mx_Axes:
         if isinstance(levels, (int, float)) and not isinstance(levels, bool):
             return _mx_count(levels, "levels", self._org, minimum=1)
         values = self._numbers(levels, "levels")
-        if not values:
-            raise InputError("levels must not be empty")
+        if not values or not all(_mx_finite(v) for v in values):
+            raise InputError("levels must be a non-empty list of finite numbers")
+        if any(a >= b for a, b in zip(values, values[1:])):
+            raise InputError("contour levels must increase strictly")
         return values
 
     def _contour(self, method, data, levels, kwargs, filled):
@@ -649,16 +822,20 @@ class _mx_Axes:
         cells = len(grid) * len(grid[0])
         # tens of levels are usual, a few hundred heavy; thousands are strange
         self._work(count + (count // 32) ** 2)
-        self._work(cells * (2 if filled else count))
+        if filled and not isinstance(chosen, int) and count < 2:
+            raise InputError("contourf requires at least two boundaries")
+        # Generated floating point levels and the references in the level list.
+        self.figure._mx_hold((count + 2) * 40)
+        self._work(cells * ((2 + count.bit_length()) if filled else count))
         return self._add(_mx_Contour(grid, levels=chosen,
                                      cmap=self._cmap(kwargs.get("cmap")),
                                      filled=filled))
 
-    @_mx_public
+    @_mx_series
     def contour(self, Z, levels=8, **kwargs):
         return self._contour("contour", Z, levels, kwargs, False)
 
-    @_mx_public
+    @_mx_series
     def contourf(self, Z, levels=8, **kwargs):
         return self._contour("contourf", Z, levels, kwargs, True)
 
@@ -674,19 +851,19 @@ class _mx_Axes:
                           allow_none=True),
             annotate=annotate))
 
-    @_mx_public
+    @_mx_series
     def imshow(self, X, **kwargs):
         self._accept("imshow", kwargs, ("cmap", "vmin", "vmax", "aspect",
                                         "interpolation", "origin"))
         return self._heatmap("imshow", X, kwargs, False)
 
-    @_mx_public
+    @_mx_series
     def heatmap(self, data, **kwargs):
         self._accept("heatmap", kwargs, ("cmap", "vmin", "vmax", "annot"))
         return self._heatmap("heatmap", data, kwargs,
                              _mx_flag(kwargs.get("annot", False), "annot"))
 
-    @_mx_public
+    @_mx_series
     def pie(self, x, labels=None, colors=None, **kwargs):
         self._accept("pie", kwargs, ("startangle", "autopct"))
         values = self._numbers(x, "x")
@@ -700,15 +877,23 @@ class _mx_Axes:
         if colours is not None and len(colours) != len(values):
             raise InputError("pie: colors must have one entry per value")
         self._work(len(values) * 80)
-        return self._add(_mx_Pie(
+        self.figure._mx_hold(len(values) * 128)
+        pie = _mx_Pie(
             values, labels=names, colors=colours,
             startangle=_mx_real(kwargs.get("startangle", 90.0), "startangle",
-                                self._org)))
+                                self._org))
+        fmt = kwargs.get("autopct")
+        if fmt is not None:
+            if not isinstance(fmt, str) or not re.fullmatch(r"%(?:[0-9]{1,2})?(?:[.][0-9]{1,2})?[fFgGd](?:%%)?", fmt):
+                raise InputError("use a numeric autopct string such as '%1.1f%%'")
+            self.figure._mx_hold(512 * len(values))
+            pie.autotexts = [_mx_BarLabel(fmt % (v / pie._total * 100),0) for v in values]
+        return self._add(pie)
 
-    @_mx_public
+    @_mx_series
     def fill_between(self, x, y1, y2=0.0, **kwargs):
         self._accept("fill_between", kwargs, ("color", "alpha", "label"))
-        xs, upper = self._pair(x, y1, "x", "y1")
+        xs, upper, _, _ = self._series_pair(x, y1, "y1")
         if isinstance(y2, (int, float)) and not isinstance(y2, bool):
             lower = [_mx_real(y2, "y2", self._org)] * len(xs)
         else:
@@ -721,13 +906,14 @@ class _mx_Axes:
             alpha=self._alpha(kwargs.get("alpha")),
             label=self._label(kwargs.get("label"))))
 
-    @_mx_public
+    @_mx_series
     def text(self, x, y, s, **kwargs):
         """A free text annotation at a data position. Formulas in $...$ work."""
         self._accept("text", kwargs, ("color", "fontsize", "size", "ha",
                                       "horizontalalignment"))
         size = self._size(_mx_first(kwargs, "fontsize", "size"), "fontsize")
         anchor = _mx_first(kwargs, "ha", "horizontalalignment")
+        self.figure._mx_hold(_MX_ARTIST_BYTES)
         note = _mx_TextNote(
             _mx_real(x, "x", self._org), _mx_real(y, "y", self._org),
             _mx_text(s, "s", self._org, self.figure),
@@ -740,18 +926,60 @@ class _mx_Axes:
 
     @_mx_public
     def set_xlabel(self, xlabel, **kwargs):
-        self._accept("set_xlabel", kwargs, ())
-        self.xlabel = self._label(xlabel, "xlabel")
+        return self._set_label("xlabel", xlabel, kwargs)
 
     @_mx_public
     def set_ylabel(self, ylabel, **kwargs):
-        self._accept("set_ylabel", kwargs, ())
-        self.ylabel = self._label(ylabel, "ylabel")
+        return self._set_label("ylabel", ylabel, kwargs)
 
     @_mx_public
     def set_title(self, label, **kwargs):
-        self._accept("set_title", kwargs, ())
-        self.title = self._label(label, "title")
+        return self._set_label("title", label, kwargs)
+
+    def _set_label(self, field, value, options):
+        self._accept(field, options, ("fontsize","size","color"))
+        label = self._label(value, field)
+        size = self._size(_mx_first(options,"fontsize","size"), "fontsize")
+        color = self._colour(options.get("color"))
+        note = self._labels.get(field)
+        if note is None:
+            note = _mx_TextNote(0,0,label,None,None,"middle")
+            self._labels[field] = note
+        note.text = label
+        if color is not None:
+            note.color = color
+        if size is not None:
+            note.size = size
+        setattr(self, field, label)
+        return note
+
+    @_mx_public
+    def annotate(self, text, xy, xytext=None, xycoords="data", textcoords=None, **kwargs):
+        if xycoords != "data" or textcoords not in (None, "data", "offset points"):
+            raise InputError("use xycoords='data' and textcoords='data' or 'offset points'")
+        target = self._numbers(xy, "xy")
+        coords = self._numbers(xytext, "xytext") if xytext is not None else target
+        if len(target)!=2 or len(coords)!=2:
+            raise InputError("xy and xytext need two coordinates")
+        arrow = kwargs.pop("arrowprops", None)
+        if arrow is not None and (not isinstance(arrow,dict) or set(arrow)-{"color","arrowstyle"}
+                                  or arrow.get("arrowstyle","->") not in ("->","-")):
+            raise InputError("arrowprops supports color and arrowstyle '-' or '->'")
+        paint = self._colour(arrow.get("color","black")) if arrow is not None else None
+        note = self.text(*coords, text, **kwargs)
+        note.target = target
+        note.offset = textcoords=="offset points" and xytext is not None
+        note.arrow = (paint, arrow.get("arrowstyle","->")) if arrow is not None else None
+        return note
+
+    @_mx_public
+    def twinx(self):
+        if self.projection_class.NAME != "rectilinear" or self._left or self._right:
+            raise InputError("twinx supports a pair of rectangular axes")
+        right = self.figure._new_axes(self.rect_fraction, "rectilinear")
+        self._right, right._left = right, self
+        right.xlim, right.xscale = self.xlim, self.xscale
+        return right
 
     def _limits(self, left, right, name):
         if isinstance(left, (list, tuple)) and right is None:
@@ -765,16 +993,38 @@ class _mx_Axes:
         return (low, high)
 
     @_mx_public
-    def set_xlim(self, left=None, right=None):
-        limits = self._limits(left, right, "xlim")
-        if limits is not None:
-            self.xlim = limits
+    def set_xlim(self, left=None, right=None, auto=False):
+        return self._set_limits("x",left,right,auto)
 
     @_mx_public
-    def set_ylim(self, bottom=None, top=None):
-        limits = self._limits(bottom, top, "ylim")
-        if limits is not None:
-            self.ylim = limits
+    def set_ylim(self, bottom=None, top=None, auto=False):
+        return self._set_limits("y",bottom,top,auto)
+
+    @_mx_public
+    def get_xlim(self):
+        return self._autoscale()[::2]
+
+    @_mx_public
+    def get_ylim(self):
+        return self._autoscale()[1::2]
+
+    def _set_limits(self, axis, low, high, auto):
+        limits = self._limits(low, high, axis+"lim")
+        if limits is None and not auto:
+            return self.get_xlim() if axis=="x" else self.get_ylim()
+        if auto:
+            limits = None
+        else:
+            if None in limits:
+                current = self.get_xlim() if axis=="x" else self.get_ylim()
+                limits = tuple(c if v is None else v for v,c in zip(limits,current))
+            if getattr(self, axis+"scale")=="log" and min(limits)<=0:
+                raise InputError("log limits must be positive")
+        setattr(self,axis+"lim", limits)
+        peer = self._left or self._right
+        if axis=="x" and peer:
+            peer.xlim = limits
+        return self.get_xlim() if axis=="x" else self.get_ylim()
 
     @_mx_public
     def set_number_format(self, fmt, axis="both"):
@@ -793,6 +1043,9 @@ class _mx_Axes:
     def set_xscale(self, value, **kwargs):
         self._accept("set_xscale", kwargs, ())
         self.xscale = _mx_choice(value, "scale", ("linear", "log"))
+        peer = self._left or self._right
+        if peer:
+            peer.xscale = self.xscale
 
     @_mx_public
     def set_yscale(self, value, **kwargs):
@@ -801,15 +1054,68 @@ class _mx_Axes:
 
     @_mx_public
     def set_xticks(self, ticks, labels=None, **kwargs):
-        self._accept("set_xticks", kwargs, ())
+        return self._set_ticks("x", ticks, labels, kwargs)
+
+    @_mx_public
+    def set_yticks(self, ticks, labels=None, **kwargs):
+        return self._set_ticks("y", ticks, labels, kwargs)
+
+    def _set_ticks(self, axis, ticks, labels, options):
         positions = self._numbers(ticks, "ticks")
-        names = None
-        if labels is not None:
-            names = _mx_labels(labels, "labels", self._org, self.figure)
-            if len(names) != len(positions):
-                raise InputError("set_xticks: labels must have one entry per "
-                                 "tick")
-        self.xticks_override = (positions, names)
+        names = _mx_labels(labels, "labels", self._org, self.figure) if labels is not None else None
+        if names is not None and len(names)!=len(positions):
+            raise InputError("labels must have one entry per tick")
+        self.tick_params(axis, **options)
+        source = self._left if axis=="x" and self._left else self
+        source._tick_notes[axis].clear()
+        setattr(source, axis+"ticks_override", (positions, names))
+        return list(positions)
+
+    @_mx_public
+    def tick_params(self, axis="both", which="major", **kwargs):
+        _mx_choice(axis,"axis",("both","x","y"))
+        _mx_choice(which,"which",("major","both"))
+        style = {}
+        for key,value in kwargs.items():
+            if key in ("labelsize","fontsize","length","width"):
+                style["size" if key in ("labelsize","fontsize") else key] = self._size(value,key,False)
+            elif key in ("rotation","labelrotation"):
+                style["rotation"] = _mx_real(value,key,self._org)
+            elif key in ("color","labelcolor","colors"):
+                style[key] = self._colour(value,key)
+            elif key in ("bottom","left","right","labelbottom","labelleft","labelright","visible"):
+                style[key] = _mx_flag(value, key)
+            else:
+                raise InputError("unsupported tick option "+key)
+        for name in ("xy" if axis=="both" else axis):
+            source = self._left if name == "x" and self._left else self
+            source._tick_style[name].update(style)
+
+    @_mx_public
+    def ticks(self, axis):
+        _mx_choice(axis,"axis",("x","y"))
+        low, high = self.get_xlim() if axis=="x" else self.get_ylim()
+        values = self._tick_values(low, high, getattr(self,axis+"scale"), axis)
+        self._work(len(values))
+        return list(values), self._tick_labels(values,axis)
+
+    @_mx_public
+    def tick_notes(self, axis):
+        """Materialize editable labels only when requested, keyed by tick position."""
+        positions, labels = self.ticks(axis)
+        source = self._left if axis == "x" and self._left else self
+        notes = source._tick_notes[axis]
+        result = []
+        for pos, label in zip(positions, labels):
+            if pos not in notes:
+                self.figure._mx_hold(_MX_ARTIST_BYTES + len(label) * 4)
+                notes[pos] = _mx_TextNote(0, 0, label, None, None, "middle")
+            result.append(notes[pos])
+        return positions, result
+
+    @_mx_public
+    def rotate_note(self, note, degrees):
+        note.rotation = _mx_real(degrees, "rotation", self._org)
 
     @_mx_public
     def grid(self, visible=True, which="major", axis="both", **kwargs):
@@ -818,11 +1124,16 @@ class _mx_Axes:
         self.grid_on = _mx_flag(visible, "visible")
         self.grid_axis = _mx_choice(axis, "axis", ("both", "x", "y"))
 
-    @_mx_public
+    @_mx_series
     def legend(self, loc="best", **kwargs):
         self._accept("legend", kwargs, ("frameon", "fontsize", "title"))
+        baseline = self.figure._live
+        location = _mx_text(loc, "loc", self._org, self.figure)
+        size = self.figure._live - baseline
+        self.figure._mx_drop(self._legend_bytes)
+        self._legend_bytes = size
+        self.legend_loc = location
         self.legend_on = True
-        self.legend_loc = _mx_text(loc, "loc", self._org)
         return self
 
     @_mx_public
@@ -833,10 +1144,27 @@ class _mx_Axes:
         return self
 
     def _autoscale(self):
+        result = self._local_limits()
+        peer = self._left or self._right
+        if peer is not None and self.xlim is None:
+            other = peer._local_limits()
+            if not self.artists:
+                return other[0], result[1], other[2], result[3]
+            if peer.artists:
+                return min(result[0],other[0]), result[1], max(result[2],other[2]), result[3]
+        return result
+
+    def _local_limits(self):
         bounds = _mx_Bounds()
+        reference = {"x": [], "y": []}
         for artist in self.artists:
-            bounds.merge(artist.data_bounds())
-        if bounds.empty:
+            self._org.stress(1 + artist.work_size())
+            if isinstance(artist, _mx_AxLine):
+                reference["x" if artist.vertical else "y"].append(artist.value)
+            else:
+                bounds.merge(artist.data_bounds())
+        empty = bounds.empty
+        if empty:
             bounds = _mx_Bounds(0.0, 0.0, 1.0, 1.0)
 
         # Value labels sit above the bars. Reserve room for them by lifting the
@@ -858,6 +1186,11 @@ class _mx_Axes:
                 bounds.y1 += half * 0.20
 
         x0, y0, x1, y1 = bounds.as_tuple()
+        # A horizontal reference never introduces zero into the x range.
+        if reference["x"]:
+            x0, x1 = min(x0, min(reference["x"])), max(x1, max(reference["x"]))
+        if reference["y"]:
+            y0, y1 = min(y0, min(reference["y"])), max(y1, max(reference["y"]))
         # sticky edges: an axis with a sticky value gets no margin on that side
         sticky_x = set()
         sticky_y = set()
@@ -872,31 +1205,48 @@ class _mx_Axes:
         ay0 = y0 if y0 in sticky_y else y0 - my
         ay1 = y1 if y1 in sticky_y else y1 + my
 
+        if empty and not reference["x"]:
+            ax0, ax1 = x0, x1
+        if empty and not reference["y"]:
+            ay0, ay1 = y0, y1
         if self.xlim:
             ax0 = self.xlim[0] if self.xlim[0] is not None else ax0
             ax1 = self.xlim[1] if self.xlim[1] is not None else ax1
         if self.ylim:
             ay0 = self.ylim[0] if self.ylim[0] is not None else ay0
             ay1 = self.ylim[1] if self.ylim[1] is not None else ay1
-        ax0, ax1 = _mx_safe_range(ax0, ax1)
-        ay0, ay1 = _mx_safe_range(ay0, ay1)
+        def ordered(low, high, axis, scale):
+            reverse = low > high
+            low,high = _mx_safe_range(low,high)
+            if scale=="log" and low<=0:
+                if high<=0:
+                    return (1.0,10.0)
+                data = [v for a in self.artists for v in getattr(a,axis+"s",()) if v is not None and v>0]
+                low = min(data)*0.95 if data else high/10
+            return (high,low) if reverse else (low,high)
+        ax0,ax1 = ordered(ax0,ax1,"x",self.xscale)
+        ay0,ay1 = ordered(ay0,ay1,"y",self.yscale)
         return (ax0, ay0, ax1, ay1)
 
     def _tick_values(self, lo, hi, scale, axis):
-        if axis == "x" and self.xticks_override is not None:
-            return self.xticks_override[0]
-        if axis in self.categories:
-            return list(range(len(self.categories[axis])))
+        source = self._left if axis=="x" and self._left else self
+        override = getattr(source,axis+"ticks_override")
+        if override is not None:
+            return override[0]
+        if axis in source.categories:
+            return list(range(len(source.categories[axis])))
+        lo,hi = sorted((lo,hi))
         if scale == "log":
             return _mx_LogLocator().ticks(lo, hi, self._org)
         return _mx_MaxNLocator(6).ticks(lo, hi, self._org)
 
     def _tick_labels(self, values, axis):
-        if axis == "x" and self.xticks_override is not None \
-                and self.xticks_override[1] is not None:
-            return list(self.xticks_override[1])
-        if axis in self.categories:
-            return list(self.categories[axis])
+        source = self._left if axis=="x" and self._left else self
+        override = getattr(source,axis+"ticks_override")
+        if override is not None and override[1] is not None:
+            return list(override[1])
+        if override is None and axis in source.categories:
+            return list(source.categories[axis])
         spec = self.xformat if axis == "x" else self.yformat
         if spec is None:
             spec = self.figure.number_format
@@ -941,6 +1291,9 @@ class _mx_Axes:
         if self.title:
             top_pad += self.figure.title_size * (_MX_ASCENT + _MX_DESCENT) + 8.0
         right_pad = 12.0
+        if self._right:
+            names = self._right.ticks("y")[1]
+            right_pad += max((_mx_text_width(t,size) for t in names),default=0) + 4*size
         bottom_extra = 0.0
         if non_cartesian:
             right_pad = size * (_MX_ASCENT + _MX_DESCENT) + 14.0
@@ -965,6 +1318,9 @@ class _mx_Axes:
                 region_y0 + top_pad)
         # the very top of the whole region, where a title sits above any scale
         region_top = region_y0
+        if self._left:
+            rect = self._left._last_rect
+        self._last_rect = rect
 
         # 3D artists carry a z range; collect it so the projection can place
         # the third axis. Two surfaces trigger a trace note about the
@@ -989,7 +1345,7 @@ class _mx_Axes:
         group = backend.open_group()
 
         # axes background tint (ggplot/fivethirtyeight); white is a no-op look
-        if theme["face"] != "#ffffff":
+        if not self._left and theme["face"] != "#ffffff":
             bg = _mx_Style(fill=_mx_color(theme["face"]))
             backend.draw_rect(rect[0], rect[3], rect[2] - rect[0],
                               rect[1] - rect[3], bg, parent=group)
@@ -1016,31 +1372,30 @@ class _mx_Axes:
 
         # data, clipped to the axes rectangle
         data_group = backend.open_group(clip_rect=rect, parent=group)
-        palette = 0
-        theme_palette = theme["palette"]
-        ordered = sorted(enumerate(self.artists),
-                         key=lambda pair: (pair[1].ZORDER, pair[0]))
-        for series_index, (_index, artist) in enumerate(ordered):
-            if self._highlight is not None:
-                # grey everything, then highlight: the chosen series keeps its
-                # colour, the rest fade to light grey
-                if series_index != self._highlight:
-                    artist.color = "#cccccc"
-                elif getattr(artist, "color", None) is None:
-                    artist.color = "#4C72B0"
-            elif theme_palette is not None and getattr(artist, "color",
-                                                       "set") is None:
-                artist.color = theme_palette[palette % len(theme_palette)]
-            artist.draw(backend, projection, view, data_group, palette)
-            # value labels on bars go in the outer group, NOT the clipped data
-            # group: a label above a tall bar sits at the clip's top edge and
-            # gets sliced off otherwise. This was the real cause of the cut-off
-            # label, not a lack of headroom.
+        # Pick colours in creation order, independently of z-order. Capture
+        # legend styles while the theme applies, then restore local settings.
+        entries = {}
+        palette = theme["palette"]
+        ordered = sorted(enumerate(self.artists), key=lambda pair: pair[1].ZORDER)
+        for index, artist in ordered:
+            if not artist.visible:
+                continue
+            local = getattr(artist, "color", None)
+            try:
+                if self._highlight is not None:
+                    artist.color = (local or "#4C72B0") if index == self._highlight else "#cccccc"
+                elif palette and hasattr(artist, "color") and local is None:
+                    artist.color = palette[index % len(palette)]
+                artist.draw(backend, projection, view, data_group, index)
+                if self.legend_on and artist.visible:
+                    entry = artist.legend_entry(index)
+                    if entry is not None:
+                        entries[index] = entry
+            finally:
+                if hasattr(artist, "color"):
+                    artist.color = local
             if artist.KIND == "bars" and self._should_label_bars(artist):
-                self._draw_bar_labels(backend, group, artist, projection,
-                                      view)
-            if artist.legend_entry(palette) is not None or True:
-                palette += 1
+                self._draw_bar_labels(backend, group, artist, projection, view)
 
         # some artists own the whole area and want no axes furniture (pie)
         wants_frame = all(getattr(a, "WANTS_FRAME", True)
@@ -1048,7 +1403,7 @@ class _mx_Axes:
 
         # frame and axis lines: the projection says where they go, so a box
         # for rectilinear and a circle for polar both come out right
-        if wants_frame:
+        if wants_frame and not self._left:
             self._draw_spines(backend, group, rect, theme)
 
         # Cartesian tick marks along the bottom and left only make sense for a
@@ -1069,7 +1424,7 @@ class _mx_Axes:
 
         # legend
         if self.legend_on:
-            self._draw_legend(backend, group, rect)
+            self._draw_legend(backend, group, rect, [entries[i] for i in sorted(entries)])
 
         return group
 
@@ -1077,14 +1432,30 @@ class _mx_Axes:
         """Free text placed with ax.text, at its data position."""
         theme = _mx_theme(self.figure.theme)
         for note in self._text_notes:
-            px, py, _d = projection.transform_point((note.x, note.y), view)
+            if not note.visible:
+                continue
+            if note.target:
+                tx, ty, _ = projection.transform_point(note.target, view)
+                if tx is None:
+                    continue
+            if note.offset:
+                px, py = tx+note.x*self.figure.dpi/72, ty-note.y*self.figure.dpi/72
+            else:
+                px, py, _d = projection.transform_point((note.x, note.y), view)
             if px is None or py is None or not backend.visible(px, py):
                 continue
+            if note.arrow:
+                ink = _mx_Style(stroke=note.arrow[0],width=1)
+                backend.draw_polyline([(px,py),(tx,ty)],ink,parent=group)
+                if note.arrow[1]=="->":
+                    theta = math.atan2(py-ty,px-tx)
+                    for angle in (theta-0.4,theta+0.4):
+                        backend.draw_polyline([(tx,ty),(tx+7*math.cos(angle),ty+7*math.sin(angle))],ink,parent=group)
             colour = note.color if note.color is not None \
                 else _mx_color(theme["text_color"])
             _mx_draw_rich(backend, px, py, note.text,
                           note.size if note.size else size, colour,
-                          anchor=note.anchor, parent=group)
+                          anchor=note.anchor, rotation=-(note.rotation or 0), parent=group)
 
     # above this many bars, auto-labelling stops: the numbers would overlap and
     # add clutter rather than clarity.
@@ -1122,6 +1493,8 @@ class _mx_Axes:
         for notes in artist.label_groups or (None,):
             for index, (pos, length) in enumerate(zip(artist.positions, artist.values)):
                 self._org.stress(1)
+                if not artist.parts[index].visible or (notes and not notes[index].visible):
+                    continue
                 val = artist.base + length
                 text = notes[index].text if notes is not None else _mx_format(formatter, val)
                 pad = notes[index].padding if notes is not None else 4.0
@@ -1163,42 +1536,57 @@ class _mx_Axes:
     def _draw_ticks(self, backend, group, projection, view, xticks, xlabels,
                     yticks, ylabels, rect, size):
         x0, y0, x1, y1 = rect
-        tick_len = 4.0
         theme = _mx_theme(self.figure.theme)
-        text_style = _mx_Style(fill=_mx_color(theme["text_color"]),
-                               font_size=size,
-                               font_family="DejaVu Sans, sans-serif")
-        line_style = _mx_Style(stroke=_mx_color(theme["axis_color"]),
-                               width=0.8)
-        for value, label in zip(xticks, xlabels):
-            px, _py, _d = projection.transform_point((value, view.limits[1]),
-                                                     view)
-            if px is None:
+        for axis,values,labels in (("x",xticks,xlabels),("y",yticks,ylabels)):
+            if axis=="x" and self._left:
                 continue
-            backend.draw_polyline([(px, y0), (px, y0 + tick_len)], line_style,
-                                  parent=group)
-            backend.draw_text(px, y0 + tick_len + size, label, text_style,
-                              anchor="middle", parent=group)
-        for value, label in zip(yticks, ylabels):
-            _px, py, _d = projection.transform_point((view.limits[0], value),
-                                                     view)
-            if py is None:
-                continue
-            backend.draw_polyline([(x0 - tick_len, py), (x0, py)], line_style,
-                                  parent=group)
-            backend.draw_text(x0 - tick_len - 3.0, py + size * 0.35, label,
-                              text_style, anchor="end", parent=group)
+            style = self._tick_style[axis]
+            side = "bottom" if axis=="x" else ("right" if self._left else "left")
+            tick_len = style.get("length",4)
+            font = style.get("size",size)
+            text_style = _mx_Style(fill=_mx_color(style.get("labelcolor",style.get("colors",theme["text_color"]))),
+                                   font_size=font,font_family="DejaVu Sans, sans-serif")
+            line_style = _mx_Style(stroke=_mx_color(style.get("color",style.get("colors",theme["axis_color"]))),
+                                   width=style.get("width",0.8))
+            for value,label in zip(values, labels):
+                data = (value,view.limits[1]) if axis=="x" else (view.limits[0],value)
+                px,py,_ = projection.transform_point(data,view)
+                if px is None or py is None:
+                    continue
+                if axis=="x":
+                    start,end = (px,y0),(px,y0+tick_len)
+                    x,y,anchor = px,y0+tick_len+font,"middle"
+                else:
+                    origin,sign,anchor = (x1,1,"start") if self._left else (x0,-1,"end")
+                    start,end = (origin,py),(origin+sign*tick_len,py)
+                    x,y = origin+sign*(tick_len+3),py+font*0.35
+                if style.get(side,True):
+                    backend.draw_polyline([start,end],line_style,parent=group)
+                note = self._tick_notes[axis].get(value)
+                if not style.get("label"+side, style.get("visible", True)) or (note and not note.visible):
+                    continue
+                paint = text_style
+                rotation = style.get("rotation", 0)
+                if note:
+                    label = note.text
+                    if note.rotation is not None:
+                        rotation = note.rotation
+                    paint = _mx_Style(fill=note.color or text_style.fill,
+                                      font_size=note.size or font, font_family=text_style.font_family)
+                backend.draw_text(x, y, label, paint, anchor=anchor, rotation=-rotation, parent=group)
 
     def _draw_labels(self, backend, group, rect, size):
         x0, y0, x1, y1 = rect
         cx = (x0 + x1) / 2.0
         cy = (y0 + y1) / 2.0
-        if self.xlabel:
-            _mx_draw_rich(backend, cx, y0 + size * 3.0, self.xlabel, size,
-                          _mx_color("#000000"), anchor="middle", parent=group)
-        if self.ylabel:
-            _mx_draw_rich(backend, x0 - size * 3.2, cy, self.ylabel, size,
-                          _mx_color("#000000"), anchor="middle",
+        if self.xlabel and not self._left and ("xlabel" not in self._labels or self._labels["xlabel"].visible):
+            note = self._labels.get("xlabel")
+            _mx_draw_rich(backend, cx, y0 + size * 3.0, self.xlabel, (note and note.size) or size,
+                          (note and note.color) or _mx_color("#000000"), anchor="middle", parent=group)
+        if self.ylabel and ("ylabel" not in self._labels or self._labels["ylabel"].visible):
+            note = self._labels.get("ylabel")
+            _mx_draw_rich(backend, x1+size*3.2 if self._left else x0-size*3.2, cy, self.ylabel,
+                          (note and note.size) or size, (note and note.color) or _mx_color("#000000"), anchor="middle",
                           rotation=-90.0, parent=group)
         if self.title:
             theme = _mx_theme(self.figure.theme)
@@ -1258,26 +1646,24 @@ class _mx_Axes:
         formula it falls back to the rich path without weight, since a bold
         maths font is out of scope here.
         """
+        note = self._labels.get("title")
+        colour = (note and note.color) or colour
+        size = (note and note.size) or self.figure.title_size
+        if note and not note.visible:
+            return
         if "$" in self.title:
-            _mx_draw_rich(backend, x, y, self.title, self.figure.title_size,
+            _mx_draw_rich(backend, x, y, self.title, size,
                           _mx_color(colour), anchor=anchor, parent=group)
             return
         style = _mx_Style(fill=_mx_color(colour),
-                          font_size=self.figure.title_size,
+                          font_size=size,
                           font_family="DejaVu Sans, sans-serif")
         element = backend.draw_text(x, y, self.title, style, anchor=anchor,
                                     parent=group)
         if bold and element is not None:
             element.set("font-weight", "bold")
 
-    def _draw_legend(self, backend, group, rect):
-        entries = []
-        palette = 0
-        for artist in self.artists:
-            entry = artist.legend_entry(palette)
-            palette += 1
-            if entry is not None:
-                entries.append(entry)
+    def _draw_legend(self, backend, group, rect, entries):
         if not entries:
             return
         x0, y0, x1, y1 = rect
@@ -1327,7 +1713,7 @@ class _mx_Figure:
 
     __slots__ = ("session", "number", "label", "current_axes", "layout_pad", "width", "height", "axes_list", "facecolor",
                  "tick_size", "title_size", "number_format", "organism",
-                 "_closed", "warnings", "theme", "_live", "_warned")
+                 "dpi", "_closed", "warnings", "theme", "_live", "_warned")
 
     def __init__(self, session, organism, figsize=(6.4, 4.8), dpi=100,
                  facecolor=None, theme="clean"):
@@ -1337,10 +1723,12 @@ class _mx_Figure:
         self._closed = False
         self.warnings = []
         self._warned = set()
-        size = _mx_figsize(figsize, organism, self)
+        with organism.scope():
+            size = _mx_figsize(figsize, organism)
         resolution = _mx_real(dpi, "dpi", organism)
         if resolution <= 0:
             raise InputError("dpi must be positive, got %r" % (dpi,))
+        self.dpi = resolution
         self.width = size[0] * resolution
         self.height = size[1] * resolution
         if not (_mx_finite(self.width) and _mx_finite(self.height)):
@@ -1385,17 +1773,26 @@ class _mx_Figure:
         self.organism.charge(nbytes)
         self._live += nbytes
 
+    def _mx_drop(self, nbytes):
+        if nbytes:
+            self._live -= nbytes
+            self.organism.release(nbytes)
+
     # ---------------------------------------------------------------- axes
 
     def _new_axes(self, rect, projection):
         self.organism.stress(64)
-        self._mx_hold(4096)
-        axes = _mx_Axes(self, rect, _mx_projection_class(projection))
+        kind = _mx_projection_class(projection)
+        self._mx_hold(_MX_AXES_BYTES)
+        axes = _mx_Axes(self, rect, kind)
         self.axes_list.append(axes)
+        self._select_axes(axes)
+        return axes
+
+    def _select_axes(self, axes):
         self.current_axes = axes
         if self.session and self.session._figure is self:
             self.session._axes = axes
-        return axes
 
     @_mx_public
     def tight_layout(self, pad=1.08):
@@ -1407,7 +1804,8 @@ class _mx_Figure:
     @_mx_public
     def add_axes(self, rect, projection="rectilinear"):
         """Axes at (left, bottom, width, height) in figure fractions."""
-        box = _mx_numbers(rect, "rect", self.organism, self)
+        with self.organism.scope():
+            box = _mx_numbers(rect, "rect", self.organism)
         if len(box) != 4 or not all(_mx_finite(v) for v in box):
             raise InputError("rect must be four finite numbers: (left, "
                              "bottom, width, height)")
@@ -1420,14 +1818,22 @@ class _mx_Figure:
         cols_n = _mx_count(ncols, "ncols", self.organism, minimum=1)
         self.organism.stress(rows_n)
         self.organism.stress(rows_n * cols_n * 64)
-        _mx_projection_class(projection)
+        kind = _mx_projection_class(projection)
+        # Build privately. Cancellation must not leave a partial grid on a reused figure.
+        size = rows_n * cols_n * _MX_AXES_BYTES
+        self._mx_hold(size)
         rows = []
-        for r in range(rows_n):
-            row = []
-            for c in range(cols_n):
-                row.append(self._new_axes(_mx_cell(rows_n, cols_n, r, c),
-                                          projection))
-            rows.append(row)
+        try:
+            for r in range(rows_n):
+                self.organism.stress(cols_n * 64)
+                rows.append([_mx_Axes(self, _mx_cell(rows_n, cols_n, r, c), kind)
+                             for c in range(cols_n)])
+        except BaseException:
+            self._mx_drop(size)
+            raise
+        for row in rows:
+            self.axes_list.extend(row)
+        self._select_axes(rows[-1][-1])
         return rows
 
     @_mx_public
@@ -1500,6 +1906,16 @@ class _mx_Figure:
             return
         self._closed = True
         self.current_axes = None
+        for axis in self.axes_list:
+            axis.artists.clear()
+            axis._text_notes.clear()
+            axis._labels.clear()
+            axis._tick_notes.clear()
+            axis._tick_style.clear()
+            axis.title = axis.xlabel = axis.ylabel = ""
+            axis.categories.clear()
+            axis.xticks_override = axis.yticks_override = None
+            axis._left = axis._right = None
         self.axes_list = []
         live = self._live
         self._live = 0
@@ -1507,10 +1923,10 @@ class _mx_Figure:
             self.organism.release(live)
 
 
-def _mx_figsize(value, organism, holder):
+def _mx_figsize(value, organism):
     if isinstance(value, (str, bytes)) or value is None:
         raise InputError("figsize must be (width, height) in inches")
-    size = _mx_numbers(value, "figsize", organism, holder)
+    size = _mx_numbers(value, "figsize", organism)
     if len(size) != 2 or not all(_mx_finite(v) and v > 0 for v in size):
         raise InputError("figsize must be two positive numbers: (width, "
                          "height) in inches")
@@ -1533,7 +1949,9 @@ def _mx_cell(nrows, ncols, r, c):
 class _mx_TextNote:
     """One ax.text annotation, kept until the figure is drawn."""
 
-    __slots__ = ("x", "y", "text", "color", "size", "anchor")
+    visible = True
+    target = arrow = rotation = None
+    offset = False
 
     def __init__(self, x, y, text, color, size, anchor):
         self.x = x
@@ -1644,11 +2062,3 @@ def _mx_parse_fmt(fmt):
             marker = ch
         i += 1
     return (colour, linestyle, marker)
-
-
-class _mx_BarLabel:
-    __slots__ = ("text", "padding")
-
-    def __init__(self, text, padding):
-        self.text = text
-        self.padding = padding

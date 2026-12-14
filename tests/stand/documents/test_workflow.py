@@ -71,16 +71,53 @@ class DocumentWorkflowTest(SkillsStandCase):
         message = self._last.get(activity)
         return () if message is None else message.chunks_non_atomic()
 
+    def _example(self, path, title, language='python'):
+        """Find the published example by section, independently of other recipes or their order."""
+        markdown = importlib.import_module('modules.files.markdown')
+        lines = path.read_text(encoding='utf-8').split('\n')
+        headings = markdown.headings(lines)
+        matches = [h for h in headings if h.text == title]
+        self.assertEqual(len(matches), 1, (path, title))
+        heading = matches[0]
+        # A subsection can have an independent recipe with the same language.
+        end = next((h.line for h in headings if h.line > heading.line), len(lines))
+        section = lines[heading.line + heading.height:end]
+        marker = '```' + language
+        self.assertEqual(section.count(marker), 1, (path, title, marker))
+        body = section[section.index(marker) + 1:]
+        self.assertIn('```', body, (path, title))
+        return '\n'.join(body[:body.index('```')])
+
+    async def test_editor_receives_complete_references_with_default_read_limit(self):
+        textfile = importlib.import_module('modules.files.tools.textfile')
+        numbers = importlib.import_module('modules.files.state').SETTINGS.tools.read_line_numbers
+        for skill in ('documents-making', 'documents-design'):
+            agent = await self._role('documents.editor')
+            await self._load(agent, skill)
+            root = Path(self.catalog().find(skill).folder)
+            guide = (root / 'SKILL.md').read_text(encoding='utf-8')
+            references = sorted((root / 'references').glob('*.md'))
+            self.assertTrue(references, skill)
+            for path in references:
+                with self.subTest(skill=skill, reference=path.name):
+                    self.assertIn('references/' + path.name, guide)
+                    # The automatic skill-folder grant only requires the path.
+                    chunks = await self._checked(agent, 'read_file', (('path', str(path)),))
+                    reply = ''.join(c.text for c in chunks if isinstance(c, TextChunk))
+                    lines = textfile.split_lines(path.read_text(encoding='utf-8'))
+                    expected = textfile.numbered(lines, 1, numbers)
+                    self.assertTrue(expected and expected in reply, (path.name, len(expected), reply[-180:]))
+
     async def test_layout_examples_from_the_editor_skill(self):
         agent = await self._role('documents.editor')
         for skill in ('documents-making', 'documents-design', 'color-and-light', 'files'):
             await self._load(agent, skill)
         folder = Path(self.catalog().find('documents-making').folder) / 'references'
-        for ext in ('pptx', 'xlsx'):
+        for ext, title in (('pptx', 'A finding followed by a comparison'),
+                           ('xlsx', 'Make a working comparison sheet')):
             with self.subTest(format=ext):
                 reference = folder / f'{ext}-layout.md'
-                example = reference.read_text(encoding='utf-8')
-                script = example.split('```python\n')[-1].split('\n```')[0]
+                script = self._example(reference, title)
                 read = await self._checked(agent, 'read_file', (('path', str(reference)), ('line_numbers', 'false')))
                 self.assertIn(script, ''.join(c.text for c in read if isinstance(c, TextChunk)))
                 source = os.path.join(self.workspace, f'{ext}.py')
@@ -249,6 +286,129 @@ print("checked geometry")
                         self.assertTrue(prompt)
                         self.assertEqual(''.join(c.text for c in chunks), prompt)
 
+    async def test_editor_revises_published_workbook_from_selected_version(self):
+        agent = await self._role('documents.editor')
+        await self._load(agent, 'documents-making')
+        chunks = await self._checked(agent, 'describe_package', (
+            ('package', 'Documents'), ('section', 'xlsx_more'), ('context', 'Check workbook editing support')))
+        help_text = ''.join(c.text for c in chunks)
+        for word in ('add_table', 'TableStyleInfo', 'add_data_validation', 'move_range', 'NamedStyle', 'Comment'):
+            self.assertIn(word, help_text)
+        ref = Path(self.catalog().find('documents-making').folder) / 'references' / 'xlsx-table.md'
+        script = self._example(ref, 'Add a native Excel table and a list of allowed values')
+        with as_module('tester'):
+            call = self.kernel.kernel_generate_tool_call_text_atomic('run_python', (
+                ('script', script), ('packages', 'Documents'), ('context', 'Check the stock workbook')))
+        chunks, = await self._say(agent, call, 'run_python')
+        self.assertIn('checked Ready', ''.join(c.text for c in chunks if isinstance(c, TextChunk)))
+        original, = [c for c in chunks if isinstance(c, BinaryChunk)]
+
+        async def change(source, address, text):
+            chunks, = await self._say(
+                agent, f'tool: edit_document\nfile_path: {source.attachment_reference}\n'
+                f'at: Stock!{address}\ncontent: {text}', 'edit_document')
+            self.assertIsInstance(chunks[-1], BinaryChunk, chunks)
+            return chunks[-1]
+
+        draft = await change(original, 'B2', 'Ordered')
+        revised = await change(original, 'A2', 'Cards')
+        engine = importlib.import_module('modules.documents.engine')
+        for part, values in ((original, ('Paper', 'Ready')), (draft, ('Paper', 'Ordered')),
+                             (revised, ('Cards', 'Ready'))):
+            data = await part.read_all_async()
+            book = engine.open_viz(data).edit
+            self.assertEqual(tuple(book.get_cell('Stock', key) for key in ('A2', 'B2')), values)
+            with zipfile.ZipFile(io.BytesIO(data)) as package:
+                self.assertIn(b'Inventory', package.read('xl/tables/table1.xml'))
+                self.assertIn(b'B2:B20', package.read('xl/worksheets/sheet1.xml'))
+
+    async def test_editor_runs_making_and_layout_examples_as_published(self):
+        agent = await self._role('documents.editor')
+        await self._load(agent, 'documents-making')
+        root = Path(self.catalog().find('documents-making').folder)
+        engine = importlib.import_module('modules.documents.engine')
+
+        def attach(data, ext, mime):
+            with as_module('tester'):
+                chunk = self.acts.kernel_create_binary_chunk_from_bytes_atomic(
+                    data, extension=ext, type_hint=mime)
+            self._post(agent, chunk, author=self.root)
+            return chunk.attachment_reference
+
+        async def run(name, script, **arguments):
+            path = os.path.join(self.workspace, name + '.py')
+            world.write_bytes(path, script.encode())
+            with as_module('tester'):
+                call = self.kernel.kernel_generate_tool_call_text_atomic('run_python_file', (
+                    ('path', path), ('packages', 'Documents'), ('context', 'Check the published example'),
+                    *arguments.items()))
+            chunks, = await self._say(agent, call, 'run_python_file')
+            outputs = [c for c in chunks if isinstance(c, BinaryChunk)]
+            self.assertEqual(len(outputs), 1, ''.join(c.text for c in chunks if isinstance(c, TextChunk)))
+            return await outputs[0].read_all_async()
+
+        word = root / 'references' / 'docx-layout.md'
+        slides = root / 'references' / 'pptx-layout.md'
+        cells = self._example(root / 'SKILL.md', 'Revise a saved version')
+        canvas = self._example(root / 'SKILL.md', 'Editable diagrams in Word and Excel')
+        sample = self._example(word, 'Try a new report on one page')
+        spacing = self._example(word, 'Revise paragraph spacing')
+        layout = self._example(word, 'Revise an existing Word file from a script')
+        elbow = self._example(slides, 'Connecting shapes')
+        picture = self._example(slides, 'Slide with an image')
+        file = engine.create('<workbook><sheet name="Sales"><p>Base</p></sheet></workbook>',
+                             markup='html', to='xlsx')
+        source = attach(file, 'xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        data = await run('cells', cells, attachments=source)
+        book = engine.open_viz(data).edit
+        self.assertEqual([book.get_cell('Sales', cell) for cell in ('A1', 'B7', 'B8')], ['Base', 125, 140])
+        data = await run('word', sample)
+        with zipfile.ZipFile(io.BytesIO(data)) as package:
+            self.assertIn(b'Delivery update', package.read('word/document.xml'))
+        setup = """from docx import Document
+doc = Document()
+for i in range(30):
+    doc.add_paragraph("Paragraph " + str(i))
+source_path = feed_attachments_dir + "/temp/initial.docx"
+output_path = feed_attachments_dir + "/spaced.docx"
+doc.save(source_path)
+"""
+        data = await run('spacing', setup + spacing)
+        with zipfile.ZipFile(io.BytesIO(data)) as package:
+            self.assertEqual(package.read('word/document.xml').count(b'w:line="312"'), 9)
+        result = await run('layout', setup + 'source = source_path\noutput = output_path\n' + layout)
+        with zipfile.ZipFile(io.BytesIO(result)) as package:
+            self.assertIn(b'Reviewed', package.read('word/document.xml'))
+        # The YAML recipe copies the same attachment bytes to the workspace.
+        report = attach(result, 'docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+        call = self._example(root / 'SKILL.md', 'Making documents', 'yaml')
+        await self._say(agent, call.replace('<full attachment ID>', report), 'write_file')
+        self.assertEqual(world.read_bytes(os.path.join(self.workspace, 'report.docx')), result)
+        result = await run('canvas', 'from docx import Document\ndoc = Document()\n' + canvas +
+                           '\ndoc.save(feed_attachments_dir + "/canvas.docx")')
+        with zipfile.ZipFile(io.BytesIO(result)) as package:
+            self.assertIn(b'bentConnector3', package.read('word/document.xml'))
+        result = await run('elbow', 'from pptx import Presentation\np = Presentation()\n'
+                           'slide = p.slides.add_slide(p.slide_layouts[6])\n' + elbow +
+                           '\np.save(feed_attachments_dir + "/edge.pptx")')
+        with zipfile.ZipFile(io.BytesIO(result)) as package:
+            self.assertIn(b'bentConnector3', package.read('ppt/slides/slide1.xml'))
+        png = engine.svg_to_png('<svg xmlns="http://www.w3.org/2000/svg" width="60" height="30">'
+                                '<rect width="60" height="30" fill="blue"/></svg>', 60)
+        image = attach(png, 'png', 'image/png')
+        result = await run('picture', picture, attachments=image, inputs='image_id: ' + image)
+        with zipfile.ZipFile(io.BytesIO(result)) as package:
+            self.assertIn(b'Delivery routes', package.read('ppt/slides/slide1.xml'))
+            import posixpath
+            from xml.etree import ElementTree as ET
+            slide = ET.fromstring(package.read('ppt/slides/slide1.xml'))
+            blip = slide.find('.//{*}pic/{*}blipFill/{*}blip')
+            rid = blip.get('{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed')
+            links = ET.fromstring(package.read('ppt/slides/_rels/slide1.xml.rels'))
+            image, = [link for link in links if link.get('Id') == rid and link.get('Type').endswith('/image')]
+            target = posixpath.normpath(posixpath.join('ppt/slides', image.get('Target'))).lstrip('/')
+            self.assertEqual(package.read(target), png)
+
     async def test_editor_edits_diagrams_with_published_recipes(self):
         agent = await self._role('documents.editor')
         await self._load(agent, 'documents-making')
@@ -258,8 +418,6 @@ print("checked geometry")
         for word in ("line.reset('dash')", 'compound', 'custom_dash', 'tail_end', 'miter_limit'):
             self.assertIn(word, help_text)
         ref = Path(self.catalog().find('documents-making').folder) / 'references' / 'office-lines.md'
-        recipes = ref.read_text(encoding='utf-8').split('```python\n')[1:]
-        self.assertEqual(len(recipes), 3)
 
         async def run(script):
             result = await self._checked(agent, 'run_python', (('script', script), ('packages', 'Documents'),
@@ -286,10 +444,10 @@ book.save({paths[2]!r})
 print("Created")
 """)
         self.assertIn('Created', result)
-        for source, recipe in zip(paths, recipes):
+        for source, title in zip(paths, ('PowerPoint', 'Word', 'Excel'), strict=True):
             with self.subTest(source=source):
                 output = os.path.join(self.workspace, 'edited' + os.path.splitext(source)[1])
-                script = f'source={source!r}\noutput={output!r}\n' + recipe.split('```', 1)[0]
+                script = f'source={source!r}\noutput={output!r}\n' + self._example(ref, title)
                 self.assertIn('Verified', await run(script))
 
     async def test_roles_follow_office_xml_help_and_reopen_the_edit(self):

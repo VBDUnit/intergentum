@@ -90,11 +90,11 @@ CASES = {
                          ['7.32', 'gost 7.32', 'гост-7.32', 'gost-7.32-2017', 'eskd', ' gost-7.32']),
     'convert_to': (['pdf', 'docx', 'markdown', 'html', 'XLSX', 'pptx'], ['md', 'txt', 'odt', 'png', '', 'pdf/a']),
     'at': (['text:ООО «Ромашка»', 'paragraph:3', 'Slide:2', 'B7', 'Лист1!C12', 'append', 'Data!append', 'row:5',
-            'XFD1048576', 'Sheet 1!row:2', 'TEXT:a', 'after-heading:Итоги', 'after-paragraph:12',
+            'XFD1048576', 'Sheet 1!row:2', 'Sheet 1!clear-row:2', 'D' * 31 + '!clear-row:1048576', 'TEXT:a', 'after-heading:Итоги', 'after-paragraph:12',
             'header:1:first', 'footer:3:even', 'footer:2:default', 'page-number:header:1:first',
             'paragraph-border:3'],
            ['', 'text:', 'paragraph:0', 'paragraph:-1', 'paragraph:3:4', 'slide:abc', 'A1B2', '1A', 'AAAA1', 'A0',
-            'A1048577', 'B7.5', 'Лист[1]!A1', 'a!b!C1', 'row:0', 'cell:A1', ' B7', 'x' * 1993,
+            'A1048577', 'B7.5', 'Лист[1]!A1', 'a!b!C1', 'row:0', 'clear-row:0', 'clear-row:1048577', 'cell:A1', ' B7', 'x' * 1993,
             'after-heading: ', 'after-paragraph:0', 'header:0:default', 'footer:1:odd',
             'page-number:body:1:default', 'page-number:footer:2', 'paragraph-border:٣']),
     # Формулу режет тело (режим `formulas` и белый список функций модуля), не право: право держит объём.

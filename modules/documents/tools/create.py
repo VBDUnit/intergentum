@@ -250,8 +250,14 @@ def _steps(at, content, fmt, formulas=False):
         if cell.casefold() == 'append':
             return [{'op': 'append_row', 'sheet': sheet,
                      'values': [_number(v) for v in content.split(';')], 'formulas': formulas}]
-        if cell.casefold().startswith('row:'):
-            return [{'op': 'delete_row', 'sheet': sheet, 'row': int(cell[4:])}]
+        action, separator, number = cell.casefold().partition(':')
+        if separator and action in ('row', 'clear-row'):
+            if content:
+                raise Refusal(texts.text('edit_row_content'))
+            if not number.isascii() or not number.isdecimal() or len(number) > 8:
+                raise Refusal(texts.text('edit_at', value=at))
+            op = 'clear_row' if action == 'clear-row' else 'delete_row'
+            return [{'op': op, 'sheet': sheet, 'row': int(number)}]
         if cell and cell[0].isalpha() and cell[-1].isdigit():
             return [{'op': 'set_cell', 'sheet': sheet, 'cell': cell.upper(),
                      'value': _number(content), 'formulas': formulas}]
@@ -396,7 +402,7 @@ def tools(settings):
             'ru': 'Создать исправленную копию готового docx, xlsx или pptx. at — что '
                   'править: «text:<старый текст>» — заменить его на content (и в pptx); xlsx: «Лист1!B2» или «B2» — '
                   'вписать content в ячейку (формула требует formulas=true), «add-sheet:Имя» — добавить в конец лист из разметки, «Лист1!append» — дописать строку (значения '
-                  'через ;), «Лист1!row:5» — удалить строку; docx: «paragraph:3» — вставить абзац content перед '
+                  'через ;), «Лист1!row:5» удаляет строку со сдвигом, «Лист1!clear-row:5» очищает значения без сдвига. Оба без content. docx: «paragraph:3» — вставить абзац content перед '
                   'третьим (пустой content — удалить его). Для оформленного Markdown или HTML в Word используйте '
                   'at="append", "after-heading:Название" или "after-paragraph:3". Картинки передаются в objects. '
                   '«footer:2:default» задаёт обычный нижний колонтитул секции 2, пустой content отключает этот вариант. '
@@ -406,7 +412,7 @@ def tools(settings):
             'en': 'Return an edited copy of a docx, xlsx or pptx. at says what to edit: '
                   '"text:<old text>" — replace it with content (also in pptx); xlsx: "Sheet1!B2" or "B2" — put content '
                   'into the cell (formulas require formulas=true), "add-sheet:Name" — append a sheet from a markup fragment, "Sheet1!append" — add a row (values separated by ;), '
-                  '"Sheet1!row:5" — delete a row; docx: "paragraph:3" — insert the content paragraph before the third '
+                  '"Sheet1!row:5" deletes and shifts up, "Sheet1!clear-row:5" clears values in place. Omit content for both. docx: "paragraph:3" — insert the content paragraph before the third '
                   '(empty content deletes it). Insert formatted Markdown or HTML in Word with "append", '
                   '"after-heading:Title" or "after-paragraph:3". Attach images in objects. '
                   '"footer:2:default" sets the ordinary footer of section 2; empty content blanks that variant. '

@@ -13,6 +13,7 @@ registry: an artist is added by decorating a class, and Axes dispatches through
 the registry rather than naming types one by one.
 """
 
+from bisect import bisect_left
 from types import MappingProxyType
 import math
 
@@ -57,8 +58,51 @@ class _mx_LegendEntry:
         self.marker = marker
 
 
+def _mx_paint(spec, palette, alpha=None, index=0):
+    """Choose one paint before applying opacity. A missing paint stays missing."""
+    if isinstance(spec, list):
+        spec = spec[index % len(spec)] if spec else None
+    if spec is None:
+        rgba = _mx_cycle_color(palette) if palette is not None else None
+    else:
+        # Axes has already converted the input to byte channels. Parsing
+        # (0, 0, 0, 1) again would turn a nearly invisible black opaque.
+        rgba = spec if isinstance(spec, tuple) and len(spec) == 4 else _mx_color(spec)
+    return rgba if rgba is None or alpha is None else (*rgba[:3], round(alpha * 255))
+
+
+class _mx_BarLabel:
+    __slots__ = ("text", "padding", "visible", "__weakref__")
+
+    def __init__(self, text, padding):
+        self.visible = True
+        self.text = text
+        self.padding = padding
+
+
+class _mx_Part:
+    """Style of one independently addressable part of a series."""
+    visible = True
+    alpha = None
+    color = None
+    width = None
+
+    def paint(self, fallback, alpha=None):
+        value = _mx_paint(self.color, None) if self.color is not None else fallback
+        opacity = self.alpha if self.alpha is not None else alpha
+        return value if value is None or opacity is None else (*value[:3], round(opacity * 255))
+
+
 class _mx_Artist:
     """Base of every plot type."""
+
+    visible = True
+    alpha = None
+    label = None
+    def work_size(self):
+        return (sum(len(getattr(self,k,())) for k in ("xs","values","positions","_counts")) +
+                sum(len(row) for row in getattr(self,"groups",())) +
+                len(getattr(self,"series",())) * len(getattr(self,"xs",())))
 
     KIND = None
     ZORDER = 2
@@ -115,6 +159,7 @@ class _mx_Line2D(_mx_Artist):
         self.color = color
         self.width = linewidth if linewidth is not None \
             else _MX_DEFAULT_LINEWIDTH
+        self.linestyle = linestyle
         self.dash = _MX_DASHES.get(linestyle, None)
         self.marker = marker
         self.markersize = markersize if markersize is not None \
@@ -122,13 +167,8 @@ class _mx_Line2D(_mx_Artist):
         self.alpha = alpha
         self.label = label
 
-    def _resolve_color(self, palette_index):
-        if self.color is not None:
-            return _mx_color(self.color)
-        rgba = _mx_cycle_color(palette_index)
-        if self.alpha is not None:
-            return (rgba[0], rgba[1], rgba[2], int(self.alpha * 255))
-        return rgba
+    def _resolve_color(self, palette_index, index=0):
+        return _mx_paint(self.color, palette_index, self.alpha, index)
 
     def data_bounds(self):
         bounds = _mx_Bounds()
@@ -140,18 +180,11 @@ class _mx_Line2D(_mx_Artist):
         colour = self._resolve_color(palette_index)
         points = projection.transform_path(list(zip(self.xs, self.ys)), view,
                                             backend.organism)
-        if self.marker is None:
+        if self.linestyle != "none":
             style = _mx_Style(stroke=colour, width=self.width, dash=self.dash,
                               cap="round", join="round")
-            backend.draw_polyline([(p[0], p[1]) for p in points], style,
-                                  parent=parent)
-        else:
-            if self.dash is not None or True:
-                line_style = _mx_Style(stroke=colour, width=self.width,
-                                       dash=self.dash, cap="round",
-                                       join="round")
-                backend.draw_polyline([(p[0], p[1]) for p in points],
-                                      line_style, parent=parent)
+            backend.draw_polyline([(p[0], p[1]) for p in points], style, parent=parent)
+        if self.marker is not None:
             marker_style = _mx_Style(fill=colour)
             path = _MX_MARKER_SQUARE if self.marker == "s" else _MX_MARKER_CIRCLE
             backend.draw_markers([(p[0], p[1]) for p in points], path,
@@ -202,13 +235,8 @@ class _mx_Scatter(_mx_Artist):
         # square root, halved because the unit marker has radius 1 (diameter 2)
         return math.sqrt(self.size)
 
-    def _resolve_color(self, palette_index):
-        if self.color is not None:
-            return _mx_color(self.color)
-        rgba = _mx_cycle_color(palette_index)
-        if self.alpha is not None:
-            return (rgba[0], rgba[1], rgba[2], int(self.alpha * 255))
-        return rgba
+    def _resolve_color(self, palette_index, index=0):
+        return _mx_paint(self.color, palette_index, self.alpha, index)
 
     def data_bounds(self):
         bounds = _mx_Bounds()
@@ -217,18 +245,18 @@ class _mx_Scatter(_mx_Artist):
         return bounds
 
     def draw(self, backend, projection, view, parent, palette_index):
-        colour = self._resolve_color(palette_index)
-        edge = None
-        if self.edgecolor is not None and self.edgecolor != "face":
-            edge = _mx_color(self.edgecolor)
-        style = _mx_Style(fill=colour, stroke=edge,
-                          width=self.edgewidth if edge else 1.0)
-        # points, not a path: markers must not be resampled into arcs
-        points = projection.transform_points(list(zip(self.xs, self.ys)),
-                                             view, backend.organism)
         path = _MX_MARKER_SQUARE if self.marker == "s" else _MX_MARKER_CIRCLE
-        backend.draw_markers([(p[0], p[1]) for p in points], path,
-                             self._marker_pixels(), style, parent=parent)
+        # Preserve source order, including overpainting and missing coordinates.
+        for i, point in enumerate(zip(self.xs, self.ys)):
+            backend.organism.stress(1)
+            x, y, _ = projection.transform_point(point, view)
+            if x is None or y is None:
+                continue
+            colour = self._resolve_color(palette_index, i)
+            edge = colour if self.edgecolor == "face" else _mx_paint(self.edgecolor, None, self.alpha, i)
+            area = self.size[i % len(self.size)] if isinstance(self.size, list) else self.size
+            style = _mx_Style(fill=colour, stroke=edge, width=self.edgewidth)
+            backend.draw_markers([(x, y)], path, math.sqrt(area), style, parent=parent)
 
     def legend_entry(self, palette_index):
         if self.label is None:
@@ -263,6 +291,7 @@ class _mx_Bars(_mx_Artist):
                  highlight_color=None):
         self.label_mode = None
         self.label_groups = []
+        self.parts = [_mx_Part() for _ in values]
         self.positions = list(positions)
         self.values = list(values)
         self.width = width
@@ -272,18 +301,12 @@ class _mx_Bars(_mx_Artist):
         self.horizontal = horizontal
         self.color = color
         self.edgecolor = edgecolor
-        self.edgewidth = linewidth if linewidth is not None else 0.0
+        self.edgewidth = linewidth if linewidth is not None else (1.0 if edgecolor else 0.0)
         self.alpha = alpha
         self.label = label
 
     def _resolve_color(self, palette_index, index=0):
-        if self.color is not None:
-            value = self.color[index % len(self.color)] if isinstance(self.color, list) else self.color
-            return _mx_color(value)
-        rgba = _mx_cycle_color(palette_index)
-        if self.alpha is not None:
-            return (rgba[0], rgba[1], rgba[2], int(self.alpha * 255))
-        return rgba
+        return _mx_paint(self.color, palette_index, self.alpha, index)
 
     def data_bounds(self):
         bounds = _mx_Bounds()
@@ -313,7 +336,13 @@ class _mx_Bars(_mx_Artist):
                     colour = accent
                 elif self.highlight_color:
                     colour = _mx_color(self.highlight_color)
-            bar_style = _mx_Style(fill=colour, stroke=_mx_color(edge), width=self.edgewidth)
+            part = self.parts[index]
+            if not part.visible:
+                continue
+            alpha = self.alpha if part.alpha is None else part.alpha
+            fill = part.paint(colour, alpha)
+            stroke = fill if edge == "face" else _mx_paint(edge, None, alpha)
+            bar_style = _mx_Style(fill=fill, stroke=stroke, width=self.edgewidth)
             if self.horizontal:
                 corners = [(self.base, pos - half), (val, pos - half),
                            (val, pos + half), (self.base, pos + half)]
@@ -356,15 +385,11 @@ class _mx_Fill(_mx_Artist):
         else:
             self.y2 = list(y2)
         self.color = color
-        self.alpha = alpha if alpha is not None else 0.4
+        self.alpha = alpha
         self.label = label
 
-    def _resolve_color(self, palette_index):
-        if self.color is not None:
-            rgba = _mx_color(self.color)
-        else:
-            rgba = _mx_cycle_color(palette_index)
-        return (rgba[0], rgba[1], rgba[2], int(self.alpha * 255))
+    def _resolve_color(self, palette_index, index=0):
+        return _mx_paint(self.color, palette_index, self.alpha, index)
 
     def data_bounds(self):
         bounds = _mx_Bounds()
@@ -445,12 +470,8 @@ class _mx_Step(_mx_Artist):
                 points.append((xs[i], ys[i]))
         return points
 
-    def _resolve_color(self, palette_index):
-        rgba = _mx_color(self.color) if self.color is not None \
-            else _mx_cycle_color(palette_index)
-        if self.alpha is not None:
-            return (rgba[0], rgba[1], rgba[2], int(self.alpha * 255))
-        return rgba
+    def _resolve_color(self, palette_index, index=0):
+        return _mx_paint(self.color, palette_index, self.alpha, index)
 
     def data_bounds(self):
         bounds = _mx_Bounds()
@@ -460,7 +481,7 @@ class _mx_Step(_mx_Artist):
 
     def draw(self, backend, projection, view, parent, palette_index):
         colour = self._resolve_color(palette_index)
-        style = _mx_Style(stroke=colour, width=self.width, cap="butt",
+        style = _mx_Style(stroke=colour, width=self.width, dash=getattr(self,"dash",None), cap="butt",
                           join="miter")
         points = projection.transform_path(self._staircase(), view,
                                             backend.organism)
@@ -501,12 +522,14 @@ class _mx_ErrorBar(_mx_Artist):
         self.xerr = _mx_as_list(xerr, len(self.xs))
         self.color = color
         self.capsize = capsize
+        self.data_line = None
+        self.errors = {axis: _mx_Part() for axis, data in (("x", xerr), ("y", yerr)) if data is not None}
+        self.caps = {(axis, side): _mx_Part() for axis in self.errors for side in (-1, 1) if capsize}
         self.width = linewidth if linewidth is not None else 1.0
         self.label = label
 
-    def _resolve_color(self, palette_index):
-        return _mx_color(self.color) if self.color is not None \
-            else _mx_cycle_color(palette_index)
+    def _resolve_color(self, palette_index, index=0):
+        return _mx_paint(self.color, palette_index, self.alpha, index)
 
     def data_bounds(self):
         bounds = _mx_Bounds()
@@ -522,46 +545,25 @@ class _mx_ErrorBar(_mx_Artist):
 
     def draw(self, backend, projection, view, parent, palette_index):
         colour = self._resolve_color(palette_index)
-        style = _mx_Style(stroke=colour, width=self.width, cap="butt")
-        marker_style = _mx_Style(fill=colour)
-        centres = projection.transform_points(list(zip(self.xs, self.ys)),
-                                               view, backend.organism)
-        backend.draw_markers([(c[0], c[1]) for c in centres],
-                             _MX_MARKER_CIRCLE, 4.0, marker_style,
-                             parent=parent)
-        cap = self.capsize
-        for i, (x, y) in enumerate(zip(self.xs, self.ys)):
-            if self.yerr:
-                e = self.yerr[i]
-                top = projection.transform_point((x, y + e), view)
-                bot = projection.transform_point((x, y - e), view)
-                if top[0] is None or bot[0] is None:
+        if self.data_line is not None and self.data_line.visible:
+            self.data_line.draw(backend, projection, view, parent, palette_index)
+        for axis, part in self.errors.items():
+            for i, (x, y) in enumerate(zip(self.xs, self.ys)):
+                error = self.yerr[i] if axis == "y" else self.xerr[i]
+                dx, dy = (0, error) if axis == "y" else (error, 0)
+                points = [projection.transform_point((x+k*dx,y+k*dy), view)[:2] for k in (-1,1)]
+                if any(px is None or py is None for px,py in points):
                     continue
-                backend.draw_polyline([(top[0], top[1]), (bot[0], bot[1])],
-                                      style, parent=parent)
-                if cap > 0:
-                    backend.draw_polyline(
-                        [(top[0] - cap, top[1]), (top[0] + cap, top[1])],
-                        style, parent=parent)
-                    backend.draw_polyline(
-                        [(bot[0] - cap, bot[1]), (bot[0] + cap, bot[1])],
-                        style, parent=parent)
-            if self.xerr:
-                e = self.xerr[i]
-                left = projection.transform_point((x - e, y), view)
-                right = projection.transform_point((x + e, y), view)
-                if left[0] is None or right[0] is None:
-                    continue
-                backend.draw_polyline([(left[0], left[1]),
-                                       (right[0], right[1])], style,
-                                      parent=parent)
-                if cap > 0:
-                    backend.draw_polyline(
-                        [(left[0], left[1] - cap), (left[0], left[1] + cap)],
-                        style, parent=parent)
-                    backend.draw_polyline(
-                        [(right[0], right[1] - cap),
-                         (right[0], right[1] + cap)], style, parent=parent)
+                if part.visible:
+                    backend.draw_polyline(points, _mx_Style(stroke=part.paint(colour),
+                                          width=part.width or self.width), parent=parent)
+                for side, (px,py) in zip((-1,1), points):
+                    cap = self.caps.get((axis,side))
+                    if cap is not None and cap.visible:
+                        ox,oy = (self.capsize,0) if axis=="y" else (0,self.capsize)
+                        backend.draw_polyline([(px-ox,py-oy),(px+ox,py+oy)],
+                                              _mx_Style(stroke=cap.paint(colour),
+                                                        width=cap.width or self.width), parent=parent)
 
     def legend_entry(self, palette_index):
         if self.label is None:
@@ -607,6 +609,7 @@ class _mx_Hist(_mx_Artist):
         self.alpha = alpha
         self.label = label
         self._edges, self._counts = self._bin()
+        self.parts = [_mx_Part() for _ in self._counts]
 
     def _bin(self):
         if not self.values:
@@ -634,12 +637,8 @@ class _mx_Hist(_mx_Artist):
                 counts = [c / total for c in counts]
         return edges, counts
 
-    def _resolve_color(self, palette_index):
-        rgba = _mx_color(self.color) if self.color is not None \
-            else _mx_cycle_color(palette_index)
-        if self.alpha is not None:
-            return (rgba[0], rgba[1], rgba[2], int(self.alpha * 255))
-        return rgba
+    def _resolve_color(self, palette_index, index=0):
+        return _mx_paint(self.color, palette_index, self.alpha, index)
 
     def sticky_edges(self):
         return (("y", 0.0),)
@@ -653,10 +652,13 @@ class _mx_Hist(_mx_Artist):
 
     def draw(self, backend, projection, view, parent, palette_index):
         colour = self._resolve_color(palette_index)
-        edge = _mx_color(self.edgecolor) if self.edgecolor \
-            else _mx_color("#ffffff")
-        style = _mx_Style(fill=colour, stroke=edge, width=0.5)
         for i, count in enumerate(self._counts):
+            part = self.parts[i]
+            if not part.visible:
+                continue
+            edge = _mx_paint(self.edgecolor or "white", None,
+                             self.alpha if part.alpha is None else part.alpha)
+            style = _mx_Style(fill=part.paint(colour, self.alpha), stroke=edge, width=0.5)
             corners = [(self._edges[i], 0.0), (self._edges[i], count),
                        (self._edges[i + 1], count), (self._edges[i + 1], 0.0)]
             points = projection.transform_path(corners, view,
@@ -692,10 +694,12 @@ class _mx_Pie(_mx_Artist):
 
     def __init__(self, values, labels=None, colors=None, startangle=90.0):
         self.values = [max(0.0, v) for v in values]
-        self.labels = labels
+        self.labels = [_mx_BarLabel(name, 0) for name in (labels or [""] * len(values))]
         self.colors = colors
         self.start_angle = startangle
         self._total = sum(self.values) or 1.0
+        self.parts = [_mx_Part() for _ in values]
+        self.autotexts = []
 
     def data_bounds(self):
         # a pie fixes its own square extent; report a unit box so autoscale
@@ -710,24 +714,29 @@ class _mx_Pie(_mx_Artist):
         angle = math.radians(self.start_angle)
         for i, value in enumerate(self.values):
             sweep = value / self._total * 2.0 * math.pi
-            colour = _mx_color(self.colors[i]) if self.colors \
-                else _mx_cycle_color(i)
-            style = _mx_Style(fill=colour, stroke=_mx_color("#ffffff"),
+            colour = _mx_paint(self.colors, i, index=i)
+            style = _mx_Style(fill=self.parts[i].paint(colour), stroke=_mx_color("#ffffff"),
                               width=1.0)
             wedge = _mx_wedge_path(cx, cy, radius, angle, angle - sweep)
             title = None
             if self.labels:
                 pct = value / self._total * 100.0
-                title = "%s: %.1f%%" % (self.labels[i], pct)
-            _mx_draw_wedge(backend, wedge, style, parent, title)
-            if self.labels:
+                title = "%s: %.1f%%" % (self.labels[i].text, pct)
+            if self.parts[i].visible:
+                _mx_draw_wedge(backend, wedge, style, parent, title)
+            if self.autotexts and self.autotexts[i].visible:
+                mid = angle - sweep / 2.0
+                backend.draw_text(cx + radius * 0.6 * math.cos(mid), cy - radius * 0.6 * math.sin(mid),
+                                  self.autotexts[i].text, _mx_Style(fill=_mx_color("black"), font_size=10),
+                                  anchor="middle", parent=parent)
+            if self.labels and self.labels[i].visible:
                 mid = angle - sweep / 2.0
                 lx = cx + radius * 1.15 * math.cos(mid)
                 ly = cy - radius * 1.15 * math.sin(mid)
                 text_style = _mx_Style(fill=_mx_color("#000000"),
                                        font_size=10.0,
                                        font_family="DejaVu Sans, sans-serif")
-                backend.draw_text(lx, ly, self.labels[i], text_style,
+                backend.draw_text(lx, ly, self.labels[i].text, text_style,
                                   anchor="middle", parent=parent)
             angle -= sweep
 
@@ -854,6 +863,8 @@ class _mx_Contour(_mx_Artist):
         if isinstance(levels, int):
             step = self._zmax / (levels + 1) - self._zmin / (levels + 1)
             self.levels = [self._zmin + step * (i + 1) for i in range(levels)]
+            if filled:
+                self.levels = [self._zmin, *self.levels, self._zmax]
         else:
             self.levels = [v for v in levels if _mx_finite(v)]
         self.cmap = cmap
@@ -909,10 +920,14 @@ def _mx_contour_filled(artist, backend, projection, view, parent, rows, cols,
                 continue
             mean = vals[0] * 0.25 + vals[1] * 0.25 + vals[2] * 0.25 \
                 + vals[3] * 0.25
-            fraction = _mx_fraction(mean, artist._zmin, artist._zmax)
-            # quantise to a band so the fill is stepped, like contourf
-            bands = max(1, len(artist.levels))
-            fraction = round(fraction * bands) / bands
+            # Filled intervals are closed on the right, with the first
+            # interval including its lower bound. No implicit extension.
+            levels = artist.levels
+            if mean < levels[0] or mean > levels[-1]:
+                continue
+            upper = bisect_left(levels, mean, lo=1)
+            midpoint = levels[upper-1] * 0.5 + levels[upper] * 0.5
+            fraction = _mx_fraction(midpoint, levels[0], levels[-1])
             colour = _mx_colormap_color(artist.cmap, fraction)
             corners = [(c, (rows - 1) - r), (c + 1, (rows - 1) - r),
                        (c + 1, (rows - 1) - (r + 1)),
@@ -1368,8 +1383,10 @@ class _mx_AxLine(_mx_Artist):
                  linestyle="-"):
         self.value = value
         self.vertical = vertical
+        self.label = None
         self.color = color
         self.width = linewidth if linewidth is not None else 1.0
+        self.linestyle = linestyle
         self.dash = _MX_DASHES.get(linestyle, None)
 
     def data_bounds(self):
@@ -1381,8 +1398,7 @@ class _mx_AxLine(_mx_Artist):
         return bounds
 
     def draw(self, backend, projection, view, parent, palette_index):
-        colour = _mx_color(self.color) if self.color is not None \
-            else _mx_color("#000000")
+        colour = _mx_paint(self.color or "black", None, self.alpha)
         style = _mx_Style(stroke=colour, width=self.width, dash=self.dash)
         lo_x, lo_y, hi_x, hi_y = view.limits
         if self.vertical:
@@ -1394,7 +1410,9 @@ class _mx_AxLine(_mx_Artist):
                               parent=parent)
 
     def legend_entry(self, palette_index):
-        return None
+        if self.label is not None:
+            return _mx_LegendEntry(self.label, "line", _mx_Style(
+                stroke=_mx_paint(self.color or "black", None, self.alpha), width=self.width, dash=self.dash))
 
 
 # ------------------------------------------------------------------- stackplot
@@ -1416,6 +1434,7 @@ class _mx_Stack(_mx_Artist):
     def __init__(self, xs, series, colors=None, labels=None):
         self.xs = list(xs)
         self.series = [list(s) for s in series]
+        self.parts = [_mx_Part() for _ in series]
         self.colors = colors
         self.labels = labels
 
@@ -1437,9 +1456,11 @@ class _mx_Stack(_mx_Artist):
         baseline = [0.0] * len(self.xs)
         for index, s in enumerate(self.series):
             top = [b + v for b, v in zip(baseline, s)]
-            colour = _mx_color(self.colors[index]) if self.colors \
-                else _mx_cycle_color(index)
-            style = _mx_Style(fill=colour)
+            part = self.parts[index]
+            if not part.visible:
+                baseline = top
+                continue
+            style = _mx_Style(fill=part.paint(_mx_paint(self.colors, index, self.alpha, index)))
             ring = (list(zip(self.xs, top))
                     + list(zip(reversed(self.xs), reversed(baseline))))
             points = projection.transform_path(ring, view, backend.organism)
@@ -1487,6 +1508,25 @@ class _mx_BoxPlot(_mx_Artist):
         hi = max(v for v in values if v <= q3 + 1.5 * iqr)
         return (lo, q1, med, q3, hi)
 
+    def prepare(self):
+        parts = {k: [] for k in ("boxes", "medians", "caps", "whiskers", "fliers", "means")}
+        def line(key, xs, ys):
+            item = _mx_Line2D(xs, ys, color=self.color, linewidth=1.2)
+            parts[key].append(item)
+            return item
+        w = 0.3
+        for pos, group in zip(self.positions, self.groups):
+            lo,q1,med,q3,hi = self._quartiles(group)
+            line("boxes", [pos-w,pos+w,pos+w,pos-w,pos-w], [q1,q1,q3,q3,q1])
+            line("medians", [pos-w,pos+w], [med,med])
+            for start,end in ((q1,lo),(q3,hi)):
+                line("whiskers", [pos,pos], [start,end])
+                line("caps", [pos-w/2,pos+w/2], [end,end])
+            outliers = [v for v in group if v<lo or v>hi]
+            flier = line("fliers", [pos]*len(outliers), outliers)
+            flier.marker, flier.width = "o", 0
+        self.components = parts
+
     def data_bounds(self):
         bounds = _mx_Bounds()
         for pos, group in zip(self.positions, self.groups):
@@ -1495,36 +1535,10 @@ class _mx_BoxPlot(_mx_Artist):
         return bounds
 
     def draw(self, backend, projection, view, parent, palette_index):
-        colour = _mx_color(self.color) if self.color is not None \
-            else _mx_cycle_color(palette_index)
-        style = _mx_Style(stroke=colour, width=1.2)
-        fill_style = _mx_Style(fill=(colour[0], colour[1], colour[2], 40),
-                               stroke=colour, width=1.2)
-        w = 0.3
-        for pos, group in zip(self.positions, self.groups):
-            lo, q1, med, q3, hi = self._quartiles(group)
-            # box
-            box = [(pos - w, q1), (pos + w, q1), (pos + w, q3), (pos - w, q3)]
-            pts = projection.transform_path(box, view, backend.organism)
-            backend.draw_polyline([(p[0], p[1]) for p in pts], fill_style,
-                                  closed=True, parent=parent)
-            # median line
-            mp = projection.transform_path([(pos - w, med), (pos + w, med)],
-                                           view, backend.organism)
-            backend.draw_polyline([(p[0], p[1]) for p in mp], style,
-                                  parent=parent)
-            # whiskers
-            for a, b in (((pos, q3), (pos, hi)), ((pos, q1), (pos, lo))):
-                wp = projection.transform_path([a, b], view, backend.organism)
-                backend.draw_polyline([(p[0], p[1]) for p in wp], style,
-                                      parent=parent)
-            # caps
-            for y in (hi, lo):
-                cp = projection.transform_path(
-                    [(pos - w / 2, y), (pos + w / 2, y)], view,
-                    backend.organism)
-                backend.draw_polyline([(p[0], p[1]) for p in cp], style,
-                                      parent=parent)
+        for lines in self.components.values():
+            for line in lines:
+                if line.visible:
+                    line.draw(backend, projection, view, parent, palette_index)
 
     def legend_entry(self, palette_index):
         return None
@@ -1553,6 +1567,10 @@ class _mx_Violin(_mx_Artist):
         self.color = color
         self.width = width
 
+    def prepare(self):
+        self.parts = [_mx_Part() for _ in self.groups]
+        self.extrema = {name: _mx_Part() for name in ("cmins","cmaxes","cbars")}
+
     def data_bounds(self):
         bounds = _mx_Bounds()
         for pos, group in zip(self.positions, self.groups):
@@ -1564,11 +1582,21 @@ class _mx_Violin(_mx_Artist):
         return bounds
 
     def draw(self, backend, projection, view, parent, palette_index):
-        colour = _mx_color(self.color) if self.color is not None \
-            else _mx_cycle_color(palette_index)
-        fill = (colour[0], colour[1], colour[2], 90)
-        style = _mx_Style(fill=fill, stroke=colour, width=1.0)
-        for pos, group in zip(self.positions, self.groups):
+        colour = _mx_paint(self.color, palette_index)
+        for part, pos, group in zip(self.parts, self.positions, self.groups):
+            if not group:
+                continue
+            low, high = min(group), max(group)
+            for name, ext in self.extrema.items():
+                if ext.visible:
+                    a, b = (low, high) if name=="cbars" else ((low,low) if name=="cmins" else (high,high))
+                    dx = 0 if name=="cbars" else self.width/8
+                    ends = projection.transform_path([(pos-dx,a),(pos+dx,b)], view, backend.organism)
+                    backend.draw_polyline([(x,y) for x,y,_ in ends],
+                                          _mx_Style(stroke=ext.paint(colour),width=1),parent=parent)
+            if not part.visible:
+                continue
+            style = _mx_Style(fill=part.paint(colour,0.35), stroke=part.paint(colour), width=1.0)
             xs, dens = _mx_kde(group, gridsize=40,
                                organism=backend.organism)
             if not xs:
@@ -1610,6 +1638,8 @@ class _mx_Hexbin(_mx_Artist):
         self.gridsize = gridsize
         self.cmap = cmap
 
+        self.binned = self._bin()
+
     def data_bounds(self):
         bounds = _mx_Bounds()
         for x, y in zip(self.xs, self.ys):
@@ -1637,7 +1667,7 @@ class _mx_Hexbin(_mx_Artist):
         return counts, x0, y0, w
 
     def draw(self, backend, projection, view, parent, palette_index):
-        counts, x0, y0, w = self._bin()
+        counts, x0, y0, w = self.binned
         if not counts:
             return
         cmax = max(counts.values())

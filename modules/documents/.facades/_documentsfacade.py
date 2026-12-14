@@ -37,16 +37,25 @@ openpyxl скриптов этого ждут (записка автору ли�
 import datetime as _dt
 import operator
 import re
+from contextlib import contextmanager
 from functools import wraps
 from typing import get_args
 from datetime import date, datetime, time      # для аннотаций возврата
+
+from _documents_runtime import (
+    microimg as _img,
+    ImageBudget as _ИмгМост,
+    temporary as _temporary,
+    read_stream as _прочитать_открытый,
+    units as _целая_цена,
+)
 
 _ИМЕНА_КИТА = ("Facade", "FacadeRefusal", "Group", "typhon_release", "typhon_type",
                "typhon_visible", "typhon_constructor", "typhon_getitem", "typhon_setitem",
                "typhon_delitem", "typhon_iter", "typhon_next", "typhon_len",
                "typhon_contains", "typhon_str", "typhon_repr", "typhon_exclude", "NOT_MINE",
-               "STOP", "is_script_file", "script_file_read", "script_file_write",
-               "script_file_name", "ScriptFileToken")
+               "STOP", "is_script_file", "script_file_write",
+               "script_file_name")
 try:
     from typhon_heavy import facade_kit as _кит
 except ImportError:                                            # голый Python
@@ -54,7 +63,7 @@ except ImportError:                                            # голый Pyth
 (Facade, FacadeRefusal, Group, typhon_release, typhon_type, typhon_visible,
  typhon_constructor, typhon_getitem, typhon_setitem, typhon_delitem, typhon_iter, typhon_next,
  typhon_len, typhon_contains, typhon_str, typhon_repr, typhon_exclude, NOT_MINE, STOP,
- is_script_file, script_file_read, script_file_write, script_file_name, ScriptFileToken) = (
+ is_script_file, script_file_write, script_file_name) = (
     getattr(_кит, _и) for _и in _ИМЕНА_КИТА)
 
 import microooxml as _ooxml
@@ -67,22 +76,9 @@ try:
 except ImportError:                    # без microdocx нет профилей ГОСТ у docx
     _gost = None
 
-try:
-    import microimg as _img            # размеры картинок для add_picture
-except ImportError:
-    _img = None
-
-# Песочница не должна знать, какие шрифты стоят у хозяина, а рендер — зависеть от машины.
+# System fonts must remain disabled even when only one facade is loaded.
 for _либа_шрифтов in (_viz, _pdf):
-    try:
-        _либа_шрифтов.font_sources(system=False)
-    except Exception:                  # noqa: BLE001 — старая сборка без ручки
-        pass
-if _img is not None:
-    try:
-        _img.set_system_fonts(False)
-    except Exception:                  # noqa: BLE001
-        pass
+    _либа_шрифтов.font_sources(system=False)
 
 
 # ═════════════════════════ общий реестр граней ═════════════════════════
@@ -113,15 +109,6 @@ def _оплатить_текст(организм, текст):
 
 
 # ═════════════════════════ мост существа ═════════════════════════
-
-def _целая_цена(x):
-    if isinstance(x, bool):
-        return int(x)
-    x = float(x)
-    if x != x or x > 1e18:
-        return 10 ** 18
-    return int(-(-x // 1)) if x > 0 else 0
-
 
 class _Мост(_ooxml.Budget):
     """Существо либы, тратящее из существа прогона.
@@ -156,8 +143,14 @@ class _Мост(_ooxml.Budget):
         self.__dict__["отражено"] = живое
 
     def charge(self, n):
+        baseline = self.memory_live
         super().charge(n)
-        self._свести()
+        try:
+            self._свести()
+        except BaseException:
+            # The host declined the reservation. There is no host debt to release.
+            super().settle(baseline)
+            raise
 
     def release(self, n):
         super().release(n)
@@ -177,10 +170,17 @@ class _Мост(_ooxml.Budget):
 
     def вернуть_всё(self):
         """Документ освобождён: всё, что было отражено у прогона, — отпустить."""
-        было = self.отражено
-        if было:
-            self.общий.release(было)
-        self.__dict__["отражено"] = 0
+        self.settle(0)
+
+
+@contextmanager
+def _временный_мост(организм):
+    """For one operation only. Long-lived documents own their bridge until close()."""
+    мост = _Мост(организм)
+    try:
+        yield мост
+    finally:
+        мост.вернуть_всё()
 
 
 def _тексты_предупреждений(мост):
@@ -239,32 +239,13 @@ def _либа(функция, *арг, **кв):
         _отказ(_текст_либы(беда))
 
 
+def _pdf_pages(milieu, operation, *args, **kwargs):
+    """Включить работу и временную память сборщика PDF в общий расход скрипта."""
+    with _временный_мост(milieu.organism) as bridge:
+        return _либа(operation, *args, budget=bridge, **kwargs)
+
+
 # ═════════════════════════ файлы ═════════════════════════
-
-ПОРЦИЯ_ФАЙЛА = 1 << 20
-
-
-def _прочитать_открытый(milieu, fp):
-    """Байты файла, открытого скриптом в 'rb' (жетон языка), — целиком, сразу, кусками:
-    жетон живёт только во время вызова. Заряд чтения отпускается, как у файла по имени:
-    дальше байты держит тот, кому они нужны."""
-    куски = []
-    всего = 0
-    while True:
-        кусок = script_file_read(fp, ПОРЦИЯ_ФАЙЛА)
-        if not кусок:
-            break
-        куски.append(кусок)
-        всего += len(кусок)
-        milieu.organism.stress_magnitude(всего, БИТ_ДЛИНЫ)
-    данные = b"".join(куски)
-    # Чтение жетона язык заряжает на кортизол фасада — отпускаем. Обычный файл Python
-    # (фасад в голом Python) не заряжается ничем, и отпускать нечего.
-    if isinstance(fp, ScriptFileToken):
-        milieu.organism.release(всего)
-    _оплатить(milieu.organism, всего)
-    return данные
-
 
 def _прочитать(milieu, путь, чего="file"):
     if isinstance(путь, (bytes, bytearray)):
@@ -367,10 +348,8 @@ def добавить(родитель, ребёнок, где=None):
 
 
 def убрать(узел):
-    р = узел.parent
-    if р is not None:
-        р.children = [д for д in р.children if д is not узел]
-        узел.parent = None
+    if узел.parent is not None:
+        узел.detach()
 
 
 def _имя_тега(узел):
@@ -453,11 +432,20 @@ _ПРОЛОГ = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
 class _Пакет:
     """Мост фасада к частям, деревьям и отношениям открытого OpenPackage."""
 
-    def __init__(self, milieu, данные=None):
+    def __init__(self, milieu, данные=None, *, prepare=None, expected=None):
         self.milieu = milieu
         self.мост = _Мост(milieu.organism)
-        self.пакет = _либа(_ooxml.unpack, данные, self.мост)
-        self.деревья = self.пакет.trees
+        # Ownership includes unpacking, type detection and template preparation.
+        try:
+            self.пакет = _либа(_ooxml.unpack, данные, self.мост)
+            self.деревья = self.пакет.trees
+            if expected and self.пакет.format() != expected[0]:
+                _отказ("file is not a %s package" % expected[1])
+            if prepare is not None:
+                prepare(self)
+        except BaseException:
+            self.мост.вернуть_всё()
+            raise
 
     def есть(self, имя):
         return self.пакет.has_part(имя)
@@ -479,15 +467,7 @@ class _Пакет:
 
     def владелец(self, узел):
         """Имя загруженной части, в дереве которой находится узел."""
-        корни = {id(дерево.first_element()): имя for имя, дерево in self.деревья.items()}
-        self.мост.stress(1 + len(корни))
-        while узел is not None:
-            self.мост.stress(1)
-            имя = корни.get(id(узел))
-            if имя is not None:
-                return имя
-            узел = узел.parent
-        _отказ("the XML element does not belong to a current part of this document")
+        return _либа(self.пакет.part_of, узел)
 
     def цель(self, владелец, rid):
         """Имя части по rId владельца (путь цели — относительно папки владельца)."""
@@ -514,6 +494,14 @@ class _Пакет:
 
     def в_байты(self):
         return _либа(self.пакет.to_bytes)
+
+    def сохранить(self, target):
+        data = self.в_байты()
+        try:
+            _записать(self.milieu, target, data)
+        finally:
+            # The package keeps its parts. Only the serialized result leaves its owner.
+            self.мост.release(len(data))
 
     def закрыть(self):
         self.деревья.clear()
@@ -609,7 +597,7 @@ class _XmlOwner:
         while node is not None:
             self.live().stress(1)
             if node.matches(_S, "sheetData"):
-                self.sheet._ряды = self.sheet._ячейки = None
+                self.sheet._drop_index()
                 self.sheet._xml_grid_changed = True
                 return
             node = node.parent
@@ -636,6 +624,17 @@ class OfficeXmlElement:
         if owner.document is not None:
             owner.document._живой().владелец(self._node)
         return owner
+
+    @typhon_visible("office_xml::Live w:body of a Word document root. Other elements have no body.")
+    @property
+    def body(self) -> "OfficeXmlElement":
+        self._live()
+        if not self._node.matches(_XML_NS_MAP["w"], "document"):
+            _отказ("body requires the Word document root, doc.element")
+        body = self.find("w:body")
+        if body is None:
+            _отказ("Word document has no body")
+        return body
 
     @typhon_visible("Expanded XML name, for example {namespace}p.")
     @property
@@ -823,11 +822,13 @@ class OfficeXmlElement:
         source.parent = target
         target.changed(element._node, inserted=True)
 
+    @typhon_visible("office_xml::Release this XML handle. Closing a detached root also releases its private tree.")
     @typhon_release
     def close(self) -> None:
         if self._detached and self._owner.parent is None and self._owner.budget is not None:
             self._owner.budget.вернуть_всё()
             self._owner.budget = None
+        self.milieu.organism.stress(1)
 
 
 def _xml_new(module, name):
@@ -870,12 +871,9 @@ def _путь_цели(владелец, цель):
 
 def _заготовка(milieu, формат, html):
     """Чистый файл от либы: писатель реестра с мостом существа."""
-    мост = _Мост(milieu.organism)
-    try:
+    with _временный_мост(milieu.organism) as мост:
         писатель = _либа(_РЕЕСТР.need, "writers", формат)
         return _либа(писатель.write, html, None, None, None, мост)
-    finally:
-        мост.вернуть_всё()
 
 
 # ═════════════════════════ единицы ═════════════════════════
@@ -1288,7 +1286,10 @@ def _новый_docx(milieu):
     """Заготовка либы, приведённая к пустому документу python-docx: тело без абзацев,
     стили с встроенными именами Word, нумерация маркированная и десятичная."""
     данные = _заготовка(milieu, "docx", "<document><p></p></document>")
-    пакет = _Пакет(milieu, данные)
+    return _Пакет(milieu, данные, prepare=_prepare_docx)
+
+
+def _prepare_docx(пакет):
     тело = пакет.корень("word/document.xml").first_ns(_XML_NS_MAP["w"], "body")
     for п in дети(тело, "w:p"):
         убрать(п)
@@ -1320,10 +1321,32 @@ def _новый_docx(milieu):
                        ("w:left", "1800"), ("w:header", "720"), ("w:footer", "720"),
                        ("w:gutter", "0")):
             задать(поля, имя, з)
-    return пакет
 
 
 # ── документ ──
+
+def _word_content(doc, parent, types, section=False, end=None):
+    """Wrap only immediate children. A section includes its terminating paragraph."""
+    budget = doc.milieu.organism
+    budget.stress(1)
+    result = []
+    if parent is None:
+        return result
+    for node in parent.elements():
+        budget.stress(1)
+        kind = types.get(_имя_тега(node))
+        if kind is not None:
+            result.append(kind(doc.milieu, doc, node))
+        if section:
+            boundary = _ooxml._word_section_end(node)
+            if boundary is not None:
+                if boundary is end:
+                    return result
+                result.clear()
+    if section and end is not None:
+        _отказ("section no longer belongs to the document")
+    return result
+
 
 @typhon_type
 class Document:
@@ -1424,7 +1447,11 @@ class Document:
         if имя is None:
             return None
         if isinstance(имя, Style):
-            имя = имя.name
+            if имя._д is not self:
+                _отказ("style belongs to another document")
+            if вид is not None and атр(имя._у, "w:type", "paragraph") != вид:
+                _отказ("expected a %s style" % вид)
+            return имя.style_id
         if not isinstance(имя, str):
             _не_тот_тип("style must be a style name such as 'Heading 1'")
         в_файле = _ИМЕНА_ФАЙЛА.get(имя, имя)
@@ -1444,11 +1471,24 @@ class Document:
                 return с
         return None
 
+    def _стили_для_записи(self):
+        root = self._стили()
+        if root is not None:
+            return root
+        if self._rid_вида("styles"):
+            _отказ("cannot locate the existing Word styles part")
+        package = self._живой()
+        part = package.свободное_имя("word/styles%d.xml")
+        package.новая_часть(part, '<w:styles xmlns:w="%s"/>' % _W,
+                           "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml")
+        package.новое_отношение(self._главная, "styles", _ooxml.part_target(self._главная, part))
+        return package.корень(part)
+
     def _добавить_стиль_таблицы(self, имя):
         """Встроенный стиль таблицы Word, которого нет в шаблоне: рамка-сетка и шапка
         заливкой — как у его тёмных и светлых сеток, без полной таблицы тем Word."""
         ид = re.sub(r"[^A-Za-z0-9]", "", имя) or "TableStyle"
-        стили = self._стили()
+        стили = self._стили_для_записи()
         xml = ('<w:style xmlns:w="%s" w:type="table" w:styleId="%s"><w:name w:val="%s"/>'
                '<w:basedOn w:val="TableNormal"/><w:tblPr><w:tblBorders>%s</w:tblBorders>'
                '</w:tblPr><w:tblStylePr w:type="firstRow"><w:rPr><w:b/></w:rPr><w:tcPr>'
@@ -1460,6 +1500,10 @@ class Document:
         return ид
 
     # ── видимое ──
+
+    @typhon_visible("docx_layout::Paragraphs and tables in document order, without flattening nested tables.")
+    def iter_inner_content(self) -> list:
+        return _word_content(self, self._тело(), {"w:p": Paragraph, "w:tbl": Table})
 
     @typhon_visible("All body paragraphs in order (not those inside tables), as a list.")
     @property
@@ -1568,11 +1612,7 @@ class Document:
     @property
     def styles(self) -> "Styles":
         self.milieu.organism.stress(1)
-        итог = {}
-        for с in self._узлы_стилей():
-            ст = Style(self.milieu, self, с)
-            итог[ст.name] = ст
-        return Styles(self.milieu, итог)
+        return Styles(self.milieu, self)
 
     @typhon_visible(
         ("Document properties (title, author, subject, keywords, comments, category, "
@@ -1580,7 +1620,8 @@ class Document:
     @property
     def core_properties(self) -> "CoreProperties":
         self.milieu.organism.stress(1)
-        return CoreProperties(self.milieu, self._живой())
+        self._живой()
+        return CoreProperties(self.milieu, self)
 
     @typhon_visible("All pictures placed in the text, as a list of InlineShape.")
     @property
@@ -1592,7 +1633,7 @@ class Document:
     @typhon_visible("Save the document to a .docx file: save('out.docx').")
     def save(self, path_or_stream: object) -> None:
         self.milieu.organism.stress(1)
-        _записать(self.milieu, path_or_stream, self._живой().в_байты())
+        self._живой().сохранить(path_or_stream)
 
     @typhon_visible(
         ("+::Free the memory held by this document. Optional: everything is freed when the "
@@ -1600,10 +1641,10 @@ class Document:
         "docx.Document(p) as d: — calls it at the end."))
     @typhon_release
     def close(self) -> None:
-        self.milieu.organism.stress(1)
         if self._пакет is not None:
             self._пакет.закрыть()
             self._пакет = None
+        self.milieu.organism.stress(1)
 
 
 def _похоже_на_стиль_таблицы(имя):
@@ -1636,24 +1677,31 @@ def _новая_строка(столбцов, ширина):
 
 # ── абзац и прогон ──
 
+def _run_items(node, budget=None):
+    text = []
+    for child in node.elements():
+        if budget is not None:
+            budget.stress(1)
+        tag = _имя_тега(child)
+        if tag in ("w:t", "w:delText"):
+            text.append(_текст_узла(child))
+        elif tag in ("w:tab", "w:ptab"):
+            text.append("\t")
+        elif tag == "w:cr" or (tag == "w:br" and атр(child, "w:type", "textWrapping") == "textWrapping"):
+            text.append("\n")
+        elif tag == "w:noBreakHyphen":
+            text.append("-")
+        elif tag in ("w:drawing", "w:lastRenderedPageBreak"):
+            if text:
+                yield "".join(text)
+                text.clear()
+            yield child
+    if text:
+        yield "".join(text)
+
+
 def _текст_прогона(р):
-    """Текст w:r как у python-docx: t, tab → \\t, br/cr → \\n (разрыв страницы — пусто)."""
-    out = []
-    for д in р.children:
-        if д.kind != _ЭЛ:
-            continue
-        if _имя_тега(д) in ("w:t", "w:delText"):
-            out.append(_текст_узла(д))
-        elif _имя_тега(д) in ("w:tab", "w:ptab"):
-            out.append("\t")
-        elif _имя_тега(д) == "w:br":
-            if атр(д, "w:type", "textWrapping") == "textWrapping":
-                out.append("\n")
-        elif _имя_тега(д) == "w:cr":
-            out.append("\n")
-        elif _имя_тега(д) == "w:noBreakHyphen":
-            out.append("-")
-    return "".join(out)
+    return "".join(item for item in _run_items(р) if isinstance(item, str))
 
 
 def _прогоны(п):
@@ -1674,9 +1722,17 @@ def _прогоны(п):
 
 def _положить_текст(р, текст):
     """Текст в w:r: \\t → w:tab, \\n → w:br, как run.text = … у python-docx."""
-    for д in list(р.children):
+    keep = []
+    for д in р.children:
         if д.kind == _ЭЛ and _имя_тега(д) != "w:rPr":
-            убрать(д)
+            д.parent = None
+        else:
+            keep.append(д)
+    р.children = keep
+    _append_run_text(р, текст)
+
+
+def _append_run_text(р, текст):
     кусок = []
 
     def сбросить():
@@ -1704,19 +1760,56 @@ class Styles:
         "Styles of a document: styles['Heading 1'] by name, 'Normal' in styles, for style "
         "in styles, len(styles).")
 
-    def __init__(self, milieu, по_имени=None):
+    def __init__(self, milieu, документ=None):
         self.milieu = milieu
         self._typhon_handle = None
-        self._с = dict(по_имени or {})
+        self._д = документ
+
+    @property
+    def _с(self):
+        styles = {}
+        for node in self._д._узлы_стилей():
+            style = Style(self.milieu, self._д, node)
+            styles[style.name] = style
+        return styles
+
+    @typhon_visible("docx_layout::Add a named style, e.g. s = doc.styles.add_style('Note', WD_STYLE_TYPE.PARAGRAPH). "
+                    "Set s.base_style = doc.styles['Normal'], then paragraph.style = s.")
+    def add_style(self, name: str, style_type: int, builtin: bool = False) -> "Style":
+        budget = self.milieu.organism
+        budget.stress(1)
+        _оплатить_текст(budget, name)
+        kinds = {1: "paragraph", 2: "character", 3: "table", 4: "numbering"}
+        if type(style_type) is not int or style_type not in kinds:
+            _отказ("choose a WD_STYLE_TYPE: PARAGRAPH, CHARACTER, TABLE or LIST")
+        styles = self._с
+        filename = _ИМЕНА_ФАЙЛА.get(name, name)
+        if not name.strip() or _ИМЕНА_UI.get(filename, filename) in styles:
+            _отказ("a new style needs a non-empty, unused name")
+        ids = {s.style_id for s in styles.values()}
+        base = "".join(name.split())
+        style_id = base
+        n = 1
+        while style_id in ids:
+            budget.stress(1 + len(base))
+            n += 1
+            style_id = base + str(n)
+        attrs = {"w:type": kinds[style_type], "w:styleId": style_id}
+        if not builtin:
+            attrs["w:customStyle"] = "1"
+        node = эл("w:style", attrs, эл("w:name", {"w:val": filename}))
+        root = self._д._стили_для_записи()
+        return Style(self.milieu, self._д, добавить(root, node))
 
     @typhon_getitem
     def __getitem__(self, key):
         self.milieu.organism.stress(1)
         if not isinstance(key, str):
             _не_тот_тип("a style is found by its name, such as 'Heading 1'")
-        if key not in self._с:
+        styles = self._с
+        if key not in styles:
             _отказ("no style with this name; the names are in [s.name for s in doc.styles]")
-        return self._с[key]
+        return styles[key]
 
     @typhon_contains
     def __contains__(self, key):
@@ -1738,6 +1831,14 @@ class Styles:
         return iter(self._перебор())
 
 
+def _owned_node(document_of):
+    def current(obj):
+        node = obj._node
+        document_of(obj)._живой().владелец(node)
+        return node
+    return property(current)
+
+
 @typhon_type
 class Paragraph:
     """Абзац: обёртка над w:p (как у python-docx)."""
@@ -1749,11 +1850,13 @@ class Paragraph:
 
     element = _xml_property(lambda obj: obj._д, lambda obj: obj._у)
 
+    _у = _owned_node(lambda obj: obj._д)
+
     def __init__(self, milieu, документ=None, узел=None):
         self.milieu = milieu
         self._typhon_handle = None
         self._д = документ
-        self._у = узел
+        self._node = узел
 
     def _ppr(self, создать=True):
         ppr = первый(self._у, "w:pPr")
@@ -1774,6 +1877,10 @@ class Paragraph:
         self.clear()
         if значение is not None:
             self.add_run(str(значение))
+
+    @typhon_visible("docx_layout::Runs and hyperlinks in order. A hyperlink has its own runs.")
+    def iter_inner_content(self) -> list:
+        return _word_content(self._д, self._у, {"w:r": Run, "w:hyperlink": DocxHyperlink})
 
     @typhon_visible("Runs of the paragraph, as a list of Run.")
     @property
@@ -1812,16 +1919,17 @@ class Paragraph:
         "run.bold, run.italic, run.font.size and so on.")
     def add_run(self, text: str = None, style: object = None) -> "Run":
         self.milieu.organism.stress(1)
-        р = Run(self.milieu, self._д, эл("w:r"))
+        node = эл("w:r")
         if text:
             if not isinstance(text, str):
                 text = str(text)
             _оплатить_текст(self.milieu.organism, text)
-            _положить_текст(р._у, text)
+            _положить_текст(node, text)
         if style is not None:
-            р.style = style
-        добавить(self._у, р._у)
-        return р
+            style_id = self._д._ид_стиля(style, "character")
+            if style_id:
+                добавить(node, эл("w:rPr", None, эл("w:rStyle", {"w:val": style_id})), 0)
+        return Run(self.milieu, self._д, добавить(self._у, node))
 
     @typhon_visible("Remove all runs, keep paragraph formatting. Returns this paragraph.")
     def clear(self) -> "Paragraph":
@@ -1895,11 +2003,18 @@ class DocxHyperlink:
 
     element = _xml_property(lambda obj: obj._д, lambda obj: obj._у)
 
+    _у = _owned_node(lambda obj: obj._д)
+
     def __init__(self, milieu, документ=None, узел=None):
         self.milieu = milieu
         self._typhon_handle = None
         self._д = документ
-        self._у = узел
+        self._node = узел
+
+    @typhon_visible("The runs inside this link, in order.")
+    @property
+    def runs(self) -> list:
+        return _word_content(self._д, self._у, {"w:r": Run})
 
     @typhon_visible("The visible text of the hyperlink.")
     @property
@@ -2137,6 +2252,34 @@ class ParagraphFormat:
 
 
 @typhon_type
+class Drawing:
+    TYPHON_QUALNAME = "docx.drawing.Drawing"
+    TYPHON_DESCRIPTION = "An inline or floating drawing from Run.iter_inner_content()."
+    element = _xml_property(lambda obj: obj._д, lambda obj: obj._у)
+    _у = _owned_node(lambda obj: obj._д)
+
+    def __init__(self, milieu, документ=None, узел=None):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._д = документ
+        self._node = узел
+
+
+@typhon_type
+class RenderedPageBreak:
+    TYPHON_QUALNAME = "docx.text.pagebreak.RenderedPageBreak"
+    TYPHON_DESCRIPTION = "A page boundary recorded by Word, distinct from an explicit break."
+    element = _xml_property(lambda obj: obj._д, lambda obj: obj._у)
+    _у = _owned_node(lambda obj: obj._д)
+
+    def __init__(self, milieu, документ=None, узел=None):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._д = документ
+        self._node = узел
+
+
+@typhon_type
 class Run:
     """Прогон текста: обёртка над w:r."""
 
@@ -2147,11 +2290,31 @@ class Run:
 
     element = _xml_property(lambda obj: obj._д, lambda obj: obj._у)
 
+    _у = _owned_node(lambda obj: obj._д)
+
     def __init__(self, milieu, документ=None, узел=None):
         self.milieu = milieu
         self._typhon_handle = None
         self._д = документ
-        self._у = узел
+        self._node = узел
+
+    @typhon_visible("docx_layout::Contiguous strings, drawings and last rendered page breaks in run order.")
+    def iter_inner_content(self) -> list:
+        budget = self.milieu.organism
+        budget.stress(1)
+        items = []
+        for item in _run_items(self._у, budget):
+            if isinstance(item, str):
+                items.append(item)
+            else:
+                kind = Drawing if _имя_тега(item) == "w:drawing" else RenderedPageBreak
+                items.append(kind(self.milieu, self._д, item))
+        return items
+
+    @typhon_visible("Clear this run, preserving its character formatting. Returns the same run.")
+    def clear(self) -> "Run":
+        self.text = ""
+        return self
 
     def _rpr(self, создать=True):
         rpr = первый(self._у, "w:rPr")
@@ -2170,6 +2333,7 @@ class Run:
         self.milieu.organism.stress(1)
         текст = "" if значение is None else str(значение)
         _оплатить_текст(self.milieu.organism, текст)
+        self.milieu.organism.stress(len(self._у.children) + 1)
         _положить_текст(self._у, текст)
 
     @typhon_visible("Bold: True, False or None (inherited).")
@@ -2242,7 +2406,8 @@ class Run:
     @typhon_visible("Add text at the end of the run: add_text('more').")
     def add_text(self, text: str) -> None:
         self.milieu.organism.stress(1)
-        self.text = self.text + str(text)
+        _оплатить_текст(self.milieu.organism, text)
+        _append_run_text(self._у, text)
 
     @typhon_visible(
         "Put a picture into this run: add_picture(image_path, width=None, height=None). "
@@ -2585,11 +2750,13 @@ class Style:
 
     element = _xml_property(lambda obj: obj._д, lambda obj: obj._у)
 
+    _у = _owned_node(lambda obj: obj._д)
+
     def __init__(self, milieu, документ=None, узел=None):
         self.milieu = milieu
         self._typhon_handle = None
         self._д = документ
-        self._у = узел
+        self._node = узел
 
     def _часть(self, тег, порядок_после):
         у = первый(self._у, тег)
@@ -2629,11 +2796,36 @@ class Style:
 
     @typhon_visible("The style this one is based on, as a Style, or None.")
     @property
-    def base_style(self) -> "Style":
+    def base_style(self) -> "Style | None":
         self.milieu.organism.stress(1)
         ид = атр(первый(self._у, "w:basedOn"), "w:val")
         узел = self._д._стиль_по_иду(ид) if ид else None
         return Style(self.milieu, self._д, узел) if узел is not None else None
+
+    @base_style.setter
+    def base_style(self, value):
+        budget = self.milieu.organism
+        budget.stress(1)
+        if value is None:
+            link = первый(self._у, "w:basedOn")
+            if link is not None:
+                убрать(link)
+            return
+        if not isinstance(value, Style) or value._д is not self._д or value.type != self.type:
+            _отказ("base_style must be a style of the same kind in this document")
+        by_id = {}
+        for node in self._д._узлы_стилей():
+            budget.stress(1)
+            by_id[атр(node, "w:styleId")] = node
+        seen = {self.style_id}
+        current = value.style_id
+        while current:
+            budget.stress(1)
+            if current in seen:
+                _отказ("style inheritance cycle")
+            seen.add(current)
+            current = атр(первый(by_id.get(current), "w:basedOn"), "w:val")
+        задать(self._часть("w:basedOn", None), "w:val", value.style_id)
 
     @typhon_visible("Character formatting of the style: style.font.name, style.font.size…")
     @property
@@ -2658,31 +2850,135 @@ class Style:
 
 # ── таблица ──
 
-def _ячейки_строки(строка):
-    """Ячейки строки с учётом gridSpan (повтор ячейки на каждую колонку, как python-docx)."""
-    out = []
-    for тс in дети(строка, "w:tc"):
-        тспр = первый(тс, "w:tcPr")
-        пролёт = int(атр(первый(тспр, "w:gridSpan") if тспр is not None else None,
-                         "w:val", "1") or 1)
-        out.extend([тс] * max(пролёт, 1))
-    return out
+def _сетка(таблица, budget, *, physical=False):
+    """Expand horizontal spans once, keeping the real continuation cells for edits."""
+    grid = []
+    for row in дети(таблица, "w:tr"):
+        budget.stress(1 + len(row.children))
+        cells = []
+        props = первый(row, "w:trPr")
+        for side in ("w:gridBefore", "w:gridAfter"):
+            gap = первый(props, side) if props is not None else None
+            if physical and gap is not None and атр(gap, "w:val", "0") != "0":
+                _отказ("cannot merge rows with omitted leading or trailing cells")
+        for cell in дети(row, "w:tc"):
+            pr = первый(cell, "w:tcPr")
+            span = первый(pr, "w:gridSpan") if pr is not None else None
+            if physical and pr is not None and первый(pr, "w:hMerge") is not None:
+                _отказ("cannot merge a table with legacy horizontal continuations")
+            width = _table_span(атр(span, "w:val", "1"))
+            if len(cells) + width > 16384:
+                _отказ("table grid is too wide")
+            budget.stress(width)
+            cells.extend([cell] * width)
+        grid.append(cells)
+    if physical:
+        return grid
+    return _word_origins(grid, budget)
 
 
-def _сетка(таблица):
-    """Матрица w:tc: продолжения вертикального слияния указывают на ячейку-якорь сверху."""
-    сетка = []
-    for строка in дети(таблица, "w:tr"):
-        ряд = _ячейки_строки(строка)
-        for j, тс in enumerate(ряд):
-            тспр = первый(тс, "w:tcPr")
-            вм = первый(тспр, "w:vMerge") if тспр is not None else None
-            if вм is not None and атр(вм, "w:val", "continue") == "continue" and сетка:
-                выше = сетка[-1]
-                if j < len(выше):
-                    ряд[j] = выше[j]
-        сетка.append(ряд)
-    return сетка
+def _word_vertical_merge(cell):
+    pr = первый(cell, "w:tcPr")
+    merge = первый(pr, "w:vMerge") if pr is not None else None
+    return атр(merge, "w:val", "continue") if merge is not None else None
+
+
+def _word_origins(grid, budget):
+    origins = []
+    for row in grid:
+        budget.stress(1 + len(row))
+        current = []
+        for j, cell in enumerate(row):
+            if _word_vertical_merge(cell) == "continue":
+                if not origins or j >= len(origins[-1]):
+                    _отказ("vertical merge has no upper cell")
+                above = origins[-1][j]
+                if _word_vertical_merge(above) != "restart":
+                    _отказ("vertical merge has no starting cell")
+                if ((j > 0 and (row[j-1] is cell) != (origins[-1][j-1] is above)) or
+                    ((j+1 < len(row) and row[j+1] is cell) !=
+                     (j+1 < len(origins[-1]) and origins[-1][j+1] is above))):
+                    _отказ("inconsistent widths of vertically merged cells")
+                cell = above
+            current.append(cell)
+        origins.append(current)
+    return origins
+
+
+def _table_span(value):
+    if not value or len(value) > 5 or not value.isdecimal() or not 1 <= int(value) <= 16384:
+        _отказ("invalid table span")
+    return int(value)
+
+
+def _merge_table(first, last, budget):
+    budget.stress(1)
+    if first.parent is None or last.parent is None or first.parent.parent is not last.parent.parent:
+        _отказ("cells to merge must belong to the same table")
+    return first.parent.parent
+
+
+def _rectangle(grid, first, last, budget):
+    top, bottom, left, right = len(grid), -1, None, -1
+    found = set()
+    for i, row in enumerate(grid):
+        budget.stress(1 + len(row))
+        for j, cell in enumerate(row):
+            if cell is first or cell is last:
+                found.add(cell)
+                top, bottom = min(top, i), i
+                left, right = j if left is None else min(left, j), max(right, j)
+    if found != {first, last}:
+        _отказ("cell does not belong to this table")
+    if any(len(grid[i]) <= right for i in range(top, bottom + 1)):
+        _отказ("cannot merge across a missing table cell")
+    return top, bottom, left, right
+
+
+def _table_blocks(containers, props, allowed, paragraph, budget):
+    """Collect actual nodes before mutation. Keep local namespace bindings when reparenting."""
+    moves = []
+    for parent in containers:
+        budget.stress(1 + len(parent.children))
+        for child in дети(parent):
+            tag = _имя_тега(child)
+            if tag in props:
+                continue
+            if tag not in allowed:
+                _отказ("cannot move unsupported table content " + tag)
+            # Materialize the original scope before detaching the subtree.
+            child.ns_map()
+            pending = [child]
+            while pending:
+                node = pending.pop()
+                budget.stress(1 + len(node.children))
+                pending.extend(node.children)
+            moves.append(child)
+        # A sole empty paragraph or the required final paragraph after a nested
+        # table is structural. Internal blank lines belong to the author.
+        if moves and moves[-1].parent is parent and _имя_тега(moves[-1]) == paragraph:
+            last = moves[-1]
+            # Namespace declarations are serialization context, not formatting.
+            if not last.children and all(k == "xmlns" or k.startswith("xmlns:") for k, _ in last.attrs) and (
+                    len(moves) == 1 or moves[-2].parent is not parent or _имя_тега(moves[-2]) == "w:tbl"):
+                moves.pop()
+    return moves
+
+
+def _move_blocks(containers, props, moves, paragraph):
+    for parent in containers:
+        kept = []
+        for node in parent.children:
+            if node.kind != _ЭЛ or _имя_тега(node) in props:
+                kept.append(node)
+            else:
+                node.parent = None
+        parent.children = kept
+    _ooxml.adopt_xml_nodes(containers[0], moves)
+    if not moves or _имя_тега(moves[-1]) != paragraph:
+        добавить(containers[0], эл(paragraph))
+    for parent in containers[1:]:
+        добавить(parent, эл(paragraph))
 
 
 @typhon_type
@@ -2696,11 +2992,13 @@ class Table:
 
     element = _xml_property(lambda obj: obj._д, lambda obj: obj._у)
 
+    _у = _owned_node(lambda obj: obj._д)
+
     def __init__(self, milieu, документ=None, узел=None):
         self.milieu = milieu
         self._typhon_handle = None
         self._д = документ
-        self._у = узел
+        self._node = узел
 
     def _тблпр(self):
         у = первый(self._у, "w:tblPr")
@@ -2712,11 +3010,27 @@ class Table:
                     "the same cell.")
     def cell(self, row_idx: int, col_idx: int) -> "TableCell":
         self.milieu.organism.stress(1)
-        сетка = _сетка(self._у)
+        сетка = _сетка(self._у, self.milieu.organism)
         try:
             return TableCell(self.milieu, self._д, сетка[row_idx][col_idx])
         except (IndexError, TypeError):
             raise FacadeRefusal("value", "list index out of range")
+
+    @typhon_visible("Cells across a zero-based row. Merged positions share the original cell.")
+    def row_cells(self, row_idx: int) -> list:
+        self.milieu.organism.stress(1)
+        rows = self.rows
+        if not -len(rows) <= row_idx < len(rows):
+            _отказ("row index out of range")
+        return rows[row_idx].cells
+
+    @typhon_visible("Cells down a zero-based column. Merged positions share the original cell.")
+    def column_cells(self, column_idx: int) -> list:
+        self.milieu.organism.stress(1)
+        columns = self.columns
+        if not -len(columns) <= column_idx < len(columns):
+            _отказ("column index out of range")
+        return columns[column_idx].cells
 
     @typhon_visible("Rows as a list of Row; row.cells lists its cells.")
     @property
@@ -2823,18 +3137,20 @@ class Row:
 
     element = _xml_property(lambda obj: obj._д, lambda obj: obj._у)
 
+    _у = _owned_node(lambda obj: obj._д)
+
     def __init__(self, milieu, документ=None, узел=None, таблица=None):
         self.milieu = milieu
         self._typhon_handle = None
         self._д = документ
-        self._у = узел
+        self._node = узел
         self._т = таблица
 
     @typhon_visible("Cells of this row as a list of TableCell (merged cells repeat).")
     @property
     def cells(self) -> list:
         self.milieu.organism.stress(1)
-        сетка = _сетка(self._т._у)
+        сетка = _сетка(self._т._у, self.milieu.organism)
         i = дети(self._т._у, "w:tr").index(self._у)
         return [TableCell(self.milieu, self._д, тс) for тс in сетка[i]]
 
@@ -2877,7 +3193,7 @@ class Column:
     @property
     def cells(self) -> list:
         self.milieu.organism.stress(1)
-        return [TableCell(self.milieu, self._д, ряд[self._i]) for ряд in _сетка(self._т._у)
+        return [TableCell(self.milieu, self._д, ряд[self._i]) for ряд in _сетка(self._т._у, self.milieu.organism)
                 if self._i < len(ряд)]
 
     @typhon_visible("Column width as a length, or None. Assignable.")
@@ -2892,7 +3208,7 @@ class Column:
         self.milieu.organism.stress(1)
         ш = _твипы(_длина(значение, "width") or 0)
         задать(дети(первый(self._т._у, "w:tblGrid"), "w:gridCol")[self._i], "w:w", ш)
-        for ряд in _сетка(self._т._у):
+        for ряд in _сетка(self._т._у, self.milieu.organism):
             if self._i < len(ряд):
                 тспр = первый(ряд[self._i], "w:tcPr") or добавить(ряд[self._i],
                                                                   эл("w:tcPr"), 0)
@@ -2911,17 +3227,37 @@ class TableCell:
 
     element = _xml_property(lambda obj: obj._д, lambda obj: obj._у)
 
+    _physical = _owned_node(lambda obj: obj._д)
+
+    @property
+    def _у(self):
+        cell = self._physical
+        if _word_vertical_merge(cell) == "continue":
+            _отказ("this cell was merged vertically; use the result of merge() or table.cell()")
+        return cell
+
     def __init__(self, milieu, документ=None, узел=None):
         self.milieu = milieu
         self._typhon_handle = None
         self._д = документ
-        self._у = узел
+        self._node = узел
 
     def _тспр(self):
         у = первый(self._у, "w:tcPr")
         if у is None:
             у = добавить(self._у, эл("w:tcPr"), 0)
         return у
+
+    @typhon_visible("docx_layout::Paragraphs and tables in document order, without flattening nested tables.")
+    def iter_inner_content(self) -> list:
+        return _word_content(self._д, self._у, {"w:p": Paragraph, "w:tbl": Table})
+
+    @typhon_visible("Number of grid columns occupied by this cell.")
+    @property
+    def grid_span(self) -> int:
+        self.milieu.organism.stress(1)
+        span = первый(первый(self._у, "w:tcPr"), "w:gridSpan")
+        return _table_span(атр(span, "w:val", "1"))
 
     @typhon_visible("Cell text, paragraphs joined by newlines. Assigning replaces the "
                     "content with one paragraph.")
@@ -2975,61 +3311,58 @@ class TableCell:
 
     @typhon_visible(
         "Merge this cell with another one; together they span the rectangle between them. "
-        "Returns the merged cell; its text is the texts of both.")
+        "Returns the top-left cell with the original paragraphs and nested tables in reading order.")
     def merge(self, other_cell: "TableCell") -> "TableCell":
         self.milieu.organism.stress(1)
         if not isinstance(other_cell, TableCell):
             _не_тот_тип("merge() takes another cell of the same table")
-        таблица = self._у.parent.parent
-        сетка = _сетка(таблица)
-        места = [(i, j) for i, ряд in enumerate(сетка) for j, тс in enumerate(ряд)
-                 if тс is self._у or тс is other_cell._у]
-        if len({id(т) for т in (self._у, other_cell._у)}) == 1:
+        budget = self.milieu.organism
+        first, last = self._у, other_cell._у
+        table = _merge_table(first, last, budget)
+        physical = _сетка(table, budget, physical=True)
+        grid = _word_origins(physical, budget)
+        top, bottom, left, right = _rectangle(grid, first, last, budget)
+        anchor = grid[top][left]
+        if first is last:
             return self
-        if not места or other_cell._у.parent is None or other_cell._у.parent.parent \
-                is not таблица:
-            _отказ("cells to merge must belong to the same table")
-        r0 = min(i for i, _ in места)
-        r1 = max(i for i, _ in места)
-        c0 = min(j for _, j in места)
-        c1 = max(j for _, j in места)
-        строки = дети(таблица, "w:tr")
-        якорь = сетка[r0][c0]
-        тексты = []
-        for i in range(r0, r1 + 1):
-            ряд = _ячейки_строки(строки[i])
-            первая = ряд[c0]
-            # убрать ячейки правее первой в прямоугольнике
-            лишние = []
-            for j in range(c0 + 1, c1 + 1):
-                if ряд[j] is not первая and ряд[j] not in лишние:
-                    лишние.append(ряд[j])
-            for тс in [первая] + лишние:
-                for п in дети(тс, "w:p"):
-                    т = "".join(_текст_прогона(р) for р in _прогоны(п))
-                    if т and тс is not якорь:
-                        тексты.append(п)
-            for тс in лишние:
-                убрать(тс)
-            тспр = первый(первая, "w:tcPr") or добавить(первая, эл("w:tcPr"), 0)
-            if c1 > c0:
-                задать(по_порядку(тспр, "w:gridSpan", _ПОРЯДОК_TCPR), "w:val",
-                       str(c1 - c0 + 1))
-            if r1 > r0:
-                вм = по_порядку(тспр, "w:vMerge", _ПОРЯДОК_TCPR)
-                задать(вм, "w:val", "restart" if i == r0 else None)
-            if i > r0:
-                for п in дети(первая, "w:p"):
-                    убрать(п)
-                добавить(первая, эл("w:p"))
-        for п in тексты:
-            убрать(п)
-            добавить(якорь, п)
-        # пустые абзацы якоря перед перенесённым текстом не нужны
-        абз = дети(якорь, "w:p")
-        if len(абз) > 1 and not _прогоны(абз[0]):
-            убрать(абз[0])
-        return TableCell(self.milieu, self._д, якорь)
+        selected = {c for row in grid[top:bottom+1] for c in row[left:right+1]}
+        for i, row in enumerate(grid):
+            budget.stress(len(row))
+            for j, cell in enumerate(row):
+                if cell in selected and not (top <= i <= bottom and left <= j <= right):
+                    _отказ("cannot cut through an existing merged cell")
+        rows = [list(dict.fromkeys(row[left:right+1])) for row in physical[top:bottom+1]]
+        cells = [cell for row in rows for cell in row]
+        columns = первый(table, "w:tblGrid")
+        widths = дети(columns, "w:gridCol")[left:right+1] if columns is not None else []
+        values = [атр(column, "w:w", "") for column in widths]
+        width = None
+        if len(values) == right-left+1 and all(v.isdecimal() and len(v) <= 10 for v in values):
+            width = str(sum(int(v) for v in values))
+        props = ("w:tcPr",)
+        blocks = _table_blocks(cells, props, ("w:p", "w:tbl", "w:bookmarkStart", "w:bookmarkEnd",
+                               "w:sdt", "w:proofErr", "w:commentRangeStart", "w:commentRangeEnd"), "w:p", budget)
+        budget.stress(len(cells) * 8 + len(blocks))
+        _move_blocks(cells, props, blocks, "w:p")
+        for i, row in enumerate(rows):
+            cell = row[0]
+            if len(row) > 1:
+                parent = cell.parent
+                removed = set(row[1:])
+                parent.children = [node for node in parent.children if node not in removed]
+                for node in removed:
+                    node.parent = None
+            pr = первый(cell, "w:tcPr") or добавить(cell, эл("w:tcPr"), 0)
+            if width is not None:
+                tcw = по_порядку(pr, "w:tcW", _ПОРЯДОК_TCPR)
+                задать(tcw, "w:type", "dxa")
+                задать(tcw, "w:w", width)
+            if right > left:
+                задать(по_порядку(pr, "w:gridSpan", _ПОРЯДОК_TCPR), "w:val", str(right-left+1))
+            if bottom > top:
+                vm = по_порядку(pr, "w:vMerge", _ПОРЯДОК_TCPR)
+                задать(vm, "w:val", "restart" if i == 0 else None)
+        return TableCell(self.milieu, self._д, anchor)
 
     @typhon_visible("Cell width as a length, or None. Assignable.")
     @_length_property
@@ -3093,7 +3426,12 @@ class Section:
     def _у(self):
         if self._узел is None:
             return первый(self._д._тело(), "w:sectPr")
+        self._д._живой().владелец(self._узел)
         return self._узел
+
+    @typhon_visible("docx_layout::Paragraphs and tables in document order, without flattening nested tables.")
+    def iter_inner_content(self) -> list:
+        return _word_content(self._д, self._д._тело(), {"w:p": Paragraph, "w:tbl": Table}, section=True, end=self._у)
 
     def _свойства_для_записи(self):
         у = self._у
@@ -3307,6 +3645,10 @@ class HeaderFooter:
         else:
             self._часть(True)
 
+    @typhon_visible("docx_layout::Paragraphs and tables in document order, without flattening nested tables.")
+    def iter_inner_content(self) -> list:
+        return _word_content(self._д, self._корень(False), {"w:p": Paragraph, "w:tbl": Table})
+
     @typhon_visible("Paragraphs of the header/footer, as a list (one empty paragraph in a "
                     "new one).")
     @property
@@ -3357,11 +3699,8 @@ def _сведения_картинки(milieu, данные):
             dpi = int(round(int.from_bytes(данные[i + 4:i + 8], "big") * 0.0254)) or 72
         return "png", ш, в, dpi
     if данные[:2] == b"\xff\xd8":
-        мост = _Мост(milieu.organism)
-        try:
+        with _временный_мост(milieu.organism) as мост:
             сведения = _ooxml.jpeg_info(данные, мост)
-        finally:
-            мост.вернуть_всё()
         if сведения:
             dpi = 72
             if данные[6:11] == b"JFIF\x00" and данные[13] == 1:
@@ -3374,12 +3713,15 @@ def _сведения_картинки(milieu, данные):
         return ("bmp", int.from_bytes(данные[18:22], "little"),
                 abs(int.from_bytes(данные[22:26], "little", signed=True)), 96)
     if данные[:4] in (b"II*\x00", b"MM\x00*") and _img is not None:
-        try:
-            мета = _img.probe(данные)
-            кадр = мета.frame_metas[0]
-            return "tiff", кадр.width, кадр.height, int(кадр.dpi_x or 72)
-        except Exception:                                      # noqa: BLE001
-            pass
+        with _ИмгМост(milieu.organism) as мост:
+            try:
+                мета = _img.probe(данные, homeostasis=мост)
+                кадр = мета.frame_metas[0]
+                return "tiff", кадр.width, кадр.height, int(кадр.dpi_x or 72)
+            except _img.LimitExceededError:
+                raise
+            except _img.ImageError as error:
+                _отказ("cannot read the TIFF header: " + _текст_либы(error))
     _отказ("Could not determine the image type: PNG, JPEG, GIF, BMP or TIFF is expected")
 
 
@@ -3397,14 +3739,19 @@ def _размер_картинки(ш_пкс, в_пкс, dpi, ширина, вы
     return ширина, высота
 
 
-def _подготовить_рисунок(milieu, пакет, source, width, height, svg):
-    data = _прочитать(milieu, source, "image")
+def _image_info(milieu, data):
     if data[:256].removeprefix(b"\xef\xbb\xbf").lstrip().startswith(b"<"):
         kind = _либа(_ooxml._sniff_ext, data)
         w, h = _ooxml.svg_pixel_size(data)
         dpi = 96
     else:
         kind, w, h, dpi = _сведения_картинки(milieu, data)
+    return kind, w, h, dpi
+
+
+def _подготовить_рисунок(milieu, пакет, source, width, height, svg):
+    data = _прочитать(milieu, source, "image")
+    kind, w, h, dpi = _image_info(milieu, data)
     cx, cy = _размер_картинки(w, h, dpi, width, height)
     name = source if isinstance(source, str) else "stream"
     kind, stored, vector = _либа(_ooxml.prepare_picture_data, name, (kind, data),
@@ -3471,11 +3818,13 @@ class InlineShape:
 
     element = _xml_property(lambda obj: obj._д, lambda obj: obj._у)
 
+    _у = _owned_node(lambda obj: obj._д)
+
     def __init__(self, milieu, документ=None, узел=None):
         self.milieu = milieu
         self._typhon_handle = None
         self._д = документ
-        self._у = узел
+        self._node = узел
 
     def _размер(self, ось, значение=None):
         протяж = self._у.first_ns(_XML_NS_MAP["wp"], "extent")
@@ -3549,10 +3898,14 @@ class CoreProperties:
         "last_modified_by, content_status, language, identifier, version, revision (int), "
         "created, modified, last_printed (datetime). All assignable.")
 
-    def __init__(self, milieu, пакет=None):
+    def __init__(self, milieu, document=None):
         self.milieu = milieu
         self._typhon_handle = None
-        self._п = пакет
+        self._document = document
+
+    @property
+    def _п(self):
+        return self._document._живой()
 
     def _получить(self, поле):
         имя = _часть_свойств(self._п, False)
@@ -3730,11 +4083,7 @@ def _открыть_ooxml(milieu, данные, формат, имя_пакет�
     """Пакет чужого файла. Не тот формат — как у пакета-образца: «не найден пакет»."""
     if данные[:2] != b"PK":
         _отказ("Package not found at the given path: it is not a %s file" % имя_пакета)
-    пакет = _Пакет(milieu, данные)
-    if пакет.пакет.format() != формат:
-        пакет.закрыть()
-        _отказ("file is not a %s package" % имя_пакета)
-    return пакет
+    return _Пакет(milieu, данные, expected=(формат, имя_пакета))
 
 
 @typhon_type
@@ -3869,7 +4218,10 @@ def _спо_порядку(родитель, лок, порядок, атр_=Non
     есть = _спервый(родитель, лок)
     if есть is not None:
         return есть
-    новый = _сэл(родитель, лок, атр_)
+    return _insert_sheet_child(родитель, _сэл(родитель, лок, атр_), лок, порядок)
+
+
+def _insert_sheet_child(родитель, новый, лок, порядок):
     место = порядок.index(лок)
     for i, д in enumerate(родитель.children):
         if д.kind == _ЭЛ and _лок(д) in порядок and порядок.index(_лок(д)) > место:
@@ -3903,7 +4255,8 @@ def _разобрать_адрес(адрес):
     м = _АДРЕС.match(адрес or "")
     if not м:
         _отказ("Invalid cell coordinates: a cell is written like 'A1'")
-    return int(м.group(2)), _номер_колонки(м.group(1))
+    c, r = _либа(_ooxml.parse_cell, м.group(1).upper() + м.group(2))
+    return r, c
 
 
 def _диапазон(текст):
@@ -4480,7 +4833,10 @@ class _СтилиКниги:
 
     def с_заменой(self, s, **что):
         """Индекс xf, равного xf `s` с заменой частей (font, fill, border, numFmt, align)."""
-        старый = self.xf(s)
+        новый = self._format_node(self.xf(s), что)
+        return self._найти_или_добавить("cellXfs", "xf", новый)
+
+    def _format_node(self, старый, что):
         а = {к: з for к, з in (старый.attrs if старый is not None else [])}
         новый = _сэл(self.корень, "xf")
         for к, з in а.items():
@@ -4513,7 +4869,48 @@ class _СтилиКниги:
         if выр is not None:
             копия = _ooxml.parse(_ooxml.serialize(выр), self.п.мост).first_element()
             добавить(новый, копия)
-        return self._найти_или_добавить("cellXfs", "xf", новый)
+        return новый
+
+    def _append_style(self, group, node):
+        collection = self._коллекция(group)
+        добавить(collection, node)
+        задать(collection, "count", len(_сдети(collection, _лок(node))))
+
+    def _named(self):
+        result = {}
+        for node in self._элементы("cellStyles", "cellStyle"):
+            self.п.мост.stress(1)
+            result[атр(node,"name")] = int(атр(node,"xfId"))
+        return result or {"Normal":0}
+
+    def _register(self, style):
+        if style.name.casefold() in {key.casefold() for key in self._named()}:
+            _отказ("style already exists: " + style.name)
+        if not self._элементы("cellStyleXfs","xf"):
+            normal = self._format_node(None, {})
+            задать(normal,"xfId",None)
+            self._append_style("cellStyleXfs", normal)
+        if not self._элементы("cellStyles","cellStyle"):
+            self._append_style("cellStyles", _сэл(self.корень,"cellStyle",
+                               {"name":"Normal", "xfId":0, "builtinId":0}))
+        idx = len(self._элементы("cellStyleXfs","xf"))
+        node = self._format_node(None, style._parts)
+        задать(node, "xfId", None)
+        self._append_style("cellStyleXfs", node)
+        self._append_style("cellStyles", _сэл(self.корень,"cellStyle", {"name":style.name,"xfId":idx}))
+
+    def _index_for(self, name):
+        idx = self._named().get(name)
+        if idx is None:
+            _отказ("unknown named style " + str(name))
+        bases = self._элементы("cellStyleXfs","xf")
+        if not bases and idx == 0:
+            return 0
+        if not 0 <= idx < len(bases):
+            _отказ("named style has no matching cellStyleXfs entry")
+        xf = _ooxml.parse(_ooxml.serialize(bases[idx]), self.п.мост).first_element()
+        задать(xf,"xfId",idx)
+        return self._найти_или_добавить("cellXfs","xf",xf)
 
     def часть(self, s, вид, milieu):
         xf = self.xf(s)
@@ -4770,7 +5167,7 @@ class Workbook:
         self.milieu.organism.stress(1)
         return self._новый_лист(title, index, _ПУСТОЙ_ЛИСТ)
 
-    def _новый_лист(self, title, index, xml, источник=None):
+    def _новый_лист(self, title, index, xml, источник=None, print_ranges=()):
         if title is None:
             n = 1
             while not self._имя_свободно("Sheet%d" % n):
@@ -4790,33 +5187,32 @@ class Workbook:
             _отказ("workbook has no sheets element")
         существующие = _сдети(листы, "sheet")
         иды = [int(атр(у, "sheetId", "0") or 0) for у in существующие]
-        где = None if index is None else max(0, min(int(index), len(существующие)))
+        где = len(существующие) if index is None else max(0, min(int(index), len(существующие)))
+        insert_at = листы.children.index(существующие[где]) if где < len(существующие) else None
+        prints = [(name, _print_expression(self, title, refs)) for name, refs in print_ranges if refs]
         память = пакет.мост.memory_live
         try:
             staged = пакет.пакет.new_fragment()
             staged.add_part(часть, _CT_SHEET, xml)
             if источник is not None:
-                _либа(_ooxml.copy_worksheet_links, пакет.пакет, staged, источник, часть, пакет.мост)
+                _либа(_ooxml.copy_worksheet_links, пакет.пакет, staged, источник, часть, пакет.мост,
+                      (self._листы[источник].title, title))
             tree = _либа(_ooxml.parse, xml, пакет.мост)
             rid = staged.link_part(self._книга, "worksheet", часть)
             узел = _сэл(корень, "sheet", {"name": title, "sheetId": str(max(иды + [0]) + 1),
                                           "r:id": rid})
+            новые = существующие.copy()
+            новые.insert(где, узел)
+            order = _либа(_ooxml.SheetOrder, корень, существующие, новые, пакет.мост)
             _либа(пакет.пакет.attach_fragment, staged, {часть: tree})
-        except Exception:
+        except BaseException:
             пакет.мост.settle(память)
             raise
-        добавить(листы, узел, где)
-        self._перенести_индексы(существующие)
+        добавить(листы, узел, insert_at)
+        order.apply()
+        for name, expression in prints:
+            _put_print(корень, где, name, expression)
         return self._лист_по_узлу(узел)
-
-    def _перенести_индексы(self, прежние):
-        новые = self._узлы_листов()
-        if прежние and not list(self._корень().iter_ns(_S, "workbookView")):
-            if новые and новые[0] is not прежние[0]:
-                виды = _спо_порядку(self._корень(), "bookViews", ["fileVersion", "fileSharing", "workbookPr",
-                                          "workbookProtection", "bookViews", "sheets"])
-                добавить(виды, _сэл(виды, "workbookView"))
-        _либа(_ooxml.remap_sheet_indices, self._корень(), прежние, новые, self._живой().мост)
 
     @typhon_visible("Remove a sheet from the workbook: remove(worksheet).")
     def remove(self, worksheet: "Worksheet") -> None:
@@ -4829,11 +5225,12 @@ class Workbook:
             if пакет.цель(self._книга, атр(у, "r:id")) == worksheet._часть:
                 rid = атр(у, "r:id")
                 прежние = self._узлы_листов()
-                if not any(n is not у and атр(n, "state", "visible") == "visible" for n in прежние):
-                    _отказ("the workbook must keep a visible worksheet")
-                _либа(пакет.пакет.remove_part, worksheet._часть, (self._книга, rid))
+                order = _либа(_ooxml.SheetOrder, self._корень(), прежние,
+                              [n for n in прежние if n is not у], пакет.мост)
+                _либа(worksheet._редактор().remove_sheet_parts, атр(у, "name"), (self._книга, rid))
                 убрать(у)
-                self._перенести_индексы(прежние)
+                order.apply()
+                worksheet._discard_bindings()
                 self._листы.pop(worksheet._часть, None)
                 return
 
@@ -4848,7 +5245,8 @@ class Workbook:
             _не_тот_тип("copy_worksheet() takes a worksheet of this workbook")
         from_worksheet._проверить_лист()
         xml = _ooxml.serialize(from_worksheet._дерево())
-        return self._новый_лист(from_worksheet.title + " Copy", None, xml, from_worksheet._часть)
+        names = [(name, _print_ranges(from_worksheet, name)) for name in (_PRINT_AREA, _PRINT_TITLES)]
+        return self._новый_лист(from_worksheet.title + " Copy", None, xml, from_worksheet._часть, names)
 
     @typhon_visible("Move a sheet by offset positions: move_sheet(sheet, offset=-1).")
     def move_sheet(self, sheet: object, offset: int = 0) -> None:
@@ -4863,15 +5261,15 @@ class Workbook:
         for у in узлы:
             if пакет.цель(self._книга, атр(у, "r:id")) == sheet._часть:
                 листы = у.parent
+                новые = узлы.copy()
+                новые.remove(у)
+                поз = max(0, min(узлы.index(у) + int(offset), len(новые)))
+                следом = новые[поз] if поз < len(новые) else None
+                новые.insert(поз, у)
+                order = _либа(_ooxml.SheetOrder, self._корень(), узлы, новые, пакет.мост)
                 убрать(у)
-                элементы = [д for д in листы.children if д.kind == _ЭЛ]
-                поз = узлы.index(у) + int(offset)
-                поз = max(0, min(поз, len(элементы)))
-                if поз < len(элементы):
-                    добавить(листы, у, листы.children.index(элементы[поз]))
-                else:
-                    добавить(листы, у)
-                self._перенести_индексы(узлы)
+                добавить(листы, у, листы.children.index(следом) if следом is not None else None)
+                order.apply()
                 return
 
     @typhon_visible("Document properties: creator, title, subject, description, keywords, "
@@ -4879,27 +5277,144 @@ class Workbook:
     @property
     def properties(self) -> "CoreProperties":
         self.milieu.organism.stress(1)
-        return CoreProperties(self.milieu, self._живой())
+        self._живой()
+        return CoreProperties(self.milieu, self)
+
+    @typhon_visible("xlsx_more::Names available for assignment to cell.style.")
+    @property
+    def named_styles(self) -> list:
+        self.milieu.organism.stress(1)
+        return list(self._стили_книги()._named())
+
+    @typhon_visible("xlsx_more::Register a snapshot of a NamedStyle in this workbook.")
+    def add_named_style(self, style: "NamedStyle") -> None:
+        self.milieu.organism.stress(1)
+        self._стили_книги()._register(style)
 
     @typhon_visible("Save the workbook to an .xlsx file: save('out.xlsx').")
     def save(self, filename: object) -> None:
         self.milieu.organism.stress(1)
         for лист in self._листы.values():
             лист._перед_записью()
-        _записать(self.milieu, filename, self._живой().в_байты())
+        self._живой().сохранить(filename)
 
     @typhon_visible(
         "Free the memory held by this workbook. Optional: everything is freed when the "
         "script ends. The workbook cannot be used afterwards.")
     @typhon_release
     def close(self) -> None:
-        self.milieu.organism.stress(1)
         if self._пакет is not None:
+            for sheet in self._листы.values():
+                sheet._discard_bindings()
+            self._листы.clear()
+            self._строки = self._стили = None
             self._пакет.закрыть()
             self._пакет = None
+        self.milieu.organism.stress(1)
 
 
 # ── лист ──
+
+_PRINT_AREA = "_xlnm.Print_Area"
+_PRINT_TITLES = "_xlnm.Print_Titles"
+_BOOK_ORDER = ("fileVersion", "fileSharing", "workbookPr", "workbookProtection", "bookViews",
+               "sheets", "functionGroups", "externalReferences", "definedNames", "calcPr",
+               "oleSize", "customWorkbookViews", "pivotCaches", "smartTagPr", "smartTagTypes",
+               "webPublishing", "fileRecoveryPr", "webPublishObjects", "extLst")
+
+
+def _print_node(sheet, name):
+    book = sheet._книга
+    owner = str(book.index(sheet))
+    root = _спервый(book._корень(), "definedNames")
+    if root is None:
+        return None
+    sheet.milieu.organism.stress(1 + len(root.children))
+    nodes = [n for n in _сдети(root, "definedName")
+             if атр(n, "name") == name and атр(n, "localSheetId") == owner]
+    if len(nodes) > 1:
+        _отказ("duplicate local print name " + name)
+    return next(iter(nodes), None)
+
+
+def _print_ranges(sheet, name):
+    node = _print_node(sheet, name)
+    if node is None:
+        return []
+    value = _текст_узла(node)
+    _оплатить_текст(sheet.milieu.organism, value)
+    title = sheet.title
+    prefixes = (_ooxml.sheet_formula_prefix(title), title + "!")
+    refs = []
+    pos = 0
+    while pos < len(value):
+        prefix = next((p for p in prefixes if value.startswith(p, pos)), None)
+        if prefix is None:
+            _отказ("unsupported print expression in " + name)
+        pos += len(prefix)
+        end = value.find(",",pos)
+        ref = value[pos:] if end < 0 else value[pos:end]
+        if name == _PRINT_AREA:
+            ref = _sheet_ref(_диапазон(ref), True)
+        else:
+            ref = _print_band(ref, ref.lstrip("$")[:1].isdigit())
+        refs.append(ref)
+        if end < 0:
+            break
+        pos = end + 1
+    return refs
+
+
+def _print_expression(book, title, refs):
+    prefix = _ooxml.sheet_formula_prefix(title)
+    _оплатить(book.milieu.organism, sum(len(prefix)+len(ref)+1 for ref in refs))
+    return ",".join(prefix + ref for ref in refs)
+
+
+def _put_print(root, index, name, expression, node=None):
+    if node is None:
+        group = _спо_порядку(root, "definedNames", _BOOK_ORDER)
+        node = добавить(group, _сэл(group, "definedName", {"name": name, "localSheetId": index}))
+    задать_текст(node, expression)
+
+
+def _write_print(sheet, name, refs):
+    node = _print_node(sheet, name)
+    if not refs:
+        if node is not None:
+            parent = node.parent
+            убрать(node)
+            if not дети(parent):
+                убрать(parent)
+        return
+    book = sheet._книга
+    expression = _print_expression(book, sheet.title, refs)
+    _put_print(book._корень(), book.index(sheet), name, expression, node)
+
+
+def _print_band(ref, rows):
+    if not isinstance(ref, str) or not re.fullmatch(r"\$?[0-9]{1,7}:\$?[0-9]{1,7}" if rows else
+                                                    r"\$?[A-Za-z]{1,3}:\$?[A-Za-z]{1,3}", ref):
+        _отказ("repeat rows as '1:2', columns as 'A:B'")
+    area = _либа(_ooxml.parse_selector, ref.replace("$","").upper())
+    return f"${area.r1}:${area.r2}" if rows else f"${_буквы(area.c1)}:${_буквы(area.c2)}"
+
+
+def _print_property(rows):
+    def read(self):
+        self.milieu.organism.stress(1)
+        return next((r for r in _print_ranges(self, _PRINT_TITLES) if r[1].isdigit() == rows), None)
+
+    def write(self, value):
+        self.milieu.organism.stress(1)
+        refs = [r for r in _print_ranges(self, _PRINT_TITLES) if r[1].isdigit() != rows]
+        if value is not None:
+            refs.append(_print_band(value, rows))
+        _write_print(self, _PRINT_TITLES, refs)
+
+    read.__annotations__ = {"return":"str | None"}
+    return typhon_visible("xlsx_more::Repeat rows like '1:2' or columns like 'A:B' when printing.")(property(read, write))
+
 
 @typhon_type
 class Worksheet:
@@ -4910,7 +5425,7 @@ class Worksheet:
         ("A worksheet: title, cell(row, column, value=None), append(row), iter_rows(), "
         "iter_cols(), rows, columns, values, max_row, max_column, merge_cells(), "
         "column_dimensions['A'].width, row_dimensions[1].height, freeze_panes, "
-        "auto_filter.ref, insert_rows()/delete_rows(). ws['A1'] is a Cell (ws['A1'] = 5 "
+        "auto_filter.ref, insert_rows()/delete_rows(), clear_row(). ws['A1'] is a Cell (ws['A1'] = 5 "
         "sets its value), ws['A1:C3'] the rows of a block, ws['A'] a column, ws[1] a row; "
         "for row in ws walks the rows."))
 
@@ -4921,10 +5436,14 @@ class Worksheet:
         self._typhon_handle = None
         self._книга = книга
         self._часть = часть
+        self._indexed_tree = None
+        self._pending_validations = set()
         self._pending_formulas = set()
         self._xml_grid_changed = False
         self._ряды = None             # r → узел row
         self._ячейки = None           # (r, c) → узел c
+        self._last_row = 0
+        self._last_column = {}
         self._обёртки = {}            # (r, c) → Cell
 
     @typhon_repr
@@ -4940,10 +5459,95 @@ class Worksheet:
 
     def _дерево(self):
         self._проверить_лист()
-        return self._книга._живой().дерево(self._часть)
+        self._indexed_tree = self._книга._живой().дерево(self._часть)
+        return self._indexed_tree
 
     def _корень(self):
         return self._дерево().first_element()
+
+    @typhon_visible("xlsx_more::Insert a named table with unique text headings on the first row.")
+    def add_table(self, table: "ExcelTable") -> None:
+        self.milieu.organism.stress(1)
+        table._attach(self)
+
+    @typhon_visible("xlsx_more::Tables keyed by display name, e.g. ws.tables['Sales'].ref.")
+    @property
+    def tables(self) -> "SheetTables":
+        self.milieu.organism.stress(1)
+        return SheetTables(self.milieu, self)
+
+    @typhon_visible("xlsx_more::Attach a DataValidation. Include at least one cell with dv.add() before saving.")
+    def add_data_validation(self, data_validation: "DataValidation") -> None:
+        self.milieu.organism.stress(1)
+        if data_validation._sheet is not None:
+            _отказ("validation already belongs to a worksheet")
+        group = _спо_порядку(self._корень(), "dataValidations", _ПОРЯДОК_ЛИСТА)
+        node = data_validation._node
+        _insert_sheet_child(group, node, "dataValidation", ("dataValidation","extLst"))
+        data_validation._sheet = self
+        data_validation._schedule_check()
+        задать(group, "count", len(_сдети(group, "dataValidation")))
+
+    @typhon_visible("xlsx_more::Validation rules. Iterate data_validations.dataValidation.")
+    @property
+    def data_validations(self) -> "DataValidationList":
+        self.milieu.organism.stress(1)
+        return DataValidationList(self.milieu, self)
+
+    @typhon_visible("xlsx_more::Range rules. Use add(range, rule), [range], or del ws.conditional_formatting[range].")
+    @property
+    def conditional_formatting(self) -> "ConditionalFormattingList":
+        self.milieu.organism.stress(1)
+        return ConditionalFormattingList(self.milieu, self)
+
+    @typhon_visible("xlsx_more::Used range in A1 notation.")
+    def calculate_dimension(self) -> str:
+        self.milieu.organism.stress(1)
+        return self.dimensions
+
+    @typhon_visible("xlsx_more::Show worksheet gridlines.")
+    @property
+    def show_gridlines(self) -> bool:
+        self.milieu.organism.stress(1)
+        return self.sheet_view.showGridLines
+
+    @show_gridlines.setter
+    def show_gridlines(self, value):
+        self.milieu.organism.stress(1)
+        self.sheet_view.showGridLines = value
+
+    @typhon_visible("xlsx_more::Print ranges. Assign 'A1:F20', a list of rectangles, or None.")
+    @property
+    def print_area(self) -> str:
+        self.milieu.organism.stress(1)
+        node = _print_node(self, _PRINT_AREA)
+        return _текст_узла(node) if node is not None else ""
+
+    @print_area.setter
+    def print_area(self, value):
+        self.milieu.organism.stress(1)
+        refs = [] if value is None else value if isinstance(value, (list, tuple)) else [value]
+        self.milieu.organism.stress(len(refs))
+        _write_print(self, _PRINT_AREA, [_sheet_ref(_диапазон(ref), True) for ref in refs])
+
+    print_title_rows = _print_property(True)
+    print_title_cols = _print_property(False)
+
+    @typhon_visible("xlsx_more::Move a cell range by signed offsets. No formula translation or overwriting unrelated cells.")
+    def move_range(self, cell_range: str, rows: int = 0, cols: int = 0, translate: bool = False) -> None:
+        self.milieu.organism.stress(1)
+        if translate:
+            _отказ("move_range does not translate formulas")
+        source = _диапазон(cell_range)
+        r,c,rr,cc = source
+        self.milieu.organism.stress(len(self._обёртки))
+        expired = [(i,j) for i,j in self._обёртки if (r <= i <= rr and c <= j <= cc) or
+                   (r+rows <= i <= rr+rows and c+cols <= j <= cc+cols)]
+        if _либа(self._редактор().move_range, self.title, source, rows, cols):
+            self._xml_grid_changed = True
+            self._drop_index()
+            for key in expired:
+                del self._обёртки[key]
 
     @typhon_visible("Documents extension. Native shapes and connectors on this worksheet.")
     @property
@@ -4952,72 +5556,152 @@ class Worksheet:
         self._проверить_лист()
         return DrawingShapes(self.milieu, self._книга, sheet=self)
 
+    @typhon_visible("xlsx_more::Add an openpyxl.drawing.image.Image at a cell, e.g. ws.add_image(img, 'B4').")
+    def add_image(self, img: "Image", anchor: str = None) -> None:
+        self.milieu.organism.stress(1)
+        self.drawing_shapes._place(img, anchor)
+
+    @typhon_visible("xlsx_more::Place a BarChart or LineChart at a cell using native references.")
+    def add_chart(self, chart: "ExcelChart", anchor: str = None) -> None:
+        self.milieu.organism.stress(1)
+        self.drawing_shapes._place(chart, anchor)
+
     def _данные(self):
         return _спо_порядку(self._корень(), "sheetData", _ПОРЯДОК_ЛИСТА)
 
-    def _сбросить(self):
-        self._xml_grid_changed = True
-        self._ряды = None
-        self._ячейки = None
-        self._обёртки = {}
+    def _редактор(self):
+        self._проверить_лист()
+        пакет = self._книга._живой()
+        return _ooxml.OoxmlEditor(пакет.пакет, "xlsx", пакет.мост, False)
 
     def _проверить_лист(self):
-        self._книга._живой()
-        if self._книга._листы.get(self._часть) is not self:
+        package = self._книга._живой()
+        if self._книга._листы.get(self._часть) is not self or not package.есть(self._часть):
             _отказ("this worksheet no longer belongs to the workbook")
+        if self._indexed_tree is not None and package.деревья.get(self._часть) is not self._indexed_tree:
+            self._discard_bindings()
+
+    def _discard_bindings(self):
+        self._drop_index()
+        self._indexed_tree = None
+        self._обёртки.clear()
+        self._pending_validations.clear()
+        self._pending_formulas.clear()
+        self._xml_grid_changed = False
+
+    # Estimates for the two row maps and the (row, column) index. The XML
+    # itself belongs to the package and survives rebuilding this cache.
+    _ROW_ENTRY = 192
+    _CELL_ENTRY = 128
+
+    def _drop_index(self):
+        if self._ячейки is not None:
+            size = self._ROW_ENTRY * len(self._ряды) + self._CELL_ENTRY * len(self._ячейки)
+            self._ряды = self._ячейки = None
+            self._last_row = 0
+            self._last_column = {}
+            self._книга._живой().мост.release(size)
 
     def _указатель(self):
         self._проверить_лист()
-        if self._ячейки is None:
-            ряды, ячейки = {}, {}
-            след = 1
-            data = _спервый(self._корень(), "sheetData")
-            for ряд in _сдети(data, "row") if data is not None else ():
-                r = int(атр(ряд, "r", str(след)) or след)
-                след = r + 1
-                ряды[r] = ряд
-                кол = 1
-                for c in _сдети(ряд, "c"):
-                    адрес = атр(c, "r")
-                    if адрес:
-                        _r, кол = _разобрать_адрес(адрес)
-                    ячейки[(r, кол)] = c
-                    кол += 1
-            self._ряды, self._ячейки = ряды, ячейки
-            число = len(ячейки)
-            self.milieu.organism.stress(число)
-        return self._ряды, self._ячейки
+        if self._ячейки is not None:
+            return self._ряды, self._ячейки
+        budget = self._книга._живой().мост
+        data = _спервый(self._корень(), "sheetData")
+        rows, cells, last = {}, {}, {}
+        reserved = previous = 0
+        try:
+            budget.stress(len(data.children) if data is not None else 1)
+            for row in data.children if data is not None else ():
+                if not row.matches(_S, "row"):
+                    continue
+                r = _либа(_ooxml._sheet_index, атр(row, "r", str(previous + 1)), _ooxml.MAX_ROW)
+                if r <= previous:
+                    _отказ("Duplicate or unordered worksheet row %d" % r)
+                budget.charge(self._ROW_ENTRY)
+                reserved += self._ROW_ENTRY
+                rows[r] = row
+                previous = r
+                c = 0
+                budget.stress(len(row.children))
+                for node in row.children:
+                    if not node.matches(_S, "c"):
+                        continue
+                    ref = атр(node, "r")
+                    if ref:
+                        rr, cc = _разобрать_адрес(ref)
+                        if rr != r or cc <= c:
+                            _отказ("Duplicate or unordered worksheet cell %s" % ref)
+                        c = cc
+                    else:
+                        c += 1
+                        _либа(_ooxml.check_sheet_position, r, c)
+                    budget.charge(self._CELL_ENTRY)
+                    reserved += self._CELL_ENTRY
+                    cells[r, c] = node
+                last[r] = c
+            self._ряды, self._ячейки = rows, cells
+            self._last_row, self._last_column = previous, last
+            reserved = 0
+        finally:
+            budget.release(reserved)
+        return rows, cells
+
+    def _row_node(self, r, create):
+        rows, _ = self._указатель()
+        if r in rows or not create:
+            return rows.get(r)
+        budget = self._книга._живой().мост
+        data = self._данные()
+        at = None
+        if r < self._last_row:
+            budget.stress(len(data.children))
+            following = rows[min(k for k in rows if k > r)]
+            at = data.children.index(following)
+        budget.charge(self._ROW_ENTRY)
+        rows[r] = добавить(data, _сэл(data, "row", {"r": str(r)}), at)
+        self._last_row = max(self._last_row, r)
+        self._last_column[r] = 0
+        return rows[r]
 
     def _узел(self, r, c, создать):
-        ряды, ячейки = self._указатель()
-        у = ячейки.get((r, c))
-        if у is not None or not создать:
-            return у
-        данные = self._данные()
-        ряд = ряды.get(r)
-        if ряд is None:
-            ряд = _сэл(данные, "row", {"r": str(r)})
-            после = [k for k in ряды if k > r]
-            if после:
-                добавить(данные, ряд, данные.children.index(ряды[min(после)]))
-            else:
-                добавить(данные, ряд)
-            ряды[r] = ряд
-        задать(ряд, "spans", None)
-        у = _сэл(данные, "c", {"r": "%s%d" % (_буквы(c), r)})
-        правее = [(k, n) for (rr, k), n in ячейки.items() if rr == r and k > c]
-        if правее:
-            добавить(ряд, у, ряд.children.index(min(правее)[1]))
-        else:
-            добавить(ряд, у)
-        ячейки[(r, c)] = у
+        rows, cells = self._указатель()
+        if (r, c) in cells or not создать:
+            return cells.get((r, c))
+        budget = self._книга._живой().мост
+        row = self._row_node(r, True)
+        at = None
+        # The common append case is constant time. For an insertion inspect
+        # this row only, including a possible trailing extension list.
+        if c < self._last_column[r] or (row.children and not row.children[-1].matches(_S, "c")):
+            budget.stress(len(row.children))
+            col = 0
+            for index, child in enumerate(row.children):
+                if child.matches(_S, "extLst"):
+                    at = index
+                    break
+                if child.matches(_S, "c"):
+                    ref = атр(child, "r")
+                    col = _разобрать_адрес(ref)[1] if ref else col + 1
+                    if col > c:
+                        at = index
+                        break
+        budget.charge(self._CELL_ENTRY)
+        задать(row, "spans", None)
+        node = _сэл(row, "c", {"r": "%s%d" % (_буквы(c), r)})
+        cells[r, c] = добавить(row, node, at)
+        handle = self._обёртки.get((r, c))
+        if handle is not None:
+            handle._binding = node
+        self._last_column[r] = max(c, self._last_column[r])
         self._xml_grid_changed = True
-        return у
+        return node
 
     def _ячейка(self, r, c):
+        node = self._указатель()[1].get((r, c))
         к = self._обёртки.get((r, c))
-        if к is None:
-            к = Cell(self.milieu, self, r, c)
+        if к is None or к._binding is not node:
+            к = Cell(self.milieu, self, r, c, node)
             self._обёртки[(r, c)] = к
         return к
 
@@ -5025,11 +5709,19 @@ class Worksheet:
         _р, ячейки = self._указатель()
         if not ячейки:
             return 1, 1, 1, 1
-        rs = [r for r, _ in ячейки]
-        cs = [c for _, c in ячейки]
-        return min(rs), min(cs), max(rs), max(cs)
+        self.milieu.organism.stress(len(ячейки) * 4)
+        return (min(ячейки)[0], min(c for _, c in ячейки),
+                max(ячейки)[0], max(self._last_column.values()))
+
+    def _merged_ranges(self, validate=False):
+        return _либа(_ooxml.sheet_merges, self._корень(), self.milieu.organism, validate=validate)
+
+    def _covered(self, r, c, writing=False):
+        return _либа(_ooxml.covered_cell, self._merged_ranges(), r, c, self.milieu.organism, writing=writing)
 
     def _значение(self, r, c):
+        if self._covered(r, c):
+            return None
         у = self._указатель()[1].get((r, c))
         return None if у is None else _значение_ячейки(self, у, r, c)
 
@@ -5049,6 +5741,19 @@ class Worksheet:
             self._pending_formulas.add(formula)
 
     def _перед_записью(self):
+        self._проверить_лист()
+        for node in self._pending_validations:
+            if node.parent is not None:
+                dv = DataValidation(self.milieu, self, node)
+                dv._validate()
+                if not dv.sqref:
+                    _отказ("validation has no cells, use dv.add('A1:A10') before saving")
+        areas = self._merged_ranges(validate=True)
+        if areas:
+            for (r, c), node in self._указатель()[1].items():
+                self.milieu.organism.stress(1 + len(node.children))
+                if any(child.ns() == _S and child.local() in ("v", "is", "f") for child in node.elements()):
+                    _либа(_ooxml.covered_cell, areas, r, c, self.milieu.organism, writing=True)
         for formula in self._pending_formulas:
             self.milieu.organism.stress(1)
             cell = formula.parent
@@ -5092,6 +5797,14 @@ class Worksheet:
             if self._книга._живой().цель(self._книга._книга, атр(у, "r:id")) == self._часть:
                 if not self._книга._имя_свободно(значение, у):
                     _отказ("a sheet with this title already exists")
+                _либа(self._редактор().check_sheet_rename, атр(у, "name"), значение)
+                prints = []
+                for name in (_PRINT_AREA, _PRINT_TITLES):
+                    refs = _print_ranges(self, name)
+                    if refs:
+                        prints.append((_print_node(self, name), _print_expression(self._книга, значение, refs)))
+                for node, expression in prints:
+                    задать_текст(node, expression)
                 задать(у, "name", значение)
 
     @typhon_visible(
@@ -5102,14 +5815,16 @@ class Worksheet:
         self.milieu.organism.stress(1)
         r = self._int(row, "row")
         c = self._int(column, "column")
-        if r < 1 or c < 1:
-            _отказ("Row or column values must be at least 1")
+        _либа(_ooxml.check_sheet_position, r, c)
         к = self._ячейка(r, c)
         if value is not None:
             к.value = value
         return к
 
     def _блок(self, r1, c1, r2, c2):
+        _либа(_ooxml.check_sheet_position, r1, c1)
+        _либа(_ooxml.check_sheet_position, r2, c2)
+        _оплатить(self.milieu.organism, (r2 - r1 + 1) * (c2 - c1 + 1))
         return tuple(tuple(self.cell(r, c) for c in range(c1, c2 + 1))
                      for r in range(r1, r2 + 1))
 
@@ -5139,6 +5854,8 @@ class Worksheet:
             c1 = _номер_колонки(части[0])
             c2 = _номер_колонки(части[-1])
             _r1, _c1, r2, _c2 = self._границы()
+            _либа(_ooxml.check_sheet_position, r2, max(c1, c2))
+            _оплатить(self.milieu.organism, r2 * (abs(c2 - c1) + 1))
             столбцы = tuple(tuple(self.cell(r, c) for r in range(1, r2 + 1))
                             for c in range(min(c1, c2), max(c1, c2) + 1))
             return столбцы[0] if len(части) == 1 else столбцы
@@ -5181,8 +5898,9 @@ class Worksheet:
         "Add a row after the last used row: append([v1, v2, ...]) or append({'A': v, 3: v}).")
     def append(self, iterable: object) -> None:
         self.milieu.organism.stress(1)
-        _р, ячейки = self._указатель()
-        r = (max(r for r, _ in ячейки) + 1) if ячейки else 1
+        self._указатель()
+        r = self._last_row + 1
+        _либа(_ooxml.check_sheet_position, r, 1)
         if isinstance(iterable, dict):
             пары = []
             for к, в in iterable.items():
@@ -5216,6 +5934,8 @@ class Worksheet:
             self.milieu.organism.stress_magnitude(abs(value), БИТ_ДЛИНЫ)
             if value < 1:
                 _отказ("%s must be at least 1" % name)
+        _либа(_ooxml.check_sheet_position, min_row, min_col)
+        _либа(_ooxml.check_sheet_position, max_row, max_col)
         rows = range(min_row, max_row + 1)
         cols = range(min_col, max_col + 1)
         return WorksheetIterator(self.milieu, self, rows, cols, columns, values_only)
@@ -5296,11 +6016,14 @@ class Worksheet:
         if None in (start_row, start_column, end_row, end_column):
             _не_тот_тип("give range_string='A1:B2' or all of start_row, start_column, "
                         "end_row, end_column")
-        return start_row, start_column, end_row, end_column
+        _либа(_ooxml.check_sheet_position, start_row, start_column)
+        _либа(_ooxml.check_sheet_position, end_row, end_column)
+        return (min(start_row, end_row), min(start_column, end_column),
+                max(start_row, end_row), max(start_column, end_column))
 
     @typhon_visible(
         "Merge a block: merge_cells('A1:C1') or merge_cells(start_row=1, start_column=1, "
-        "end_row=1, end_column=3). Only the top-left cell keeps its value.")
+        "end_row=1, end_column=3). Only the top-left cell keeps its value. Others lose their values and are read-only until unmerged.")
     def merge_cells(self, range_string: str = None, start_row: int = None,
                     start_column: int = None, end_row: int = None,
                     end_column: int = None) -> None:
@@ -5308,15 +6031,25 @@ class Worksheet:
         r1, c1, r2, c2 = self._диапазон_арг(range_string, start_row, start_column, end_row,
                                              end_column)
         ссылка = "%s%d:%s%d" % (_буквы(c1), r1, _буквы(c2), r2)
+        _outside_tables(self, (r1, c1, r2, c2))
+        existing = self._merged_ranges(validate=True)
+        if not _либа(_ooxml.check_merge_intersection, existing, (r1,c1,r2,c2), self.milieu.organism):
+            return
+        cells = self._указатель()[1]
+        self.milieu.organism.stress(len(cells) + 1)
+        targets = []
+        for (r, c), node in cells.items():
+            if r1 <= r <= r2 and c1 <= c <= c2 and (r, c) != (r1, c1):
+                self.milieu.organism.stress(1 + len(node.children))
+                formula = _спервый(node, "f")
+                if formula is not None and formula.get("t", "normal") != "normal":
+                    _отказ("cannot merge across a shared or array formula at " + node.get("r", "?"))
+                targets.append(node)
         к = self._объединения(True)
-        if all(атр(м, "ref") != ссылка for м in _сдети(к, "mergeCell")):
-            добавить(к, _сэл(к, "mergeCell", {"ref": ссылка}))
-        задать(к, "count", str(len(_сдети(к, "mergeCell"))))
-        for r in range(r1, r2 + 1):
-            for c in range(c1, c2 + 1):
-                if (r, c) != (r1, c1):
-                    у = self._узел(r, c, True)
-                    _очистить_значение(у)
+        добавить(к, _сэл(к, "mergeCell", {"ref": ссылка}))
+        задать(к, "count", str(len(existing) + 1))
+        for node in targets:
+            _очистить_значение(node)
 
     @typhon_visible("Undo a merge: unmerge_cells('A1:C1') or by start/end row and column.")
     def unmerge_cells(self, range_string: str = None, start_row: int = None,
@@ -5325,10 +6058,8 @@ class Worksheet:
         self.milieu.organism.stress(1)
         r1, c1, r2, c2 = self._диапазон_арг(range_string, start_row, start_column, end_row,
                                              end_column)
-        ссылка = "%s%d:%s%d" % (_буквы(c1), r1, _буквы(c2), r2)
         к = self._объединения()
-        найдено = [м for м in (_сдети(к, "mergeCell") if к is not None else [])
-                   if атр(м, "ref") == ссылка]
+        найдено = [node for area, node in self._merged_ranges(validate=True) if area == (r1,c1,r2,c2)]
         if not найдено:
             _отказ("Cell range is not merged")
         for м in найдено:
@@ -5422,43 +6153,28 @@ class Worksheet:
 
     # вставка и удаление строк и колонок
 
-    def _сдвиг(self, ось, с, на):
-        """Сдвинуть строки (ось 0) или колонки (ось 1) от позиции `с` на `на`; удалённые
-        (оказавшиеся левее/выше `с` при отрицательном сдвиге) — убрать. Формулы и
-        объединения, как у openpyxl, не правятся."""
-        if с < 1:
-            _отказ("the starting row or column must be positive")
-        if not на:
-            return
-        корень = self._корень()
-        for tag in ("mergeCell", "tablePart", "drawing", "f", "hyperlink", "dataValidation",
-                    "conditionalFormatting", "autoFilter"):
-            node = next(корень.iter_ns(_S, tag), None)
-            if node is not None:
-                _отказ("cannot shift cells on sheet %s with %s %s" %
-                       (self.title, tag, node.get("ref", node.get("sqref", ""))))
-        ряды, ячейки = self._указатель()
-        for ряд in _сдети(self._данные(), "row"):
-            r = int(атр(ряд, "r"))
-            if ось == 0:
-                if на < 0 and с <= r < с - на:
-                    убрать(ряд)
-                    continue
-                if r >= с:
-                    задать(ряд, "r", str(r + на))
-            for c_у in _сдети(ряд, "c"):
-                rr, cc = _разобрать_адрес(атр(c_у, "r"))
-                if ось == 0 and rr >= с:
-                    rr += на
-                if ось == 1:
-                    if на < 0 and с <= cc < с - на:
-                        убрать(c_у)
-                        continue
-                    if cc >= с:
-                        cc += на
-                задать(c_у, "r", "%s%d" % (_буквы(cc), rr))
-            задать(ряд, "spans", None)
-        self._сбросить()
+    def _сдвиг(self, ось, с, число, удаление=False):
+        редактор = self._редактор()
+        if число < 0:
+            _отказ("amount must be nonnegative")
+        budget = self._книга._живой().мост
+        budget.stress(len(self._обёртки) + 1)
+        size = len(self._обёртки) * 16
+        budget.charge(size)
+        try:
+            expired = [key for key in self._обёртки if key[ось] >= с]
+            if _либа(редактор.shift_sheet, self.title, ось, с, число, delete=удаление):
+                self._xml_grid_changed = True
+                self._drop_index()
+                for key in expired:
+                    del self._обёртки[key]
+        finally:
+            budget.release(size)
+
+    @typhon_visible("Documents extension. clear_row(idx) clears values and formulas, keeping formatting, links and row numbers.")
+    def clear_row(self, idx: int) -> None:
+        self.milieu.organism.stress(1)
+        _либа(self._редактор().clear_row, self.title, self._int(idx, "idx"))
 
     @typhon_visible("Insert empty rows before row idx: insert_rows(idx, amount=1).")
     def insert_rows(self, idx: int, amount: int = 1) -> None:
@@ -5468,7 +6184,7 @@ class Worksheet:
     @typhon_visible("Delete rows starting at idx: delete_rows(idx, amount=1).")
     def delete_rows(self, idx: int, amount: int = 1) -> None:
         self.milieu.organism.stress(1)
-        self._сдвиг(0, self._int(idx, "idx"), -self._int(amount, "amount"))
+        self._сдвиг(0, self._int(idx, "idx"), self._int(amount, "amount"), True)
 
     @typhon_visible("Insert empty columns before column idx: insert_cols(idx, amount=1).")
     def insert_cols(self, idx: int, amount: int = 1) -> None:
@@ -5478,14 +6194,11 @@ class Worksheet:
     @typhon_visible("Delete columns starting at idx: delete_cols(idx, amount=1).")
     def delete_cols(self, idx: int, amount: int = 1) -> None:
         self.milieu.organism.stress(1)
-        self._сдвиг(1, self._int(idx, "idx"), -self._int(amount, "amount"))
+        self._сдвиг(1, self._int(idx, "idx"), self._int(amount, "amount"), True)
 
 
 def _очистить_значение(у, *, сохранить_формулу=False):
-    for д in _сдети(у):
-        if д.matches(_S, "v") or д.matches(_S, "is") or (not сохранить_формулу and д.matches(_S, "f")):
-            убрать(д)
-    задать(у, "t", None)
+    _ooxml.clear_cell_value(у, keep_formula=сохранить_формулу)
 
 
 def _значение_ячейки(лист, у, r, c):
@@ -5583,7 +6296,8 @@ class Cell:
     element = _xml_property(lambda obj: obj._лист._книга, lambda obj: obj._у(False),
                             sheet_of=lambda obj: obj._лист)
 
-    def __init__(self, milieu, лист=None, r=None, c=None):
+    def __init__(self, milieu, лист=None, r=None, c=None, node=None):
+        self._binding = node
         self.milieu = milieu
         self._typhon_handle = None
         self._лист = лист
@@ -5591,8 +6305,9 @@ class Cell:
         self._c = c
 
     def _проверить(self):
-        self._лист._проверить_лист()
-        if self._лист._обёртки.get((self._r, self._c)) is not self:
+        key = self._r, self._c
+        node = self._лист._указатель()[1].get(key)
+        if self._лист._обёртки.get(key) is not self or self._binding is not node:
             _отказ("this cell reference expired after a structural edit; obtain the cell from the worksheet again")
 
     def _у(self, создать=True):
@@ -5617,6 +6332,13 @@ class Cell:
         у = self._у(False)
         return int(атр(у, "s", "0") or 0) if у is not None else 0
 
+    @typhon_visible("xlsx_more::One-based column index.")
+    @property
+    def col_idx(self) -> int:
+        self.milieu.organism.stress(1)
+        self._проверить()
+        return self._c
+
     def _стили(self):
         return self._лист._книга._стили_книги()
 
@@ -5639,6 +6361,8 @@ class Cell:
         self._write_value(значение)
 
     def _check_value(self, значение):
+        self._проверить()
+        self._лист._covered(self._r, self._c, writing=True)
         self.milieu.organism.stress(1)
         if значение is not None and not isinstance(значение, (bool, int, float, str, _dt.date, _dt.time)):
             _отказ("Cannot convert this value to Excel: use numbers, text, bool, dates or None")
@@ -5654,7 +6378,9 @@ class Cell:
         if isinstance(значение, str) and not (len(значение) > 1 and значение.startswith("=")):
             self.set_text(значение)
             return
-        у = self._у()
+        у = self._у(значение is not None)
+        if у is None:
+            return
         _очистить_значение(у)
         if значение is None:
             return
@@ -5682,6 +6408,7 @@ class Cell:
         if len(text) > 32767:
             _отказ("A cell holds at most 32,767 characters")
         self._проверить()
+        self._лист._covered(self._r, self._c, writing=True)
         index = self._лист._книга._индекс_строки(text)
         cell = self._у()
         _очистить_значение(cell)
@@ -5745,7 +6472,9 @@ class Cell:
     @typhon_visible("The cell shifted by row and column: offset(row=0, column=0).")
     def offset(self, row: int = 0, column: int = 0) -> "Cell":
         self.milieu.organism.stress(1)
-        return self._лист.cell(self._r + row, self._c + column)
+        self._проверить()
+        return self._лист.cell(self._r + self._лист._int(row, "row"),
+                               self._c + self._лист._int(column, "column"))
 
     @typhon_visible("Font as a Font; assign openpyxl.styles.Font(...) to change.")
     @property
@@ -5812,6 +6541,39 @@ class Cell:
             _не_тот_тип("number_format must be a format code string")
         self._сменить(number_format=значение)
 
+    @typhon_visible("xlsx_more::Named style. Assign a name or a NamedStyle object.")
+    @property
+    def style(self) -> str:
+        self.milieu.organism.stress(1)
+        styles = self._стили()
+        index = int(атр(styles.xf(self._s()),"xfId","0"))
+        return next((name for name, i in styles._named().items() if i == index), "Normal")
+
+    @style.setter
+    def style(self, value):
+        self.milieu.organism.stress(1)
+        self._проверить()
+        styles = self._стили()
+        if isinstance(value, NamedStyle):
+            if value.name not in styles._named():
+                styles._register(value)
+            value = value.name
+        if not isinstance(value, str):
+            _не_тот_тип("assign a style name or NamedStyle")
+        index = styles._index_for(value)
+        задать(self._у(), "s", str(index) if index else None)
+
+    @typhon_visible("xlsx_more::Classic note. Assign Comment(text, author) or None.")
+    @property
+    def comment(self) -> "Comment | None":
+        self.milieu.organism.stress(1)
+        return Comment(self.milieu, self) if _note_read(self) is not None else None
+
+    @comment.setter
+    def comment(self, value):
+        self.milieu.organism.stress(1)
+        _note_write(self, value)
+
     @typhon_visible("Whether the cell has any style besides the default.")
     @property
     def has_style(self) -> bool:
@@ -5875,31 +6637,45 @@ class Cell:
 
 
 def _release_sheet_links(sheet, ids):
+    _release_hyperlinks(sheet._книга._живой(), sheet._часть, ids)
+
+
+def _release_hyperlinks(package, part, ids):
     ids.discard(None)
     if not ids:
         return
-    package = sheet._книга._живой()
-    stack = [sheet._корень()]
+    stack = [package.корень(part)]
     while stack and ids:
         node = stack.pop()
         package.мост.stress(1)
         ids.discard(атр(node, "r:id"))
         stack.extend(node.elements())
-    for rid, role, _, mode in package.отношения(sheet._часть):
+    for rid, role, _, mode in package.отношения(part):
         if rid in ids and role == _RT + "hyperlink" and mode == "External":
-            package.пакет.remove_link(sheet._часть, rid)
+            package.пакет.remove_link(part, rid)
 
 
-@typhon_type
-class ExcelHyperlink:
-    TYPHON_QUALNAME = "openpyxl.worksheet.hyperlink.ExcelHyperlink"
-    TYPHON_DESCRIPTION = "An Excel cell hyperlink. target is the external URL; location is the destination inside a workbook."
-
+class _SheetObject:
     def __init__(self, milieu, sheet=None, node=None):
         self.milieu = milieu
         self._typhon_handle = None
         self._sheet = sheet
-        self._node = node if node is not None else эл("hyperlink")
+        self._node = node
+
+    def _current(self):
+        if self._sheet is not None:
+            self._sheet._проверить_лист()
+            self._sheet._книга._живой().владелец(self._node)
+        return self._node
+
+
+@typhon_type
+class ExcelHyperlink(_SheetObject):
+    TYPHON_QUALNAME = "openpyxl.worksheet.hyperlink.ExcelHyperlink"
+    TYPHON_DESCRIPTION = "An Excel cell hyperlink. target is the external URL; location is the destination inside a workbook."
+
+    def __init__(self, milieu, sheet=None, node=None):
+        super().__init__(milieu, sheet, node if node is not None else эл("hyperlink"))
         self._target = None
 
     @typhon_constructor
@@ -5913,12 +6689,12 @@ class ExcelHyperlink:
     def _field(key, description):
         def read(self):
             self.milieu.organism.stress(1)
-            return атр(self._node, key)
+            return атр(self._current(), key)
         def write(self, value):
             self.milieu.organism.stress(1)
             if value is not None and not isinstance(value, str):
                 _не_тот_тип("hyperlink attribute must be text")
-            задать(self._node, key, value)
+            задать(self._current(), key, value)
         read.__annotations__ = {"return": "str | None"}
         return typhon_visible(description)(property(read, write))
 
@@ -5932,7 +6708,8 @@ class ExcelHyperlink:
     @property
     def id(self) -> str | None:
         self.milieu.organism.stress(1)
-        return атр(self._node, "r:id") or self._node.get("r:id")
+        node = self._current()
+        return атр(node, "r:id") or node.get("r:id")
 
     @typhon_visible("External target URL, or None for a workbook location.")
     @property
@@ -5940,7 +6717,7 @@ class ExcelHyperlink:
         self.milieu.organism.stress(1)
         if self._sheet is None:
             return self._target
-        rid = атр(self._node, "r:id")
+        rid = self.id
         for key, role, target, mode in self._sheet._книга._живой().отношения(self._sheet._часть):
             if key == rid and role == _RT + "hyperlink" and mode == "External":
                 return target
@@ -5954,13 +6731,12 @@ class ExcelHyperlink:
         if self._sheet is None:
             self._target = value
             return
-        if self._node.parent is None:
-            _отказ("this hyperlink was replaced; obtain the current link from the cell")
-        old = атр(self._node, "r:id")
+        node = self._current()
+        old = атр(node, "r:id")
         rid = None
         if value is not None:
             rid = self._sheet._книга._живой().новое_отношение(self._sheet._часть, "hyperlink", value, внешнее=True)
-        задать(self._node, "r:id", rid)
+        задать(node, "r:id", rid)
         _release_sheet_links(self._sheet, {old})
 
 
@@ -6035,9 +6811,12 @@ class DimensionHolder:
         if self._столбцы:
             if not isinstance(key, str):
                 _не_тот_тип("columns are found by letter: column_dimensions['A']")
-            return _номер_колонки(key)
+            c = _номер_колонки(key)
+            _либа(_ooxml.check_sheet_position, 1, c)
+            return c
         if isinstance(key, bool) or not isinstance(key, int) or key < 1:
             _не_тот_тип("rows are found by number from 1: row_dimensions[1]")
+        _либа(_ooxml.check_sheet_position, key, 1)
         return key
 
     @typhon_getitem
@@ -6166,15 +6945,7 @@ class RowDimension:
         self._r = r
 
     def _ряд(self, создать):
-        ряды, _я = self._лист._указатель()
-        ряд = ряды.get(self._r)
-        if ряд is None and создать:
-            данные = self._лист._данные()
-            ряд = _сэл(данные, "row", {"r": str(self._r)})
-            после = [k for k in ряды if k > self._r]
-            добавить(данные, ряд, данные.children.index(ряды[min(после)]) if после else None)
-            ряды[self._r] = ряд
-        return ряд
+        return self._лист._row_node(self._r, создать)
 
     @typhon_visible("Row height in points, or None for the default. Assignable.")
     @property
@@ -6296,6 +7067,923 @@ class SheetView:
 
 # ── openpyxl.styles, openpyxl.utils, сам модуль ──
 
+def _drawing_property(key, description, kind):
+    def read(self):
+        self.milieu.organism.stress(1)
+        return self._props[key]
+
+    def write(self, value):
+        self.milieu.organism.stress(1)
+        if key in ("width", "height"):
+            if _chart_number(value) is None or value <= 0:
+                _отказ("drawing dimensions must be positive numbers")
+        elif key == "anchor":
+            _разобрать_адрес(value)
+        elif value is not None and not isinstance(value, str):
+            _не_тот_тип("chart title must be a string or None")
+        self._props[key] = value
+
+    read.__annotations__ = {"return": kind}
+    return typhon_visible(description)(property(read, write))
+
+
+@typhon_type
+class Image:
+    TYPHON_QUALNAME = "openpyxl.drawing.image.Image"
+    TYPHON_DESCRIPTION = "An image for worksheet.add_image. SVG is rasterized at insertion."
+
+    def __init__(self, milieu):
+        self.milieu = milieu
+        self._typhon_handle = None
+
+    @typhon_constructor
+    def _создать(self, img: object) -> None:
+        self.milieu.organism.stress(1)
+        self._data = _прочитать(self.milieu, img, "image")
+        _, w, h, _ = _image_info(self.milieu, self._data)
+        self._props = dict(width=w, height=h, anchor="A1")
+
+    width = _drawing_property("width", "Image width in pixels.", "int | float")
+    height = _drawing_property("height", "Image height in pixels.", "int | float")
+    anchor = _drawing_property("anchor", "Top left cell, default A1.", "str")
+
+
+@typhon_type
+class Reference:
+    TYPHON_QUALNAME = "openpyxl.chart.Reference"
+    TYPHON_DESCRIPTION = "A live rectangular range of cells on one worksheet, indices start at 1."
+
+    def __init__(self, milieu):
+        self.milieu = milieu
+        self._typhon_handle = None
+
+    @typhon_constructor
+    def _создать(self, worksheet: "Worksheet", min_col: int = 1, min_row: int = 1,
+                 max_col: int = None, max_row: int = None) -> None:
+        self.milieu.organism.stress(1)
+        worksheet._проверить_лист()
+        self._sheet = worksheet
+        self._left = min_col
+        self._top = min_row
+        self._right = min_col if max_col is None else max_col
+        self._bottom = min_row if max_row is None else max_row
+        _либа(_ooxml.check_sheet_position, min_row, min_col)
+        _либа(_ooxml.check_sheet_position, self._bottom, self._right)
+        if self._right < min_col or self._bottom < min_row:
+            _отказ("invalid Reference bounds")
+
+    def _ranges(self, destination, rows=False, title=False):
+        sheet = self._sheet
+        destination._проверить_лист()
+        sheet._проверить_лист()
+        if sheet._книга is not destination._книга:
+            _отказ("chart references must belong to the same workbook")
+        prefix = _ooxml.sheet_formula_prefix(sheet.title)
+        def address(r, c):
+            return "$%s$%d" % (_буквы(c), r)
+        a, b = self._top, self._bottom
+        l, r = self._left, self._right
+        _оплатить(self.milieu.organism, (b-a+1)*(r-l+1))
+        start, end = (l, r) if rows else (a, b)
+        if title and start == end:
+            _отказ("a chart series needs data below or after its title")
+        for index in (range(a, b+1) if rows else range(l, r+1)):
+            def coords(i):
+                return (index, i) if rows else (i, index)
+            first = start + int(title)
+            name = sheet.cell(*coords(start)).value if title else None
+            name_ref = prefix + address(*coords(start)) if title else None
+            values = [sheet.cell(*coords(i)).value for i in range(first, end+1)]
+            formula = prefix + address(*coords(first)) + ":" + address(*coords(end))
+            yield name, name_ref, values, formula
+
+
+@typhon_type
+class ExcelChart:
+    TYPHON_DESCRIPTION = "An Excel chart. Data and categories may come from any live sheet in this workbook. Set options before add_chart."
+
+    def __init__(self, milieu, kind=None):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._kind = kind
+        self._props = dict(width=15, height=7.5, title=None, anchor="E15")
+        self._ranges = []
+        self._categories = None
+
+    width = _drawing_property("width", "Chart width in cm.", "int | float")
+    height = _drawing_property("height", "Chart height in cm.", "int | float")
+    title = _drawing_property("title", "Chart title.", "str | None")
+    anchor = _drawing_property("anchor", "Top left cell, default E15.", "str")
+
+    @typhon_visible("Add a range, one series per column by default.")
+    def add_data(self, data: "Reference", from_rows: bool = False, titles_from_data: bool = False) -> None:
+        self.milieu.organism.stress(1)
+        self._ranges.append((data, from_rows, titles_from_data))
+
+    @typhon_visible("Use one row or column as category labels.")
+    def set_categories(self, labels: "Reference") -> None:
+        self.milieu.organism.stress(1)
+        if labels._left != labels._right and labels._top != labels._bottom:
+            _отказ("categories require one row or column")
+        self._categories = labels
+
+    def _model(self, sheet):
+        model = _ooxml.Chart(self._kind, self.title)
+        labels = self._categories
+        if labels is not None:
+            _, _, cats, cat_ref = next(labels._ranges(sheet, labels._left != labels._right))
+        for ref, rows, title in self._ranges:
+            for name, name_ref, values, formula in ref._ranges(sheet, rows, title):
+                if labels is None:
+                    cats, cat_ref = range(1, len(values)+1), None
+                if len(cats) != len(values):
+                    _отказ("category count must match each data series")
+                model.add_series(str(name) if name is not None else "",
+                                 zip(cats, [_chart_number(v) for v in values]))
+                model.series[-1].references = (name_ref, cat_ref, formula)
+        if not model.series:
+            _отказ("call chart.add_data with a Reference first")
+        return model
+
+
+def _sheet_ref(area, absolute=False):
+    r, c, rr, cc = area
+    dollar = "$" if absolute else ""
+    first = f"{dollar}{_буквы(c)}{dollar}{r}"
+    last = f"{dollar}{_буквы(cc)}{dollar}{rr}"
+    return first if first == last else first + ":" + last
+
+
+def _overlap(a, b):
+    return a[0] <= b[2] and b[0] <= a[2] and a[1] <= b[3] and b[1] <= a[3]
+
+
+def _sheet_tables(sheet):
+    return _либа(sheet._редактор().worksheet_tables, sheet._часть)
+
+
+def _outside_tables(sheet, area, skip=None):
+    for node in _sheet_tables(sheet):
+        if node is not skip and _overlap(area, _диапазон(атр(node, "ref"))):
+            _отказ("range overlaps Excel table " + атр(node, "displayName", "?"))
+
+
+def _table_headers(sheet, area, skip=None):
+    r, c, rr, cc = area
+    _outside_tables(sheet, area, skip)
+    _либа(_ooxml.check_merge_intersection, sheet._merged_ranges(), area,
+          sheet.milieu.organism, allow_repeat=False)
+    _оплатить(sheet.milieu.organism, cc - c + 1)
+    titles = []
+    for col in range(c, cc + 1):
+        cell = sheet._узел(r, col, False)
+        if cell is not None and _спервый(cell, "f") is not None:
+            _отказ("a table heading must be text, not a formula")
+        titles.append(sheet._значение(r, col))
+    return titles
+
+
+def _sheet_attribute(key, kind=str, choices=None):
+    def read(self):
+        self.milieu.organism.stress(1)
+        node = self._current()
+        value = атр(node, key)
+        if value is None:
+            return None
+        if kind is bool:
+            return value in ("true", "1")
+        return kind(value)
+
+    def write(self, value):
+        self.milieu.organism.stress(1)
+        if value is not None:
+            if type(value) is not kind:
+                _не_тот_тип(key + " requires " + kind.__name__)
+            if choices and value not in choices:
+                _отказ("unsupported " + key + ", use " + ", ".join(choices))
+            if kind is bool:
+                value = "1" if value else "0"
+        задать(self._current(), key, value)
+        if key in ("type", "operator") and isinstance(self, DataValidation):
+            self._schedule_check()
+
+    read.__annotations__ = {"return": kind | None}
+    return typhon_visible("Excel " + key + ". Assignable.")(property(read, write))
+
+
+@typhon_type
+class TableStyleInfo(_SheetObject):
+    TYPHON_DESCRIPTION = "An Excel table style, e.g. TableStyleInfo(name='TableStyleMedium9', showRowStripes=True)."
+
+    @typhon_constructor
+    def _создать(self, name: str = None, showFirstColumn: bool = None, showLastColumn: bool = None,
+                 showRowStripes: bool = None, showColumnStripes: bool = None) -> None:
+        self.milieu.organism.stress(1)
+        self._node = эл("tableStyleInfo")
+        self.name = name
+        self.showFirstColumn = showFirstColumn
+        self.showLastColumn = showLastColumn
+        self.showRowStripes = showRowStripes
+        self.showColumnStripes = showColumnStripes
+
+    name = _sheet_attribute("name")
+    showFirstColumn = _sheet_attribute("showFirstColumn", bool)
+    showLastColumn = _sheet_attribute("showLastColumn", bool)
+    showRowStripes = _sheet_attribute("showRowStripes", bool)
+    showColumnStripes = _sheet_attribute("showColumnStripes", bool)
+
+
+@typhon_type
+class ExcelTable(_SheetObject):
+    TYPHON_DESCRIPTION = "A native Excel table. Set ref to change its last row without replacing its columns."
+
+    @typhon_visible("Workbook-wide table name.")
+    @property
+    def displayName(self) -> str:
+        self.milieu.organism.stress(1)
+        return атр(self._current(), "displayName")
+
+    @typhon_visible("Table bounds, e.g. 'A1:C8'.")
+    @property
+    def ref(self) -> str:
+        self.milieu.organism.stress(1)
+        return атр(self._current(), "ref")
+
+    @ref.setter
+    def ref(self, value):
+        self.milieu.organism.stress(1)
+        area = _диапазон(value)
+        node = self._current()
+        if self._sheet is not None:
+            old = _диапазон(self.ref)
+            if (area[:2] != old[:2] or area[3] != old[3] or атр(node, "totalsRowCount","0") != "0"
+                    or атр(node, "headerRowCount","1") != "1" or node.find_ns(_S,"sortState") is not None):
+                _отказ("only the last row of a simple table can change")
+            titles = _table_headers(self._sheet, area, node)
+            if titles != [атр(n, "name") for n in node.iter_ns(_S, "tableColumn")]:
+                _отказ("worksheet headings differ from the table columns")
+            auto = _спервый(node, "autoFilter")
+            if auto is not None:
+                задать(auto, "ref", _sheet_ref(area))
+        задать(node, "ref", _sheet_ref(area))
+
+    @typhon_visible("Style of this table.")
+    @property
+    def tableStyleInfo(self) -> "TableStyleInfo | None":
+        self.milieu.organism.stress(1)
+        node = _спервый(self._current(), "tableStyleInfo")
+        return TableStyleInfo(self.milieu, self._sheet, node) if node is not None else None
+
+    @tableStyleInfo.setter
+    def tableStyleInfo(self, value):
+        self.milieu.organism.stress(1)
+        root = self._current()
+        if value is None:
+            node = _спервый(root, "tableStyleInfo")
+            if node is not None:
+                убрать(node)
+            return
+        if not isinstance(value, TableStyleInfo):
+            _не_тот_тип("use TableStyleInfo for tableStyleInfo")
+        attrs = list(value._current().attrs)
+        node = _спо_порядку(root, "tableStyleInfo", ["tableColumns", "tableStyleInfo", "extLst"])
+        node.attrs = attrs
+
+    def _attach(self, sheet):
+        if self._sheet is not None:
+            _отказ("table already belongs to a worksheet")
+        r, c, rr, cc = area = _диапазон(self.ref)
+        titles = _table_headers(sheet, area)
+        editor = sheet._редактор()
+        package = sheet._книга._живой()
+        staged = package.пакет.new_fragment()
+        style = self.tableStyleInfo
+        registry = _либа(editor.table_registry)
+        rid = _либа(registry.add, self.displayName, (c, r, cc, rr), titles, "TableStyleMedium2",
+                    staged, sheet._часть, package.мост)
+        package.пакет.attach_fragment(staged)
+        group = _спо_порядку(sheet._корень(), "tableParts", _ПОРЯДОК_ЛИСТА)
+        item = добавить(group, _сэл(group, "tablePart"))
+        задать(item, "r:id", rid)
+        задать(group, "count", str(len(_сдети(group, "tablePart"))))
+        self._node = package.корень(package.цель(sheet._часть, rid))
+        self._sheet = sheet
+        if style is not None:
+            self.tableStyleInfo = style
+
+
+@typhon_type
+class SheetTables:
+    TYPHON_DESCRIPTION = "Excel tables keyed by display name. Iterate names or use values()."
+
+    def __init__(self, milieu, sheet=None):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._sheet = sheet
+
+    @typhon_visible("Tables in worksheet order.")
+    def values(self) -> list:
+        self.milieu.organism.stress(1)
+        return [ExcelTable(self.milieu, self._sheet, node) for node in _sheet_tables(self._sheet)]
+
+    @typhon_visible("Table names.")
+    def keys(self) -> list:
+        self.milieu.organism.stress(1)
+        return [table.displayName for table in self.values()]
+
+    @typhon_getitem
+    def __getitem__(self, key):
+        self.milieu.organism.stress(1)
+        for table in self.values():
+            if table.displayName == key:
+                return table
+        raise FacadeRefusal("key", str(key))
+
+    @typhon_iter
+    def _iter(self):
+        return self.keys()
+
+    @typhon_len
+    def __len__(self):
+        return len(self.keys())
+
+
+def _rule_expression(milieu, value, context):
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        _не_тот_тип(context + " requires text or a number")
+    if not isinstance(value, str):
+        _chart_number(value)
+    expression = str(value).strip().removeprefix("=")
+    _оплатить_текст(milieu.organism, expression)
+    if not expression.strip():
+        _отказ(context + " cannot be empty")
+    _либа(_ooxml.check_cell_formula, "=" + expression, context)
+    return expression
+
+
+def _sqref(milieu, value):
+    if not isinstance(value, str) or not value.strip():
+        _отказ("provide one or more cell ranges, e.g. A1:B3 D5")
+    _оплатить_текст(milieu.organism, value)
+    return " ".join(dict.fromkeys(_sheet_ref(_диапазон(s)) for s in value.split()))
+
+
+_OPERATORS = ("between", "notBetween", "equal", "notEqual", "greaterThan", "lessThan",
+              "greaterThanOrEqual", "lessThanOrEqual")
+
+
+def _operand_count(operator):
+    if operator not in _OPERATORS:
+        _отказ("use an Excel comparison operator such as lessThan, equal or between")
+    return 2 if operator in ("between", "notBetween") else 1
+
+
+def _validation_expression(key):
+    def read(self):
+        self.milieu.organism.stress(1)
+        node = _спервый(self._current(), key)
+        return _текст_узла(node) if node is not None else None
+
+    def write(self, value):
+        self.milieu.organism.stress(1)
+        root = self._current()
+        if value is None:
+            node = _спервый(root, key)
+            if node is not None:
+                убрать(node)
+                self._schedule_check()
+            return
+        text = _rule_expression(self.milieu, value, key)
+        if self.type == "list" and text.startswith('"') and len(text) > 257:
+            _отказ("inline validation lists may contain at most 255 characters, use a cell range")
+        node = _спо_порядку(root, key, ["formula1", "formula2", "extLst"])
+        задать_текст(node, text)
+        self._schedule_check()
+
+    read.__annotations__ = {"return": "str | None"}
+    return typhon_visible("Validation " + key + ", a literal or local formula.")(property(read, write))
+
+
+@typhon_type
+class DataValidation(_SheetObject):
+    TYPHON_QUALNAME = "openpyxl.worksheet.datavalidation.DataValidation"
+    TYPHON_DESCRIPTION = "List, whole or decimal constraint. Use dv.add('B2:B20') and ws.add_data_validation(dv)."
+
+    @typhon_constructor
+    def _создать(self, type: str = None, formula1: object = None, formula2: object = None,
+                 showErrorMessage: bool = False, showInputMessage: bool = False, showDropDown: bool = False,
+                 allowBlank: bool = False, sqref: str = "", operator: str = None, allow_blank: bool = None) -> None:
+        self.milieu.organism.stress(1)
+        self._node = эл("dataValidation", {"xmlns": _S})
+        self.type = type
+        self.operator = operator
+        self.formula1 = formula1
+        self.formula2 = formula2
+        self.allowBlank = allowBlank if allow_blank is None else allow_blank
+        self.showErrorMessage = showErrorMessage
+        self.showInputMessage = showInputMessage
+        self.showDropDown = showDropDown
+        if sqref:
+            self.sqref = sqref
+
+    type = _sheet_attribute("type", str, ("list","whole","decimal"))
+    operator = _sheet_attribute("operator", str, _OPERATORS)
+    allowBlank = _sheet_attribute("allowBlank", bool)
+    allow_blank = _sheet_attribute("allowBlank", bool)
+    showErrorMessage = _sheet_attribute("showErrorMessage", bool)
+    showInputMessage = _sheet_attribute("showInputMessage", bool)
+    showDropDown = _sheet_attribute("showDropDown", bool)
+    error = _sheet_attribute("error")
+    errorTitle = _sheet_attribute("errorTitle")
+    prompt = _sheet_attribute("prompt")
+    promptTitle = _sheet_attribute("promptTitle")
+    formula1 = _validation_expression("formula1")
+    formula2 = _validation_expression("formula2")
+
+    @typhon_visible("Space-separated cells and ranges.")
+    @property
+    def sqref(self) -> str:
+        self.milieu.organism.stress(1)
+        return атр(self._current(), "sqref", "")
+
+    @sqref.setter
+    def sqref(self, value):
+        self.milieu.organism.stress(1)
+        задать(self._current(), "sqref", _sqref(self.milieu, value))
+
+    @typhon_visible("Include a Cell or range string in this validation.")
+    def add(self, cell: object) -> None:
+        self.milieu.organism.stress(1)
+        if isinstance(cell, Cell):
+            cell._проверить()
+            if self._sheet is not None and cell._лист is not self._sheet:
+                _отказ("validation and cell must belong to the same worksheet")
+            cell = cell.coordinate
+        if not isinstance(cell, str):
+            _не_тот_тип("use a Cell or cell range")
+        self.sqref = self.sqref + " " + cell
+
+    def _schedule_check(self):
+        if self._sheet is not None:
+            self._sheet._pending_validations.add(self._node)
+
+    def _validate(self):
+        if self.type not in ("list", "whole", "decimal"):
+            _отказ("specify validation type list, whole or decimal")
+        if self.type == "list" and self.operator is not None:
+            _отказ("a list validation does not use a numeric operator")
+        n = 1 if self.type == "list" else _operand_count(self.operator or "between")
+        if self.formula1 is None or (self.formula2 is not None) != (n == 2):
+            _отказ("this validation needs %d formula value(s)" % n)
+
+
+@typhon_type
+class DataValidationList:
+    TYPHON_DESCRIPTION = "Worksheet validation rules."
+
+    def __init__(self, milieu, sheet=None):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._sheet = sheet
+
+    @typhon_visible("Live rules in worksheet order.")
+    @property
+    def dataValidation(self) -> list:
+        self.milieu.organism.stress(1)
+        group = _спервый(self._sheet._корень(), "dataValidations")
+        if group is None:
+            return []
+        self.milieu.organism.stress(len(group.children))
+        return [DataValidation(self.milieu, self._sheet, n) for n in _сдети(group,"dataValidation")]
+
+    @typhon_iter
+    def _iter(self):
+        return self.dataValidation
+
+    @typhon_len
+    def __len__(self):
+        return len(self.dataValidation)
+
+    @typhon_visible("Remove one validation from this sheet.")
+    def remove(self, validation: "DataValidation") -> None:
+        self.milieu.organism.stress(1)
+        if validation._sheet is not self._sheet:
+            _отказ("validation does not belong to this sheet")
+        node = validation._current()
+        parent = node.parent
+        убрать(node)
+        self._sheet._pending_validations.discard(node)
+        count = len(_сдети(parent, "dataValidation"))
+        if count:
+            задать(parent, "count", str(count))
+        elif not дети(parent):
+            убрать(parent)
+
+
+@typhon_type
+class ConditionalRule(_SheetObject):
+    TYPHON_DESCRIPTION = "A live conditional format. Cell comparisons expose formula and operator."
+
+    @typhon_visible("Rule kind, e.g. cellIs or colorScale.")
+    @property
+    def type(self) -> str:
+        self.milieu.organism.stress(1)
+        return атр(self._current(), "type")
+
+    @typhon_visible("Priority, lowest number first.")
+    @property
+    def priority(self) -> int:
+        self.milieu.organism.stress(1)
+        return int(атр(self._current(), "priority", "0"))
+
+    @typhon_visible("Index of the differential cell style in the workbook.")
+    @property
+    def dxfId(self) -> int | None:
+        self.milieu.organism.stress(1)
+        value = атр(self._current(), "dxfId")
+        return int(value) if value is not None else None
+
+    stopIfTrue = _sheet_attribute("stopIfTrue", bool)
+
+    @typhon_visible("Comparison operator for a cellIs rule.")
+    @property
+    def operator(self) -> str | None:
+        self.milieu.organism.stress(1)
+        return атр(self._current(), "operator")
+
+    @operator.setter
+    def operator(self, value):
+        self.milieu.organism.stress(1)
+        if self.type != "cellIs" or _operand_count(value) != len(self.formula):
+            _отказ("replace the rule when changing its number of comparison operands")
+        задать(self._current(), "operator", value)
+
+    @typhon_visible("Comparison values as a list, e.g. ['0']. Assignable for cellIs.")
+    @property
+    def formula(self) -> list:
+        self.milieu.organism.stress(1)
+        return [_текст_узла(n) for n in _сдети(self._current(), "formula")]
+
+    @formula.setter
+    def formula(self, values):
+        self.milieu.organism.stress(1)
+        if self.type != "cellIs" or not isinstance(values, (tuple,list)) or len(values) != _operand_count(self.operator):
+            _отказ("use one value for a comparison or two for between and notBetween")
+        checked = [_rule_expression(self.milieu, v, "conditional format") for v in values]
+        root = self._current()
+        for node in _сдети(root, "formula"):
+            убрать(node)
+        for value in checked:
+            node = _сэл(root, "formula", None, текст_узел(value))
+            _insert_sheet_child(root, node, "formula", ("formula","extLst"))
+
+    @typhon_visible("Two or three scale colors in increasing order.")
+    @property
+    def colors(self) -> list:
+        self.milieu.organism.stress(1)
+        scale = _спервый(self._current(), "colorScale")
+        return [] if scale is None else [_цвет_из_узла(self.milieu, n) for n in _сдети(scale, "color")]
+
+    @colors.setter
+    def colors(self, values):
+        self.milieu.organism.stress(1)
+        scale = _спервый(self._current(), "colorScale")
+        if scale is None or not isinstance(values,(list,tuple)) or len(values) != len(_сдети(scale, "color")):
+            _отказ("provide a color for every existing scale point")
+        nodes = [_цвет_арг(self.milieu, v, "color")._xml(scale, "color") for v in values]
+        for old, new in zip(_сдети(scale, "color"), nodes):
+            old.attrs = new.attrs
+
+
+@typhon_type
+class ConditionalFormattingList:
+    TYPHON_DESCRIPTION = "Add rules to ranges, read ws.conditional_formatting['A1:B5'], or delete the range."
+
+    def __init__(self, milieu, sheet=None):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._sheet = sheet
+
+    def _groups(self):
+        root = self._sheet._корень()
+        self.milieu.organism.stress(1 + len(root.children))
+        return _сдети(root, "conditionalFormatting")
+
+    def _matching(self, ref):
+        return [g for g in self._groups() if _sqref(self.milieu, атр(g,"sqref")) == ref]
+
+    @typhon_iter
+    def _iter(self):
+        return [атр(g, "sqref") for g in self._groups()]
+
+    @typhon_len
+    def __len__(self):
+        return len(self._groups())
+
+    @typhon_getitem
+    def __getitem__(self, key):
+        self.milieu.organism.stress(1)
+        groups = self._matching(_sqref(self.milieu, key))
+        if not groups:
+            raise FacadeRefusal("key", key)
+        return [ConditionalRule(self.milieu, self._sheet, n) for g in groups for n in _сдети(g, "cfRule")]
+
+    @typhon_delitem
+    def __delitem__(self, key):
+        self.milieu.organism.stress(1)
+        groups = self._matching(_sqref(self.milieu, key))
+        if not groups:
+            raise FacadeRefusal("key", key)
+        for group in groups:
+            убрать(group)
+
+    @typhon_visible("Append a new rule to a cell range with the next free priority.")
+    def add(self, range_string: str, cfRule: "ConditionalRule") -> None:
+        self.milieu.organism.stress(1)
+        ref = _sqref(self.milieu, range_string)
+        if cfRule._sheet is not None:
+            _отказ("create a separate rule for each range")
+        groups = self._groups()
+        highest = 0
+        for g in groups:
+            self.milieu.organism.stress(1 + len(g.children))
+            for n in _сдети(g, "cfRule"):
+                highest = max(highest, int(атр(n,"priority","0")))
+        node = cfRule._node
+        match = self._matching(ref)
+        root = self._sheet._корень()
+        if cfRule._dxf:
+            styles = self._sheet._книга._стили_книги()
+            dxf = _сэл(styles.корень, "dxf")
+            for item in cfRule._dxf:
+                добавить(dxf, item._xml(styles.корень))
+            задать(node, "dxfId", styles._найти_или_добавить("dxfs", "dxf", dxf))
+        задать(node, "priority", highest + 1)
+        if match:
+            group = match[0]
+        else:
+            group = _сэл(root, "conditionalFormatting", {"sqref": ref})
+            _insert_sheet_child(root, group, "conditionalFormatting", _ПОРЯДОК_ЛИСТА)
+        _insert_sheet_child(group, node, "cfRule", ("cfRule","extLst"))
+        cfRule._sheet = self._sheet
+
+
+def _named_field(key, kind):
+    def read(self):
+        self.milieu.organism.stress(1)
+        return self._parts.get(key)
+
+    def write(self, value):
+        self.milieu.organism.stress(1)
+        if not isinstance(value, kind):
+            _не_тот_тип(key + " requires " + kind.__name__)
+        self._parts[key] = value
+
+    read.__annotations__ = {"return": kind.__name__ + " | None"}
+    return typhon_visible("Named style " + key + ". Set before adding the style.")(property(read, write))
+
+
+@typhon_type
+class NamedStyle:
+    TYPHON_QUALNAME = "openpyxl.styles.named_styles.NamedStyle"
+    TYPHON_DESCRIPTION = "Build a named cell style, register with wb.add_named_style(style), assign by name."
+
+    def __init__(self, milieu):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._parts = {}
+
+    @typhon_constructor
+    def _создать(self, name: str = "Normal", font: "Font" = None, fill: "PatternFill" = None,
+                 border: "Border" = None, alignment: "Alignment" = None, number_format: str = "General") -> None:
+        self.milieu.organism.stress(1)
+        if not name.strip() or len(name) > 255:
+            _отказ("provide a style name of 1 to 255 characters")
+        self._name = name
+        self._parts = {k:v for k,v in (("font",font),("fill",fill),("border",border),
+                                       ("alignment",alignment),("number_format",number_format)) if v is not None}
+
+    @typhon_visible("Name used in cell.style.")
+    @property
+    def name(self) -> str:
+        self.milieu.organism.stress(1)
+        return self._name
+
+    font = _named_field("font", Font)
+    fill = _named_field("fill", PatternFill)
+    border = _named_field("border", Border)
+    alignment = _named_field("alignment", Alignment)
+    number_format = _named_field("number_format", str)
+
+
+_NOTE_NS = "urn:schemas-microsoft-com:office:excel"
+_VML_NS = "urn:schemas-microsoft-com:vml"
+_NOTE_VML = ('<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" '
+             'xmlns:x="urn:schemas-microsoft-com:office:excel"><o:shapelayout v:ext="edit">'
+             '<o:idmap v:ext="edit" data="1"/></o:shapelayout>'
+             '<v:shapetype id="_x0000_t202" coordsize="21600,21600" o:spt="202" path="m,l,21600r21600,l21600,xe">'
+             '<v:stroke joinstyle="miter"/><v:path gradientshapeok="t" o:connecttype="rect"/></v:shapetype></xml>')
+
+
+def _note_parts(sheet, create=False):
+    """Treat classic notes and their VML shapes as a pair. Leave other formats intact."""
+    package = sheet._книга._живой()
+    ws = sheet._корень()
+    links = package.отношения(sheet._часть)
+    package.мост.stress(1 + len(links))
+    if any("threadedcomment" in role.lower() for _,role,_,_ in links):
+        _отказ("threaded comments cannot be edited as classic Excel notes")
+    ids = [rid for rid, role, _, _ in links if role == _RT + "comments"]
+    legacy = _спервый(ws, "legacyDrawing")
+    if not ids and not create:
+        return None
+    if not ids and legacy is None:
+        staged = package.пакет.new_fragment()
+        for spec, xml in (("xlsx.comments", '<comments xmlns="%s"><authors/><commentList/></comments>' % _S),
+                          ("xlsx.printDrawing", _NOTE_VML)):
+            template, mime, role = _ooxml.part_spec(spec, n="%d")
+            part = package.свободное_имя(template)
+            staged.add_part(part, mime, xml)
+            rid = staged.link_part(sheet._часть, role, part)
+            if role == "comments":
+                ids.append(rid)
+        package.пакет.attach_fragment(staged)
+        legacy = _спо_порядку(ws, "legacyDrawing", _ПОРЯДОК_ЛИСТА)
+        задать(legacy, "r:id", rid)
+    if len(ids) != 1 or legacy is None:
+        _отказ("cannot rewrite an unpaired legacy drawing or comments part")
+    drawing_id = атр(legacy, "r:id")
+    parts = [(package.цель(sheet._часть, key), key) for key in (ids[0], drawing_id)]
+    if not all(name and package.есть(name) for name,_ in parts):
+        _отказ("cannot resolve comments and note shapes")
+    notes, drawing = (package.корень(name) for name,_ in parts)
+    authors = _спервый(notes, "authors")
+    records = _спервый(notes, "commentList")
+    if authors is None or records is None:
+        _отказ("classic note needs a comment list and authors")
+    return authors, records, drawing, legacy, parts
+
+
+def _note_record(records, address):
+    return next((n for n in _сдети(records,"comment") if атр(n,"ref") == address), None)
+
+
+def _note_shape(drawing, cell):
+    cell.milieu.organism.stress(1 + len(drawing.children))
+    found = None
+    for node in дети(drawing):
+        if node.local() in ("shapelayout", "shapetype"):
+            continue
+        data = node.first_ns(_NOTE_NS, "ClientData")
+        if not node.matches(_VML_NS, "shape") or атр(data,"ObjectType") != "Note":
+            _отказ("legacy drawing contains other controls or shapes, refusing to change it")
+        row, col = data.first_ns(_NOTE_NS,"Row"), data.first_ns(_NOTE_NS,"Column")
+        if row is None or col is None:
+            _отказ("note shape has no cell address")
+        if (_текст_узла(row), _текст_узла(col)) == (str(cell._r-1), str(cell._c-1)):
+            if found is not None:
+                _отказ("multiple note shapes at " + cell.coordinate)
+            found = node
+    return found
+
+
+def _new_note_shape(drawing, cell):
+    if not any(атр(n,"id") == "_x0000_t202" for n in drawing.iter_ns(_VML_NS,"shapetype")):
+        _отказ("cannot add a note to an unsupported VML drawing")
+    used = {атр(n,"id") for n in дети(drawing)}
+    i = 1025
+    while "_x0000_s%d" % i in used:
+        cell.milieu.organism.stress(1)
+        i += 1
+    xml = ('<v:shape xmlns:v="%s" xmlns:x="%s" type="#_x0000_t202" id="_x0000_s%d" '
+           'style="position:absolute;margin-left:59pt;margin-top:1pt;width:108pt;height:59pt;visibility:hidden" '
+           'fillcolor="#ffffe1"><v:fill color2="#ffffe1"/><v:shadow on="t" color="black" obscured="t"/>'
+           '<v:textbox><div style="text-align:left"/></v:textbox>'
+           '<x:ClientData ObjectType="Note"><x:MoveWithCells/><x:SizeWithCells/>'
+           '<x:AutoFill>False</x:AutoFill><x:Row>%d</x:Row><x:Column>%d</x:Column></x:ClientData></v:shape>'
+           % (_VML_NS, _NOTE_NS, i, cell._r-1, cell._c-1))
+    return _ooxml.parse(xml, cell._лист._книга._живой().мост).first_element()
+
+
+def _note_read(cell):
+    cell._проверить()
+    state = _note_parts(cell._лист)
+    if state is None:
+        return None
+    authors, records = state[:2]
+    cell.milieu.organism.stress(len(records.children) + len(authors.children))
+    item = _note_record(records, cell.coordinate)
+    if item is None:
+        return None
+    idx = int(атр(item,"authorId","-1"))
+    people = _сдети(authors,"author")
+    if not 0 <= idx < len(people):
+        _отказ("note author is not present")
+    text = _спервый(item,"text")
+    if text is None:
+        _отказ("missing note text")
+    return _текст_узла(text), _текст_узла(people[idx])
+
+
+def _note_write(cell, value):
+    cell._проверить()
+    sheet = cell._лист
+    sheet._covered(cell._r,cell._c,writing=True)
+    if value is not None:
+        if not isinstance(value, Comment):
+            _не_тот_тип("assign a Comment or None")
+        text, author = value._read()
+        _оплатить(cell.milieu.organism, len(author)+len(text))
+    state = _note_parts(sheet, value is not None)
+    if state is None:
+        return
+    authors, records, drawing, legacy, parts = state
+    package = sheet._книга._живой()
+    for part, rid in parts:
+        _либа(package.пакет.check_part_owner, part, (sheet._часть, rid))
+    cell.milieu.organism.stress(1 + len(records.children) + len(authors.children))
+    item = _note_record(records, cell.coordinate)
+    shape = _note_shape(drawing, cell)
+    if (item is None) != (shape is None):
+        _отказ("note and drawing disagree at " + cell.coordinate)
+    if item is not None:
+        content = _спервый(item, "text")
+        if (content is None or len(дети(item)) != 1 or len(дети(content)) != 1 or
+                _спервый(content, "t") is None):
+            _отказ("rich or extended notes cannot be replaced with plain text")
+    if value is None:
+        if item is None:
+            return
+        убрать(item)
+        убрать(shape)
+        if not дети(records) and not list(drawing.iter_ns(_VML_NS, "shape")):
+            for part, rid in parts:
+                _либа(package.пакет.remove_part, part, (sheet._часть,rid))
+            убрать(legacy)
+        return
+    if item is None:
+        shape = _new_note_shape(drawing, cell)
+        добавить(drawing, shape)
+        item = добавить(records, _сэл(records, "comment", {"ref":cell.coordinate}))
+        content = добавить(item, _сэл(item, "text"))
+        добавить(content, _сэл(content, "t", {"xml:space":"preserve"}))
+    names = [_текст_узла(n) for n in _сдети(authors,"author")]
+    if author not in names:
+        добавить(authors, _сэл(authors,"author",None,текст_узел(author)))
+        names.append(author)
+    задать(item,"authorId",names.index(author))
+    задать_текст(_спервый(content, "t"), text)
+    cell._у()
+
+
+@typhon_type
+class Comment:
+    TYPHON_QUALNAME = "openpyxl.comments.Comment"
+    TYPHON_DESCRIPTION = "Classic plain-text cell note. Assign None to cell.comment to remove."
+
+    def __init__(self, milieu, cell=None):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._cell = cell
+
+    @typhon_constructor
+    def _создать(self, text: str, author: str) -> None:
+        self.milieu.organism.stress(1)
+        self._data = (text, author)
+
+    def _read(self):
+        if self._cell is None:
+            return self._data
+        data = _note_read(self._cell)
+        if data is None:
+            _отказ("this note has been removed")
+        return data
+
+    def _field(index):
+        def read(self):
+            self.milieu.organism.stress(1)
+            return self._read()[index]
+
+        def write(self, value):
+            self.milieu.organism.stress(1)
+            if not isinstance(value,str):
+                _не_тот_тип("note contents and author must be strings")
+            data = list(self._read())
+            data[index] = value
+            if self._cell is None:
+                self._data = tuple(data)
+            else:
+                replacement = Comment(self.milieu)
+                replacement._создать(*data)
+                _note_write(self._cell,replacement)
+        read.__annotations__ = {"return":str}
+        return typhon_visible("Note text or author. Assignable.")(property(read,write))
+
+    text = _field(0)
+    author = _field(1)
+    del _field
+
+
 @typhon_type
 class OpenpyxlModule:
     """Точка входа `openpyxl`. Подмодули `openpyxl.styles`, `openpyxl.utils`,
@@ -6303,7 +7991,87 @@ class OpenpyxlModule:
 
     TYPHON_MODULE = "openpyxl"
     TYPHON_EXPORTS = {"Workbook": Workbook, "Font": Font, "PatternFill": PatternFill,
-                      "Border": Border, "Side": Side, "Alignment": Alignment, "Color": Color, "Hyperlink": ExcelHyperlink}
+                      "Border": Border, "Side": Side, "Alignment": Alignment, "Color": Color, "Hyperlink": ExcelHyperlink,
+                      "TableStyleInfo": TableStyleInfo,
+                      "DataValidation": DataValidation,
+                      "NamedStyle": NamedStyle, "Comment": Comment,
+                      "Reference": Reference, "Image": Image}
+
+    table = _свойство_себя("table", "xlsx_more::Table and TableStyleInfo.", "OpenpyxlModule")
+
+    @typhon_visible("xlsx_more::Create Table(displayName='Sales', ref='A1:C8') for ws.add_table().")
+    def Table(self, displayName: str, ref: str) -> "ExcelTable":
+        self.milieu.organism.stress(1)
+        return ExcelTable(self.milieu, None, эл("table", {"xmlns": _S, "displayName": displayName,
+                                                        "ref": _sheet_ref(_диапазон(ref))}))
+
+
+    datavalidation = _свойство_себя("datavalidation", "xlsx_more::DataValidation for a worksheet.", "OpenpyxlModule")
+    formatting = _свойство_себя("formatting", "xlsx_more::Conditional formatting.", "OpenpyxlModule")
+    rule = _свойство_себя("rule", "xlsx_more::CellIsRule and ColorScaleRule.", "OpenpyxlModule")
+
+    @typhon_visible("xlsx_more::Comparison rule for ws.conditional_formatting.add(range, rule).")
+    def CellIsRule(self, operator: str, formula: list, stopIfTrue: bool = None,
+                   font: "Font" = None, border: "Border" = None, fill: "PatternFill" = None) -> "ConditionalRule":
+        self.milieu.organism.stress(1)
+        _operand_count(operator)
+        rule = ConditionalRule(self.milieu, None, эл("cfRule", {"xmlns": _S, "type":"cellIs", "operator":operator}))
+        rule._dxf = [v for v in (font, fill, border) if v is not None]
+        rule.formula = formula
+        rule.stopIfTrue = stopIfTrue
+        return rule
+
+    @typhon_visible("xlsx_more::Two or three color scale. Use min/max or numeric, percent and percentile thresholds.")
+    def ColorScaleRule(self, start_type: str, start_value: object = None, start_color: object = None,
+                       mid_type: str = None, mid_value: object = None, mid_color: object = None,
+                       end_type: str = None, end_value: object = None, end_color: object = None) -> "ConditionalRule":
+        self.milieu.organism.stress(1)
+        points = [(start_type,start_value,start_color)]
+        if any(v is not None for v in (mid_type, mid_value, mid_color)):
+            points.append((mid_type,mid_value,mid_color))
+        points.append((end_type,end_value,end_color))
+        scale = эл("colorScale")
+        node = эл("cfRule", {"xmlns": _S, "type": "colorScale"}, scale)
+        colors = []
+        for kind, value, color in points:
+            if kind not in ("min","max","num","percent","percentile","formula") or color is None:
+                _отказ("each point needs a supported type and a color")
+            attrs = {"type":kind}
+            if kind in ("min","max"):
+                if value is not None:
+                    _отказ("min and max use the data, omit their values")
+            elif kind == "formula":
+                attrs["val"] = _rule_expression(self.milieu, value, "scale formula")
+            else:
+                if _chart_number(value) is None or (kind != "num" and not 0 <= value <= 100):
+                    _отказ("numeric threshold required, percentages range from 0 to 100")
+                attrs["val"] = str(value)
+            добавить(scale, эл("cfvo", attrs))
+            colors.append(_цвет_арг(self.milieu, color, "color")._xml(scale,"color"))
+        for color in colors:
+            добавить(scale, color)
+        rule = ConditionalRule(self.milieu, None, node)
+        rule._dxf = []
+        return rule
+
+
+    named_styles = _свойство_себя("named_styles", "xlsx_more::NamedStyle for workbook cell styles.", "OpenpyxlModule")
+    comments = _свойство_себя("comments", "xlsx_more::Plain text Comment objects.", "OpenpyxlModule")
+
+    drawing = _свойство_себя("drawing", "xlsx_more::Worksheet images.", "OpenpyxlModule")
+    image = _свойство_себя("image", "xlsx_more::Image(path) for ws.add_image.", "OpenpyxlModule")
+    chart = _свойство_себя("chart", "xlsx_more::Reference, BarChart and LineChart.", "OpenpyxlModule")
+
+    @typhon_visible("xlsx_more::Create a column chart. Add data with chart.add_data(Reference(ws,...)).")
+    def BarChart(self) -> "ExcelChart":
+        self.milieu.organism.stress(1)
+        return ExcelChart(self.milieu, "bar")
+
+    @typhon_visible("xlsx_more::Create a line chart.")
+    def LineChart(self) -> "ExcelChart":
+        self.milieu.organism.stress(1)
+        return ExcelChart(self.milieu, "line")
+
     TYPHON_DESCRIPTION = (
         "Excel workbooks (.xlsx): openpyxl.Workbook() for a new one, openpyxl.load_workbook("
         "'in.xlsx', data_only=False) to open one. Cell styles as in openpyxl.styles (Font, "
@@ -6395,7 +8163,7 @@ MSO_CONNECTOR_TYPE = _перечень(
     _члены("Connector kind: %s.", STRAIGHT=1, ELBOW=2, CURVE=3, MIXED=-2))
 MSO_SHAPE_TYPE = _перечень(
     "MSO_SHAPE_TYPE", "Kinds of shapes, as pptx.enum.shapes.MSO_SHAPE_TYPE.",
-    _члены("Shape kind: %s.", AUTO_SHAPE=1, CHART=3, GROUP=6, LINE=9, PICTURE=13,
+    _члены("Shape kind: %s.", AUTO_SHAPE=1, CHART=3, FREEFORM=5, GROUP=6, LINE=9, PICTURE=13,
            PLACEHOLDER=14, TEXT_BOX=17, TABLE=19))
 PP_PLACEHOLDER = _перечень(
     "PP_PLACEHOLDER", "Placeholder kinds, as pptx.enum.shapes.PP_PLACEHOLDER.",
@@ -6440,11 +8208,11 @@ _ДИАГРАММЫ = {"COLUMN_CLUSTERED": (51, "bar", "col", False),
               "BAR_CLUSTERED": (57, "bar", "bar", False),
               "BAR_STACKED": (58, "bar", "bar", True),
               "LINE": (4, "line", None, False), "LINE_MARKERS": (65, "line", None, False),
-              "PIE": (5, "pie", None, False)}
+              "PIE": (5, "pie", None, False), "XY_SCATTER": (-4169, "scatter", None, False)}
 _ДИАГРАММА_ПО_ЗНАЧЕНИЮ = {з: (в, н, с) for з, в, н, с in _ДИАГРАММЫ.values()}
 XL_CHART_TYPE = _перечень(
     "XL_CHART_TYPE", "Chart kinds for shapes.add_chart(), as pptx.enum.chart.XL_CHART_TYPE: "
-    "COLUMN_CLUSTERED, COLUMN_STACKED, BAR_CLUSTERED, BAR_STACKED, LINE, LINE_MARKERS, PIE. "
+    "COLUMN_CLUSTERED, COLUMN_STACKED, BAR_CLUSTERED, BAR_STACKED, LINE, LINE_MARKERS, PIE, XY_SCATTER. "
     "Other kinds are restricted here.",
     {имя: (з, "Chart kind: %s." % имя.replace("_", " ").lower())
      for имя, (з, _в, _н, _с) in _ДИАГРАММЫ.items()})
@@ -6541,7 +8309,10 @@ def _новый_pptx(milieu):
     макетов с привычными именами и заполнителями."""
     данные = _заготовка(milieu, "pptx", '<presentation size="4:3"><slide layout="blank">'
                                         '</slide></presentation>')
-    пакет = _Пакет(milieu, данные)
+    return _Пакет(milieu, данные, prepare=_prepare_pptx)
+
+
+def _prepare_pptx(пакет):
     главная = пакет.пакет.main_document()
     # убрать единственный слайд заготовки
     корень = пакет.корень(главная)
@@ -6585,7 +8356,6 @@ def _новый_pptx(milieu):
                           "application/vnd.openxmlformats-officedocument.presentationml."
                           "tableStyles+xml")
         пакет.новое_отношение(главная, "tableStyles", "tableStyles.xml")
-    return пакет
 
 
 _МАРКЕРЫ = ("•", "–", "•", "–", "»", "•", "•", "•", "•")
@@ -6754,13 +8524,12 @@ class FillColor:
 
     TYPHON_DESCRIPTION = "A color: rgb (RGBColor) and theme_color (MSO_THEME_COLOR_INDEX)."
 
-    def __init__(self, milieu, владелец=None, порядок=None, ещё=(), line=None):
+    def __init__(self, milieu, владелец=None, порядок=None, line=None):
         self._line = line
         self.milieu = milieu
         self._typhon_handle = None
         self._в = владелец
         self._порядок = порядок
-        self._ещё = list(ещё)          # те, кому цвет ставится вместе (прогоны абзаца)
 
     @typhon_visible("RGBColor value or None. Assign RGBColor(r, g, b).")
     @property
@@ -6782,15 +8551,55 @@ class FillColor:
             ln = self._line._edit("fill", "solidFill")
             _ooxml.set_drawing_line_color(ln, tag.split(":")[1], value)
             return
-        for владелец in [self._в] + self._ещё:
-            у = владелец(True)
-            for лишнее in ("a:noFill", "a:gradFill", "a:pattFill", "a:blipFill"):
-                for д in дети(у, лишнее):
-                    убрать(д)
-            з = по_порядку(у, "a:solidFill", self._порядок)
-            for д in list(дети(з)):
-                убрать(д)
-            добавить(з, эл(tag, {"val": value}))
+        у = self._в(True)
+        for kind in ("a:noFill", "a:gradFill", "a:pattFill", "a:blipFill", "a:grpFill"):
+            for other in дети(у, kind):
+                убрать(other)
+        fill = по_порядку(у, "a:solidFill", self._порядок)
+        for old in дети(fill):
+            убрать(old)
+        добавить(fill, эл(tag, {"val": value}))
+
+    @typhon_visible("Remove the local solid color and inherit the default.")
+    def inherit(self) -> None:
+        self.milieu.organism.stress(1)
+        if self._line is not None:
+            self._line._edit("fill", None)
+            return
+        local = первый(self._в(False), "a:solidFill")
+        if local is not None:
+            убрать(local)
+
+    def _color_node(self):
+        fill = первый(self._в(False), "a:solidFill")
+        return первый(fill, "a:srgbClr") or первый(fill, "a:schemeClr")
+
+    @typhon_visible("Local color brightness from -1 to 1. Set rgb or theme_color first. Zero clears it.")
+    @property
+    def brightness(self) -> float:
+        self.milieu.organism.stress(1)
+        node = self._color_node()
+        off = первый(node, "a:lumOff")
+        if off is not None:
+            return int(атр(off, "val")) / 100000
+        return (int(атр(первый(node, "a:lumMod"), "val", "100000")) - 100000) / 100000
+
+    @brightness.setter
+    def brightness(self, value):
+        self.milieu.organism.stress(1)
+        if type(value) not in (float, int) or not -1 <= value <= 1:
+            _отказ("brightness must be a number from -1 to 1")
+        node = self._color_node()
+        if node is None:
+            _отказ("set rgb or theme_color before brightness")
+        for tag in ("a:lumMod", "a:lumOff"):
+            for old in дети(node, tag):
+                убрать(old)
+        offset = round(100000 * value)
+        if offset:
+            добавить(node, эл("a:lumMod", {"val": str(100000 - abs(offset))}))
+        if offset > 0:
+            добавить(node, эл("a:lumOff", {"val": str(offset)}))
 
     @typhon_visible("PowerPoint theme slot from MSO_THEME_COLOR_INDEX, or None.")
     @property
@@ -6813,12 +8622,14 @@ class TextRun:
 
     element = _xml_property(lambda obj: obj._пр, lambda obj: obj._у)
 
+    _у = _owned_node(lambda obj: obj._пр)
+
     def __init__(self, milieu, презентация=None, часть=None, узел=None):
         self.milieu = milieu
         self._typhon_handle = None
         self._пр = презентация
         self._часть = часть
-        self._у = узел
+        self._node = узел
 
     def _rpr(self, создать):
         rpr = первый(self._у, "a:rPr")
@@ -6856,37 +8667,105 @@ class TextRun:
 
 @typhon_type
 class Hyperlink:
-    TYPHON_DESCRIPTION = "Link of a run: address."
+    TYPHON_DESCRIPTION = "External URL on a shape or text run. Set address to None to clear."
 
-    def __init__(self, milieu, прогон=None):
+    def __init__(self, milieu, owner=None):
         self.milieu = milieu
         self._typhon_handle = None
-        self._р = прогон
+        self._owner = owner
 
-    @typhon_visible("Link URL, or None. Assignable.")
+    def _context(self, create):
+        obj = self._owner
+        package = obj._пр._живой()
+        part = package.владелец(obj._у)
+        if isinstance(obj, Shape):
+            node = _cnvpr(obj._у)
+            order = ("a:hlinkClick", "a:hlinkHover", "a:extLst")
+        else:
+            node = obj._rpr(create)
+            order = _ПОРЯДОК_RPR_A
+        return package, part, node, order
+
+    @typhon_visible("External URL or None. Assignable.")
     @property
     def address(self) -> str | None:
         self.milieu.organism.stress(1)
-        rpr = self._р._rpr(False)
-        с = первый(rpr, "a:hlinkClick") if rpr is not None else None
-        if с is None:
-            return None
-        for r, _т, цель, _м in self._р._пр._живой().отношения(self._р._часть):
-            if r == атр(с, "r:id"):
-                return цель
-        return None
+        package, part, node, _ = self._context(False)
+        rid = атр(первый(node, "a:hlinkClick"), "r:id")
+        return next((url for r, role, url, mode in package.отношения(part)
+                     if r == rid and role == _RT + "hyperlink" and mode == "External"), None)
 
     @address.setter
-    def address(self, значение):
+    def address(self, value):
         self.milieu.organism.stress(1)
-        rpr = self._р._rpr(True)
-        for с in дети(rpr, "a:hlinkClick"):
-            убрать(с)
-        if значение is None:
+        if value is not None and not isinstance(value, str):
+            _не_тот_тип("hyperlink address must be a string or None")
+        package, part, node, order = self._context(bool(value))
+        if node is None:
             return
-        rid = self._р._пр._живой().новое_отношение(self._р._часть, "hyperlink",
-                                                    значение, внешнее=True)
-        задать(по_порядку(rpr, "a:hlinkClick", _ПОРЯДОК_RPR_A), "r:id", rid)
+        old = первый(node, "a:hlinkClick")
+        previous = атр(old, "r:id")
+        if value:
+            rid = next((r for r, role, url, mode in package.отношения(part)
+                        if role == _RT + "hyperlink" and mode == "External" and url == value), None)
+            if rid is None:
+                rid = package.новое_отношение(part, "hyperlink", value, внешнее=True)
+            link = по_порядку(node, "a:hlinkClick", order)
+            задать(link, "r:id", rid)
+            задать(link, "action", None)
+        elif old is not None:
+            убрать(old)
+        _release_hyperlinks(package, part, {previous})
+
+
+@typhon_type
+class ActionSetting:
+    TYPHON_DESCRIPTION = "Shape click action."
+
+    def __init__(self, milieu, shape=None):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._shape = shape
+
+    @typhon_visible("Shape link, independent of text links.")
+    @property
+    def hyperlink(self) -> "Hyperlink":
+        self.milieu.organism.stress(1)
+        return Hyperlink(self.milieu, self._shape)
+
+
+@typhon_type
+class ShadowFormat:
+    TYPHON_DESCRIPTION = "DrawingML shadow inheritance."
+
+    def __init__(self, milieu, shape=None):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._shape = shape
+
+    @typhon_visible("True uses theme effects. False blocks them with an empty effect list.")
+    @property
+    def inherit(self) -> bool:
+        self.milieu.organism.stress(1)
+        props = self._shape._сппр(False)
+        return all(первый(props, tag) is None for tag in ("a:effectLst", "a:effectDag"))
+
+    @inherit.setter
+    def inherit(self, value):
+        self.milieu.organism.stress(1)
+        if not isinstance(value, bool):
+            _не_тот_тип("inherit must be a boolean")
+        if value == self.inherit:
+            return
+        props = self._shape._сппр()
+        if not value:
+            по_порядку(props, "a:effectLst", _ПОРЯДОК_SPPR)
+            return
+        effects = первый(props, "a:effectLst")
+        if effects is None or any(_имя_тега(n) not in ("a:outerShdw", "a:innerShdw", "a:prstShdw")
+                                  for n in дети(effects)):
+            _отказ("restoring inheritance would discard other local effects")
+        убрать(effects)
 
 
 @typhon_type
@@ -6897,12 +8776,14 @@ class TextParagraph:
 
     element = _xml_property(lambda obj: obj._пр, lambda obj: obj._у)
 
+    _у = _owned_node(lambda obj: obj._пр)
+
     def __init__(self, milieu, презентация=None, часть=None, узел=None):
         self.milieu = milieu
         self._typhon_handle = None
         self._пр = презентация
         self._часть = часть
-        self._у = узел
+        self._node = узел
 
     def _ppr(self, создать=True):
         ppr = первый(self._у, "a:pPr")
@@ -6990,10 +8871,10 @@ class TextParagraph:
             _отказ("alignment must be a PP_ALIGN value")
         задать(self._ppr(), "algn", None if значение is None else _АЛГН[значение])
 
-    @typhon_visible("Default font of the paragraph's text; setting it also formats the "
-                    "runs already there.")
+    @typhon_visible("Default font only. A run with a local property keeps it. Use None to inherit, "
+                    "color.inherit() for text color, fit_text for uniform sizing.")
     @property
-    def font(self) -> "ParagraphFont":
+    def font(self) -> "TextFont":
         self.milieu.organism.stress(1)
 
         def rpr(создать):
@@ -7003,9 +8884,8 @@ class TextParagraph:
             у = первый(ppr, "a:defRPr")
             if у is None and создать:
                 у = по_порядку(ppr, "a:defRPr", _ПОРЯДОК_PPR_A)
-            # кегль и цвет абзаца в python-pptx касаются и его прогонов
             return у
-        return ParagraphFont(self.milieu, rpr, self)
+        return TextFont(self.milieu, rpr)
 
     def _интервал(self, тег):
         у = первый(self._ppr(False) or эл("a:pPr"), тег)
@@ -7066,49 +8946,6 @@ class TextParagraph:
 
 
 @typhon_type
-class ParagraphFont(TextFont):
-    """Шрифт абзаца у python-pptx пишется в pPr/defRPr И (кегль, цвет, жирность) в каждый
-    прогон абзаца — иначе PowerPoint показывает прогоны своим шрифтом. Делаем так же."""
-
-    TYPHON_DESCRIPTION = (
-        ("Default character formatting of a paragraph: name, size, bold, italic, underline,"
-        " color.rgb. Applies to its runs too."))
-
-    def __init__(self, milieu, rpr=None, абзац=None):
-        super().__init__(milieu, rpr)
-        self._абзац = абзац
-
-    def _прогоны(self):
-        return [TextFont(self.milieu, lambda создать, у=у: у)
-                for у in [первый(р, "a:rPr") or добавить(р, эл("a:rPr", {"lang": "en-US"}), 0)
-                          for р in дети(self._абзац._у, "a:r")]]
-
-    def _задать_лог(self, имя, значение):
-        super()._задать_лог(имя, значение)
-        for ш in self._прогоны():
-            TextFont._задать_лог(ш, имя, значение)
-
-    @typhon_visible("Text color of the paragraph and its runs: color.rgb = RGBColor(...).")
-    @property
-    def color(self) -> "FillColor":
-        self.milieu.organism.stress(1)
-        return FillColor(self.milieu, self._rpr, _ПОРЯДОК_RPR_A,
-                         [ш._rpr for ш in self._прогоны()])
-
-
-for _имя_св in ("size", "name", "underline"):
-    def _обёртка(имя):
-        базовое = getattr(TextFont, имя)
-
-        def поставить(self, значение):
-            базовое.fset(self, значение)
-            for ш in self._прогоны():
-                базовое.fset(ш, значение)
-        return property(базовое.fget, поставить)
-    setattr(ParagraphFont, _имя_св, _обёртка(_имя_св))
-
-
-@typhon_type
 class TextFrame:
     TYPHON_QUALNAME = "pptx.text.text.TextFrame"
     TYPHON_DESCRIPTION = (
@@ -7117,12 +8954,14 @@ class TextFrame:
 
     element = _xml_property(lambda obj: obj._пр, lambda obj: obj._у)
 
+    _у = _owned_node(lambda obj: obj._пр)
+
     def __init__(self, milieu, презентация=None, часть=None, узел=None):
         self.milieu = milieu
         self._typhon_handle = None
         self._пр = презентация
         self._часть = часть
-        self._у = узел          # p:txBody или a:txBody
+        self._node = узел          # p:txBody или a:txBody
 
     def _абзацы(self):
         return дети(self._у, "a:p")
@@ -7467,7 +9306,7 @@ def _drawing_descendants(root, budget):
             stack.extend(reversed(node.elements()))
 
 
-def _connection_site(geometry, bounds, transform, index):
+def _connection_site(geometry, bounds, transform, index, rotation=None):
     preset = атр(geometry, "prst")
     guides = {}
     values = первый(geometry, "a:avLst")
@@ -7479,21 +9318,53 @@ def _connection_site(geometry, bounds, transform, index):
     if type(index) is not int or not 0 <= index < len(points):
         _отказ("invalid connection site for %s (%d sites)" % (preset, len(points)))
     xf = transform
-    return _viz.shape_connection_point(bounds, index, int(атр(xf, "rot", "0")) / 60000.0,
+    if rotation is None:
+        rotation = int(атр(xf, "rot", "0")) / 60000.0
+    return _viz.shape_connection_point(bounds, index, rotation,
         bool(_viz.xml_bool(атр(xf, "flipH"))), bool(_viz.xml_bool(атр(xf, "flipV"))), preset, guides)
 
 
-def _bound_connector_frame(node, bounds, position, begin, budget):
+def _connector_ends(node, bounds, budget):
     data = _viz.parse_connector(node, budget=budget)
     data.rect = bounds
     path = _viz.connector_path(data)
     if not path:
         _отказ("connector has no editable preset path")
-    start, end = (position, path[-1]) if begin else (path[0], position)
-    return _viz.connector_frame(start, end, data.rotation)
+    return [path[0], path[-1]], data.rotation
 
 
-def _write_sheet_anchor(anchor, grid, rect):
+def _bound_connector_frame(node, bounds, position, begin, budget):
+    ends, rotation = _connector_ends(node, bounds, budget)
+    ends[0 if begin else 1] = position
+    return _viz.connector_frame(*ends, rotation)
+
+
+def _write_drawing_bounds(transform, rect):
+    off = по_порядку(transform, "a:off", ("a:off", "a:ext"))
+    ext = по_порядку(transform, "a:ext", ("a:off", "a:ext"))
+    for node, key, value in zip((off, off, ext, ext), ("x", "y", "cx", "cy"), rect):
+        задать(node, key, str(value))
+
+
+def _write_connector_frame(transform, frame):
+    rect, flip_h, flip_v = frame
+    _write_drawing_bounds(transform, rect)
+    задать(transform, "flipH", "1" if flip_h else None)
+    задать(transform, "flipV", "1" if flip_v else None)
+
+
+def _attached_frame(ends, angle, sites, geometry, bounds, transform, rotation):
+    for i, site in sites:
+        ends[i] = _connection_site(geometry, bounds, transform, int(атр(site, "idx", "0")), rotation)
+    return _viz.connector_frame(*ends, angle)
+
+
+def _attached_sites(nv, target_id):
+    return [(i, site) for i, tag in enumerate(("a:stCxn", "a:endCxn"))
+            if (site := первый(nv, tag)) is not None and атр(site, "id") == target_id]
+
+
+def _write_sheet_anchor(anchor, grid, rect, budget):
     """Сохранить привязку к ячейкам при смене геометрии."""
     x, y, w, h = rect
     pos = первый(anchor, "xdr:pos")
@@ -7508,18 +9379,16 @@ def _write_sheet_anchor(anchor, grid, rect):
         marker = первый(anchor, tag)
         if marker is None:
             continue
-        for axis, coord, origin in (("col", px, grid.col_x), ("row", py, grid.row_y)):
+        for axis, coord in (("col", px), ("row", py)):
             cell = первый(marker, "xdr:" + axis)
-            number = int(_ooxml.text_of(cell))
+            number, delta = grid.marker(axis, coord, budget=budget)
+            задать_текст(cell, str(number))
             offset = по_порядку(marker, "xdr:" + axis + "Off",
                                 ("xdr:col", "xdr:colOff", "xdr:row", "xdr:rowOff"))
-            offset.children.clear()
-            добавить(offset, текст_узел(str(coord - round(origin(number + 1) * EMU_PT))))
+            задать_текст(offset, str(delta))
 
 
-def _write_connection_site(transform, flip_h, flip_v, nv, begin, target_id, index):
-    задать(transform, "flipH", "1" if flip_h else None)
-    задать(transform, "flipV", "1" if flip_v else None)
+def _write_connection_site(nv, begin, target_id, index):
     site = по_порядку(nv, "a:stCxn" if begin else "a:endCxn",
                      ("a:cxnSpLocks", "a:stCxn", "a:endCxn", "a:extLst"))
     задать(site, "id", str(target_id))
@@ -7528,7 +9397,8 @@ def _write_connection_site(transform, flip_h, flip_v, nv, begin, target_id, inde
 
 @typhon_type
 class DrawingShape:
-    TYPHON_DESCRIPTION = "An editable native Word or Excel drawing object. Inspect preset, shape_id, adjustments and element."
+    TYPHON_DESCRIPTION = ("An editable Word or Excel drawing. Dimensions are local to the canvas, sheet or group. "
+                          "Edit name, left, top, width, height, rotation, line, adjustments. Shapes also have fill and text.")
     element = _xml_property(lambda obj: obj._document, lambda obj: obj._node)
 
     def __init__(self, milieu, document=None, node=None, sheet=None):
@@ -7551,9 +9421,7 @@ class DrawingShape:
     @typhon_visible("Native object ID within its drawing.")
     @property
     def shape_id(self) -> int:
-        self._document._живой().владелец(self._node)
-        identity = self._node.find_ns(self._node.ns(), "cNvPr")
-        return int(атр(identity, "id", "0"))
+        return int(атр(self._identity(), "id", "0"))
 
     @typhon_visible("Indexed adjustments. Set adjustments[i] or call adjustments.reset(i).")
     @property
@@ -7570,7 +9438,77 @@ class DrawingShape:
         self.milieu.organism.stress(1)
         return LineFormat(self.milieu, self._sp_properties)
 
-    @typhon_visible("Rotation in degrees. For a three-segment elbow with a horizontal middle, set 90 before attaching both ends.")
+    def _identity(self, required=True):
+        self._document._живой().владелец(self._node)
+        holder = self._node
+        if self._node.ns() == _XML_NS_MAP["xdr"]:
+            holder = первый(self._node, "xdr:nvCxnSpPr" if self._node.local() == "cxnSp" else "xdr:nvSpPr")
+        identity = holder.first_ns(self._node.ns(), "cNvPr") if holder is not None else None
+        if required and identity is None:
+            _отказ("this drawing has no nonvisual identity")
+        return identity
+
+    @typhon_visible("Name in the drawing container. Assignable.")
+    @property
+    def name(self) -> str:
+        return атр(self._identity(), "name", "")
+
+    @name.setter
+    def name(self, value):
+        _оплатить_текст(self.milieu.organism, value)
+        задать(self._identity(), "name", value)
+
+    def _connector_properties(self):
+        return (первый(self._node, "wps:cNvCnPr") or
+                первый(первый(self._node, "xdr:nvCxnSpPr"), "xdr:cNvCxnSpPr"))
+
+    def _require_shape(self):
+        self._document._живой().владелец(self._node)
+        if self._connector_properties() is not None or self._node.local() == "cxnSp":
+            _отказ("connectors have no text or shape fill, use line for the stroke")
+
+    @typhon_visible("Fill of this Word or Excel shape. Use fill.solid() and fill.fore_color.rgb.")
+    @property
+    def fill(self) -> "FillFormat":
+        self._require_shape()
+        return FillFormat(self.milieu, self._sp_properties)
+
+    @typhon_visible("Plain text of a Word or Excel shape. Assigning replaces the text. Newlines start paragraphs.")
+    @property
+    def text(self) -> str:
+        self._require_shape()
+        if self._sheet is not None:
+            body = первый(self._node, "xdr:txBody")
+            return "\n".join(_текст_абзаца_a(p) for p in дети(body, "a:p")) if body is not None else ""
+        body = первый(первый(self._node, "wps:txbx"), "w:txbxContent")
+        return "\n".join(p.text for p in _word_content(self._document, body, {"w:p": Paragraph}))
+
+    @text.setter
+    def text(self, value):
+        self._require_shape()
+        if not isinstance(value, str):
+            _не_тот_тип("shape text must be a string")
+        _оплатить_текст(self.milieu.organism, value)
+        if self._sheet is not None:
+            part = self._document._живой().владелец(self._node)
+            body = первый(self._node, "xdr:txBody")
+            if body is None:
+                body = добавить(self._node, эл("xdr:txBody", None, эл("a:bodyPr"), эл("a:lstStyle"), эл("a:p")))
+            TextFrame(self.milieu, self._document, part, body).text = value
+            return
+        if первый(self._node, "wps:linkedTxbx") is not None:
+            _отказ("cannot replace a linked Word text box")
+        box = по_порядку(self._node, "wps:txbx",
+                         ("wps:cNvPr", "wps:cNvSpPr", "wps:spPr", "wps:style", "wps:extLst", "wps:txbx", "wps:bodyPr"))
+        old = первый(box, "w:txbxContent")
+        if old is not None:
+            убрать(old)
+        body = добавить(box, эл("w:txbxContent"), 0)
+        for line in value.split("\n"):
+            run = добавить(добавить(body, эл("w:p")), эл("w:r"))
+            _append_run_text(run, line)
+
+    @typhon_visible("Rotation in degrees. For an elbow with a horizontal middle, set 90 before attaching both ends.")
     @property
     def rotation(self) -> float:
         xf = первый(self._sp_properties(False), "a:xfrm")
@@ -7578,60 +9516,131 @@ class DrawingShape:
 
     @rotation.setter
     def rotation(self, value):
-        degrees = _число(value, "rotation")
+        degrees = _ooxml.deg60k(_число(value, "rotation")) / 60000
+        if self.rotation != degrees:
+            self._set_geometry(rotation=degrees)
+
+    def _anchor(self):
+        parent = self._node.parent
+        if parent.ns() == _XML_NS_MAP["xdr"] and parent.local().endswith("Anchor"):
+            return parent
+        return None
+
+    def _container(self):
+        parent = self._node.parent
+        return parent.parent if self._anchor() is not None else parent
+
+    def _grid(self, *, related=False):
+        package = self._document._живой()
+        package.владелец(self._node)
+        anchor = self._anchor()
+        if self._sheet is None or anchor is None:
+            return None
+        if anchor.local() == "absoluteAnchor":
+            if not related:
+                return None
+            root = self._container()
+            package.мост.stress(1 + len(root.children))
+            if not any(n.local() in ("oneCellAnchor", "twoCellAnchor") for n in root.elements()):
+                return None
+        styles = self._document._часть_вида("styles")
+        table = _viz.parse_styles(package.дерево(styles) if styles else None, package.мост)
+        return _viz.parse_sheet_geometry(self._sheet._дерево(), _viz._max_digit_px(table),
+                                         budget=package.мост, dimensions_only=True)
+
+    def _bounds(self, grid):
+        xf = первый(self._sp_properties(False), "a:xfrm")
+        off, ext = первый(xf, "a:off"), первый(xf, "a:ext")
+        anchor = self._anchor()
+        if anchor is not None and (not self.rotation or off is None or ext is None):
+            box = _viz.sheet_anchor_box(anchor, grid)
+            if box is None:
+                _отказ("worksheet drawing has an incomplete anchor")
+            return tuple(round(v * EMU_PT) for v in box)
+        if off is None or ext is None:
+            _отказ("drawing bounds are missing")
+        return tuple(int(атр(n, k)) for n, k in ((off, "x"), (off, "y"), (ext, "cx"), (ext, "cy")))
+
+    def _write_frame(self, grid, bounds, frame=None):
         props = self._sp_properties(True)
         if props is None:
             _отказ("drawing shape has no shape properties")
         xf = по_порядку(props, "a:xfrm", _ПОРЯДОК_SPPR)
-        задать(xf, "rot", str(_ooxml.deg60k(degrees)))
+        if frame is None:
+            _write_drawing_bounds(xf, bounds)
+        else:
+            _write_connector_frame(xf, frame)
+        if self._anchor() is not None:
+            _write_sheet_anchor(self._anchor(), grid, bounds, self._document._живой().мост)
+        return xf
 
-    def _container(self):
-        parent = self._node.parent
-        return parent.parent if parent.ns() == _XML_NS_MAP["xdr"] and parent.local().endswith("Anchor") else parent
+    def _set_geometry(self, index=None, length=None, rotation=None):
+        grid = self._grid(related=True)
+        bounds = list(self._bounds(grid))
+        if index is not None:
+            if length is None or (index >= 2 and length < 0):
+                _отказ("drawing coordinates require lengths and dimensions cannot be negative")
+            if bounds[index] == length:
+                return
+            bounds[index] = length
+        nv = self._connector_properties()
+        if nv is not None and (первый(nv, "a:stCxn") is not None or первый(nv, "a:endCxn") is not None):
+            _отказ("cannot move an attached connector independently of its shapes")
+        budget = self._document._живой().мост
+        updates = []
+        if nv is None:
+            target_id = атр(self._identity(False), "id")
+            for node in _drawing_descendants(self._container(), budget) if target_id is not None else ():
+                if _имя_тега(node) not in ("wps:wsp", "xdr:cxnSp"):
+                    continue
+                edge = DrawingShape(self.milieu, self._document, node, self._sheet)
+                if edge._container() is not self._container():
+                    continue
+                sites = _attached_sites(edge._connector_properties(), target_id)
+                if sites:
+                    ends = _connector_ends(node, edge._bounds(grid), budget)
+                    xf = первый(self._sp_properties(False), "a:xfrm")
+                    frame = _attached_frame(*ends, sites, self._geometry(), bounds, xf, rotation)
+                    updates.append((edge, frame))
+        xf = self._write_frame(grid, bounds)
+        if rotation is not None:
+            задать(xf, "rot", str(round(rotation * 60000)))
+        for edge, frame in updates:
+            edge._write_frame(grid, frame[0], frame)
+
+    def _dimension(index, name):
+        def read(self):
+            return self._bounds(self._grid())[index]
+
+        def write(self, value):
+            self._set_geometry(index, _длина(value, name))
+
+        read.__annotations__ = {"return": int}
+        return typhon_visible("Drawing %s as a length, relative to the canvas, worksheet or enclosing group." % name)(
+            _length_property(read, write))
+
+    left = _dimension(0, "left")
+    top = _dimension(1, "top")
+    width = _dimension(2, "width")
+    height = _dimension(3, "height")
+    del _dimension
 
     def _connect(self, shape, index, begin):
         geo = self._geometry()
         target_geo = shape._geometry()
         if self._container() is not shape._container():
             _отказ("target shape must belong to the same drawing container")
-        nv = первый(self._node, "wps:cNvCnPr") or первый(первый(self._node, "xdr:nvCxnSpPr"), "xdr:cNvCxnSpPr")
-        if nv is None or geo is None or target_geo is None:
+        nv = self._connector_properties()
+        if nv is None or geo is None or target_geo is None or shape._connector_properties() is not None:
             _отказ("binding requires a preset connector and preset target shape")
-        transform = первый(geo.parent, "a:xfrm")
+        grid = self._grid(related=True)
         target_xf = первый(target_geo.parent, "a:xfrm")
-        anchor = self._node.parent
-        sheet_anchor = anchor.ns() == _XML_NS_MAP["xdr"] and anchor.local().endswith("Anchor")
-        grid = None
-        target_anchor = shape._node.parent
-        cell_anchors = ("oneCellAnchor", "twoCellAnchor")
-        if any(n.ns() == _XML_NS_MAP["xdr"] and n.local() in cell_anchors for n in (anchor, target_anchor)):
-            package = self._document._живой()
-            styles = self._document._часть_вида("styles")
-            table = _viz.parse_styles(package.дерево(styles) if styles else None, package.мост)
-            grid = _viz.parse_sheet_geometry(self._sheet._дерево(), _viz._max_digit_px(table), budget=package.мост)
-        def local_bounds(xf, parent):
-            off, ext = первый(xf, "a:off"), первый(xf, "a:ext")
-            if off is not None and ext is not None:
-                return tuple(int(атр(n, k)) for n, k in ((off, "x"), (off, "y"), (ext, "cx"), (ext, "cy")))
-            if parent.ns() == _XML_NS_MAP["xdr"] and parent.local().endswith("Anchor"):
-                box = _viz.sheet_anchor_box(parent, grid)
-                if box is not None:
-                    return tuple(round(v * EMU_PT) for v in box)
-            _отказ("drawing bounds are missing")
-        target_bounds = local_bounds(target_xf, target_anchor)
-        position = _connection_site(target_geo, target_bounds, target_xf, index)
-        rect, flip_h, flip_v = _bound_connector_frame(self._node, local_bounds(transform, anchor),
-                                                     position, begin, self._document._живой().мост)
+        position = _connection_site(target_geo, shape._bounds(grid), target_xf, index)
+        frame = _bound_connector_frame(self._node, self._bounds(grid), position, begin,
+                                       self._document._живой().мост)
         target_id = shape.shape_id
-        if transform is None:
-            transform = добавить(geo.parent, эл("a:xfrm"), 0)
-        off = по_порядку(transform, "a:off", ("a:off", "a:ext"))
-        ext = по_порядку(transform, "a:ext", ("a:off", "a:ext"))
-        for node, key, value in zip((off, off, ext, ext), ("x", "y", "cx", "cy"), rect):
-            задать(node, key, str(value))
-        if sheet_anchor:
-            _write_sheet_anchor(anchor, grid, rect)
-        _write_connection_site(transform, flip_h, flip_v, nv, begin, target_id, index)
+        self._write_frame(grid, frame[0], frame)
+        _write_connection_site(nv, begin, target_id, index)
 
     @typhon_visible("Bind the start of this connector to a numbered site on a drawing shape.")
     def begin_connect(self, shape: "DrawingShape", cxn_pt_idx: int) -> None:
@@ -7734,6 +9743,40 @@ class DrawingShapes:
             sid = max(sid, int(атр(identity, "id", "0")) + 1)
         return sid
 
+    def _place(self, obj, anchor):
+        row, col = _разобрать_адрес(obj.anchor if anchor is None else anchor)
+        package = self._document._живой()
+        image = isinstance(obj, Image)
+        unit = 9525 if image else 360000
+        cx, cy = round(obj.width * unit), round(obj.height * unit)
+        if min(cx, cy) <= 0:
+            _отказ("drawing dimensions must be positive")
+        if image:
+            kind, data, _, _, _ = _подготовить_рисунок(self.milieu, package, obj._data, cx, cy, "raster")
+        else:
+            data = _либа(obj._model(self._sheet).to_xml, package.мост)
+        sid = self._next_id()
+        root = self._root(True)
+        owner = package.владелец(root)
+        staged = package.пакет.new_fragment()
+        if image:
+            ext, mime = _ВИДЫ_КАРТИНОК[kind]
+            part = staged.add_blob(data, ext, mime, root="xl")
+            rid = staged.link_part(owner, "image", part)
+            xml = _ooxml.picture("xdr", sid, "Picture %d" % sid, _ooxml.xfrm_emu(0, 0, cx, cy),
+                                 rid, no_nvpr=True, budget=package.мост)
+        else:
+            template, mime, role = _ooxml.part_spec("xlsx.chart", n="%d")
+            part = package.свободное_имя(template)
+            staged.add_part(part, mime, data)
+            rid = staged.link_part(owner, role, part)
+            xml = _ooxml.graphic_frame("xdr", sid, "Chart %d" % sid, _ooxml.xfrm_emu(0, 0, 0, 0),
+                                       "chart", _ooxml.chart_reference("xdr", rid), package.мост)
+        xml = _ooxml.sheet_anchor(col - 1, row - 1, cx, cy, xml, package.мост)
+        item = _ooxml.parse(_ooxml.ensure_ns_declared(xml), package.мост).first_element()
+        package.пакет.attach_fragment(staged)
+        self._append(root, item)
+
     def _insert(self, xml, bounds):
         package = self._document._живой()
         node = _ooxml.parse(_ooxml.ensure_ns_declared(xml), package.мост).first_element()
@@ -7746,9 +9789,12 @@ class DrawingShapes:
                       node, эл("xdr:clientData"))
         else:
             item = node
+        self._append(root, item)
+        return DrawingShape(self.milieu, self._document, node, self._sheet)
+
+    def _append(self, root, item):
         tail = root.first_ns(root.ns(), "extLst")
         добавить(root, item, root.children.index(tail) if tail is not None else None)
-        return DrawingShape(self.milieu, self._document, node, self._sheet)
 
 
 @typhon_type
@@ -7763,12 +9809,14 @@ class Shape:
 
     element = _xml_property(lambda obj: obj._пр, lambda obj: obj._у)
 
+    _у = _owned_node(lambda obj: obj._пр)
+
     def __init__(self, milieu, презентация=None, слайд=None, узел=None):
         self.milieu = milieu
         self._typhon_handle = None
         self._пр = презентация
         self._сл = слайд               # Slide или SlideLayout (у них есть _часть)
-        self._у = узел
+        self._node = узел
 
     @typhon_visible("Geometry adjustments, including connector bends. Read or set adjustments[0].")
     @property
@@ -7811,14 +9859,45 @@ class Shape:
         return (int(атр(off, "x", "0")), int(атр(off, "y", "0")),
                 int(атр(ext, "cx", "0")), int(атр(ext, "cy", "0")))
 
+    def _attached_frames(self, bounds, rotation):
+        """Validate all sites before changing either an owner or a connector."""
+        package = self._пр._живой()
+        package.владелец(self._у)
+        if isinstance(self, Connector):
+            if any(self._site(i) is not None for i in (0, 1)):
+                _отказ("disconnect attached ends before changing the whole connector frame")
+            return []
+        parent = self._у.parent
+        target_id = str(self.shape_id)
+        geometry = первый(первый(self._у, "p:spPr"), "a:prstGeom")
+        updates = []
+        package.мост.stress(1 + len(parent.children))
+        for node in дети(parent, "p:cxnSp"):
+            edge = Connector(self.milieu, self._пр, self._сл, node)
+            sites = _attached_sites(edge._properties(), target_id)
+            if sites:
+                frame = _attached_frame(*edge._ends(), sites, geometry, bounds, self._xfrm(), rotation)
+                updates.append((edge, frame))
+        return updates
+
+    def _set_geometry(self, bounds, rotation):
+        updates = self._attached_frames(bounds, rotation)
+        xf = self._xfrm(True)
+        _write_drawing_bounds(xf, bounds)
+        if rotation is not None:
+            задать(xf, "rot", str(round(rotation * 60000)))
+        for edge, frame in updates:
+            _write_connector_frame(edge._xfrm(True), frame)
+
     def _задать_место(self, i, значение):
         self.milieu.organism.stress(1)
         д = _длина(значение, ("left", "top", "width", "height")[i])
-        x = self._xfrm(True)
-        if i < 2:
-            задать(первый(x, "a:off"), ("x", "y")[i], str(д))
-        else:
-            задать(первый(x, "a:ext"), ("cx", "cy")[i - 2], str(д))
+        if д is None or (i >= 2 and д < 0):
+            _отказ("shape coordinates require lengths and dimensions cannot be negative")
+        bounds = list(self._место())
+        if bounds[i] != д:
+            bounds[i] = д
+            self._set_geometry(bounds, None)
 
     def _место_свойство(i, имя):                           # noqa: N805
         def получить(self):
@@ -7872,6 +9951,8 @@ class Shape:
             uri = атр(self._у.find_all_ns(_XML_NS_MAP["a"], "graphicData")[0], "uri", "") \
                 if self._у.find_all_ns(_XML_NS_MAP["a"], "graphicData") else ""
             return 19 if uri.endswith("/table") else (3 if uri.endswith("/chart") else None)
+        if первый(первый(self._у, "p:spPr"), "a:custGeom") is not None:
+            return 5
         nv = первый(первый(self._у, "p:nvSpPr") or эл("x"), "p:cNvSpPr")
         if nv is not None and атр(nv, "txBox") in ("1", "true"):
             return 17
@@ -7886,8 +9967,9 @@ class Shape:
     @rotation.setter
     def rotation(self, значение):
         self.milieu.organism.stress(1)
-        задать(self._xfrm(True), "rot", str(int(float(_число(значение, "rotation")) % 360 *
-                                                  60000)))
+        angle = round(float(_число(значение, "rotation")) % 360 * 60000) / 60000
+        if angle != self.rotation:
+            self._set_geometry(self._место(), angle)
 
     @typhon_visible("Whether the shape can hold text (has text_frame).")
     @property
@@ -7929,7 +10011,7 @@ class Shape:
         ph = _ph(self._у)
         if ph is None:
             _отказ("shape is not a placeholder")
-        return PlaceholderFormat(self.milieu, ph)
+        return PlaceholderFormat(self.milieu, self._пр, ph)
 
     @typhon_visible("Fill of the shape: fill.solid(); fill.fore_color.rgb = RGBColor(...).")
     @property
@@ -7987,21 +10069,89 @@ class Shape:
         часть = self._пр._живой().цель(self._сл._часть, атр(с[0], "r:id"))
         return PptxChart(self.milieu, self._пр, часть)
 
-    @typhon_visible("Shapes inside a group shape, as a list.")
+    @typhon_visible("Click action. Set click_action.hyperlink.address.")
     @property
-    def shapes(self) -> list:
+    def click_action(self) -> "ActionSetting":
+        self.milieu.organism.stress(1)
+        return ActionSetting(self.milieu, self)
+
+    @typhon_visible("Shadow settings. Set shadow.inherit to False to disable theme effects.")
+    @property
+    def shadow(self) -> "ShadowFormat":
+        self.milieu.organism.stress(1)
+        return ShadowFormat(self.milieu, self)
+
+    @typhon_visible("Editable child collection in group coordinates.")
+    @property
+    def shapes(self) -> "SlideShapes":
         self.milieu.organism.stress(1)
         if _имя_тега(self._у) != "p:grpSp":
             _отказ("only a group shape has shapes")
-        shapes = SlideShapes(self.milieu, self._пр, self._сл)
-        return [shapes._фигура(у) for у in дети(self._у)
-                if _имя_тега(у) in _ТЕГИ_ФИГУР]
+        return SlideShapes(self.milieu, self._пр, self._сл, self._у)
 
 
 @typhon_type
 class Connector(Shape):
     TYPHON_QUALNAME = "pptx.shapes.connector.Connector"
-    TYPHON_DESCRIPTION = "An editable line. Bind its ends with begin_connect and end_connect, and move its bends with adjustments."
+    TYPHON_DESCRIPTION = ("An editable line. Bind ends with begin_connect and end_connect, move bends with adjustments. "
+                          "Use begin_disconnect() before moving a bound begin_x or begin_y. Likewise for the end.")
+
+    def _ends(self):
+        package = self._пр._живой()
+        package.владелец(self._у)
+        return _connector_ends(self._у, self._место(), package.мост)
+
+    def _properties(self):
+        return первый(первый(self._у, "p:nvCxnSpPr"), "p:cNvCxnSpPr")
+
+    def _site(self, end):
+        return первый(self._properties(), "a:endCxn" if end else "a:stCxn")
+
+    def _endpoint(end, axis):
+        name = ("end" if end else "begin") + ("_y" if axis else "_x")
+
+        def read(self):
+            ends, _ = self._ends()
+            return round(ends[end][axis])
+
+        def write(self, value):
+            ends, angle = self._ends()
+            length = _длина(value, name)
+            if length is None:
+                _отказ("endpoint coordinate requires a length")
+            if length == round(ends[end][axis]):
+                return
+            if self._site(end) is not None:
+                _отказ("this end is attached, call %s_disconnect() first" % ("end" if end else "begin"))
+            point = list(ends[end])
+            point[axis] = length
+            ends[end] = point
+            _write_connector_frame(self._xfrm(True), _viz.connector_frame(*ends, angle))
+
+        read.__annotations__ = {"return": int}
+        return typhon_visible("pptx_more::%s in parent coordinates (EMU). Disconnect this end before moving it." % name)(
+            _length_property(read, write))
+
+    begin_x = _endpoint(0, 0)
+    begin_y = _endpoint(0, 1)
+    end_x = _endpoint(1, 0)
+    end_y = _endpoint(1, 1)
+    del _endpoint
+
+    def _disconnect(self, end):
+        self.milieu.organism.stress(1)
+        self._пр._живой().владелец(self._у)
+        site = self._site(end)
+        if site is not None:
+            убрать(site)
+
+    @typhon_visible("pptx_more::Detach only the start, preserving its position.")
+    def begin_disconnect(self) -> None:
+        self._disconnect(0)
+
+    @typhon_visible("pptx_more::Detach only the end, preserving its position.")
+    def end_disconnect(self) -> None:
+        self._disconnect(1)
 
     def _connect(self, shape, index, begin):
         self.milieu.organism.stress(1)
@@ -8015,14 +10165,12 @@ class Connector(Shape):
         position = _connection_site(geometry, bounds, shape._xfrm(), index)
         bounds, flip_h, flip_v = _bound_connector_frame(self._у, self._место(), position, begin,
                                                        self._пр._живой().мост)
-        nv = первый(первый(self._у, "p:nvCxnSpPr"), "p:cNvCxnSpPr")
+        nv = self._properties()
         if nv is None:
             _отказ("connector lacks nonvisual connection properties")
         target_id = shape.shape_id
-        for i, coord in enumerate(bounds):
-            self._задать_место(i, coord)
-        transform = self._xfrm()
-        _write_connection_site(transform, flip_h, flip_v, nv, begin, target_id, index)
+        _write_connector_frame(self._xfrm(True), (bounds, flip_h, flip_v))
+        _write_connection_site(nv, begin, target_id, index)
 
     @typhon_visible("Attach the beginning of the line to a numbered site on a shape.")
     def begin_connect(self, shape: "Shape", cxn_pt_idx: int) -> None:
@@ -8042,10 +10190,13 @@ _ТИП_PH = {"title": 1, "body": 2, "ctrTitle": 3, "subTitle": 4, "dt": 16, "sl
 class PlaceholderFormat:
     TYPHON_DESCRIPTION = "Placeholder details: idx (number) and type (PP_PLACEHOLDER)."
 
-    def __init__(self, milieu, ph=None):
+    _ph = _owned_node(lambda obj: obj._пр)
+
+    def __init__(self, milieu, presentation=None, ph=None):
         self.milieu = milieu
         self._typhon_handle = None
-        self._ph = ph
+        self._пр = presentation
+        self._node = ph
 
     @typhon_visible("Placeholder number on the layout (0 is the title).")
     @property
@@ -8264,12 +10415,14 @@ class SlideTable:
 
     element = _xml_property(lambda obj: obj._пр, lambda obj: obj._у)
 
+    _у = _owned_node(lambda obj: obj._пр)
+
     def __init__(self, milieu, презентация=None, часть=None, узел=None):
         self.milieu = milieu
         self._typhon_handle = None
         self._пр = презентация
         self._часть = часть
-        self._у = узел
+        self._node = узел
 
     def _ячейка(self, тс):
         return SlideTableCell(self.milieu, self._пр, self._часть, тс)
@@ -8292,7 +10445,7 @@ class SlideTable:
     @property
     def columns(self) -> list:
         self.milieu.organism.stress(1)
-        return [SlideTableColumn(self.milieu, у) for у in
+        return [SlideTableColumn(self.milieu, self, у) for у in
                 дети(первый(self._у, "a:tblGrid"), "a:gridCol")]
 
     def _флаг(имя, описание):                              # noqa: N805
@@ -8309,6 +10462,13 @@ class SlideTable:
 
     first_row = _флаг("firstRow", "Whether the first row is styled as a header. Assignable.")
     first_col = _флаг("firstCol", "Whether the first column is styled. Assignable.")
+    @typhon_visible("Iterate all cells in row order, including spanned cells.")
+    def iter_cells(self) -> list:
+        rows = дети(self._у, "a:tr")
+        self.milieu.organism.stress(1 + sum(len(row.children) for row in rows))
+        return [self._ячейка(cell) for row in rows for cell in дети(row, "a:tc")]
+
+    last_col = _флаг("lastCol", "Whether the last column has special styling. Assignable.")
     last_row = _флаг("lastRow", "Whether the last row is styled as totals. Assignable.")
     horz_banding = _флаг("bandRow", "Whether rows are banded. Assignable.")
     vert_banding = _флаг("bandCol", "Whether columns are banded. Assignable.")
@@ -8321,11 +10481,13 @@ class SlideTableRow:
 
     element = _xml_property(lambda obj: obj._т._пр, lambda obj: obj._у)
 
+    _у = _owned_node(lambda obj: obj._т._пр)
+
     def __init__(self, milieu, таблица=None, узел=None):
         self.milieu = milieu
         self._typhon_handle = None
         self._т = таблица
-        self._у = узел
+        self._node = узел
 
     @typhon_visible("Cells of the row, as a list.")
     @property
@@ -8349,10 +10511,13 @@ class SlideTableRow:
 class SlideTableColumn:
     TYPHON_DESCRIPTION = "A column of a slide table: width."
 
-    def __init__(self, milieu, узел=None):
+    _у = _owned_node(lambda obj: obj._т._пр)
+
+    def __init__(self, milieu, таблица=None, узел=None):
         self.milieu = milieu
         self._typhon_handle = None
-        self._у = узел
+        self._т = таблица
+        self._node = узел
 
     @typhon_visible("Column width as a length. Assignable.")
     @_length_property
@@ -8374,12 +10539,14 @@ class SlideTableCell:
 
     element = _xml_property(lambda obj: obj._пр, lambda obj: obj._у)
 
+    _у = _owned_node(lambda obj: obj._пр)
+
     def __init__(self, milieu, презентация=None, часть=None, узел=None):
         self.milieu = milieu
         self._typhon_handle = None
         self._пр = презентация
         self._часть = часть
-        self._у = узел
+        self._node = узел
 
     def _тело(self):
         т = первый(self._у, "a:txBody")
@@ -8452,45 +10619,91 @@ class SlideTableCell:
         self.milieu.organism.stress(1)
         if not isinstance(other_cell, SlideTableCell):
             _не_тот_тип("merge() takes another cell of the same table")
-        таблица = self._у.parent.parent
-        if other_cell._у.parent is None or other_cell._у.parent.parent is not таблица:
-            _отказ("cells to merge must belong to the same table")
-        строки = дети(таблица, "a:tr")
-        места = []
-        for i, стр in enumerate(строки):
-            for j, тс in enumerate(дети(стр, "a:tc")):
-                if тс is self._у or тс is other_cell._у:
-                    места.append((i, j))
-        r0, r1 = min(i for i, _ in места), max(i for i, _ in места)
-        c0, c1 = min(j for _, j in места), max(j for _, j in места)
-        for i in range(r0, r1 + 1):
-            for j, тс in enumerate(дети(строки[i], "a:tc")):
-                if not c0 <= j <= c1:
-                    continue
-                for к in ("gridSpan", "rowSpan", "hMerge", "vMerge"):
-                    задать(тс, к, None)
-                if (i, j) == (r0, c0):
-                    if c1 > c0:
-                        задать(тс, "gridSpan", str(c1 - c0 + 1))
-                    if r1 > r0:
-                        задать(тс, "rowSpan", str(r1 - r0 + 1))
-                else:
-                    if j > c0:
-                        задать(тс, "hMerge", "1")
-                    if i > r0:
-                        задать(тс, "vMerge", "1")
+        budget = self.milieu.organism
+        first, last = self._у, other_cell._у
+        table = _merge_table(first, last, budget)
+        grid = self._grid(table)
+        top, bottom, left, right = _rectangle(grid, first, last, budget)
+        bodies = []
+        for i in range(top, bottom+1):
+            for cell in grid[i][left:right+1]:
+                if self._flags(cell) != (1, 1, False, False):
+                    _отказ("cannot merge a region that already contains merged cells")
+                body = первый(cell, "a:txBody")
+                if body is None:
+                    _отказ("cannot merge a table cell without a text body")
+                bodies.append(body)
+        if first is last:
+            return
+        props = ("a:bodyPr", "a:lstStyle")
+        moves = _table_blocks(bodies, props, ("a:p",), "a:p", budget)
+        budget.stress(len(bodies)*5 + len(moves))
+        _move_blocks(bodies, props, moves, "a:p")
+        for i in range(top, bottom+1):
+            for j in range(left, right+1):
+                cell = grid[i][j]
+                задать(cell, "rowSpan", str(bottom-top+1) if i == top and bottom > top else None)
+                задать(cell, "gridSpan", str(right-left+1) if j == left and right > left else None)
+                задать(cell, "hMerge", "1" if j > left else None)
+                задать(cell, "vMerge", "1" if i > top else None)
+
+    def _grid(self, table):
+        rows = дети(table, "a:tr")
+        self.milieu.organism.stress(1 + sum(len(row.children) for row in rows))
+        grid = [дети(row, "a:tc") for row in rows]
+        cols = первый(table, "a:tblGrid")
+        width = len(дети(cols, "a:gridCol")) if cols is not None else 0
+        if not width or any(len(row) != width for row in grid):
+            _отказ("editing a merged table requires a complete cell grid")
+        return grid
+
+    def _flags(self, cell):
+        return (_table_span(атр(cell, "gridSpan", "1")), _table_span(атр(cell, "rowSpan", "1")),
+                bool(_ooxml.attr_bool(cell, "hMerge")), bool(_ooxml.attr_bool(cell, "vMerge")))
+
+    @typhon_visible("Columns spanned by this cell, 1 for an ordinary cell.")
+    @property
+    def span_width(self) -> int:
+        return self._flags(self._у)[0]
+
+    @typhon_visible("Rows spanned by this cell, 1 for an ordinary cell.")
+    @property
+    def span_height(self) -> int:
+        return self._flags(self._у)[1]
 
     @typhon_visible("Whether this cell is the top-left cell of a merged block.")
     @property
     def is_merge_origin(self) -> bool:
-        self.milieu.organism.stress(1)
-        return атр(self._у, "gridSpan") is not None or атр(self._у, "rowSpan") is not None
+        w, h, horizontal, vertical = self._flags(self._у)
+        return (w > 1 or h > 1) and not (horizontal or vertical)
 
     @typhon_visible("Whether this cell is hidden under a merged block.")
     @property
     def is_spanned(self) -> bool:
-        self.milieu.organism.stress(1)
-        return атр(self._у, "hMerge") is not None or атр(self._у, "vMerge") is not None
+        return any(self._flags(self._у)[2:])
+
+    @typhon_visible("Unmerge from the top-left cell. Combined content stays in this cell.")
+    def split(self) -> None:
+        if not self.is_merge_origin:
+            _отказ("split requires the top-left cell of a merged block")
+        cell = self._у
+        grid = self._grid(cell.parent.parent)
+        top, _, left, _ = _rectangle(grid, cell, cell, self.milieu.organism)
+        w, h = self.span_width, self.span_height
+        if top+h > len(grid) or left+w > len(grid[top]):
+            _отказ("merged block exceeds the table grid")
+        cells = []
+        for i in range(h):
+            for j in range(w):
+                node = grid[top+i][left+j]
+                width, height, hm, vm = self._flags(node)
+                if (hm, vm) != (j > 0, i > 0) or width not in (1, w if not j else 1) or height not in (1, h if not i else 1):
+                    _отказ("inconsistent table merge")
+                cells.append(node)
+        self.milieu.organism.stress(len(cells)*4)
+        for node in cells:
+            for key in ("gridSpan", "rowSpan", "hMerge", "vMerge"):
+                задать(node, key, None)
 
 
 # ── диаграммы (через Chart либы) ──
@@ -8528,59 +10741,351 @@ class CategoryChartData:
             _не_тот_тип("categories must be a list")
         число = len(значение)
         self.milieu.organism.stress(число)
+        if any(isinstance(v, bool) or not isinstance(v, (str, int, float)) for v in значение):
+            _не_тот_тип("category labels must be text or numbers")
         self._категории = list(значение)
 
-    @typhon_visible("Add a series: add_series(name, values, number_format=None).")
-    def add_series(self, name: str, values: list = (), number_format: str = None) -> None:
+    @typhon_visible("Series in insertion order.")
+    @property
+    def series(self) -> tuple:
         self.milieu.organism.stress(1)
-        if number_format not in (None, "General"):
-            _отказ("this chart writer supports only General for series number_format")
-        if not isinstance(values, (list, tuple)):
-            _не_тот_тип("values must be a list of numbers")
-        число = len(values)
-        self.milieu.organism.stress(число)
-        for в in values:
-            if в is not None and (isinstance(в, bool) or not isinstance(в, (int, float))):
-                _не_тот_тип("series values must be numbers or None")
-        self._серии.append((str(name), list(values)))
+        self.milieu.organism.stress(len(self._серии))
+        return tuple(self._серии)
+
+    @typhon_visible("Return an editable series. Data are copied when added to a slide.")
+    def add_series(self, name: str, values: list = (), number_format: str = None) -> "CategorySeriesData":
+        self.milieu.organism.stress(1)
+        _chart_format(number_format)
+        series = CategorySeriesData(self.milieu, name)
+        series.values = values
+        self._серии.append(series)
+        return series
 
 
-def _спец_диаграммы(тип, данные, заголовок=None, легенда=None):
+def _chart_format(fmt):
+    if fmt not in (None, "General"):
+        _отказ("this chart writer supports only General for number_format")
+
+
+def _chart_number(value):
+    if value is not None:
+        _число(value, "chart value")
+        if isinstance(value, float) and not (-float("inf") < value < float("inf")):
+            _отказ("chart values must be finite numbers")
+    return value
+
+
+@typhon_type
+class CategorySeriesData:
+    TYPHON_DESCRIPTION = "An editable category series before insertion."
+
+    def __init__(self, milieu, name=""):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._name = name
+        self._values = []
+
+    @typhon_visible("Series name.")
+    @property
+    def name(self) -> str:
+        self.milieu.organism.stress(1)
+        return self._name
+
+    @typhon_visible("Numbers or None for gaps. Assignable.")
+    @property
+    def values(self) -> tuple:
+        self.milieu.organism.stress(1)
+        self.milieu.organism.stress(len(self._values))
+        return tuple(self._values)
+
+    @values.setter
+    def values(self, values):
+        self.milieu.organism.stress(1)
+        if not isinstance(values, (tuple, list)):
+            _не_тот_тип("series values must be a list of numbers")
+        self.milieu.organism.stress(len(values))
+        self._values = [_chart_number(v) for v in values]
+
+    @typhon_visible("Append one number or None for a gap.")
+    def add_data_point(self, value: object, number_format: str = None) -> None:
+        self.milieu.organism.stress(1)
+        _chart_format(number_format)
+        self._values.append(_chart_number(value))
+
+
+@typhon_type
+class XySeriesData:
+    TYPHON_DESCRIPTION = "Numeric points in an XY series."
+
+    def __init__(self, milieu, name=""):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._name = name
+        self._points = []
+
+    @typhon_visible("Add one numeric (x,y) point.")
+    def add_data_point(self, x: object, y: object, number_format: str = None) -> None:
+        self.milieu.organism.stress(1)
+        _chart_format(number_format)
+        if x is None or y is None:
+            _отказ("XY requires two numbers")
+        self._points.append((_chart_number(x), _chart_number(y)))
+
+    @typhon_visible("X coordinates.")
+    @property
+    def x_values(self) -> tuple:
+        self.milieu.organism.stress(1)
+        self.milieu.organism.stress(len(self._points))
+        return tuple(x for x, y in self._points)
+
+    @typhon_visible("Y coordinates.")
+    @property
+    def values(self) -> tuple:
+        self.milieu.organism.stress(1)
+        self.milieu.organism.stress(len(self._points))
+        return tuple(y for x, y in self._points)
+
+
+@typhon_type
+class XyChartData:
+    TYPHON_DESCRIPTION = "Numeric XY scatter data. Use series.add_data_point(x, y)."
+
+    def __init__(self, milieu):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._серии = []
+
+    @typhon_constructor
+    def _создать(self, number_format: str = "General") -> None:
+        self.milieu.organism.stress(1)
+        _chart_format(number_format)
+
+    @typhon_visible("Add an editable XY series.")
+    def add_series(self, name: str, number_format: str = None) -> "XySeriesData":
+        self.milieu.organism.stress(1)
+        _chart_format(number_format)
+        series = XySeriesData(self.milieu, name)
+        self._серии.append(series)
+        return series
+
+    @typhon_visible("Series in insertion order.")
+    @property
+    def series(self) -> tuple:
+        self.milieu.organism.stress(1)
+        self.milieu.organism.stress(len(self._серии))
+        return tuple(self._серии)
+
+
+def _спец_диаграммы(тип, данные):
     if тип not in _ДИАГРАММА_ПО_ЗНАЧЕНИЮ:
-        _отказ("chart type is restricted here: use COLUMN_CLUSTERED, COLUMN_STACKED, "
-               "BAR_CLUSTERED, BAR_STACKED, LINE, LINE_MARKERS or PIE")
-    if not isinstance(данные, CategoryChartData):
-        _не_тот_тип("chart_data must be pptx.chart.data.CategoryChartData()")
-    return {"тип": тип, "категории": list(данные._категории),
-            "серии": [(и, list(з)) for и, з in данные._серии],
-            "заголовок": заголовок, "легенда": легенда}
-
-
-def _xml_диаграммы(пакет, спец, rid_данных):
-    вид, направление, накопление = _ДИАГРАММА_ПО_ЗНАЧЕНИЮ[спец["тип"]]
-    д = _ooxml.Chart(вид, title=спец["заголовок"])
+        _отказ("unsupported chart type, see XL_CHART_TYPE")
+    xy = тип == -4169
+    if not isinstance(данные, XyChartData if xy else CategoryChartData):
+        _не_тот_тип("use XyChartData for XY_SCATTER and CategoryChartData for other charts")
+    if not данные._серии or (тип == 5 and len(данные._серии) != 1):
+        _отказ("a pie requires exactly one series, other charts require at least one")
+    вид, направление, накопление = _ДИАГРАММА_ПО_ЗНАЧЕНИЮ[тип]
+    д = _ooxml.Chart(вид)
     if вид == "line":
-        д.markers = спец["тип"] == 65
-    for имя, значения in спец["серии"]:
-        точки = [(к, в if в is not None else 0) for к, в in
-                 zip([str(к) for к in спец["категории"]], значения)]
-        д.add_series(имя, точки)
+        д.markers = тип == 65
+    for series in данные._серии:
+        данные.milieu.organism.stress(1)
+        labels = series.x_values if xy else данные._категории
+        values = series.values
+        if not values or len(labels) != len(values):
+            _отказ("each series needs one value per category or XY point")
+        if any(isinstance(v, str) for v in labels):
+            _оплатить(данные.milieu.organism, sum(len(v) for v in labels if isinstance(v, str)))
+        д.add_series(series._name, zip(labels, values))
     if направление:
         д.set_bar_direction(направление)
     if накопление:
         д.set_stacked(True)
-    if спец["легенда"] is not None:
-        д.set_legend(спец["легенда"])
+    return д
+
+
+def _xml_диаграммы(пакет, д, rid_данных):
     xml = _либа(д.to_xml, пакет.мост, rid_данных)
-    данные = _либа(_ooxml.chart_embedded_xlsx, вид, спец["заголовок"], д.series, пакет.мост)
+    данные = _либа(д.embedded_xlsx, пакет.мост)
     return xml, данные
+
+
+def _series_cache(node, tag, budget, numeric=False):
+    data = первый(node, tag)
+    if data is None:
+        return ()
+    cache = next((node for name in ("numCache", "strCache", "numLit", "strLit")
+                  if (node := data.find_ns(_C, name)) is not None), None)
+    if cache is None:
+        value = первый(data, "c:v")
+        return (_текст_узла(value),) if value is not None else ()
+    count = int(атр(первый(cache, "c:ptCount"), "val", "0"))
+    if count < 0:
+        _отказ("negative chart point count")
+    budget.stress(1 + count)
+    budget.charge(count * 16)
+    try:
+        return _read_series_points(cache, count, numeric, budget)
+    finally:
+        budget.release(count * 16)
+
+
+def _read_series_points(cache, count, numeric, budget):
+    values = [None] * count
+    for point in дети(cache, "c:pt"):
+        budget.stress(1)
+        i = int(атр(point, "idx"))
+        if not 0 <= i < count:
+            _отказ("chart point is outside its cache")
+        val = первый(point, "c:v")
+        if val is not None:
+            text = _текст_узла(val)
+            values[i] = float(text) if numeric and text else text
+    return tuple(values)
+
+
+@typhon_type
+class ChartSeries:
+    TYPHON_DESCRIPTION = "Series from the current chart. Use replace_data to update it."
+
+    def __init__(self, milieu, chart=None, node=None):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._chart = chart
+        self._node = node
+
+    element = _xml_property(lambda s: s._chart._пр, lambda s: s._node)
+
+    def _read(self, tag, numeric=False):
+        package = self._chart._пр._живой()
+        package.владелец(self._node)
+        return _series_cache(self._node, tag, package.мост, numeric)
+
+    @typhon_visible("Series title.")
+    @property
+    def name(self) -> str:
+        self.milieu.organism.stress(1)
+        return next(iter(self._read("c:tx")), "") or ""
+
+    @typhon_visible("Category labels in order.")
+    @property
+    def categories(self) -> tuple:
+        self.milieu.organism.stress(1)
+        return self._read("c:cat")
+
+    @typhon_visible("Y values, including gaps.")
+    @property
+    def values(self) -> tuple:
+        self.milieu.organism.stress(1)
+        return self._read("c:yVal" if первый(self._node, "c:yVal") is not None else "c:val", True)
+
+    @typhon_visible("Numeric X coordinates of a scatter series.")
+    @property
+    def x_values(self) -> tuple:
+        self.milieu.organism.stress(1)
+        return self._read("c:xVal", True)
+
+
+@typhon_type
+class ChartAxis:
+    TYPHON_DESCRIPTION = "Axis visibility and linear bounds."
+
+    def __init__(self, milieu, axis=None):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._axis = axis
+
+    @typhon_visible("Show this axis.")
+    @property
+    def visible(self) -> bool:
+        self.milieu.organism.stress(1)
+        return атр(первый(self._axis, "c:delete"), "val") not in ("1", "true")
+
+    @visible.setter
+    def visible(self, value):
+        self.milieu.organism.stress(1)
+        node = по_порядку(self._axis, "c:delete", ["c:axId","c:scaling","c:delete","c:axPos"])
+        задать(node, "val", "0" if value else "1")
+
+    def _scale(tag):
+        def read(self):
+            self.milieu.organism.stress(1)
+            value = атр(первый(первый(self._axis, "c:scaling"), tag), "val")
+            return float(value) if value is not None else None
+
+        def write(self, value):
+            self.milieu.organism.stress(1)
+            if _имя_тега(self._axis) != "c:valAx":
+                _отказ("numeric bounds require a value axis")
+            scale = первый(self._axis, "c:scaling")
+            if value is None:
+                node = первый(scale, tag)
+                if node is not None:
+                    убрать(node)
+                return
+            _chart_number(value)
+            lo, hi = (value, self.maximum_scale) if tag == "c:min" else (self.minimum_scale, value)
+            if lo is not None and hi is not None and lo >= hi:
+                _отказ("axis minimum must be below maximum")
+            node = по_порядку(scale, tag, ["c:logBase","c:orientation","c:max","c:min","c:extLst"])
+            задать(node, "val", str(value))
+        read.__annotations__ = {"return": "float | None"}
+        return typhon_visible("Numeric axis bound. Set None for automatic.")(property(read, write))
+
+    minimum_scale = _scale("c:min")
+    maximum_scale = _scale("c:max")
+    del _scale
+
+
+def _replace_chart_series(package, book, payload, plot, old, new, model):
+    # Reuse a series by unique name first, then by position for renamed series.
+    package.мост.stress(1 + len(old) + len(new))
+    def unique_indices(names):
+        indices = {}
+        for i, name in enumerate(names):
+            indices[name] = i if name not in indices else None
+        return indices
+
+    previous = unique_indices(s.name for s in old)
+    incoming = unique_indices(s.name for s in model.series)
+    selected = [previous.get(s.name) if incoming[s.name] is not None else None for s in model.series]
+    taken = set(selected)
+    remaining = iter(i for i in range(len(old)) if i not in taken)
+    data_tags = {"c:idx", "c:order", "c:tx", "c:cat", "c:val", "c:xVal", "c:yVal"}
+    order = ("c:idx", "c:order", "c:tx", "c:spPr", "c:invertIfNegative", "c:marker",
+             "c:dPt", "c:dLbls", "c:trendline", "c:errBars", "c:cat", "c:val",
+             "c:xVal", "c:yVal", "c:smooth", "c:shape", "c:extLst")
+    index = plot.children.index(old[0]._node)
+    package.пакет.set_part(book, payload)
+    stale = {id(s._node) for s in old}
+    plot.children = [node for node in plot.children if id(node) not in stale]
+    for s in old:
+        s._node.parent = None
+    result = []
+    for pos, fresh in enumerate(new):
+        match = selected[pos]
+        if match is None:
+            match = next(remaining, None)
+        if match is not None:
+            node = old[match]._node
+            for n in дети(node):
+                if _имя_тега(n) in data_tags:
+                    убрать(n)
+            for n in дети(fresh):
+                if _имя_тега(n) in data_tags:
+                    убрать(n)
+                    _insert_ordered(node, n, _имя_тега(n), order)
+        else:
+            node = fresh
+        result.append(node)
+    _ooxml.adopt_xml_nodes(plot, result, index)
 
 
 @typhon_type
 class PptxChart:
     TYPHON_DESCRIPTION = (
         ("A chart: chart_type, has_title, chart_title, has_legend, legend.position. Series "
-        "are set by the CategoryChartData given to add_chart()."))
+        "and categories reflect stored data. replace_data updates the chart and its embedded workbook."))
 
     element = _xml_property(lambda obj: obj._пр, lambda obj: obj._пр._живой().корень(obj._часть))
 
@@ -8601,12 +11106,96 @@ class PptxChart:
                              "c:legend", "c:plotVisOnly", "c:dispBlanksAs", "c:showDLblsOverMax", "c:extLst"])
         return первый(root, tag)
 
+    def _plot(self):
+        area = self._child("c:plotArea")
+        plots = [n for n in дети(area) if n.local().endswith("Chart")]
+        if len(plots) != 1 or self.chart_type is None:
+            _отказ("requires a single supported chart plot")
+        return plots[0]
+
+    @typhon_visible("Series in plot order.")
+    @property
+    def series(self) -> tuple:
+        self.milieu.organism.stress(1)
+        nodes = дети(self._plot(), "c:ser")
+        self.milieu.organism.stress(len(nodes))
+        return tuple(ChartSeries(self.milieu, self, n) for n in nodes)
+
+    @typhon_visible("Categories of the first series. XY uses series[i].x_values.")
+    @property
+    def categories(self) -> tuple:
+        self.milieu.organism.stress(1)
+        series = self.series
+        return series[0].categories if series else ()
+
+    def _axis(self, index):
+        ids = дети(self._plot(), "c:axId")
+        if len(ids) == 2:
+            for node in дети(self._child("c:plotArea")):
+                if _имя_тега(node) not in ("c:catAx", "c:dateAx", "c:valAx"):
+                    continue
+                if атр(первый(node, "c:axId"), "val") == атр(ids[index], "val"):
+                    return ChartAxis(self.milieu, node)
+        _отказ("this chart has no such axis")
+
+    @typhon_visible("Category axis, or X axis for scatter.")
+    @property
+    def category_axis(self) -> "ChartAxis":
+        self.milieu.organism.stress(1)
+        return self._axis(0)
+
+    @typhon_visible("Value axis, or Y axis for scatter.")
+    @property
+    def value_axis(self) -> "ChartAxis":
+        self.milieu.organism.stress(1)
+        return self._axis(1)
+
+    @typhon_visible("Replace series and the embedded data workbook of a chart created here.")
+    def replace_data(self, chart_data: "CategoryChartData | XyChartData") -> None:
+        self.milieu.organism.stress(1)
+        package = self._пр._живой()
+        plot = self._plot()
+        model = _спец_диаграммы(self.chart_type, chart_data)
+        root = package.корень(self._часть)
+        rid = атр(первый(root, "c:externalData"), "r:id")
+        book = package.цель(self._часть, rid)
+        if not book or not book.startswith("ppt/embeddings/") or not book.endswith(".xlsx"):
+            _отказ("replace_data requires an internal data workbook")
+        for owner, links in package.пакет.rels.items():
+            package.мост.stress(1 + len(links))
+            for key, _, target, mode in links:
+                if mode != "External" and (owner, key) != (self._часть, rid) and _путь_цели(owner, target) == book:
+                    _отказ("cannot replace a workbook shared by multiple charts")
+        old = self.series
+        previous = _ooxml.Chart(model.kind)
+        for series in old:
+            previous.add_series(series.name, zip(series.x_values or series.categories, series.values))
+        if not previous.series:
+            _отказ("missing chart cache")
+        expected, original = _xml_диаграммы(package, previous, rid)
+        def formulas(node):
+            return [_текст_узла(n) for n in node.find_all_ns(_C, "f")]
+        if formulas(root) != formulas(_ooxml.parse(expected, package.мост).first_element()):
+            _отказ("replace_data cannot rewrite custom formulas")
+        # Preserve user workbooks. A chart-owned Data sheet must agree with the cache.
+        baseline = package.мост.memory_live
+        try:
+            actual = _либа(_ooxml.unpack, package.пакет.part(book), package.мост)
+            source = _либа(_ooxml.unpack, original, package.мост)
+            if actual.parts != source.parts:
+                _отказ("embedded workbook differs from the chart data, refusing to overwrite it")
+        finally:
+            package.мост.settle(baseline)
+        xml, payload = _xml_диаграммы(package, model, rid)
+        new = _ooxml.parse(xml, package.мост).first_element().find_all_ns(_C, "ser")
+        _replace_chart_series(package, book, payload, plot, old, list(new), model)
+
     @typhon_visible("Chart kind: an XL_CHART_TYPE value.")
     @property
     def chart_type(self) -> int | None:
         self.milieu.organism.stress(1)
         root = self._chart()
-        for tag, value in (("pieChart", 5), ("lineChart", 4), ("barChart", 51)):
+        for tag, value in (("scatterChart", -4169), ("pieChart", 5), ("lineChart", 4), ("barChart", 51)):
             node = root.find_ns(_XML_NS_MAP["c"], tag)
             if node is not None:
                 if tag == "barChart":
@@ -8759,6 +11348,62 @@ def _разобрать_фрагмент(пакет, xml):
 
 
 @typhon_type
+class FreeformBuilder:
+    TYPHON_DESCRIPTION = "Build one or more subpaths and convert them to an editable shape."
+
+    def __init__(self, milieu, shapes=None, x=0, y=0, scale=1):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._shapes = shapes
+        scales = scale if isinstance(scale, (tuple, list)) else (scale, scale)
+        if len(scales) != 2 or any(_число(v, "scale") <= 0 for v in scales):
+            _отказ("scale requires positive EMU per unit")
+        self._sx, self._sy = scales
+        self._path = [self._point("M", x, y)]
+
+    def _point(self, op, x, y):
+        return (op, round(_число(x, "x") * self._sx), round(_число(y, "y") * self._sy))
+
+    @typhon_visible("Begin a separate contour at (x, y).")
+    def move_to(self, x: object, y: object) -> "FreeformBuilder":
+        self.milieu.organism.stress(1)
+        self._path.append(self._point("M", x, y))
+        return self
+
+    @typhon_visible("Add (x,y) pairs. Set close=False for an open contour.")
+    def add_line_segments(self, vertices: list, close: bool = True) -> "FreeformBuilder":
+        self.milieu.organism.stress(1)
+        self.milieu.organism.stress(len(vertices))
+        if any(not isinstance(v, (tuple, list)) or len(v) != 2 for v in vertices):
+            _отказ("each vertex must be an (x,y) pair")
+        points = [self._point("L", *v) for v in vertices]
+        self._path.extend(points)
+        if close:
+            self._path.append(("Z",))
+        return self
+
+    @typhon_visible("Insert and return the shape. Origin offsets are in EMU.")
+    def convert_to_shape(self, origin_x: object = 0, origin_y: object = 0) -> "Shape":
+        self.milieu.organism.stress(1)
+        self.milieu.organism.stress(len(self._path))
+        if not any(cmd[0] == "L" for cmd in self._path):
+            _отказ("add line segments before converting to a shape")
+        xs, ys = zip(*(cmd[1:] for cmd in self._path if cmd[0] != "Z"))
+        x, y = min(xs), min(ys)
+        w, h = max(xs)-x, max(ys)-y
+        path = " ".join("Z" if cmd[0] == "Z" else "%s %s %s" %
+                        (cmd[0], (cmd[1]-x)/12700, (cmd[2]-y)/12700) for cmd in self._path)
+        geometry = _ooxml.custom_geom(path, max(w, 1)/12700, max(h, 1)/12700)
+        xf = _ooxml.xfrm_emu(x + _длина(origin_x, "origin_x"), y + _длина(origin_y, "origin_y"), w, h)
+        sid = self._shapes._next_id()
+        return self._shapes._вставить(_ooxml.shape(
+            "p", sid, "Freeform %d" % sid, geometry, xf,
+            fill='<a:solidFill><a:schemeClr val="accent1"/></a:solidFill>',
+            stroke='<a:ln><a:solidFill><a:schemeClr val="tx1"/></a:solidFill></a:ln>',
+            budget=self._shapes._пр._живой().мост))
+
+
+@typhon_type
 class SlideShapes:
     """Фигуры слайда: дерево p:spTree."""
 
@@ -8768,14 +11413,21 @@ class SlideShapes:
         "add_chart(), placeholders. for shape in slide.shapes, slide.shapes[0] and "
         "len(slide.shapes) work.")
 
-    def __init__(self, milieu, презентация=None, слайд=None):
+    def __init__(self, milieu, презентация=None, слайд=None, group=None):
+        self._group = group
         self.milieu = milieu
         self._typhon_handle = None
         self._пр = презентация
         self._сл = слайд
 
     def _дерево(self):
+        if self._group is not None:
+            self._пр._живой().владелец(self._group)
+            return self._group
         return _дерево_фигур(self._сл._корень())
+
+    def _next_id(self):
+        return _новый_ид(_дерево_фигур(self._сл._корень()))
 
     def _фигура(self, узел):
         тип = Connector if _имя_тега(узел) == "p:cxnSp" else Shape
@@ -8783,8 +11435,63 @@ class SlideShapes:
 
     def _вставить(self, xml):
         узел = _разобрать_фрагмент(self._пр._живой(), xml)
-        добавить(self._дерево(), узел)
+        _insert_ordered(self._дерево(), узел, "child", ("child", "p:extLst"))
+        self._fit_groups()
         return self._фигура(узел)
+
+    def _fit_groups(self):
+        group = self._group
+        while group is not None and _имя_тега(group) == "p:grpSp":
+            self.milieu.organism.stress(1 + len(group.children))
+            xf = _xfrm_фигуры(group)
+            # Never reset the coordinate system of an already transformed group.
+            if xf is None or any(атр(xf, k) for k in ("rot", "flipH", "flipV")):
+                break
+            if any(атр(первый(xf, "a:" + tag), key) != атр(первый(xf, "a:ch" + tag.title()), key)
+                   for tag, key in (("off", "x"), ("off", "y"), ("ext", "cx"), ("ext", "cy"))):
+                break
+            rects = [self._фигура(n)._место() for n in дети(group) if _имя_тега(n) in _ТЕГИ_ФИГУР]
+            if not rects:
+                break
+            x, y = min(r[0] for r in rects), min(r[1] for r in rects)
+            bounds = x, y, max(r[0]+r[2] for r in rects)-x, max(r[1]+r[3] for r in rects)-y
+            _write_drawing_bounds(xf, bounds)
+            for tag, key, v in zip(("chOff", "chOff", "chExt", "chExt"), ("x","y","cx","cy"), bounds):
+                задать(первый(xf, "a:" + tag), key, str(v))
+            group = group.parent
+
+    @typhon_visible("pptx_more::Create a group. Add children with group.shapes or pass sibling shapes.")
+    def add_group_shape(self, shapes: list = ()) -> "Shape":
+        self.milieu.organism.stress(1)
+        self.milieu.organism.stress(len(shapes))
+        parent = self._дерево()
+        if any(not isinstance(obj, Shape) or obj._у.parent is not parent for obj in shapes):
+            _отказ("group only sibling shapes from this collection")
+        ids = {str(obj.shape_id) for obj in shapes}
+        if len(ids) != len(shapes):
+            _отказ("cannot group a shape twice")
+        if ids:
+            for n in дети(parent, "p:cxnSp"):
+                nv = первый(первый(n, "p:nvCxnSpPr"), "p:cNvCxnSpPr")
+                for tag in ("a:stCxn", "a:endCxn"):
+                    target = атр(первый(nv, tag), "id")
+                    if target and ((target in ids) != (атр(_cnvpr(n), "id") in ids)):
+                        _отказ("group attached connectors and their targets together")
+        sid = self._next_id()
+        group = self._вставить(_ooxml.group("p", sid, "Group %d" % sid,
+                                _ooxml.xfrm_emu(0, 0, 0, 0), [], self._пр._живой().мост))
+        for obj in shapes:
+            убрать(obj._у)
+            добавить(group._у, obj._у)
+        if shapes:
+            group.shapes._fit_groups()
+        return group
+
+    @typhon_visible("pptx_more::Start a freeform path. Scale is EMU per unit or (x_scale, y_scale).")
+    def build_freeform(self, start_x: object = 0, start_y: object = 0,
+                       scale: object = 1.0) -> "FreeformBuilder":
+        self.milieu.organism.stress(1)
+        return FreeformBuilder(self.milieu, self, start_x, start_y, scale)
 
     def _место(self, left, top, width, height):
         return tuple(_длина(з, что) or 0 for з, что in
@@ -8833,7 +11540,7 @@ class SlideShapes:
     def add_textbox(self, left: object, top: object, width: object, height: object) -> "Shape":
         self.milieu.organism.stress(1)
         x, y, w, h = self._место(left, top, width, height)
-        n = _новый_ид(self._дерево())
+        n = self._next_id()
         return self._вставить(
             '<p:sp><p:nvSpPr><p:cNvPr id="%d" name="TextBox %d"/><p:cNvSpPr txBox="1"/>'
             '<p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="%d" y="%d"/><a:ext cx="%d" '
@@ -8857,7 +11564,7 @@ class SlideShapes:
                   zip((begin_x, begin_y, end_x, end_y), ("begin_x", "begin_y", "end_x", "end_y"))]
         if None in coords:
             _отказ("connector endpoints require four coordinates in EMU")
-        sid = _новый_ид(self._дерево())
+        sid = self._next_id()
         return self._вставить(_ooxml.connector(
             "p", sid, "Connector %d" % (sid - 1), preset, coords[:2], coords[2:],
             budget=self._пр._живой().мост))
@@ -8872,7 +11579,7 @@ class SlideShapes:
         if prst is None:
             _отказ("autoshape_type_id must be an MSO_SHAPE value")
         x, y, w, h = self._место(left, top, width, height)
-        n = _новый_ид(self._дерево())
+        n = self._next_id()
         return self._вставить(
             '<p:sp><p:nvSpPr><p:cNvPr id="%d" name="%s %d"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>'
             '<p:spPr><a:xfrm><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm>'
@@ -8894,7 +11601,7 @@ class SlideShapes:
         x, y = _длина(left, "left") or 0, _длина(top, "top") or 0
         kind, data, vector, ширина, высота = _подготовить_рисунок(self.milieu, пакет, image_file, width, height, svg)
         blip = _связи_рисунка(пакет, self._сл._часть, kind, data, vector)
-        n = _новый_ид(self._дерево())
+        n = self._next_id()
         return self._вставить(
             '<p:pic><p:nvPicPr><p:cNvPr id="%d" name="Picture %d"/><p:cNvPicPr>'
             '<a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill>'
@@ -8917,7 +11624,7 @@ class SlideShapes:
         self.milieu.organism.stress_magnitude(cols, БИТ_ДЛИНЫ)
         self.milieu.organism.stress(cols)
         x, y, w, h = self._место(left, top, width, height)
-        n = _новый_ид(self._дерево())
+        n = self._next_id()
         ячейка = ('<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p/></a:txBody><a:tcPr/>'
                   '</a:tc>')
         строки = "".join('<a:tr h="%d">%s</a:tr>' % (h // rows, ячейка * cols)
@@ -8935,10 +11642,10 @@ class SlideShapes:
 
     @typhon_visible(
         "Add a chart: add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, x, y, cx, cy, chart_data) "
-        "with chart_data = pptx.chart.data.CategoryChartData(). Returns the Shape; its "
+        "with CategoryChartData or XyChartData for XY_SCATTER. Returns the Shape; its "
         ".chart has has_legend, legend, chart_title. The chart stays editable in PowerPoint.")
     def add_chart(self, chart_type: int, x: object, y: object, cx: object, cy: object,
-                  chart_data: "CategoryChartData") -> "Shape":
+                  chart_data: "CategoryChartData | XyChartData") -> "Shape":
         self.milieu.organism.stress(1)
         спец = _спец_диаграммы(chart_type, chart_data)
         пакет = self._пр._живой()
@@ -8952,7 +11659,7 @@ class SlideShapes:
         staged.add_part(вложение, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", данные)
         rid = staged.link_part(self._сл._часть, "chart", часть)
         пакет.пакет.attach_fragment(staged)
-        n = _новый_ид(self._дерево())
+        n = self._next_id()
         return self._вставить(
             '<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="%d" name="Chart %d"/>'
             '<p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="%d" '
@@ -9408,12 +12115,13 @@ class Presentation:
     @property
     def core_properties(self) -> "CoreProperties":
         self.milieu.organism.stress(1)
-        return CoreProperties(self.milieu, self._живой())
+        self._живой()
+        return CoreProperties(self.milieu, self)
 
     @typhon_visible("Save to a .pptx file: save('out.pptx').")
     def save(self, file: object) -> None:
         self.milieu.organism.stress(1)
-        _записать(self.milieu, file, self._живой().в_байты())
+        self._живой().сохранить(file)
 
     @typhon_visible(
         ("+::Free the memory held by this presentation. Optional: everything is freed when "
@@ -9421,10 +12129,10 @@ class Presentation:
         "it at the end."))
     @typhon_release
     def close(self) -> None:
-        self.milieu.organism.stress(1)
         if self._пакет is not None:
             self._пакет.закрыть()
             self._пакет = None
+        self.milieu.organism.stress(1)
 
 
 @typhon_type
@@ -9502,13 +12210,13 @@ class PptxModule(_Единицы):
 
     TYPHON_MODULE = "pptx"
     TYPHON_EXPORTS = {"RGBColor": RGBColor, "CategoryChartData": CategoryChartData,
-                      "ChartData": CategoryChartData}
+                      "ChartData": CategoryChartData, "XyChartData": XyChartData}
     TYPHON_DESCRIPTION = (
         "PowerPoint presentations (.pptx): pptx.Presentation() for a new one, "
         "pptx.Presentation('in.pptx') to open one. Units as in pptx.util (Inches, Pt, Cm, "
         "Emu), colors as in pptx.dml.color (RGBColor), enumerations as in pptx.enum.text, "
         "pptx.enum.shapes and pptx.enum.chart (PP_ALIGN, MSO_SHAPE, XL_CHART_TYPE…), chart "
-        "data as in pptx.chart.data (CategoryChartData); `from pptx.util import Inches` "
+        "data as in pptx.chart.data (CategoryChartData, XyChartData); `from pptx.util import Inches` "
         "works.")
 
     oxml = _свойство_себя("oxml", "office_xml::OOXML element construction and namespace helpers.", "PptxModule")
@@ -9531,13 +12239,6 @@ class PptxModule(_Единицы):
         return Presentation(self.milieu, _открыть_ooxml(self.milieu, данные, "pptx",
                                                          "PowerPoint (.pptx)"))
 
-    @typhon_visible("Scatter chart data: restricted here — CategoryChartData with a LINE "
-                    "chart draws the same points over categories.")
-    def XyChartData(self, number_format: str = "General") -> None:
-        self.milieu.organism.stress(1)
-        _отказ("XY (scatter) charts are restricted here: use CategoryChartData with a LINE "
-               "chart")
-
     util = _свойство_себя("util", "pptx.util: Inches, Pt, Cm, Mm, Emu.", "PptxModule")
     dml = _свойство_себя("dml", "pptx.dml: its submodule color.", "PptxModule")
     color = _свойство_себя("color", "pptx.dml.color: RGBColor.", "PptxModule")
@@ -9549,7 +12250,7 @@ class PptxModule(_Единицы):
                                       "PP_PLACEHOLDER.", "PptxModule")
     chart = _свойство_себя("chart", "pptx.chart, and pptx.enum.chart: XL_CHART_TYPE, "
                                     "XL_LEGEND_POSITION.", "PptxModule")
-    data = _свойство_себя("data", "pptx.chart.data: CategoryChartData.", "PptxModule")
+    data = _свойство_себя("data", "pptx.chart.data: CategoryChartData, XyChartData.", "PptxModule")
 
     PP_ALIGN = _свойство_перечня(
         "PP_ALIGN", "Paragraph alignment: LEFT, CENTER, RIGHT, JUSTIFY.")
@@ -9794,6 +12495,7 @@ class ImageFile:
         self._name = None
 
     def _decode(self):
+        self._reader._ensure_open()
         if self._data is not None:
             return
         kind, payload = _либа(self._reader._модели.image_pixels, self._source, self._resources)
@@ -9807,7 +12509,8 @@ class ImageFile:
             budget.charge(len(samples))
             try:
                 frame = _img.make_frame(width, height, "bgra8", samples)
-                data = _img.encode_png(frame, homeostasis=_ИмгМост(self.milieu.organism))
+                with _ИмгМост(self.milieu.organism) as мост:
+                    data = _img.encode_png(frame, homeostasis=мост)
             finally:
                 budget.release(len(samples))
             ext = "png"
@@ -9862,18 +12565,31 @@ class PageImages:
             budget.release(held)
             raise
 
+    def _ensure_open(self):
+        if self._reader is not None:
+            self._reader._ensure_open()
+
+    def _release(self):
+        for image in self._ordered:
+            image._source = image._resources = image._data = None
+        self._resources.clear()
+        self._ordered.clear()
+
     @typhon_visible("Resource names; nested forms use lists of names, inline images use ~0~, ~1~, ...")
     def keys(self) -> list:
+        self._ensure_open()
         self.milieu.organism.stress(1 + len(self._resources))
         return [k[0] if len(k) == 1 else list(k) for k in self._resources]
 
     @typhon_len
     def __len__(self):
+        self._ensure_open()
         self.milieu.organism.stress(1)
         return len(self._resources)
 
     @typhon_getitem
     def __getitem__(self, key):
+        self._ensure_open()
         self.milieu.organism.stress(1)
         if isinstance(key, (int, slice)):
             return _элемент_списка(self._ordered, key, "page image")
@@ -9888,6 +12604,7 @@ class PageImages:
 
     @typhon_iter
     def _перебор(self):
+        self._ensure_open()
         self.milieu.organism.stress(1 + len(self._ordered))
         return list(self._ordered)
 
@@ -9910,8 +12627,6 @@ class PageObject:
         self._номер = номер
         self._поворот = None           # своя правка /Rotate
         self._пустая = пустая         # (ширина, высота) у add_blank_page
-        self._текст = None
-        self._images = None
         self._import = None
         self._исх = номер              # номер в документе читателя (и у копий в писателе)
 
@@ -9966,7 +12681,7 @@ class PageObject:
         self._поворот = (self.rotation + angle) % 360
         return self
 
-    @typhon_visible("Page number in its document, from 0 (None for a new blank page).")
+    @typhon_visible("Current index in the reader or writer, from zero. None after removal.")
     @property
     def page_number(self) -> int | None:
         self.milieu.organism.stress(1)
@@ -9981,29 +12696,34 @@ class PageObject:
             _отказ("extract_text does not implement these options: " + ", ".join(sorted(kwargs)))
         if self._пустая is not None:
             return ""
+        self._чит._ensure_open()
         раскладка = extraction_mode == "layout"
-        if self._текст is None or раскладка:
-            мост = _Мост(self.milieu.organism)
-            try:
+        cache = self._чит._page_text
+        if self._исх not in cache or раскладка:
+            with _временный_мост(self.milieu.organism) as мост:
                 пределы = _read.Limits(source_numbers=(self._исх + 1,), pdf_media=False,
                                        pdf_text_layout=раскладка)
                 док = _viz.Document(self._чит._данные, "pdf", мост, _РЕЕСТР, limits=пределы)
                 док.cache["password"] = self._чит._пароль
                 md = _либа(док.markdown)
-            finally:
-                мост.вернуть_всё()
             if раскладка:
                 return md
-            self._текст = _md_в_текст(md)
-        return self._текст
+            text = _md_в_текст(md)
+            self._чит._мост.charge(4 * len(text))
+            cache[self._исх] = text
+        return cache[self._исх]
 
     @typhon_visible("Page image resources including inline images. Each image has name and encoded data.")
     @property
     def images(self) -> "PageImages":
         self.milieu.organism.stress(1)
-        if self._images is None:
-            self._images = _либа(PageImages, self.milieu, self)
-        return self._images
+        if self._чит is None:
+            return PageImages(self.milieu, self)
+        self._чит._ensure_open()
+        cache = self._чит._page_images
+        if self._исх not in cache:
+            cache[self._исх] = _либа(PageImages, self.milieu, self)
+        return cache[self._исх]
 
 
 def _md_в_текст(md):
@@ -10044,8 +12764,7 @@ def _пустой_pdf(организм, размер):
 def _дописать(milieu, данные, повороты, мета):
     """Дописывание к PDF: новые словари повёрнутых страниц (те же номера объектов) и новый
     /Info; своя таблица xref и трейлер с /Prev на прежнюю."""
-    мост = _Мост(milieu.organism)
-    try:
+    with _временный_мост(milieu.organism) as мост:
         стр = _либа(_pdf.PdfPages, данные, мост)
         doc = стр.doc
         узлы = _либа(_pdf.collect_page_nodes, doc, мост)
@@ -10062,8 +12781,6 @@ def _дописать(milieu, данные, повороты, мета):
             " %s %s" % (_pdf_имя(к[1:]), _pdf_строка(str(в)) if в is not None else "null")
             for к, в in мета.items()) + " >>").encode("latin-1"))
         корень = doc.trailer.get("Root")
-    finally:
-        мост.вернуть_всё()
     м = re.findall(rb"startxref\s+(\d+)", данные[-1024:])
     прежняя = int(м[-1]) if м else 0
     out = [данные if данные.endswith(b"\n") else данные + b"\n"]
@@ -10187,13 +12904,99 @@ def _pdf_дата(з):
 
 
 @typhon_type
+class PdfPageSequence:
+    TYPHON_DESCRIPTION = ("Live PDF pages. Index from zero, use negative indices, slices or iteration. "
+                          "A slice is a separate list of page references. Only writer.pages supports del.")
+
+    def __init__(self, milieu, owner=None):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._owner = owner
+
+    def _items(self):
+        self.milieu.organism.stress(1)
+        if self._owner._closed:
+            _отказ("this PDF is closed")
+        if isinstance(self._owner, PdfReader):
+            return self._owner._список()
+        return self._owner._страницы
+
+    def _key(self, key, size):
+        if isinstance(key, slice):
+            if key.step == 0:
+                _отказ("slice step cannot be zero")
+            self.milieu.organism.stress(len(range(*key.indices(size))))
+        elif type(key) is not int:
+            _не_тот_тип("PDF page indices must be integers or slices")
+        elif not -size <= key < size:
+            _отказ("page index %d out of range for %d pages" % (key, size))
+        return key
+
+    @typhon_len
+    def __len__(self):
+        return len(self._items())
+
+    @typhon_getitem
+    def __getitem__(self, key):
+        pages = self._items()
+        return pages[self._key(key, len(pages))]
+
+    @typhon_delitem
+    def __delitem__(self, key):
+        if isinstance(self._owner, PdfReader):
+            _отказ("PdfReader.pages is read-only. Copy pages to a PdfWriter to remove them.")
+        pages = self._items()
+        self._key(key, len(pages))
+        self.milieu.organism.stress(1 + len(pages))
+        removed = pages[key] if isinstance(key, slice) else [pages[key]]
+        if not removed:
+            return
+        del pages[key]
+        for page in removed:
+            page._номер = None
+        for index, page in enumerate(pages):
+            page._номер = index
+
+    @typhon_iter
+    def _перебор(self):
+        return self[:]
+
+    @typhon_exclude
+    def __iter__(self):
+        return iter(self._перебор())
+
+
+@typhon_type
+class Destination:
+    TYPHON_QUALNAME = "pypdf.generic.Destination"
+    TYPHON_DESCRIPTION = "An outline entry. Read title and ask the source reader for its page number."
+
+    def __init__(self, milieu, owner=None, title="", target=None, parent=None, index=None):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._owner = owner
+        self._title = title
+        self._target = target
+        self._parent = parent
+        self._index = index
+
+    @typhon_visible("pdf_more::The bookmark title. Several entries can have the same title.")
+    @property
+    def title(self) -> str:
+        self.milieu.organism.stress(1)
+        if self._owner._closed:
+            _отказ("the PDF owning this outline entry is closed")
+        return self._title
+
+
+@typhon_type
 class PdfReader:
     """Читатель PDF: байты, документ micropdf, страницы."""
 
     TYPHON_QUALNAME = "pypdf.PdfReader"
     TYPHON_DESCRIPTION = (
         "Reads a PDF: PdfReader('in.pdf', password=None), or a file opened with 'rb'. pages "
-        "(a list), metadata, is_encrypted, decrypt(password), get_num_pages(), "
+        "(read-only sequence), metadata, is_encrypted, decrypt(password), get_num_pages(), "
         "get_page(i). Works in a with block.")
 
     def __init__(self, milieu, данные=None, пароль=None):
@@ -10204,7 +13007,10 @@ class PdfReader:
         self._пароль = None
         self._документ = None
         self._страницы = None
+        self._closed = False
         self._зашифрован = False
+        self._page_text = {}
+        self._page_images = {}
         if данные is not None:
             self._загрузить(данные, пароль)
 
@@ -10216,8 +13022,16 @@ class PdfReader:
         self._загрузить(_прочитать(self.milieu, stream, "PDF"), password)
 
     def _загрузить(self, данные, пароль):
-        self._данные = данные
-        self._мост.charge(len(данные))         # байты файла живут, пока жив читатель
+        try:
+            self._мост.charge(len(данные))
+            self._данные = данные
+            self._open_pdf(пароль)
+        except BaseException:
+            self._release()
+            raise
+
+    def _open_pdf(self, пароль):
+        данные = self._данные
         self._пароль = пароль
         self._зашифрован = b"/Encrypt" in данные[-4096:] or b"/Encrypt" in данные[:4096]
         if данные[:5] != b"%PDF-" and b"%PDF-" not in данные[:1024]:
@@ -10228,8 +13042,14 @@ class PdfReader:
             if not self._зашифрован:
                 raise
 
+    def _ensure_open(self):
+        if self._closed:
+            _отказ("this PDF reader is closed")
+
     def _док(self):
+        self._ensure_open()
         if self._документ is None:
+            baseline = self._мост.memory_live
             try:
                 стр = _pdf.PdfPages(self._данные, self._мост, password=self._пароль or "")
             except _ИСЧЕРПАНИЕ:
@@ -10238,11 +13058,17 @@ class PdfReader:
                 if self._зашифрован:
                     _отказ("File has not been decrypted: call decrypt(password) first")
                 _отказ(_текст_либы(беда))
-            self._документ = стр.doc
-            self._модели = стр
+            else:
+                self._документ = стр.doc
+                self._модели = стр
+            finally:
+                if self._документ is None:
+                    self._мост.settle(baseline)
         return self._документ
 
     def _список(self):
+        if self._closed:
+            _отказ("this PDF reader is closed")
         if self._страницы is None:
             doc = self._док()
             узлы = _либа(_pdf.collect_page_nodes, doc, self._мост)
@@ -10257,14 +13083,42 @@ class PdfReader:
         закладки, поля форм переносятся либой)."""
         длина = len(self._данные)
         _оплатить(self.milieu.organism, длина)
-        return _либа(_pdf.extract_pdf_pages, self._данные, list(номера),
+        return _pdf_pages(self.milieu, _pdf.extract_pdf_pages, self._данные, list(номера),
                      password=self._пароль or None)
 
-    @typhon_visible("Pages as a list of PageObject.")
+    @typhon_visible("pdf_more::Entries in order. A nested list following an entry contains its children. "
+                    "Read item.title and reader.get_destination_page_number(item).")
     @property
-    def pages(self) -> list:
+    def outline(self) -> list:
+        pages = self._список()
+        budget = self.milieu.organism
+        budget.stress(1 + len(pages))
+        tree = _либа(_pdf.pdf_outline, self._док(), [page._ref for page in pages], self._мост)
+        pending = [tree]
+        while pending:
+            entries = pending.pop()
+            budget.stress(1 + len(entries))
+            for i, item in enumerate(entries):
+                if isinstance(item, list):
+                    pending.append(item)
+                else:
+                    entries[i] = Destination(self.milieu, self, item[0], item[1])
+        return tree
+
+    @typhon_visible("pdf_more::Zero-based page for this reader's outline entry, or None for a non-local target.")
+    def get_destination_page_number(self, destination: "Destination") -> int | None:
         self.milieu.organism.stress(1)
-        return list(self._список())
+        if self._closed:
+            _отказ("this PDF reader is closed")
+        if not isinstance(destination, Destination) or destination._owner is not self:
+            _отказ("expected a destination from this reader's outline")
+        return destination._target
+
+    @typhon_visible("Read-only page sequence. Use writer.append(reader) to edit the order.")
+    @property
+    def pages(self) -> "PdfPageSequence":
+        self.milieu.organism.stress(1)
+        return PdfPageSequence(self.milieu, self)
 
     @typhon_visible("Number of pages.")
     def get_num_pages(self) -> int:
@@ -10300,9 +13154,18 @@ class PdfReader:
                     "on a wrong password.")
     def decrypt(self, password: str) -> int:
         self.milieu.organism.stress(1)
+        self._ensure_open()
+        if self._документ is not None:
+            if not self._зашифрован or password == self._пароль:
+                return 1
+            # Verify another password without invalidating existing pages.
+            with _временный_мост(self.milieu.organism) as probe:
+                try:
+                    _либа(_pdf.PdfPages, self._данные, probe, password=password)
+                    return 1
+                except FacadeRefusal:
+                    return 0
         self._пароль = password
-        self._документ = None
-        self._страницы = None
         try:
             self._док()
             return 1
@@ -10312,10 +13175,27 @@ class PdfReader:
     @typhon_visible("Free the memory of this reader. Optional; it is freed at the end.")
     @typhon_release
     def close(self) -> None:
+        self._release()
         self.milieu.organism.stress(1)
-        self._документ = None
-        self._страницы = None
+
+    def _release(self):
+        self._closed = True
+        self._данные = b""
+        self._пароль = self._документ = self._модели = self._страницы = None
+        self._page_text.clear()
+        for images in self._page_images.values():
+            images._release()
+        self._page_images.clear()
         self._мост.вернуть_всё()
+
+
+class _PageGroup:
+    """Identity and outline policy of one append. Source bytes belong to the reader."""
+    __slots__ = ("outline_item", "import_outline")
+
+    def __init__(self, title, enabled):
+        self.outline_item = title
+        self.import_outline = enabled
 
 
 @typhon_type
@@ -10331,7 +13211,54 @@ class PdfWriter:
         self.milieu = milieu
         self._typhon_handle = None
         self._страницы = []
+        self._closed = False
         self._мета = {"/Producer": "pypdf"}
+        self._encryption_requested = False
+        self._sources = {}
+        self._outline = []
+        self._outline_count = 0
+        self._outline_warnings = []
+
+    @typhon_visible("pdf_more::Add a bookmark for a zero-based page index or writer page. "
+                    "Pass its return value as parent for a child in this writer.")
+    def add_outline_item(self, title: str, page_number: object, parent: "Destination" = None) -> "Destination":
+        self.milieu.organism.stress(1)
+        if self._closed:
+            _отказ("this PDF writer is closed")
+        _оплатить_текст(self.milieu.organism, title)
+        if parent is not None and (not isinstance(parent, Destination) or parent._owner is not self
+                                   or parent._target._номер is None):
+            _отказ("parent must be a live outline entry from this writer")
+        if type(page_number) is int and 0 <= page_number < len(self._страницы):
+            page = self._страницы[page_number]
+        elif (isinstance(page_number, PageObject) and page_number._номер is not None
+              and 0 <= page_number._номер < len(self._страницы)
+              and self._страницы[page_number._номер] is page_number):
+            page = page_number
+        else:
+            _отказ("expected a page of this writer or a zero-based index below %d" % len(self._страницы))
+        entry = Destination(self.milieu, self, title, page, parent._index if parent else None, self._outline_count)
+        self._outline_count += 1
+        self._outline.append(entry)
+        return entry
+
+    @typhon_visible("pdf_more::Titles of omitted outline links whose target pages were missing at the last write.")
+    @property
+    def outline_warnings(self) -> list:
+        self.milieu.organism.stress(1 + len(self._outline_warnings))
+        return list(self._outline_warnings)
+
+    def _insert_pages(self, position, pages):
+        if self._closed:
+            _отказ("this PDF writer is closed")
+        if type(position) is not int:
+            _не_тот_тип("page position must be an integer")
+        size = len(self._страницы)
+        start = min(position, size) if position >= 0 else max(size + position, 0)
+        self.milieu.organism.stress(1 + size - start + len(pages))
+        self._страницы[start:start] = pages
+        for index in range(start, len(self._страницы)):
+            self._страницы[index]._номер = index
 
     @typhon_constructor
     def _создать(self, fileobj: object = "", clone_from: object = None) -> None:
@@ -10340,33 +13267,51 @@ class PdfWriter:
         if источник:
             self.append(источник)
 
-    def _читатель(self, источник):
-        if isinstance(источник, PdfReader):
-            return источник
-        return PdfReader(self.milieu, _прочитать(self.milieu, источник, "PDF"))
-
-    def _копия(self, страница):
-        if not isinstance(страница, PageObject):
-            _не_тот_тип("expected a page from PdfReader.pages")
-        к = PageObject(self.milieu, страница._чит, страница._ref, страница._насл, None,
-                       страница._пустая)
-        к._поворот = страница._поворот
-        к._исх = страница._исх
-        return к
+    def _import_pages(self, position, pages, reader, group=None, *, adopt=False):
+        """Install the source only when the corresponding pages have been accepted."""
+        if self._closed:
+            _отказ("this PDF writer is closed")
+        if reader is not None:
+            reader._ensure_open()
+        key = id(reader._данные) if reader is not None else None
+        owned = self._sources.get(key)
+        new_source = reader is not None and owned is None
+        self.milieu.organism.stress(1 + len(pages))
+        if new_source:
+            owned = reader if adopt else PdfReader(self.milieu)
+        try:
+            if new_source and not adopt:
+                owned._мост.charge(len(reader._данные))
+                owned._данные = reader._данные
+                owned._пароль = reader._пароль
+                owned._зашифрован = reader._зашифрован
+            copies = []
+            for page in pages:
+                copy = PageObject(self.milieu, owned, page._ref, page._насл, None, page._пустая)
+                copy._поворот = page._поворот
+                copy._исх = page._исх
+                copy._import = group
+                copies.append(copy)
+            self._insert_pages(position, copies)
+        except BaseException:
+            if new_source and not adopt:
+                owned._release()
+            raise
+        if new_source:
+            self._sources[key] = owned
+        return copies
 
     @typhon_visible("Add a page at the end. Returns the page as stored in the writer.")
     def add_page(self, page: "PageObject") -> "PageObject":
         self.milieu.organism.stress(1)
-        к = self._копия(page)
-        self._страницы.append(к)
-        return к
+        return self.insert_page(page, len(self._страницы))
 
     @typhon_visible("Insert a page at a position: insert_page(page, index=0).")
     def insert_page(self, page: "PageObject", index: int = 0) -> "PageObject":
         self.milieu.organism.stress(1)
-        к = self._копия(page)
-        self._страницы.insert(index, к)
-        return к
+        if not isinstance(page, PageObject):
+            _не_тот_тип("expected a page from PdfReader.pages")
+        return self._import_pages(index, [page], page._чит)[0]
 
     @typhon_visible("Add an empty page: add_blank_page(width=None, height=None) in points; "
                     "without sizes it takes the size of the last page.")
@@ -10378,7 +13323,7 @@ class PdfWriter:
             m = self._страницы[-1].mediabox
             width, height = width or m.width, height or m.height
         к = PageObject(self.milieu, None, None, None, None, (float(width), float(height)))
-        self._страницы.append(к)
+        self._insert_pages(len(self._страницы), [к])
         return к
 
     @typhon_visible(
@@ -10396,11 +13341,27 @@ class PdfWriter:
         self._insert_file(position, fileobj, outline_item, pages, import_outline)
 
     def _insert_file(self, position, fileobj, outline_item, pages, import_outline):
+        if self._closed:
+            _отказ("this PDF writer is closed")
         if pages is None and isinstance(outline_item, (list, tuple)):
             pages, outline_item = outline_item, None
         if outline_item is not None and not isinstance(outline_item, str):
             _не_тот_тип("outline_item must be a bookmark title or None")
-        чит = self._читатель(fileobj)
+        external = isinstance(fileobj, PdfReader)
+        чит = fileobj if external else PdfReader(self.milieu, _прочитать(self.milieu, fileobj, "PDF"))
+        try:
+            выбор = self._select_pages(чит, pages)
+            if not выбор:
+                return
+            группа = _PageGroup(outline_item, import_outline)
+            добавлены = self._import_pages(position, выбор, чит, группа, adopt=not external)
+            if outline_item is not None or import_outline:
+                self._outline.append((группа, добавлены[0]))
+        finally:
+            if not external and self._sources.get(id(чит._данные)) is not чит:
+                чит._release()
+
+    def _select_pages(self, чит, pages):
         все = чит._список()
         if pages is None:
             выбор = все
@@ -10414,30 +13375,22 @@ class PdfWriter:
             выбор = [все[i] for i in pages]
         else:
             _не_тот_тип("pages must be a list of indices or a (start, stop[, step]) tuple")
-        группа = _pdf.PdfMergePart(чит._данные, password=чит._пароль, outline_item=outline_item,
-                                    import_outline=import_outline)
-        добавлены = [self._копия(с) for с in выбор]
-        for с in добавлены:
-            с._import = группа
-        self._страницы[position:position] = добавлены
+        return выбор
 
     @typhon_visible("Same as append() (older name).")
     def append_pages_from_reader(self, reader: "PdfReader") -> None:
         self.append(reader)
 
-    @typhon_visible("Pages of the writer, as a list.")
+    @typhon_visible("Live pages. del writer.pages[0] or del writer.pages[1:5:2] removes pages. "
+                    "Writing requires at least one page. Removing pages does not securely erase their data.")
     @property
-    def pages(self) -> list:
+    def pages(self) -> "PdfPageSequence":
         self.milieu.organism.stress(1)
-        return list(self._страницы)
+        return PdfPageSequence(self.milieu, self)
 
-    @typhon_visible("Remove a page by number: remove_page(index).")
+    @typhon_visible("Remove one page by index, counting from zero. Negative indices count from the end.")
     def remove_page(self, page: int) -> None:
-        self.milieu.organism.stress(1)
-        try:
-            del self._страницы[page]
-        except (IndexError, TypeError):
-            raise FacadeRefusal("value", "sequence index out of range")
+        del self.pages[page]
 
     @typhon_visible("Set metadata: add_metadata({'/Title': 'Report', '/Author': 'Me'}).")
     def add_metadata(self, infos: dict) -> None:
@@ -10449,12 +13402,12 @@ class PdfWriter:
                 _не_тот_тип("metadata keys are names such as '/Title'")
             self._мета[к if к.startswith("/") else "/" + к] = в
 
-    @typhon_visible("Encrypt the output: restricted here; the PDF is written without a "
-                    "password.")
+    @typhon_visible("Unsupported. Requesting encryption disables writing from this writer to prevent plaintext output.")
     def encrypt(self, user_password: str = "", owner_password: str = None,
                 use_128bit: bool = True, algorithm: str = None) -> None:
         self.milieu.organism.stress(1)
-        _отказ("PDF encryption is not available")
+        self._encryption_requested = True
+        _отказ("PDF encryption is not available. This writer cannot publish an unencrypted file.")
 
     def _байты(self):
         """Склейка — micropdf.merge_pdf (страницы с ресурсами, ссылками, закладками, полями
@@ -10483,7 +13436,22 @@ class PdfWriter:
             начала.append(всего)
             всего += len(часть.pages)
         порядок = [начала[номер] + смещение for номер, смещение in размещение]
-        склеено = _либа(_pdf.merge_pdf, части, page_order=порядок)
+        plan, warnings = [], []
+        for entry in self._outline:
+            self.milieu.organism.stress(1)
+            if isinstance(entry, Destination):
+                plan.append((entry._title, entry._target._номер, entry._parent))
+            else:
+                group, first = entry
+                index = номера.get(id(group))
+                if first._номер is None and group.outline_item is not None:
+                    warnings.append(group.outline_item)
+                    if index is not None:
+                        части[index].outline_item = None
+                if index is not None:
+                    plan.append(index)
+        склеено = _pdf_pages(self.milieu, _pdf.merge_pdf, части, page_order=порядок,
+                             outline_plan=plan, outline_warnings=warnings)
         повороты = {}
         for i, с in enumerate(self._страницы):
             if с._поворот is None:
@@ -10491,20 +13459,38 @@ class PdfWriter:
             исходный = 0 if с._пустая is not None else _исходный_поворот(с)
             if с._поворот != исходный:
                 повороты[i] = с._поворот
-        return _дописать(self.milieu, склеено, повороты, self._мета)
+        return _дописать(self.milieu, склеено, повороты, self._мета), warnings
 
-    @typhon_visible("Write the PDF to a file: write('out.pdf').")
+    @typhon_visible("Write to a path or an open 'wb' file. Returns None. Reopen with PdfReader. "
+                    "See outline_warnings for removed targets.")
     def write(self, stream: object) -> None:
         self.milieu.organism.stress(1)
+        if self._encryption_requested:
+            _отказ("Cannot write an unencrypted PDF after an encryption request")
         if not self._страницы:
             _отказ("cannot write a PDF without pages")
-        _записать(self.milieu, stream, self._байты())
+        data, warnings = self._байты()
+        _записать(self.milieu, stream, data)
+        self._outline_warnings = warnings
 
     @typhon_visible("Free the writer. Optional.")
     @typhon_release
     def close(self) -> None:
-        self.milieu.organism.stress(1)
-        self._страницы = []
+        # Handles leave the interpreter registry before close() is called.
+        # Complete cleanup even if charging for it exhausts the caller.
+        cost = 1 + len(self._страницы) + len(self._sources) + len(self._outline)
+        if not self._closed:
+            self._closed = True
+            for page in self._страницы:
+                page._номер = None
+            self._страницы.clear()
+            self._outline.clear()
+            self._outline_warnings.clear()
+            self._мета.clear()
+            for reader in self._sources.values():
+                reader._release()
+            self._sources.clear()
+        self.milieu.organism.stress(cost)
 
 
 @typhon_type
@@ -10549,8 +13535,7 @@ class PdfMerger:
     @typhon_visible("Finish; the merger cannot be used afterwards.")
     @typhon_release
     def close(self) -> None:
-        self.milieu.organism.stress(1)
-        self._п._страницы = []
+        self._п.close()
 
 
 _СТАРЫЕ_ИМЕНА = {"PdfFileReader": "PdfReader", "PdfFileWriter": "PdfWriter",
@@ -10623,46 +13608,53 @@ _РЕЖИМЫ = {"ignore": _read.Mode.IGNORE, "report": _read.Mode.REPORT,
            "extract": _read.Mode.EXTRACT}
 
 
+@contextmanager
 def _открыть_документ(milieu, данные, пароль=None, скрытое=None, вторичное=None, спорное=True):
     """Документ семейства с общим реестром и мостом существа (create/open ядра — своё
     существо, поэтому сборка здесь, публичными классами)."""
-    мост = _Мост(milieu.organism)
-    пределы = None
-    if скрытое is not None or вторичное is not None or not спорное:
-        пределы = _read.Limits(
-            hidden=_read.HiddenConfig.all(_РЕЖИМЫ[скрытое]) if скрытое else None,
-            secondary=_read.SecondaryConfig.all(_РЕЖИМЫ[вторичное]) if вторичное else None,
-            pdf_show_uncertain=спорное, pdf_media=False)
-    plain = данные
-    for расшифровщик in _РЕЕСТР.decryptors:
-        открытое = _либа(расшифровщик, данные, пароль, мост)
-        if открытое is not None:
-            plain = открытое
-            break
-    формат = None
-    for нюхач in _РЕЕСТР.sniffers:
-        формат = _либа(нюхач, plain, мост)
-        if формат:
-            break
-    if формат is None:
-        мост.вернуть_всё()
-        _отказ("the file is not a DOCX, PPTX, XLSX or PDF document")
-    док = _viz.Document(plain, формат, мост, _РЕЕСТР, limits=пределы)
-    док.cache["password"] = пароль
-    return док, мост
+    with _временный_мост(milieu.organism) as мост:
+        мост.stress(1)
+        пределы = None
+        if скрытое is not None or вторичное is not None or not спорное:
+            пределы = _read.Limits(
+                hidden=_read.HiddenConfig.all(_РЕЖИМЫ[скрытое]) if скрытое else None,
+                secondary=_read.SecondaryConfig.all(_РЕЖИМЫ[вторичное]) if вторичное else None,
+                pdf_show_uncertain=спорное, pdf_media=False)
+        plain = данные
+        for расшифровщик in _РЕЕСТР.decryptors:
+            открытое = _либа(расшифровщик, данные, пароль, мост)
+            if открытое is not None:
+                plain = открытое
+                break
+        формат = None
+        for нюхач in _РЕЕСТР.sniffers:
+            формат = _либа(нюхач, plain, мост)
+            if формат:
+                break
+        if формат is None:
+            _отказ("the file is not a DOCX, PPTX, XLSX or PDF document")
+        док = _viz.Document(plain, формат, мост, _РЕЕСТР, limits=пределы)
+        док.cache["password"] = пароль
+        yield док
 
 
-def _таблица_csv(текст, разделитель):
+def _таблица_csv(текст, разделитель, budget):
     import csv
     import io
-    строки = list(csv.reader(io.StringIO(текст), delimiter=разделитель))
-    if not строки:
-        return ""
-    ширина = max(len(с) for с in строки)
-    строки = [с + [""] * (ширина - len(с)) for с in строки]
-    out = ["| " + " | ".join(строки[0]) + " |", "| " + " | ".join(["---"] * ширина) + " |"]
-    out += ["| " + " | ".join(с) + " |" for с in строки[1:]]
-    return "\n".join(out)
+    rows = []
+    try:
+        for record in csv.reader(io.StringIO(текст, newline=""), delimiter=разделитель, strict=True):
+            budget.stress(1 + len(record))
+            budget.charge(64 + 64 * len(record))
+            row = []
+            for value in record:
+                budget.stress(1 + len(value))
+                budget.charge(4 * len(value))
+                row.append(_ooxml.markdown_literal(value, cell=True))
+            rows.append(row)
+    except csv.Error as error:
+        _отказ("Cannot parse delimited text: " + str(error))
+    return _ooxml.markdown_table(rows, budget)
 
 
 @typhon_type
@@ -10701,7 +13693,7 @@ class MarkItDown:
     TYPHON_QUALNAME = "markitdown.MarkItDown"
     TYPHON_DESCRIPTION = (
         "Converts files to Markdown: MarkItDown().convert('file') for DOCX, PPTX, XLSX, PDF "
-        "and text files (TXT, MD, CSV, JSON, HTML). Returns a result with text_content.")
+        "and text files (TXT, MD, CSV, TSV, JSON, HTML). Use file_extension for streams. HTML with merged cells requires direct HTML input. Returns text_content.")
 
     def __init__(self, milieu):
         self.milieu = milieu
@@ -10726,7 +13718,7 @@ class MarkItDown:
             имя = script_file_name(source) or ""
         elif isinstance(source, str):
             имя = source
-            if re.match(r"^[a-z]+://", source):
+            if re.match(r"(?i)^[a-z][a-z0-9+.-]*://", source.strip()):
                 _отказ("network sources are restricted here: download is not available, "
                        "convert a local file")
         else:
@@ -10736,17 +13728,25 @@ class MarkItDown:
         if file_extension is not None:
             расш = file_extension.lower().lstrip(".")
         if расш in _ТЕКСТОВЫЕ and данные[:2] != b"PK" and данные[:5] != b"%PDF-":
-            текст = данные.decode("utf-8", "replace")
-            if расш in ("csv", "tsv"):
-                текст = _таблица_csv(текст, "\t" if расш == "tsv" else ",")
-            elif расш in ("html", "htm"):
-                текст = _html_в_md(текст)
-            return DocumentConverterResult(self.milieu, текст)
-        док, мост = _открыть_документ(self.milieu, данные, None, "ignore", "ignore")
-        try:
+            with _временный_мост(self.milieu.organism) as мост:
+                мост.stress(len(данные) + 1)
+                мост.charge(4 * len(данные))
+                codec = "utf-8-sig"
+                if данные.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+                    codec = "utf-32"
+                elif данные.startswith((b"\xff\xfe", b"\xfe\xff")):
+                    codec = "utf-16"
+                try:
+                    текст = данные.decode(codec)
+                except UnicodeDecodeError as error:
+                    _отказ("Cannot decode %s as %s at byte %d" % (расш, codec, error.start))
+                if расш in ("csv", "tsv"):
+                    текст = _либа(_таблица_csv, текст, "\t" if расш == "tsv" else ",", мост)
+                elif расш in ("html", "htm"):
+                    текст = _либа(_ooxml.markdown_from_html, текст, мост)
+                return DocumentConverterResult(self.milieu, текст)
+        with _открыть_документ(self.milieu, данные, None, "ignore", "ignore") as док:
             md = _либа(док.markdown)
-        finally:
-            мост.вернуть_всё()
         заголовок = None
         м = re.match(r"#\s+(.+)", md)
         if м:
@@ -10756,22 +13756,6 @@ class MarkItDown:
     @typhon_visible("Same as convert() for a local file.")
     def convert_local(self, path: str, **kwargs) -> "DocumentConverterResult":
         return self.convert(path, **kwargs)
-
-
-def _html_в_md(html):
-    """Грубо: заголовки, абзацы, списки, жирный — разметкой; прочие теги прочь."""
-    т = re.sub(r"(?is)<(script|style)\b.*?</\1>", "", html)
-    for n in range(1, 7):
-        т = re.sub(r"(?is)<h%d[^>]*>(.*?)</h%d>" % (n, n),
-                   lambda м, n=n: "\n\n" + "#" * n + " " + м.group(1).strip() + "\n\n", т)
-    т = re.sub(r"(?is)<(b|strong)[^>]*>(.*?)</\1>", r"**\2**", т)
-    т = re.sub(r"(?is)<(i|em)[^>]*>(.*?)</\1>", r"*\2*", т)
-    т = re.sub(r"(?is)<li[^>]*>", "\n- ", т)
-    т = re.sub(r"(?is)<br\s*/?>", "\n", т)
-    т = re.sub(r"(?is)</?(p|div|ul|ol|tr|table|section|article)[^>]*>", "\n\n", т)
-    т = re.sub(r"(?s)<[^>]+>", "", т)
-    т = _ooxml.unescape(т)
-    return re.sub(r"\n{3,}", "\n\n", т).strip()
 
 
 @typhon_type
@@ -10816,42 +13800,16 @@ def _картинки_разметки(milieu, html, формат, budget):
 
 
 def _svg_в_png(milieu, svg, масштаб=2.0):
-    мост = _ИмгМост(milieu.organism)
-    try:
-        кадр = _img.render_svg(svg.decode("utf-8", "replace"), multiplier=масштаб,
-                               homeostasis=мост)
-        return bytes(_img.encode_png(кадр, homeostasis=мост))
-    except Exception as беда:                                  # noqa: BLE001
-        _отказ("the SVG picture could not be drawn: %s" % _текст_либы(беда))
-
-
-if _img is not None:
-    class _ИмгМост(_img.Homeostasis):
-        """Существо microimg, тратящее из существа прогона (как в фасаде Pillow)."""
-
-        def __init__(self, организм=None):
-            self._общий = организм
-            self._живое = 0
-            super().__init__(_img.Limits())
-
-        def stress(self, n=1):
-            super().stress(n)
-            self._общий.stress(n if n.__class__ is int else _целая_цена(n))
-
-        @property
-        def cortisol(self):
-            return self._живое
-
-        @cortisol.setter
-        def cortisol(self, значение):
-            старое = self._живое
-            if значение > старое:
-                прирост = значение - старое
-                self._общий.charge(прирост)
-            elif значение < старое:
-                убыль = старое - значение
-                self._общий.release(убыль)
-            self._живое = значение
+    with _ИмгМост(milieu.organism) as мост:
+        try:
+            кадр = _img.render_svg(svg.decode("utf-8", "replace"), multiplier=масштаб,
+                                   homeostasis=мост)
+            with _temporary(milieu.organism, 2 * len(кадр.data)):
+                return bytes(_img.encode_png(кадр.to_frame(), homeostasis=мост))
+        except _img.LimitExceededError:
+            raise
+        except _img.ImageError as беда:
+            _отказ("the SVG picture could not be drawn: %s" % _текст_либы(беда))
 
 
 @typhon_type
@@ -10915,8 +13873,7 @@ class DocTools:
         if markdown is not None and формат in ("pptx", "xlsx"):
             _отказ("PPTX and XLSX are made from HTML: <presentation><slide>…</slide>"
                    "</presentation> or <workbook><sheet name='Sheet1'>…</sheet></workbook>")
-        мост = _Мост(self.milieu.organism)
-        try:
+        with _временный_мост(self.milieu.organism) as мост:
             разметка = html
             if markdown is not None:
                 конв = _либа(_РЕЕСТР.need, "markup", "markdown")
@@ -10926,8 +13883,6 @@ class DocTools:
             options = {"formula_mode": "checked" if formulas else "text"} if формат == "xlsx" else {}
             данные = _либа(писатель.write_complete, разметка, style, картинки or None, None, мост, **options)
             предупреждения = _тексты_предупреждений(мост)
-        finally:
-            мост.вернуть_всё()
         _записать(self.milieu, path, данные)
         return предупреждения
 
@@ -10936,8 +13891,8 @@ class DocTools:
                     "for Excel pass sheet='New sheet' and formulas=True to allow checked formula cells. Pictures use declared file paths. Returns writer warnings.")
     def append(self, path: str, out: str, html: str, layout: str = None, sheet: str = None, formulas: bool = False) -> list:
         _оплатить_текст(self.milieu.organism, html)
-        document, bridge = _открыть_документ(self.milieu, _прочитать(self.milieu, path))
-        try:
+        with _открыть_документ(self.milieu, _прочитать(self.milieu, path)) as document:
+            bridge = document.organism
             fmt = document.format
             if (fmt not in ("docx", "xlsx", "pptx") or (layout is not None) != (fmt == "pptx")
                     or (sheet is not None) != (fmt == "xlsx")):
@@ -10954,8 +13909,6 @@ class DocTools:
             warnings = _тексты_предупреждений(bridge)
             _записать(self.milieu, out, data)
             return warnings
-        finally:
-            bridge.вернуть_всё()
 
     @typhon_visible(
         "Read a document: read(path, as_='markdown', hidden='ignore', secondary='report', "
@@ -10972,36 +13925,28 @@ class DocTools:
         for з, что in ((hidden, "hidden"), (secondary, "secondary")):
             if з not in _РЕЖИМЫ:
                 _отказ("%s must be 'ignore', 'report' or 'extract'" % что)
-        док, мост = _открыть_документ(self.milieu, _прочитать(self.milieu, path), password,
-                                      hidden, secondary, спорное=show_uncertain)
-        try:
+        with _открыть_документ(self.milieu, _прочитать(self.milieu, path), password,
+                hidden, secondary, спорное=show_uncertain) as док:
             if as_ == "html":
                 return _либа(док.html)
             md = _либа(док.markdown)
             return _md_в_текст(md) if as_ == "text" else md
-        finally:
-            мост.вернуть_всё()
 
     @typhon_visible("Number of pages of a document (DOCX, PPTX, XLSX and PDF are laid out "
                     "as pages).")
     def page_count(self, path: str, password: str = None) -> int:
         self.milieu.organism.stress(1)
-        док, мост = _открыть_документ(self.milieu, _прочитать(self.milieu, path), password)
-        try:
+        with _открыть_документ(self.milieu, _прочитать(self.milieu, path), password) as док:
             return len(_либа(lambda: док.pages))
-        finally:
-            мост.вернуть_всё()
 
     @typhon_visible("Size of a page in points as (width, height): page_size(path, page=0).")
     def page_size(self, path: str, page: int = 0, password: str = None) -> tuple:
         self.milieu.organism.stress(1)
-        док, мост = _открыть_документ(self.milieu, _прочитать(self.milieu, path), password)
-        try:
-            return tuple(_либа(lambda: док.pages[page]).size)
-        except IndexError:
-            _отказ("page number out of range")
-        finally:
-            мост.вернуть_всё()
+        with _открыть_документ(self.milieu, _прочитать(self.milieu, path), password) as док:
+            try:
+                return tuple(_либа(lambda: док.pages[page]).size)
+            except IndexError:
+                _отказ("page number out of range")
 
     @typhon_visible(
         "Draw a page to a picture file: render(path, out, page=0, dpi=144, glyphs='text'). "
@@ -11024,8 +13969,7 @@ class DocTools:
         _число(dpi, "dpi")
         if not 1 <= dpi <= 2400:
             _отказ("dpi must be from 1 to 2400")
-        док, мост = _открыть_документ(self.milieu, _прочитать(self.milieu, path), password)
-        try:
+        with _открыть_документ(self.milieu, _прочитать(self.milieu, path), password) as док:
             страницы = _либа(lambda: док.pages)
             if isinstance(page, bool) or not isinstance(page, int) or \
                     not 0 <= page < len(страницы):
@@ -11041,8 +13985,6 @@ class DocTools:
                     _подложить(self.milieu, растр, background)
                 данные = _либа(растр.png) if вид == "png" else _либа(растр.bmp)
                 размер = (растр.width, растр.height)
-        finally:
-            мост.вернуть_всё()
         _записать(self.milieu, out, данные)
         return размер
 
@@ -11077,16 +14019,16 @@ class DocTools:
             длина = len(данные)
             _оплатить(self.milieu.organism, длина)
             куски.append((данные, страницы, password))
-        итог = _либа(_pdf.merge_pdf, куски)
-        _записать(self.milieu, out, итог)
-        return self._число_страниц(итог)
+        итог = _pdf_pages(self.milieu, _pdf.merge_pdf, куски)
+        return self._сохранить_pdf(out, итог)
 
-    def _число_страниц(self, данные):
-        мост = _Мост(self.milieu.organism)
-        try:
-            return len(_либа(_pdf.collect_page_nodes, _pdf.PdfPages(данные, мост).doc, мост))
-        finally:
-            мост.вернуть_всё()
+    def _сохранить_pdf(self, out, данные):
+        """Подготовить и проверить результат целиком до записи в файл."""
+        with _временный_мост(self.milieu.organism) as мост:
+            документ = _либа(_pdf.PdfPages, данные, мост).doc
+            страниц = len(_либа(_pdf.collect_page_nodes, документ, мост))
+        _записать(self.milieu, out, данные)
+        return страниц
 
     @typhon_visible(
         "Cut pages out of a PDF into a new one: pdf_pages(path, out, '1,3-5,z'). Pages "
@@ -11096,9 +14038,8 @@ class DocTools:
         if not isinstance(pages, str):
             _не_тот_тип("pages is a range string such as '1,3-5,z'")
         данные = _в_pdf(self.milieu, path, "text", password)
-        итог = _либа(_pdf.extract_pdf_pages, данные, pages, password=password)
-        _записать(self.milieu, out, итог)
-        return self._число_страниц(итог)
+        итог = _pdf_pages(self.milieu, _pdf.extract_pdf_pages, данные, pages, password=password)
+        return self._сохранить_pdf(out, итог)
 
     @typhon_visible(
         "Split a PDF into files: split(path, 'part_{n}.pdf', ranges=None). Without ranges "
@@ -11113,7 +14054,7 @@ class DocTools:
                                    not all(isinstance(р, str) for р in ranges)):
             _не_тот_тип("ranges is a list of range strings such as ['1-2', '3-z']")
         данные = _в_pdf(self.milieu, path, "text", password)
-        части = _либа(_pdf.split_pdf, данные, list(ranges) if ranges else None,
+        части = _pdf_pages(self.milieu, _pdf.split_pdf, данные, list(ranges) if ranges else None,
                       password=password)
         имена = []
         for n, часть in enumerate(части, 1):
@@ -11131,14 +14072,11 @@ def _в_pdf(milieu, путь, glyphs="text", пароль=None):
     данные = _прочитать(milieu, путь)
     if данные[:5] == b"%PDF-":
         return данные
-    док, мост = _открыть_документ(milieu, данные, пароль)
-    try:
+    with _открыть_документ(milieu, данные, пароль) as док:
         вид = _либа(_РЕЕСТР.need, "view", док.format)
         if not hasattr(вид, "pdf"):
             _отказ("this document cannot be converted to PDF here")
         return _либа(вид.pdf, док, glyphs)
-    finally:
-        мост.вернуть_всё()
 
 
 def _подложить(milieu, растр, фон):
@@ -11153,13 +14091,14 @@ def _подложить(milieu, растр, фон):
         _отказ("background needs a raster helper that is missing here; pass "
                "background=None")
     ш, в = растр.width, растр.height
-    холст = bytearray(len(растр.bgra))
-    мост = _ИмгМост(milieu.organism)
-    к, з, с = int(цвет[0:2], 16), int(цвет[2:4], 16), int(цвет[4:6], 16)
-    _img.fill(холст, ш, в, (с, з, к, 255), homeostasis=мост)
-    _img.alpha_blit(холст, ш, в, bytes(растр.bgra), ш, в, 0, 0, 1.0, "bgra8",
-                    homeostasis=мост)
-    растр.bgra = bytes(холст)
+    # Compositing buffer and immutable output coexist until the assignment.
+    with _ИмгМост(milieu.organism) as мост, _temporary(milieu.organism, 2 * len(растр.bgra)):
+        холст = bytearray(len(растр.bgra))
+        к, з, с = int(цвет[0:2], 16), int(цвет[2:4], 16), int(цвет[4:6], 16)
+        _img.fill(холст, ш, в, (с, з, к, 255), homeostasis=мост)
+        _img.alpha_blit(холст, ш, в, bytes(растр.bgra), ш, в, 0, 0, 1.0, "bgra8",
+                        homeostasis=мост)
+        растр.bgra = bytes(холст)
 
 
 # ═════════════════════════ группы промпта ═════════════════════════
@@ -11195,9 +14134,9 @@ _ГРУППЫ = {
         "DocxHyperlink": None,
         "Style": ["style_id", "base_style", "type", "paragraph_format"],
         "ColorFormat": ["type"],
-        "Table": ["columns", "add_column", "autofit", "alignment"],
+        "Table": ["columns", "add_column", "autofit", "alignment", "row_cells", "column_cells"],
         "Row": ["height"], "Column": ["cells", "width"],
-        "TableCell": ["tables", "add_table", "width", "vertical_alignment", "paragraphs",
+        "TableCell": ["tables", "add_table", "grid_span", "width", "vertical_alignment", "paragraphs",
                       "add_paragraph"],
         "InlineShape": ["width", "height"],
         "Document": ["add_section", "inline_shapes", "close"],
@@ -11207,6 +14146,10 @@ _ГРУППЫ = {
                            "last_printed"],
     },
     "xlsx_more": {
+        "ExcelTable": None, "TableStyleInfo": None, "SheetTables": None,
+        "DataValidation": None, "DataValidationList": None, "ConditionalRule": None, "ConditionalFormattingList": None,
+        "NamedStyle": None, "Comment": None,
+        "Image": None, "ExcelChart": None, "Reference": None,
         "Worksheet": ["iter_cols", "columns", "min_row", "min_column", "dimensions",
                       "parent", "unmerge_cells", "merged_cells", "sheet_properties",
                       "sheet_view", "insert_cols", "delete_cols", "auto_filter",
@@ -11222,23 +14165,24 @@ _ГРУППЫ = {
         "OpenpyxlModule": ["coordinate_to_tuple", "range_boundaries", "cell"],
     },
     "pptx_more": {
-        "Shape": ["rotation", "placeholder_format", "line", "shapes", "shape_id", "name",
+        "Shape": ["rotation", "placeholder_format", "line", "shapes", "click_action", "shadow", "shape_id", "name",
                   "is_placeholder", "has_chart", "chart", "has_table"],
         "TextFrame": ["auto_size", "margin_left", "margin_right", "margin_top",
                       "margin_bottom", "fit_text", "vertical_anchor", "clear"],
         "TextParagraph": ["space_before", "space_after", "line_spacing", "add_line_break",
                           "clear"],
-        "TextRun": ["hyperlink"], "Hyperlink": None,
-        "TextFont": ["underline", "name"], "ParagraphFont": ["underline", "name"],
+        "TextRun": ["hyperlink"], "Hyperlink": None, "FreeformBuilder": None,
+        "ActionSetting": None, "ShadowFormat": None,
+        "TextFont": ["underline", "name"],
         "FillFormat": ["type", "background"],
         "FillColor": ["theme_color"],
-        "SlideTable": ["first_row", "first_col", "last_row", "horz_banding", "vert_banding",
+        "SlideTable": ["first_row", "first_col", "last_row", "last_col", "iter_cells", "horz_banding", "vert_banding",
                        "rows", "columns"],
         "SlideTableRow": None, "SlideTableColumn": None,
         "SlideTableCell": ["margin_left", "margin_right", "margin_top", "margin_bottom",
                            "merge", "is_merge_origin", "is_spanned", "vertical_anchor",
                            "fill", "text_frame"],
-        "PptxChart": None, "ChartTitle": None, "ChartLegend": None,
+        "PptxChart": None, "ChartSeries": None, "ChartAxis": None, "CategorySeriesData": None, "XySeriesData": None, "ChartTitle": None, "ChartLegend": None,
         "Slide": ["background", "slide_id", "name", "has_notes_slide", "slide_layout"],
         "SlideBackground": None,
         "SlideLayout": ["placeholders", "slide_master"], "SlideMaster": None,
@@ -11305,18 +14249,22 @@ _в_группы()
         "`doctools` makes DOCX/PDF/PPTX/XLSX from Markdown or HTML (with GOST styles), "
         "reads documents with control over hidden content, converts to PDF and draws pages "
         "to PNG/SVG. Files are given by name or as a file opened with 'rb'/'wb'."),
-    objects=[RGBColor, Length, OfficeXmlElement, DocxModule, Document, Paragraph, DocxHyperlink, ParagraphFormat, Run, RunFont, ColorFormat,
+    objects=[RGBColor, Length, OfficeXmlElement, DocxModule, Document, Paragraph, DocxHyperlink, ParagraphFormat, Run, Drawing, RenderedPageBreak, RunFont, ColorFormat,
              Style, Table, Row, Column, TableCell, Section, HeaderFooter, InlineShape,
              CoreProperties, Styles,
-             OpenpyxlModule, Workbook, Worksheet, WorksheetIterator, Cell, Color, Font, PatternFill, Side,
+             ExcelTable, TableStyleInfo, SheetTables,
+             DataValidation, DataValidationList, ConditionalRule, ConditionalFormattingList,
+             NamedStyle, Comment,
+             OpenpyxlModule, Image, ExcelChart, Reference, Workbook, Worksheet, WorksheetIterator, Cell, Color, Font, PatternFill, Side,
              Border, Alignment, ExcelHyperlink, MultiCellRange, DimensionHolder, ColumnDimension, RowDimension, AutoFilter,
              SheetProperties, SheetView,
              PptxModule, Presentation, Slides, Slide, SlideShapes, Shape, Connector, AdjustmentCollection, DrawingShape, DrawingShapes, PlaceholderFormat,
-             TextFrame, TextParagraph, TextRun, TextFont, ParagraphFont, FillColor,
-             FillFormat, LineFormat, Hyperlink, SlideTable, SlideTableRow, SlideTableColumn,
-             SlideTableCell, CategoryChartData, PptxChart, SlidePlaceholders, ChartTitle, ChartLegend,
+             TextFrame, TextParagraph, TextRun, TextFont, FillColor,
+             FillFormat, LineFormat, Hyperlink, ActionSetting, ShadowFormat, FreeformBuilder, SlideTable, SlideTableRow, SlideTableColumn,
+             SlideTableCell, CategoryChartData, XyChartData, CategorySeriesData, XySeriesData,
+             ChartSeries, ChartAxis, PptxChart, SlidePlaceholders, ChartTitle, ChartLegend,
              SlideLayouts, SlideLayout, SlideMaster, SlideBackground, NotesSlide,
-             PypdfModule, PyPDF2Module, PdfReader, PdfWriter, PdfMerger, PageObject,
+             PypdfModule, PyPDF2Module, PdfReader, PdfWriter, PdfMerger, Destination, PageObject, PdfPageSequence,
              RectangleObject, DocumentInformation, PageImages, ImageFile,
              MarkitdownModule, MarkItDown, DocumentConverterResult, DocTools] + _ПЕРЕЧНИ,
     entries={"docx": DocxModule, "openpyxl": OpenpyxlModule, "pptx": PptxModule,
@@ -11326,6 +14274,10 @@ _в_группы()
         [(м, "docx") for м in ("docx", "docx.oxml", "docx.oxml.ns", "docx.shared", "docx.enum", "docx.enum.text",
                                "docx.enum.table", "docx.enum.section", "docx.enum.style", "docx.enum.dml")]
         + [(м, "openpyxl") for м in ("openpyxl", "openpyxl.xml", "openpyxl.xml.functions", "openpyxl.styles", "openpyxl.utils",
+                                     "openpyxl.worksheet.table",
+                                     "openpyxl.worksheet.datavalidation", "openpyxl.formatting", "openpyxl.formatting.rule",
+                                     "openpyxl.styles.named_styles", "openpyxl.comments",
+                                     "openpyxl.drawing", "openpyxl.drawing.image", "openpyxl.chart",
                                      "openpyxl.utils.cell", "openpyxl.worksheet", "openpyxl.worksheet.hyperlink")]
         + [(м, "pptx") for м in ("pptx", "pptx.oxml", "pptx.oxml.ns", "pptx.oxml.xmlchemy", "pptx.util", "pptx.dml", "pptx.dml.color",
                                  "pptx.enum", "pptx.enum.dml", "pptx.enum.text", "pptx.enum.shapes",
@@ -11356,10 +14308,18 @@ _в_группы()
                            "properties"),
         Group("xlsx_more", "openpyxl details: style objects' fields (Font, PatternFill, "
                            "Border, Side, Alignment, Color), merged ranges, autofilter, tab "
-                           "color, gridlines, column insert/delete, hyperlinks, sheet order"),
+                           "color, gridlines, column insert/delete, hyperlinks, sheet order. "
+                           "For tables use ws.add_table(Table(displayName='Sales', ref='A1:B5')) "
+                           "with unique text headers. For validation use ws.add_data_validation(dv) "
+                           "and dv.add('B2:B5'). See conditional_formatting, print_area, "
+                           "NamedStyle, Comment and move_range (no formula translation). "
+                           "Use openpyxl.chart.Reference for BarChart or LineChart and "
+                           "openpyxl.drawing.image.Image(path) for ws.add_image(image, 'B4')."),
         Group("pptx_more", "python-pptx details: shape outline, rotation, groups, text "
                            "frame margins and auto-size, paragraph spacing, table banding "
-                           "and merging, chart title and legend, slide background, masters"),
+                           "and merging, click_action, shadow, build_freeform, slide background, masters. "
+                           "chart.replace_data(data) updates an embedded chart. For numeric X use "
+                           "XyChartData, series.add_data_point(x,y) and XL_CHART_TYPE.XY_SCATTER."),
         Group("pdf_more", "pypdf details: page boxes, metadata fields, encrypted files, "
                           "inserting and removing pages, old PyPDF2 names"),
         Group("enums", "All members of the enumerations (WD_*, PP_*, MSO_*, XL_*)"),

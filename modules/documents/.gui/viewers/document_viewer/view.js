@@ -136,8 +136,7 @@
   }
 
   function layout() {
-    const pageWidth = Math.max(80, Math.round((pagesBox.clientWidth - 24) * zoom));
-    pagesBox.style.setProperty("--page-width", pageWidth + "px");
+    pagesBox.style.setProperty("--zoom", String(zoom));
     pagesBox.classList.toggle("overview", zoom < 0.5);
   }
 
@@ -177,7 +176,15 @@
     }
   }
 
+  let pendingPage = null;
+
   function visible() {
+    if (!shown) return;
+    if (!initialized) { pump(); return; }
+    if (!pagesBox.clientWidth || !pagesBox.clientHeight) return;
+    // Preparation can finish while the host pane is hidden.
+    if (pendingPage?.isConnected) pagesBox.scrollTop = pendingPage.offsetTop;
+    pendingPage = null;
     if (hold?.frame) {
       // Page demand and state messages can run less often than the visual animation.
       const now = performance.now();
@@ -269,7 +276,7 @@
     if (typeof restored?.zoom === "number") zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, restored.zoom));
     layout();
     updateControls();
-    if (slots[restored?.page]?.box.isConnected) pagesBox.scrollTop = slots[restored.page].box.offsetTop;
+    pendingPage = slots[restored?.page]?.box;
     visible();
   }
 
@@ -412,7 +419,7 @@
   window.addEventListener("keyup", (event) => {
     if (hold?.source === (event.code || event.key)) stopHold();
   });
-  window.addEventListener("resize", () => { layout(); visible(); });
+  new ResizeObserver(visible).observe(pagesBox);
   ViewerBridge.on("restore", (state) => {
     restored = state;
     if (slots.length) applyState();

@@ -111,7 +111,12 @@ class _mx_Descent:
 
     def __enter__(self):
         self.organism._depth += 1
-        self.organism._charge_depth()
+        try:
+            self.organism._charge_depth()
+        except BaseException:
+            # __exit__ is never invoked when entering the scope fails.
+            self.organism._depth -= 1
+            raise
         return self.organism
 
     def __exit__(self, *exc):
@@ -431,7 +436,9 @@ def _mx_task(name, function, organism, multiplier):
     label, and unexpected builtin exceptions turned into InternalError.
     """
     org = _mx_organism(organism, multiplier)
-    with org.operation(name):
+    # Standalone functions hand plain values to the caller. Their scratch
+    # space and construction reserves have no figure to release them later.
+    with org.operation(name), org.scope():
         org.stress(1)
         org.persist()
         try:

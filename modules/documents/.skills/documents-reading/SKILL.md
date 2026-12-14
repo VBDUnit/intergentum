@@ -58,6 +58,9 @@ Write your script once with `write_file` in the temporary folder your role permi
   openpyxl: `import pypdf`, `pypdf.PdfReader(path).pages[0].extract_text()`; `[p.text for p in
   docx.Document(path).paragraphs]`; `load_workbook(path).active.iter_rows(values_only=True)`. In a package everything
   is forbidden except what its description lists (`describe_package`).
+- For local CSV, TSV or simple HTML, use `from markitdown import MarkItDown` and
+  `MarkItDown().convert(path).markdown`. Pass `file_extension=".csv"` for a binary stream without a useful
+  suffix. A line break in a table cell becomes `<br>`. Keep the original HTML for merged tables.
 - The Documents PDF facade and the document reading tools share an extractor. Repeating the extraction through the
   facade may return the same damaged text. Compare a specific page with its render when text and layout disagree.
 - `run_shell_command` with `commands: zbarimg` — read QR codes and barcodes from a picture.

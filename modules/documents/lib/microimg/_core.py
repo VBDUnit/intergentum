@@ -903,7 +903,12 @@ class _Descent:
 
     def __enter__(self):
         self.h._depth += 1
-        self.h._charge_nesting()       # charge AFTER the increment, BEFORE child
+        try:
+            self.h._charge_nesting()
+        except BaseException:
+            # __exit__ is never invoked when entering the scope fails.
+            self.h._depth -= 1
+            raise
         return self.h
 
     def __exit__(self, *exc):

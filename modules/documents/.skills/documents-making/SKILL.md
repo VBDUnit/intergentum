@@ -69,6 +69,22 @@ content: <full attachment ID>
   `<<<<<<< SEARCH`, the exact old lines, `=======`, the new lines and `>>>>>>> REPLACE`, each on separate lines.
   Read the changed range back. For a new text file use `write_file` with `mode: text`.
 - In scripts use Documents for Office or PDF, Matplotlib for plots and Codes for QR and barcodes.
+  For editable charts, finish the source data first. In Excel use `openpyxl.chart.Reference` with
+  `BarChart` or `LineChart`, then `ws.add_chart(chart, "E2")`. See Documents section `xlsx_more`.
+  Use `from openpyxl.drawing.image import Image` and `ws.add_image(Image(path), "B4")` for a picture.
+  In PowerPoint use `XyChartData` for numeric X spacing. See `references/pptx-objects.md` for chart data, links, shadows and groups.
+  For plots keep the result, e.g. `line, = ax.plot(x, y)`, then `line.set_color("red")`.
+  Edit before `fig.savefig(path)` and `plt.close(fig)`. Closing invalidates the figure’s objects.
+  See Matplotlib section `artists` for operations on lines, bars, points and labels.
+  In Codes, `qr = qrcode.make(data)` gives a QR image. Use `qr.save(path)` for a file or
+  `im = qr.get_image()` for pixels. `im.size` is in pixels, `qr.width` counts modules.
+  `from pyzbar.pyzbar import decode` lets you check `decode(im)[0].data` against the input bytes.
+  To pass an image between packages use a permitted path or file bytes. For a Pillow image
+  already available in the script use `rgb = image.convert("RGB")`, `w, h = rgb.size`,
+  then `decode((rgb.tobytes(), w, h))`.
+- In PowerPoint, set `paragraph.font` for defaults and `run.font` for local exceptions.
+  `run.font.bold = False` overrides bold, `run.font.bold = None` restores inheritance.
+  For color use `run.font.color.inherit()`. Use `fit_text` only for intentional whole-frame formatting.
 - `run_shell_command` with `commands: qrencode` — a QR code in one line.
 - SafeShell has `pandoc` for Markdown and HTML conversion, including `--standard gost-7.32` for DOCX and PDF,
   `soffice --headless --convert-to pdf` for Office files,
@@ -584,7 +600,7 @@ tools:
                   inners:
                     - assert: str.length_in_range
                       min: 2
-                      max: 48
+                      max: 49
                     - assert: bool.not
                       inner:
                         assert: str.split_at_least_n
@@ -623,7 +639,7 @@ tools:
                             inners:
                               - assert: str.prefix_until_in
                                 marker: ":"
-                                values: [row]
+                                values: [row, clear-row]
                                 case_sensitive: false
                               - assert: bool.not
                                 inner:
@@ -2524,12 +2540,19 @@ print("Saved sales-revised.xlsx")
 ```
 
 Use the new attachment ID from the feed in `read_document` to verify both values on Sales.
-For styles and merged cells see `describe_package` section `xlsx_more`.
+Excel `sheet.merge_cells("A1:B2")` discards values outside A1. Check them first. Only A1 accepts a
+value until `sheet.unmerge_cells("A1:B2")`. Unmerging does not recover discarded values (see `xlsx_more`).
 For Word, open the checked DOCX with `docx.Document(path)`, adjust the selected paragraphs and save a copy
 (see `docx_more` and the spacing example in `references/docx-layout.md`).
 For PowerPoint, open `pptx.Presentation(path)`, update the relevant shapes on the selected slides, save to
-a fresh output name and render those slides (see `pptx_more` and `references/pptx-layout.md`).
-For PDF page operations consult `pdf_more`.
+a fresh output name and render those slides (see `pptx_more` and `references/pptx-objects.md`).
+Word `cell.merge(other)` returns the top-left cell with the original content. PowerPoint
+`cell.merge(other)` changes the table in place. Use `table.iter_cells()` and skip `cell.is_spanned`
+when reading. To undo the geometry, call `split()` on the merge origin. Text stays there.
+After replacing text, fetch the new runs before styling them.
+For PDF edits, copy the file with `w = pypdf.PdfWriter(clone_from=path)`, then use e.g. `del w.pages[1:3]`
+and `w.write(out)`. Page indices start at zero. Keep at least one page. Reader pages are read-only.
+Encryption and secure erasure are unavailable (see `pdf_more`).
 
 ### Office XML and formatted additions in scripts
 
@@ -2620,6 +2643,14 @@ For a text edit such as `at="text:original phrase"`, the replacement takes the f
 character. A replacement wholly inside a link keeps the destination. Choose an address suited to the
 object when the change needs to cross a hyperlink or a field.
 
+### Excel rows
+
+Use `edit_document` with `at="Data!row:5"` to remove row 5 and shift later rows up.
+Use `at="Data!clear-row:5"` to clear values and formulas in place, keeping styles, links and row numbers.
+Omit `content` for both. In a script use `ws.delete_rows(5)` or `ws.clear_row(5)` respectively.
+Rows and columns start at 1. A shift can be refused if a formula or another object would need updating.
+Inspect the named dependency before retrying. Fetch moved cells again and verify the neighboring rows after saving.
+
 ### PowerPoint markup addresses
 
 Edit a slide through the documented pptx facade in your saved script. For an address-based operation specific to `edit_document`, the forms below describe its matching and layout rules.
@@ -2635,7 +2666,9 @@ An unknown or ambiguous name returns the numbered choices. Use the resulting att
 
 ### Excel markup addresses
 
-For one cell, assign the value in your saved workbook script as shown above. The following addresses apply to the dedicated markup tool.
+For one cell use `edit_document` with `at="Sales!B7"`. For related changes use `openpyxl` in Documents.
+For a named table or a drop-down list, read `references/xlsx-table.md`. See `xlsx_more` for conditional
+formatting, named styles, classic notes and print settings. Range moves do not translate formulas.
 
 Use `at="add-sheet:Sales"` with a sheet body such as `<table><tr><td>Revenue</td><td>125</td></tr></table>`
 to append a worksheet to the current workbook. Use a fresh sheet name. A plain table fills cells.

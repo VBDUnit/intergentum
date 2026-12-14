@@ -420,6 +420,54 @@ async function documentViewerMarkup() {
     .replace('</body>', '<script>' + bridge + view + '<\/script></body>');
 }
 
+async function documentHiddenStart() {
+  const markup = await documentViewerMarkup();
+  for (const format of ['pptx', 'docx', 'pdf', 'xlsx']) {
+    const frame = document.createElement('iframe');
+    frame.style.cssText = 'width:1200px;height:240px';
+    document.body.append(frame);
+    const win = frame.contentWindow, doc = frame.contentDocument;
+    const events = {}, states = [], requests = [];
+    let finish;
+    win.viewer = {
+      lang: 'en', options: {}, on: (name, fn) => { events[name] = fn; }, onLang() {}, setAspectRatio() {},
+      setState: state => states.push(state),
+      async call(op, args) {
+        if (op === 'gui.asset') throw Object.assign(Error(), { code: 'not-found' });
+        if (op === 'info') return new Promise(resolve => { finish = resolve; });
+        requests.push(args.page);
+        return new Promise(() => {});
+      },
+    };
+    try {
+      doc.open(); doc.write(markup); doc.close();
+      events.restore({ page: 3, zoom: 1 });
+      events.show();
+      await until(() => finish);
+      events.hide();
+      const pane = doc.querySelector('#pages');
+      pane.style.display = 'none';
+      finish({ payload: { format, page_count: 6 } });
+      await until(() => pane.children.length === 6);
+      pane.style.display = '';
+      events.show();
+      const page = pane.children[3];
+      const widthMatches = zoom => Math.abs(page.offsetWidth - (pane.clientWidth - 24) * zoom) <= 1;
+      check(widthMatches(1) && doc.querySelector('#zoom').value === '100%',
+        format + ' opens at the visible pane width after hidden preparation');
+      await until(() => requests.length);
+      check(requests[0] === 3 && states.every(s => s.page === 3), format + ' restores only after layout');
+      pane.style.width = '700px';
+      check(widthMatches(1), format + ' follows container changes without a window resize');
+      events.restore({ page: 0, zoom: 0.25 });
+      check(widthMatches(0.25) && page.offsetTop === pane.firstChild.offsetTop,
+        format + ' scales the overview grid exactly once');
+      events.restore({ page: 0, zoom: 30 });
+      check(widthMatches(30), format + ' uses the same width at maximum zoom');
+    } finally { frame.remove(); }
+  }
+}
+
 async function documentBusyScroll() {
   const markup = await documentViewerMarkup();
   const frame = document.createElement('iframe');
@@ -947,7 +995,7 @@ async function geometry() {
 globalThis.contentTestDone = (async () => {
   try {
     await fileTextFallback(); await responsiveImage(); await lifecycle(); await previewGeometry(); await reconcileFeedPreviews();
-    await independentPanel(); await documentBusyScroll(); await documentPlaceholderSizes(); await documentPageLimit(); await viewerLoading();
+    await independentPanel(); await documentHiddenStart(); await documentBusyScroll(); await documentPlaceholderSizes(); await documentPageLimit(); await viewerLoading();
     await documentRaces(); await textAttachments();
     // Производительность micro3d — отдельный заход, не критерий приёмки модуля GUI.
     if (new URLSearchParams(location.search).get('geometry') === '1') await geometry();
