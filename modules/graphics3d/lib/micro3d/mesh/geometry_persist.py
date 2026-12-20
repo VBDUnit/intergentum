@@ -44,7 +44,7 @@ class _PolyPersist:
                 corners[key] = (comp, col)
         cols = {k: v for k, v in self.faces.columns().items() if k != "material_id"}
         return {"positions": self.positions, "vertex_count": self.vertex_count, "face_sizes": sizes, "face_verts": verts,
-                "smoothing": self.f_smoothing, "material_id": self.f_material,
+                "smoothing": self.f_smoothing if self._has_masks or any(self.f_smoothing) else None, "material_id": self.f_material,
                 "channels": dict(self.channels), "corners": corners,
                 "face_table": PropertyTable(self.face_count, cols) if cols else None}
 

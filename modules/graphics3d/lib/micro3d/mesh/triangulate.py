@@ -65,12 +65,71 @@ def _signed_area2d(pts):
     n = len(pts)
     if n < 3:
         return 0.0
-    s = 0.0
-    for i in range(n):
-        x0, y0 = pts[i][0], pts[i][1]
-        x1, y1 = pts[(i + 1) % n][0], pts[(i + 1) % n][1]
-        s += x0 * y1 - x1 * y0
-    return 0.5 * s
+    return 0.5 * math.fsum(_turn(pts[0], pts[i-1], pts[i]) for i in range(2, n))
+
+
+def _turn(a, b, c):
+    return (b[0]-a[0])*(c[1]-a[1]) - (b[1]-a[1])*(c[0]-a[0])
+
+
+def _touch(a, b, c, d):
+    if (max(a[0], b[0]) < min(c[0],d[0]) or max(c[0],d[0]) < min(a[0], b[0])
+            or max(a[1],b[1]) < min(c[1],d[1]) or max(c[1],d[1]) < min(a[1],b[1])):
+        return False
+    return (_turn(a,b,c)*_turn(a,b,d) <= 0 and _turn(c,d,a)*_turn(c,d,b) <= 0)
+
+
+def _simple(h, points):
+    """Reject intersections, tangencies and backtracking along an adjacent edge."""
+    n = len(points)
+    h.stress_amount(n*n/128)
+    for i, b in enumerate(points):
+        a, c = points[i-1], points[(i+1)%n]
+        if (not _turn(a, b, c) and (b[0]-a[0])*(c[0]-b[0]) + (b[1]-a[1])*(c[1]-b[1]) <= 0):
+            return False
+        for j in range(i+2, n):
+            if (i or j != n-1) and _touch(a,b,points[j-1],points[j]):
+                return False
+    return True
+
+
+def _check_cover(h, points, indices, *, rings=None):
+    """Positive triangles plus the exact directed boundary imply unit coverage inside.
+
+    The CAD caller provides distinct simple rings on an integer grid. A
+    bridged ear-clip contour uses a single cycle and float coordinates.
+    """
+    n = len(points)
+    expected = n-2 if rings is None else n-2+2*(len(rings)-1)
+    if len(indices) != 3*expected:
+        raise MalformedError("triangulation: incomplete coverage (%d of %d triangles)" % (len(indices)//3, expected))
+    h.stress_amount(1+n/8)
+    with h.scope():
+        h.charge((n+expected)*896)
+        edges = set()
+        areas = []
+        for offset in range(0, len(indices), 3):
+            a, b, c = indices[offset:offset+3]
+            area = _turn(points[a], points[b], points[c])
+            if area <= 0 or (rings is None and not math.isfinite(area)):
+                raise MalformedError("triangulation: degenerate or reversed triangle %d" % (offset//3))
+            areas.append(area)
+            for i,j in ((a,b),(b,c),(c,a)):
+                if (i,j) in edges:
+                    raise MalformedError("triangulation: duplicate directed edge")
+                edges.add((i,j))
+        boundary = {(i,j) for i,j in edges if (j,i) not in edges}
+        if rings is None:
+            correct = math.isclose(math.fsum(areas), 2*_signed_area2d(points), rel_tol=1e-8)
+            loops = (range(n),)
+        else:
+            loops = rings
+            correct = sum(areas)==sum(_turn(points[loop[0]],points[loop[i-1]],points[loop[i]])
+                                      for loop in loops for i in range(2,len(loop)))
+        if len(boundary)!=n or any((loop[i-1],v) not in boundary for loop in loops for i,v in enumerate(loop)):
+            raise MalformedError("triangulation: boundary changed")
+        if not correct:
+            raise MalformedError("triangulation: area mismatch")
 
 
 def _fit_plane(pts3d, tol=1e-6, h=None):
@@ -99,7 +158,7 @@ def _fit_plane(pts3d, tol=1e-6, h=None):
         nz += (x0 - x1) * (y0 + y1)
         cx += x0; cy += y0; cz += z0
     L = math.sqrt(nx * nx + ny * ny + nz * nz)
-    if L < 1e-12:
+    if L == 0 or not math.isfinite(L):
         return None                                  # вырожденный контур
     nx /= L; ny /= L; nz /= L
     origin = (cx / n, cy / n, cz / n)
@@ -108,7 +167,7 @@ def _fit_plane(pts3d, tol=1e-6, h=None):
     for p in pts3d:
         d = abs((p[0]-origin[0])*nx + (p[1]-origin[1])*ny + (p[2]-origin[2])*nz)
         if d > scale: scale = d
-    span = max(1e-9, max(max(abs(p[i]) for p in pts3d) for i in range(3)))
+    span = max(max(abs(p[i]-origin[i]) for p in pts3d) for i in range(3))
     if scale > tol * max(1.0, span):
         return None                                  # НЕ плоский (крышку не сделать)
     # базис в плоскости
@@ -133,26 +192,25 @@ def _project_to_plane(pts3d, plane):
 
 
 def _polygon_is_convex_2d(pts):
-    """Выпуклый ли простой 2D-полигон: все векторные произведения соседних рёбер
-    одного знака. Вырожденные (коллинеарные) точки пропускаются. Для выпуклого веер
-    триангуляции корректен; невыпуклый требует ear_clip."""
+    """Certify a strictly convex loop in linear time.
+
+    All local turns have the same strict sign. Counting upward crossings by
+    the edge directions proves they turn exactly once, excluding star polygons.
+    """
+    sign, turns = 0, 0
     n = len(pts)
-    if n < 4:
-        return True                                  # треугольник всегда выпуклый
-    sign = 0
-    for i in range(n):
-        ax, ay = pts[i]
-        bx, by = pts[(i + 1) % n]
-        cx, cy = pts[(i + 2) % n]
-        cross = (bx - ax) * (cy - by) - (by - ay) * (cx - bx)
-        if abs(cross) < 1e-12:
-            continue                                 # коллинеарные — пропускаем
-        s = 1 if cross > 0 else -1
-        if sign == 0:
-            sign = s
-        elif s != sign:
+    for i,b in enumerate(pts):
+        a,c = pts[i-1],pts[(i+1)%n]
+        cross = _turn(a,b,c)
+        if not cross or not math.isfinite(cross):
             return False
-    return True
+        direction = 1 if cross > 0 else -1
+        if sign and direction != sign:
+            return False
+        sign = direction
+        if b[1] <= a[1] and c[1] > b[1]:
+            turns += 1
+    return turns == 1
 
 
 def _triangulate_face_indices(pts3d, h=None):
@@ -160,7 +218,7 @@ def _triangulate_face_indices(pts3d, h=None):
     Триангуляция ОДНОЙ 3D-грани (список 3D-точек по кругу) → список локальных индексов
     (3 на треугольник, в терминах позиций pts3d). Выпуклая плоская → веер (быстро);
     невыпуклая → ear_clip через проекцию на плоскость (нормаль Ньюэлла, §3.1 research).
-    Неплоская/вырожденная → веер (fallback, лучше чем ничего).
+    Non-planar boundaries require a simple projection onto their mean plane.
     Возвращает список int-индексов [0..len(pts3d)-1].
     """
     k = len(pts3d)
@@ -168,36 +226,75 @@ def _triangulate_face_indices(pts3d, h=None):
         return []
     if k == 3:
         return [0, 1, 2]
-    plane = _fit_plane(pts3d, h=h)
+    h = _builder_h(h)
+    plane = _fit_plane(pts3d, tol=math.inf, h=h)
     if plane is None:
-        # неплоская — веер (fallback)
-        out = []
-        for j in range(1, k - 1):
-            out.extend((0, j, j + 1))
-        return out
-    pts2d = _project_to_plane(pts3d, plane)
+        raise MalformedError("triangulation: no oriented projection for face")
+    h.stress()
+    h.stress_amount(k / 32.0)
+    with h.scope():
+        h.charge(k * 64)
+        corners = [i for i in range(k) if not _straight(pts3d[i - 1], pts3d[i], pts3d[(i + 1) % k])]
+        if 3 <= len(corners) < k:
+            h.charge(k * 512)
+            points = [pts3d[i] for i in corners]
+            triangles = _planar_indices(points, plane, h)
+            return _restore_segments(corners, triangles, k)
+    return _planar_indices(pts3d, plane, h)
+
+
+def _straight(a, b, c):
+    """Only collapse an exact interior point. A return along a bridge must stay."""
+    x, y, z = b[0]-a[0], b[1]-a[1], b[2]-a[2]
+    u, v, w = c[0]-b[0], c[1]-b[1], c[2]-b[2]
+    return (x*v == y*u and y*w == z*v and z*u == x*w and x*u + y*v + z*w > 0)
+
+
+def _restore_segments(corners, triangles, size):
+    paths = {}
+    for i, end in enumerate(corners):
+        start = corners[i - 1]
+        span = (end - start) % size
+        if span > 1:
+            path = [(start + j) % size for j in range(span + 1)]
+            paths[start, end] = path
+            paths[end, start] = path[::-1]
+    result = []
+    for offset in range(0, len(triangles), 3):
+        triangle = tuple(corners[i] for i in triangles[offset:offset+3])
+        pieces = [triangle]
+        for j, a in enumerate(triangle):
+            b = triangle[(j+1) % 3]
+            path = paths.get((a, b))
+            if path is None:
+                continue
+            # At most three boundary edges per triangle. Each split edge
+            # belongs to just one piece even after its neighbour was split.
+            for index, piece in enumerate(pieces):
+                if a in piece and b in piece:
+                    tip = piece[(piece.index(a)+2) % 3]
+                    pieces[index:index+1] = [(x, y, tip) for x, y in zip(path, path[1:])]
+                    break
+        for piece in pieces:
+            result.extend(piece)
+    return result
+
+
+def _planar_indices(pts3d, plane, h):
+    k = len(pts3d)
+    # Project by dropping the dominant normal coordinate. Rotating a centred
+    # copy can turn three exactly collinear input points into a false ear.
+    drop = max(range(3),key=lambda j: abs(plane[3][j]))
+    x,y = (drop+1)%3,(drop+2)%3
+    if plane[3][drop] < 0:
+        x,y = y,x
+    pts2d = [(v[x],v[y]) for v in pts3d]
     if _polygon_is_convex_2d(pts2d):
-        # выпуклая — веер (корректен и быстр)
-        out = []
-        for j in range(1, k - 1):
-            out.extend((0, j, j + 1))
-        return out
-    # невыпуклая — ear_clip. ear_clip может развернуть контур и добавить точки (мосты),
-    # но БЕЗ дырок точки не добавляются → индексы соответствуют исходным (с учётом
-    # возможного reverse). Сверяем порядок по signed area.
-    ec_pts, ec_tris = ear_clip(pts2d, None, h=h)
-    if len(ec_pts) == k:
-        # порядок мог быть развёрнут ear_clip'ом (внешний контур → CCW)
-        if _signed_area2d(pts2d) < 0:
-            # ear_clip развернул: индекс i соответствует исходному (k-1 - ... ) — нет,
-            # reverse списка: ec_pts[i] == pts2d[k-1-i]. Отобразим обратно.
-            return [k - 1 - t for t in ec_tris]
-        return list(ec_tris)
-    # ear_clip добавил точки (не должно без дырок) — fallback на веер
-    out = []
-    for j in range(1, k - 1):
-        out.extend((0, j, j + 1))
-    return out
+        return [v for i in range(2,k) for v in (0,i-1,i)]
+    _, triangles = ear_clip(pts2d, None, h=h)
+    if _signed_area2d(pts2d) < 0:
+        return [k-1-t for t in reversed(triangles)]
+    return list(triangles)
 
 
 def ring_points(radius, segments, sector_deg=360.0, y=0.0, start_deg=0.0, h=None):
@@ -329,7 +426,7 @@ def _diagonal_ok(poly, idx, a, b):
     return _point_in_polygon(mx, my, poly, idx)
 
 
-def _bridge_hole(outer, hole):
+def _bridge_hole(outer, hole, others, h):
     """
     Соединить дырку с контуром «мостиком» перед ear clipping.
     Ищем ВЗАИМНО ВИДИМУЮ пару (вершина дырки, вершина контура): отрезок между ними не
@@ -344,7 +441,7 @@ def _bridge_hole(outer, hole):
             j = (i + 1) % n
             if i == skip_i or j == skip_i or i == skip_j or j == skip_j:
                 continue
-            if _seg_intersect(p, q, loop[i], loop[j]):
+            if _touch(p, q, loop[i], loop[j]):
                 return True
         return False
 
@@ -355,11 +452,12 @@ def _bridge_hole(outer, hole):
             op = outer[oi]
             dx = hp[0]-op[0]; dy = hp[1]-op[1]
             d = dx*dx + dy*dy
-            if d >= best_d or d < 1e-18:
+            if d >= best_d or not d:
                 continue
-            if seg_blocked(hp, op, outer, skip_i=oi, skip_j=(oi - 1) % len(outer)):
+            h.stress_amount((len(outer) + len(hole) + sum(map(len, others))) / 64)
+            if seg_blocked(hp, op, outer, skip_i=oi):
                 continue
-            if seg_blocked(hp, op, hole, skip_i=hi, skip_j=(hi - 1) % len(hole)):
+            if seg_blocked(hp, op, hole, skip_i=hi) or any(seg_blocked(hp, op, x) for x in others):
                 continue
             mx = (hp[0]+op[0])*0.5; my = (hp[1]+op[1])*0.5
             if not _point_in_polygon(mx, my, outer, range(len(outer))):
@@ -367,13 +465,9 @@ def _bridge_hole(outer, hole):
             if _point_in_polygon(mx, my, hole, range(len(hole))):
                 continue                                # середина внутри дырки
             best = (hi, oi); best_d = d
-    if best is None:                                    # не нашли — ближайшая пара «как есть»
-        hi = max(range(len(hole)), key=lambda i: hole[i][0])
-        oi = min(range(len(outer)),
-                 key=lambda i: (outer[i][0]-hole[hi][0])**2 + (outer[i][1]-hole[hi][1])**2)
-    else:
-        hi, oi = best
-    # склеить: outer[..oi] + обход дырки с hi + hole[hi] + outer[oi..]
+    if best is None:
+        raise MalformedError("ear_clip: no visible bridge to hole")
+    hi, oi = best
     merged = outer[:oi + 1]
     merged += [hole[(hi + k) % len(hole)] for k in range(len(hole))]
     merged.append(hole[hi])
@@ -404,35 +498,18 @@ def _ear_clip_loop(poly, idx, depth=0, h=None):
             i0 = idx[(k - 1) % m]; i1 = idx[k]; i2 = idx[(k + 1) % m]
             ax, ay = poly[i0]; bx, by = poly[i1]; cx, cy = poly[i2]
             cross = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
-            if cross <= 1e-14:
+            if cross <= 0:
                 continue                                # reflex/коллинеарная — не ухо
-            # Ухо годится, если внутри треугольника нет ВОГНУТЫХ вершин.
-            # Проверка ВКЛЮЧАЮЩАЯ (граница считается), но блокирует только СТРОГО вогнутая
-            # вершина (crossj < 0). Тонкость, на которой всё держится:
-            #   • углы дырки в объединённом контуре ВОГНУТЫ (дырка обходится по часовой
-            #     внутри CCW-контура) → они честно блокируют ухо, не давая прорезать дырку;
-            #   • вершины-дубликаты и точки «коридора» мостика КОЛЛИНЕАРНЫ (crossj == 0)
-            #     → не блокируют, иначе ни одно ухо никогда не отрежется.
+            # A distinct point on the proposed diagonal also blocks clipping.
+            # Otherwise a chain of collinear boundary vertices can be left with
+            # zero area. Only coincident bridge endpoints share an ear corner.
             ok = True
-            for kk in range(m):
-                j = idx[kk]
-                if j == i0 or j == i1 or j == i2:
+            for j in idx:
+                if poly[j] in (poly[i0],poly[i1],poly[i2]):
                     continue
-                px, py = poly[j]
-                if not _point_in_triangle(px, py, ax, ay, bx, by, cx, cy):
-                    continue
-                # СТРОГО внутри — блокирует ЛЮБАЯ вершина (не дубликат угла уха): у простого
-                # контура это ничего не меняет (внутри уха есть вершина ⇒ есть и вогнутая), а у
-                # самопересекающегося (фаска Макса, срезавшая перемычку буквы) вогнутой внутри
-                # может не оказаться — без этого ухо перекрывало соседние (логотип VBD:
-                # площадь крышки 0.0162 против 0.0099, ТЗ_ЛОГОТИП Л1)
-                if (_point_in_triangle_strict(px, py, ax, ay, bx, by, cx, cy)
-                        and poly[j] != poly[i0] and poly[j] != poly[i1] and poly[j] != poly[i2]):
-                    ok = False; break
-                jp = poly[idx[(kk - 1) % m]]; jn = poly[idx[(kk + 1) % m]]
-                crossj = (px - jp[0]) * (jn[1] - py) - (py - jp[1]) * (jn[0] - px)
-                if crossj < 0.0:                        # строго вогнутая → не ухо
-                    ok = False; break
+                if _point_in_triangle(*poly[j],ax,ay,bx,by,cx,cy):
+                    ok = False
+                    break
             if not ok:
                 continue
             tris.extend((i0, i1, i2))
@@ -503,6 +580,8 @@ def ear_clip(contour, holes=None, h=None):
     hh.charge(n * 48)                                # память результата ДО аллокации
 
     poly = list(contour)
+    if not _simple(hh, poly) or not _signed_area2d(poly):
+        raise MalformedError("ear_clip: invalid or self-intersecting outer boundary")
     if _signed_area2d(poly) < 0:
         poly.reverse()                                  # внешний — против часовой
     if holes:
@@ -521,13 +600,24 @@ def ear_clip(contour, holes=None, h=None):
                 hhl.reverse()                           # дырка — по часовой
             hs.append(hhl)
         hs.sort(key=lambda hl: -max(p[0] for p in hl))
-        for hhl in hs:
-            # мостик — перебор пар с проверкой пересечений: O(дырка × контур × рёбра)
+        for i, hole in enumerate(hs):
+            if not _simple(hh, hole) or not _point_in_polygon(*hole[0], poly, range(len(poly))):
+                raise MalformedError("ear_clip: invalid or exterior hole %d" % i)
+            for ring in [poly, *hs[:i]]:
+                hh.stress_amount(len(hole)*len(ring)/128)
+                if any(_touch(hole[j-1],a,ring[k-1],b) for j,a in enumerate(hole) for k,b in enumerate(ring)):
+                    raise MalformedError("ear_clip: touching or intersecting boundaries at hole %d" % i)
+                if ring is not poly and (_point_in_polygon(*hole[0], ring, range(len(ring))) or
+                                         _point_in_polygon(*ring[0], hole, range(len(hole)))):
+                    raise MalformedError("ear_clip: nested holes require separate island regions")
+        for i, hole in enumerate(hs):
             hh.stress()
-            hh.stress_amount((len(hhl)   * len(poly)) / 128.0)
-            hh.charge(len(hhl) * 48)
-            poly = _bridge_hole(poly, hhl)
-    return poly, _ear_clip_loop(poly, range(len(poly)), 0, hh)
+            hh.stress_amount((len(hole)*len(poly))/32)
+            hh.charge((len(hole)+len(poly)+2)*48)
+            poly = _bridge_hole(poly, hole, hs[i+1:], hh)
+    triangles = _ear_clip_loop(poly, range(len(poly)), 0, hh)
+    _check_cover(hh, poly, triangles)
+    return poly, triangles
 
 
 def _incircle_sign(ax, ay, bx, by, cx, cy, dx, dy):

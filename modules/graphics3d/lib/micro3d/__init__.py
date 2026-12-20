@@ -120,7 +120,7 @@ from .io.m3d import (encode_m3d, decode_m3d, dump_object, load_object)  # noqa
 from .io.gltf import (encode_gltf, decode_gltf)  # noqa
 from .io.three_ds import (decode_3ds)  # noqa
 from .io.threemf import (decode_3mf, encode_3mf)  # noqa
-from .io.dxf import (decode_dxf, encode_dxf)  # noqa
+from .io.dxf import (decode_dxf, decode_dxf_profiles, encode_dxf)  # noqa
 from .io.sat import decode_sat, encode_sat  # noqa
 from .io.stl import (_sniff_stl, _decode_stl_binary, _decode_stl_ascii, decode_stl, encode_stl)  # noqa
 from .materials.material import (MaterialInput, _as_input, Material, StandardMaterial, GlassMaterial, MatteShadowMaterial, MultiMaterial, DEFAULT_MATERIAL)  # noqa
@@ -131,9 +131,9 @@ from .materials.graph import (NormalMap)  # noqa
 from .materials.mapping import (Coords, Mapping, UVMap, XYZMap, PlanarMap, BoxMap, CylindricalMap, SphericalMap, FieldMap, ScreenMap, DirectionMap)  # noqa
 from .mesh.boolean_quadric import (QFace, _tessellate_full_sphere_piece, _body_to_qfaces, _point_in_quadric_body, _classify_piece, _select_piece, _stitch_pieces, _curve_points, _face_intersection_curves, _boolean_quadric, _box_cylindrical_hole)  # noqa
 from .mesh.builders import (loft_strip, _cap, _rmf_frames, sweep, _profile_runs, _bit, extrude, _merge_polymeshes, _apply_normal_mode_poly, revolve, to_apex)  # noqa
-from .mesh.boolean_exact import (RPlane, _POLY_COPLANAR, _POLY_FRONT, _POLY_BACK, _POLY_SPANNING, _classify_polygon, _split_polygon, _poly_boolean, _poly_union, _poly_intersection, _poly_difference, _point_on_segment, _weld_tjunctions, _plane_key, _cluster_coplanar, _boundary_edges, _trace_loops, _select_edge, _project_2d, _signed_area2, _point_in_poly2d, _classify_loops, _remove_collinear, _bridge_holes, _merge_cluster_faces, _rpolys_to_polymesh)  # noqa
+from .mesh.boolean_exact import (RPlane, _POLY_COPLANAR, _POLY_FRONT, _POLY_BACK, _POLY_SPANNING, _classify_polygon, _split_polygon, _poly_boolean, _poly_union, _poly_intersection, _poly_difference, _point_on_segment, _weld_tjunctions, _plane_key, _cluster_coplanar, _boundary_edges, _trace_loops, _select_edge, _project_2d, _signed_area2, _point_in_poly2d, _classify_loops, _remove_collinear, _merge_cluster_faces, _rpolys_to_polymesh)  # noqa
 from .mesh.table import (PropertyTable, concat_tables)  # noqa
-from .mesh.geometry import (_KernelGeometry, _carry_tris, corner_column, Mesh, PolyMesh, _polymesh_from_faces_list, _poly_to_mesh, weld_vertices, clean_mesh, mesh_to_poly, _pm_add_vertex, split_edge, add_face, _newell_normal, _poly_face_normal, compute_normals, _split_vertices, compute_tangents, _render_ready, _render_ready_already, auto_smooth)  # noqa
+from .mesh.geometry import (_KernelGeometry, _carry_tris, corner_column, Mesh, PolyMesh, _polymesh_from_faces_list, _poly_to_mesh, weld_vertices, clean_mesh, mesh_to_poly, _pm_add_vertex, split_edge, add_face, _newell_normal, _poly_face_normal, compute_normals, _split_vertices, compute_tangents, _render_ready, auto_smooth)  # noqa
 from .mesh.sets import (LineSet, PointSet)  # noqa
 from .mesh.selection import (SEL_FACES, SEL_EDGES, SEL_VERTICES, _SEL_KINDS, Selection)  # noqa
 from .mesh.corners import (transfer_corners, transfer_faces)  # noqa
@@ -141,10 +141,9 @@ from .mesh.faceid import (BORN_FROM, ensure_face_ids, face_ids)  # noqa
 from .mesh.polyops import (PolyOperation, MoveVertices, move_vertices, _edge_offset_line, _line_line_meet, _BEVEL_COLLINEAR_SIN, _BEVEL_D_CAP, _poly_edge_dihedral, select_edges_by_angle, _bevel_edge_fvertex, _bevel_corner_vertex, _rebuild_poly_compact, _free_smoothing_bit, BevelEdges, _bevel_replace_corner, _pm_adopt, bevel_edges, InsetFaces, inset_faces, ExtrudeFaces, extrude_faces, BridgeFaces, bridge_faces)  # noqa
 from .mesh.quadric_tess import (_tessellate_cone_between, _tessellate_sphere_cap, _curve_to_ztheta, _tessellate_cylinder_between, _project_to_plane2d, _split_plane_face_by_loop, _tessellate_conic, _tessellate_trimmed_cylinder, _tessellate_capped_cylinder, _circle_segs, _polymesh_to_piece)  # noqa
 from .mesh.triangulate import (NORMAL_MODES, _signed_area2d, _fit_plane, _project_to_plane, _polygon_is_convex_2d, _triangulate_face_indices, ring_points, drop_degenerate, _point_in_triangle, _point_in_triangle_strict, _seg_intersect, _point_in_polygon, _diagonal_ok, _bridge_hole, _ear_clip_loop, ear_clip, _incircle_sign, _orient2d_sign, _lawson_flip, _resolve_normal_mode, _accum_add, _to_mesh_arrays)  # noqa
-from .ops.boolean import (_brep_face_intersections, _brep_classify_and_merge, brep_cut_cylinder_hole, _TEE_WIP, _imprint_tee_jobs, brep_boolean, _pairs_for_boolean)  # noqa
-from .ops.classify import (_classify_brep_face, _brep_body_quadrics, _classify_face_vs_body, _check_degenerate_pairs, _check_seam_conflict, _check_curve_crosses_rim)  # noqa
+from .ops.boolean import (_brep_face_intersections, brep_cut_cylinder_hole, brep_boolean, _pairs_for_boolean)  # noqa
+from .ops.classify import (_classify_face_vs_body, _check_curve_crosses_rim)  # noqa
 from .ops.crossings import (_cross_line_line, _cross_line_circle, _cross_circle_circle, _cross_conic_conic, _cross_line_conic, _cross_march_edge, _curve_edge_crossings, _curve_geom_desc, _face_boundary_crossings)  # noqa
-from .ops.imprint import (_closed_polyline, _imprint_ring, _arc_z_span, _seam_piece_containing, _imprint_seam_circles, _seam_edge_containing_point, _circle_seam_point, _axis_arc_span, _ring_split_params, _ring_split_from_seam, _imprint_closed_curve_as_ring, _imprint_circles_into_barrel, _circle_inside_planar_face, _circle_on_barrel_face, _curve_crosses_trimmed, _steinmetz_saddles, _imprint_boundary_vertex, _face_coedge_at, _IMPRINT_SIDE_CHECK, _imprint_path_into_face, _locate_face_for_path, _locate_face_for_point, _segments_to_paths, _imprint_closed_path_into_face, _collect_open_segments, _imprint_networks, _split_paths_cycles, _redistribute_holes, _coedge_dir_at, _path_dir_at, _seam_uside_of_chain, _face_coedge_at_geo, _check_imprint_sides)  # noqa
 from .ops.sew import (_brep_sew_edges, _brep_weld_vertices, _edges_coincident, _brep_sew_coincident)  # noqa
 from .render.cube import (CubeFallbackWarning, DofAccumulationWarning, render_cube, render_dof_stack, face_side, needs_overlays)  # noqa
 from .render.views import (View, ViewSet, ViewSetResult, render_views)  # noqa
@@ -255,7 +254,7 @@ __all__ = [
     # рендер / вывод
     "Framebuffer", "render_projection", "render_ascii", "write_png", "apply_fxaa", "render_ssaa",
     # форматы
-    "load", "save", "Report", "ImportResult", "ExportResult", "Resolver", "FORMATS", "encode_m3d", "decode_m3d", "encode_gltf", "encode_view", "view_image", "viewer_html", "decode_gltf", "decode_3ds", "decode_3mf", "encode_3mf", "decode_dxf", "encode_dxf", "dump_object", "load_object", "decode_stl", "encode_stl", "decode_obj", "encode_obj", "encode_obj_files", "decode_ply", "encode_ply",
+    "load", "save", "Report", "ImportResult", "ExportResult", "Resolver", "FORMATS", "encode_m3d", "decode_m3d", "encode_gltf", "encode_view", "view_image", "viewer_html", "decode_gltf", "decode_3ds", "decode_3mf", "encode_3mf", "decode_dxf", "decode_dxf_profiles", "encode_dxf", "dump_object", "load_object", "decode_stl", "encode_stl", "decode_obj", "encode_obj", "encode_obj_files", "decode_ply", "encode_ply",
     # обработка меша
     "weld_vertices", "clean_mesh", "compute_normals", "auto_smooth", "mesh_to_poly",
     "PolyOperation", "MoveVertices", "move_vertices", "BevelEdges", "bevel_edges",

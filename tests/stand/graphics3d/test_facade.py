@@ -875,6 +875,124 @@ print(m3d.report())
         self.assertGreater(int(total), len(preview))
         self.assertEqual(drained, 'no changes')
 
+    async def test_refused_mesh_export_explains_the_failed_feature_and_keeps_file(self):
+        import warnings
+        from modules.graphics3d.lib import micro3d as m
+
+        await self.catalog_ready()
+        source = Path(self.work, 'source.m3d')
+        target = Path(self.work, 'previous.stl')
+        scene = m.Scene()
+        part = m.CADBody(stack=[m.SketchFeature("sk", plane="XY", entities=m.rect(0, 0, 40, 30)),
+                                m.Extrude(10, name="base")])
+        part.add(m.Hole(m.faces(name='missing'), [(0, 0)], 4))
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore', m.StackWarning)
+            scene.add_body(part, name='damaged')
+            data = m.encode_m3d(scene)
+        source.write_bytes(data)
+        target.write_bytes(b'previous')
+        script = f"""m3d.load({str(source)!r}, replace=True)
+try:
+    m3d.export({str(target)!r})
+except ValueError as exc:
+    print('refused', str(exc))
+"""
+        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        text = self.text_of(answer)
+        for word in ('refused', 'damaged', 'SELECTOR_EMPTY'):
+            self.assertIn(word, text)
+        self.assertEqual(source.read_bytes(), data)
+        self.assertEqual(target.read_bytes(), b'previous')
+
+    async def test_export_scopes_and_options_match_the_selected_api(self):
+        await self.catalog_ready()
+        _, answer = await self.call(script="""import trimesh
+a = trimesh.creation.box(extents=[1, 2, 3])
+b = trimesh.creation.box(extents=[1, 1, 1])
+b.apply_translation([10, 0, 0])
+s = trimesh.Scene()
+s.add_geometry(a)
+data = s.export(file_type="stl")
+print("selection", len(data))
+print("other", round(b.volume))""", packages='ThreeD')
+        text = self.text_of(answer)
+        self.assertIn("selection 684", text)
+        self.assertIn("other 1", text)
+        ply = Path(self.work, 'out.ply')
+        stl = Path(self.work, 'out.stl')
+        _, answer = await self.call(script=f"""import bpy
+import bmesh
+bpy.ops.wm.read_homefile(use_empty=True)
+bpy.ops.mesh.primitive_cube_add(size=2)
+ob = bpy.context.active_object
+bm = bmesh.new()
+bm.from_mesh(ob.data)
+print("mesh", len(bm.verts))
+bm.to_mesh(ob.data)
+bm.free()
+bpy.ops.wm.ply_export(filepath={str(ply)!r}, ascii_format=True)
+try:
+    bpy.ops.wm.stl_export(filepath={str(stl)!r}, global_scale=2)
+except ValueError as exc:
+    print("error", str(exc))""", packages='ThreeD', paths=f'{self.work} rw')
+        text = self.text_of(answer)
+        self.assertIn("mesh 8", text)
+        self.assertIn("error global_scale", text)
+        self.assertTrue(ply.read_bytes().startswith(b'ply\nformat ascii '))
+        self.assertFalse(stl.exists())
+
+    async def test_exchange_options_described_and_honoured(self):
+        await self.catalog_ready()
+        _, answer = await self.call('describe_package', package='ThreeD', section='files')
+        self.assertIn('32-bit', self.text_of(answer))
+        src = Path(self.work, 'src.obj')
+        src.write_bytes(b'v 0 0 0\nv 1 0 0\nv 0 1 0\ns 5\nf 1 2 3\n')
+        out = Path(self.work, 'out.obj')
+        asset = Path(self.work, 'model.gltf')
+        script = f"""
+import cadquery as cq
+import trimesh
+print(m3d.import_file({str(src)!r}, smoothing='mask'))
+print(m3d.export({str(out)!r}, smoothing='mask'))
+p = cq.Workplane("XY").box(1,2,3)
+print(cq.exporters.export(p, {str(asset)!r}, exportType='GLTF'))
+box = trimesh.creation.box(extents=(1,2,3))
+print("profile", "ascii" in str(box.export(file_type="ply", binary=False)[:48]))
+try:
+    box.export(file_type="stl", unit="inch")
+except ValueError as exc:
+    print("refused", str(exc))
+"""
+        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        self.assertIn('profile True', self.text_of(answer))
+        self.assertIn('refused stl: unsupported', self.text_of(answer))
+        self.assertIn(b'\ns 5\n', out.read_bytes())
+        self.assertTrue(asset.is_file() and asset.with_suffix('.bin').is_file())
+
+    async def test_dxf_profiles_keep_units_arcs_layers_and_open_endpoints(self):
+        await self.catalog_ready()
+        src = Path(self.work, 'drawing.dxf')
+        src.write_text("\n".join(map(str, (
+            0, 'SECTION', 2, 'HEADER', 9, '$INSUNITS', 70, 5, 0, 'ENDSEC',
+            0, 'SECTION', 2, 'ENTITIES', 0, 'CIRCLE', 8, 'Part', 10, 0, 20, 0, 40, .5,
+            0, 'LWPOLYLINE', 8, 'Part', 70, 1, 90, 2, 10, -2, 20, 0, 42, 1, 10, 2, 20, 0, 42, 1,
+            0, 'LWPOLYLINE', 8, 'Notes', 70, 0, 90, 3, 10, 3, 20, 4, 10, 5, 20, 6, 10, 7, 20, 4,
+            0, 'ENDSEC', 0, 'EOF'))), encoding='ascii')
+        script = f"""
+import cadquery as cq
+try:
+    cq.importers.importDXF({str(src)!r}, exclude=["PART"])
+except ValueError as e:
+    print("open", str(e))
+p = cq.importers.importDXF({str(src)!r}, include=["part"]).extrude(4)
+print("analytic", p.val().isValid(), round(p.val().Volume(), 5))
+"""
+        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        output = ''.join(self.script_output(answer, 'stdout'))
+        self.assertIn('not closed', output)
+        self.assertIn('analytic True 4712.38898', output, self.text_of(answer))
+
     async def test_sat_import_reports_a_skipped_body_in_typhon(self):
         from modules.graphics3d.lib import micro3d
 
@@ -910,6 +1028,86 @@ print(m3d.export({str(dst)!r}))
         body, = result.root.children
         self.assertTrue(result.scene.measure(body).closed)
 
+    async def test_editable_face_shading_is_local_and_reversible(self):
+        await self.catalog_ready()
+        script = """import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+data = bpy.data.meshes.new("hinge")
+data.from_pydata([(0,0,0),(1,0,0),(0,1,0),(0,0,1)],[],[(0,1,2),(1,0,3)],shade_flat=False)
+ob = bpy.data.objects.new("hinge", data)
+bpy.context.collection.objects.link(ob)
+p = ob.data.polygons
+assert p[0].use_smooth and p[1].use_smooth
+p[1].use_smooth = False
+assert p[0].use_smooth and not p[1].use_smooth
+p[1].use_smooth = True
+assert p[1].use_smooth
+print("ok")
+"""
+        _, answer = await self.call(script=script, packages='ThreeD')
+        self.assertEqual(self.script_output(answer, 'stdout'), ['ok\n'], self.text_of(answer))
+
+    async def test_cad_stl_tolerances_reach_the_sampler(self):
+        await self.catalog_ready()
+        coarse = Path(self.work, 'coarse.stl')
+        fine = Path(self.work, 'fine.stl')
+        blocked = Path(self.work, 'blocked.stl')
+        script = """import cadquery as cq
+part = cq.Workplane("XY").circle(12).extrude(4)
+cq.exporters.export(part, coarse, tolerance=0.3, angularTolerance=0.4)
+part.val().exportStl(fine, tolerance=0.01, angularTolerance=0.08)
+"""
+        _, answer = await self.call(script=script, packages='ThreeD',
+                                    inputs=f'coarse: {coarse}\nfine: {fine}', paths=f'{self.work} rw')
+        self.assertTrue(coarse.exists() and fine.exists(), self.text_of(answer))
+        self.assertGreater(fine.stat().st_size, coarse.stat().st_size)
+        _, answer = await self.call(script='import cadquery as cq\ncq.Workplane("XY").circle(3).extrude(1).val().exportStl(path, tolerance=-1)',
+                                    packages='ThreeD', inputs=f'path: {blocked}', paths=f'{self.work} rw')
+        self.assertIn('tolerance', self.text_of(answer))
+        self.assertFalse(blocked.exists())
+
+    async def test_native_revolve_and_nested_cut(self):
+        await self.catalog_ready()
+        script = '''import cadquery as cq
+for angle in (180,360):
+    path = cq.Workplane("XY").polyline([(5,-5),(9,-5),(9,5),(5,5)]).close()
+    part = path.revolve(angle)
+    print(part.history())
+    print("tube", abs(part.val().Volume() - 560*3.141593*angle/360) < 14)
+plate = cq.Workplane("XY").box(40,30,10).faces(">Z").workplane()
+plate = plate.rect(14,12).rect(8,6).cutThruAll()
+print("island", round(plate.val().Volume()))
+print("cone", round(cq.Workplane("XY").cone(6,0,4).val().Volume()))
+'''
+        _, answer = await self.call(script=script, packages='ThreeD')
+        text = self.text_of(answer)
+        self.assertNotIn('Error while running', text, text)
+        self.assertEqual(text.count('tube True'), 2, text)
+        self.assertIn('revolve', text, text)
+        self.assertNotIn('bore', text)
+        self.assertIn('island 10800', text, text)
+        self.assertIn('cone 100', text, text)
+
+    async def test_cad_revolve_examples_and_curve_policy(self):
+        await self.catalog_ready()
+        folder = Path(ROOT, 'modules', GRAPHICS, '.skills', 'threed-cad', 'scripts')
+        for name in ('revolve_stepped_section', 'advanced_sector_with_countersinks'):
+            script = (folder / (name + '.py')).read_text(encoding='utf-8')
+            _, answer = await self.call(script=script, packages='ThreeD', inputs=f'destination: {self.work}',
+                                        paths=f'{self.work} rw')
+            text = self.text_of(answer)
+            self.assertNotIn('Error while running', text, text)
+            self.assertTrue(Path(self.work, name + '.m3d').is_file(), text)
+            self.assertIn('Countersink seats 2' if name.startswith('advanced') else 'Revolve', text)
+        script = '''import cadquery as cq
+p = cq.Workplane("XY").pushPoints([(7,0)]).circle(2).revolve(%s)
+print(p.history())
+'''
+        _, denied = await self.call(script=script % '', packages='ThreeD')
+        self.assertIn('arcTolerance', self.text_of(denied))
+        _, accepted = await self.call(script=script % 'arcTolerance=0.1', packages='ThreeD')
+        self.assertIn('arcs=approximate', self.text_of(accepted))
+
     async def test_default_countersink_reaches_cad(self):
         await self.catalog_ready()
         script = '''import cadquery as cq
@@ -936,8 +1134,193 @@ except ValueError as error:
 '''
         _, answer = await self.call(script=script, packages='ThreeD')
         output = ''.join(self.script_output(answer, 'stdout'))
-        self.assertIn('coincident', output, self.text_of(answer))
+        self.assertEqual(output.count('NO_EFFECT'), 1, self.text_of(answer))
         self.assertTrue(output.rstrip().endswith('True'), output)
+
+    async def test_measurement_method_and_fallback(self):
+        await self.catalog_ready()
+        script = '''import cadquery as cq
+import trimesh as tm
+p = cq.Workplane("XY").box(8,8,8)
+s = p.val()
+print("box", m3d.measure(p)["method"], s.measurements()["method"])
+tool = cq.Workplane("XY").cone(2,1,2,centered=True)
+s = p.cut(tool).val()
+r = m3d.measure(s)
+print("shell", r["method"], r["by_mesh"], r["integration_delta"], r["closed"])
+print("consistent", abs(r["volume"] - s.Volume()) < 1e-8, abs(r["area"] - s.Area()) < 1e-8)
+print("volume", abs(r["volume"] - (512-14*3.141592653589793/3)) < 1e-7)
+a = tm.creation.box(extents=[4,4,4])
+print("primitive", m3d.measure(a)["method"], a.mass_properties["by_mesh"])
+raw = tm.Trimesh(vertices=[[0,0,0],[1,0,0],[0,1,0],[0,0,1]],
+                  faces=[[0,2,1],[0,1,3],[0,3,2],[1,2,3]])
+print("mesh", m3d.measure(raw)["method"], raw.mass_properties["by_mesh"])
+sheet = tm.Trimesh(vertices=[[0,0,0],[1,0,0],[0,1,0]], faces=[[0,1,2]])
+r = m3d.measure(sheet)
+print("open", r["volume"], r["closed"], r["area"])
+'''
+        _, answer = await self.call(script=script, packages='ThreeD')
+        output = ''.join(self.script_output(answer, 'stdout'))
+        for line in ('box formula formula', 'shell boundary False None True', 'consistent True True',
+                     'volume True', 'primitive formula False', 'mesh mesh True', 'open None False 0.5'):
+            self.assertIn(line, output, self.text_of(answer))
+
+    async def test_cad_two_pockets_and_no_effect_keep_history(self):
+        await self.catalog_ready()
+        script = '''import cadquery as cq
+p = cq.Workplane("XY").box(200, 150, 90)
+a = cq.Workplane("XY", origin=(0, 0, 20)).center(-70, 0).rect(10, 30).extrude(30)
+b = cq.Workplane("XY", origin=(0, 0, 20)).center(-50, 0).rect(10, 30).extrude(30)
+p = p.cut(a)
+print(p.val().isValid(), round(p.val().Volume()))
+p = p.cut(b)
+print(p.val().isValid(), round(p.val().Volume()))
+miss = cq.Workplane("XY").center(300, 0).rect(10, 30).extrude(30)
+before = m3d.text(faces=False)
+try:
+    p.cut(miss)
+except ValueError as error:
+    print("NO_EFFECT" in str(error), before == m3d.text(faces=False), round(p.val().Volume()))
+'''
+        _, answer = await self.call(script=script, packages='ThreeD', seconds=30)
+        output = ''.join(self.script_output(answer, 'stdout'))
+        self.assertIn('True 2692500', output, self.text_of(answer))
+        self.assertIn('True 2685000', output, self.text_of(answer))
+        self.assertIn('True True 2685000', output)
+
+    async def test_boolean_description_and_union_history(self):
+        await self.catalog_ready()
+        _, answer = await self.call('describe_package', package='ThreeD', section='cq_edit')
+        for method in ('union', 'intersect', 'cut'):
+            self.assertIn(method + '(', self.text_of(answer))
+        self.assertIn('every part in a list', self.text_of(answer))
+        script = """import cadquery as cq
+p = cq.Workplane("XY").box(40, 30, 10)
+boss = cq.Workplane("XY", origin=(0, 0, 5)).rect(8, 6).extrude(4)
+p = p.union(boss)
+print(p.history())
+print("joined", p.val().isValid(), round(p.val().Volume()))
+"""
+        _, answer = await self.call(script=script, packages='ThreeD', seconds=30)
+        result = ''.join(self.script_output(answer, 'stdout'))
+        self.assertIn('joined True 12192', result, self.text_of(answer))
+        self.assertIn('Boolean', result)
+
+    async def test_boolean_groups_publish_one_editable_part(self):
+        from modules.graphics3d.lib import micro3d as m
+        await self.catalog_ready()
+        for method, op, expected in [('union', 'union', 12384), ('cut', 'difference', 11616),
+                                     ('intersect', 'intersection', 3840)]:
+            with self.subTest(method=method):
+                dst = Path(self.work, method + '.m3d')
+                if method == 'intersect':
+                    operands = 'a = cq.Workplane("XY").box(24,40,14)\nb = cq.Workplane("XY").box(36,16,18)'
+                else:
+                    z = 5 if method == 'union' else 1
+                    depth = 4 if method == 'union' else 5
+                    operands = f'''a = cq.Workplane("XY", origin=(0,0,{z})).center(-8,0).rect(8,6).extrude({depth})
+b = cq.Workplane("XY", origin=(0,0,{z})).center(8,0).rect(8,6).extrude({depth})'''
+                script = f'''import cadquery as cq
+p = cq.Workplane("XY").box(40,30,10)
+{operands}
+p = p.{method}([a, b])
+print(p.history())
+print("accepted", p.val().isValid(), round(p.val().Volume()))
+m3d.save({str(dst)!r})
+'''
+                _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw', seconds=40)
+                body = ''.join(self.script_output(answer, 'stdout'))
+                self.assertIn('accepted True ' + str(expected), body, self.text_of(answer))
+                self.assertEqual(body.count('Boolean'), 2, body)
+                sc = m.decode_m3d(dst.read_bytes()).scene
+                nodes = [n for n in sc.iter_nodes() if isinstance(n.payload, m.CADBody)]
+                self.assertEqual(len(nodes), 1)
+                part = nodes[0].payload
+                self.assertEqual([x.op for x in part.stack if isinstance(x, m.Boolean)], [op, op])
+                self.assertEqual(m.brep_validate(part.body().brep), [])
+                self.assertAlmostEqual(sc.measure(nodes[0]).volume, expected)
+                self.assertEqual(len({x.name for x in part.stack if isinstance(x, m.Boolean)}), 2)
+
+    async def test_empty_second_intersection_keeps_the_group_available(self):
+        await self.catalog_ready()
+        script = '''import cadquery as cq
+p = cq.Workplane("XY").box(40, 30, 10)
+a = cq.Workplane("XY").box(24, 40, 14)
+b = cq.Workplane("XY").center(15, 0).box(4, 16, 18)
+before = m3d.text(faces=False)
+try:
+    p.intersect([a, b])
+except ValueError as error:
+    print("empty", "BOOLEAN_EMPTY" in str(error), before == m3d.text(faces=False))
+    print("volumes", round(p.val().Volume()), round(a.val().Volume()), round(b.val().Volume()))
+print("retry", round(p.intersect([a]).val().Volume()))
+'''
+        _, answer = await self.call(script=script, packages='ThreeD', seconds=30)
+        result = ''.join(self.script_output(answer, 'stdout'))
+        for marker in ('empty True True', 'volumes 12000 13440 1152', 'retry 7200'):
+            self.assertIn(marker, result, self.text_of(answer))
+
+    async def test_cad_crossing_bores_keep_a_solid(self):
+        await self.catalog_ready()
+        for radius, expected in ((3, 11411.201652), (2, 11540.011842)):
+            with self.subTest(radius=radius):
+                await self._crossing_cut(radius, expected)
+
+    async def _crossing_cut(self, radius, expected):
+        script = f'''import cadquery as cq
+stock = cq.Workplane("XY").box(40, 30, 10)
+first = cq.Workplane("XY").circle({radius}).extrude(6, both=True)
+second = cq.Workplane("XZ").circle(2).extrude(16, both=True)
+part = stock.cut(first).cut(second)
+print("solid", part.val().isValid(), abs(part.val().Volume() - {expected}) < 10)
+'''
+        _, answer = await self.call(script=script, packages='ThreeD', seconds=30)
+        result = ''.join(self.script_output(answer, 'stdout'))
+        self.assertIn('solid True True', result, self.text_of(answer))
+
+    async def test_cad_explicit_mesh_and_rollback_of_a_group(self):
+        await self.catalog_ready()
+        script = '''import cadquery as cq
+p = cq.Workplane("XY").box(20, 16, 10)
+a = cq.Workplane("XY", origin=(0, 0, 2)).center(-5, 0).rect(2, 4).extrude(5)
+b = cq.Workplane("XY", origin=(0, 0, 2)).center(50, 0).rect(2, 4).extrude(5)
+before = m3d.text(faces=False)
+try:
+    p.cut([a, b])
+except ValueError as error:
+    print("unchanged", "NO_EFFECT" in str(error), before == m3d.text(faces=False))
+out = p.cut(a, as_mesh=True)
+print(out.val().isValid(), round(out.val().Volume()))
+print("PolyMesh" in str(m3d.report()))
+'''
+        _, answer = await self.call(script=script, packages='ThreeD', seconds=30)
+        output = ''.join(self.script_output(answer, 'stdout'))
+        self.assertIn('unchanged True True', output, self.text_of(answer))
+        self.assertIn('True 3176', output, self.text_of(answer))
+        self.assertTrue(output.rstrip().endswith('True'), output)
+
+    async def test_trimesh_topology_and_boolean(self):
+        await self.catalog_ready()
+        script = '''import trimesh as tm
+a = tm.creation.box(extents=[4, 4, 4])
+b = tm.creation.box(extents=[2, 2, 2])
+b.apply_translation([2, 0, 0])
+print(a.euler_number, a.is_watertight, a.is_winding_consistent, a.is_volume)
+result = tm.boolean.union([a,b])
+print(round(result.volume), round(a.volume), round(b.volume))
+sheet = tm.Trimesh(vertices=[[0,0,0],[1,0,0],[0,1,0]], faces=[[0,1,2]])
+print(sheet.is_watertight, sheet.is_volume)
+try:
+    print(sheet.volume)
+except ValueError as error:
+    print(str(error))
+'''
+        _, answer = await self.call(script=script, packages='ThreeD', seconds=30)
+        output = ''.join(self.script_output(answer, 'stdout'))
+        self.assertIn('2 True True True', output, self.text_of(answer))
+        self.assertIn('68 64 8', output, self.text_of(answer))
+        self.assertIn('False False', output, self.text_of(answer))
+        self.assertIn('watertight solid', output)
 
     async def test_cad_intersection_burnout_reaches_typhon(self):
         await self.catalog_ready()
@@ -946,7 +1329,7 @@ except ValueError as error:
 body = cq.Workplane("XY").circle(3).circle(2).extrude(12)
 cutter = cq.Workplane("YZ").center(0, 5).circle(1.5).circle(1).extrude(8, both=True)
 print("before cut")
-body.cut(cutter)
+body.cut(cutter, as_mesh=True)
 print("after cut")
 '''
         _, answer = await self.call(script=script, packages='ThreeD', seconds=20)
@@ -954,3 +1337,86 @@ print("after cut")
         self.assertIs(self.meta_of(answer, 'typhon_heavy.stopped_by_guard'), True, self.text_of(answer))
         notes = self.notifications(self.kernel, code='typhon_heavy.script_stopped')
         self.assertTrue(any(note.payload['kind'] == 'burnout' for note in notes), notes)
+
+    async def test_empty_parts_and_intentional_copies_in_typhon(self):
+        await self.catalog_ready()
+        script = '''import bpy
+parts = []
+for k in range(4):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    assert len(bpy.data.objects) == 0
+    bpy.ops.mesh.primitive_cube_add(size=1, location=(3*k, 0, 0))
+    bpy.context.object.name = "Cube"
+    parts.append(m3d.snapshot())
+bpy.ops.wm.read_factory_settings(use_empty=True)
+for data in parts:
+    print(m3d.restore(data,replace=False))
+print(m3d.text(faces=False))
+print(m3d.report())
+print(m3d.restore(parts[0]))
+print(len(bpy.data.objects))
+print(m3d.report())
+'''
+        _, answer = await self.call(script=script, packages='ThreeD', seconds=45)
+        text = ''.join(self.script_output(answer, 'stdout'))
+        for term in ('Cube.003', 'cameras 0', 'lights 0', 'renamed', 'append (', 'replace ('):
+            self.assertIn(term, text, self.text_of(answer))
+        self.assertIn("['Cube']\n1\n", text)
+
+    async def test_restore_preserves_independent_roots_beside_a_group_named_world(self):
+        from modules.graphics3d.lib import micro3d as m
+        await self.catalog_ready()
+        scene = m.Scene()
+        branch = scene.add_empty(name='world', translation=(12, 0, 0))
+        scene.add_box(name='inside', parent=branch, translation=(3, 0, 0))
+        scene.add_box(name='outside', translation=(4, 0, 0))
+        src, out = (Path(self.work, n + '.m3d') for n in ('forest', 'saved'))
+        src.write_bytes(m.encode_m3d(scene))
+        script = f'm3d.load({str(src)!r}, replace=True)\nm3d.save({str(out)!r})'
+        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        self.assertTrue(out.is_file(), self.text_of(answer))
+        saved = m.decode_m3d(out.read_bytes()).scene
+        self.assertEqual(saved.measure('inside').box, scene.measure('inside').box)
+        self.assertEqual(saved.measure('outside').box, scene.measure('outside').box)
+
+    async def test_restore_with_procedural_field_and_authored_rig(self):
+        from modules.graphics3d.lib import micro3d as m
+        await self.catalog_ready()
+        scene = m.Scene(unit=0.001)
+        scene.add_box(name='Cube', material=m.StandardMaterial(roughness=m.Noise(mapping=m.XYZMap())))
+        scene.add_camera(name='Camera', translation=(1, 2, 3))
+        scene.add_light(name='Light', translation=(2, 1, 4))
+        path = Path(self.work, 'part.m3d')
+        path.write_bytes(m.encode_m3d(scene))
+        script = '''import bpy
+m3d.load(path,replace=True)
+print(m3d.text(faces=False))
+for k in range(3):
+    print(m3d.load(path))
+print(m3d.report())
+try:
+    m3d.restore(m3d.snapshot(),replace="append")
+except (TypeError, ValueError):
+    print("mode rejected")
+print(len(bpy.data.objects))
+'''
+        _, answer = await self.call(script=script, packages='ThreeD', inputs=f'path: {path}',
+                                    paths=f'{self.work} r', seconds=45)
+        text = ''.join(self.script_output(answer, 'stdout'))
+        for term in ('roughness=Noise XYZMap', 'Camera.003', 'Light.003', 'Cube.003',
+                     'cameras 3 → 4', 'lights 3 → 4', 'active camera Camera', 'mode rejected\n12'):
+            self.assertIn(term, text, self.text_of(answer))
+
+    async def test_cad_then_bpy_does_not_seed_starter_objects(self):
+        await self.catalog_ready()
+        script = '''import cadquery as cq
+part = cq.Workplane("XY").box(1,2,3)
+import bpy
+print(len(bpy.data.objects))
+print(m3d.text(faces=False))
+'''
+        _, answer = await self.call(script=script, packages='ThreeD')
+        text = ''.join(self.script_output(answer, 'stdout'))
+        self.assertTrue(text.startswith('1\n'), self.text_of(answer))
+        self.assertNotIn('Light', text)
+        self.assertNotIn('Camera', text)

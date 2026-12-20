@@ -220,7 +220,7 @@ def decode_3ds(data, scene=None, name="3ds", limits=None, parent=None, resources
     data = as_bytes(data, "decode_3ds")
     if scene is None:
         scene = Scene(limits)
-    with scene._process():
+    with scene.appending(parent if parent is not None else scene.root):
         h = scene.h
         rep = Report()
         h.stress()

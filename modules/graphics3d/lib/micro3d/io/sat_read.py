@@ -5,17 +5,19 @@
 import math
 import re
 
-from ..brep.analytic import (AnalyticBoundaryError, _check_edge, _cone_trim, _link_loop, _new_coedge,
-                             _plane_loop_area, _require, _shell_loops, _signed_volume)
+from ..brep.analytic import (AnalyticBoundaryError, _chart_turn, _check_edge, _cone_trim, _link_loop, _new_coedge,
+                             _plane_loop_area, _require, _shell_loops, _signed_volume, _wall_integral)
+from ..brep.euler import _split_at_parameter
 from ..brep.topology import BEdge, BFace, BRep, BShell, BSolid, BVertex
 from ..cad.imported import ImportedSolid
 from ..core.axes import Axes
-from ..core.errors import DecodeError, MalformedError, UnsupportedError
+from ..core.errors import CoreGapError, DecodeError, MalformedError, UnsupportedError
 from ..core.linalg import Mat4, Vec3
 from ..core.limits import _builder_h
-from ..geom.curve import Circle, Line
+from ..geom.curve import Circle, Ellipse, Line
 from ..geom.surface import ConeSurface, CylinderSurface, PlaneSurface
 from ..ops.boolean import brep_relation
+from ..ops.periodic import meridian_hits
 from ..scene.cad_object import CADBody
 from ..scene.entity import Empty, Node
 from ..scene.factory import _geom_bytes
@@ -221,6 +223,39 @@ def _unit(vector):
     return Vec3(*(x / length for x in vector))
 
 
+def _curve_domain(words, cid, h, start, end, sense, slack, periodic=False):
+    """Check a directed edge against the support's native parameter domain."""
+    bounds = []
+    pos = 0
+    for _ in range(2):
+        _need(pos < len(words) and words[pos] in (b"I", b"F"), "invalid bounds on curve #%d" % cid)
+        finite = words[pos] == b"F"
+        pos += 1
+        if finite:
+            _need(pos < len(words), "missing finite bound on curve #%d" % cid)
+            bounds.append(_real(words[pos], h))
+            pos += 1
+        else:
+            bounds.append(None)
+    _need(pos == len(words), "unexpected bounds on curve #%d" % cid)
+    lo, hi = bounds
+    if sense < 0:
+        start, end = -end, -start
+    _require(math.isfinite(end - start) and start < end, "invalid edge span on curve #%d" % cid)
+    if lo is not None and hi is not None:
+        _require(lo < hi, "empty parameter domain on curve #%d" % cid)
+        if periodic:
+            # One lift for both endpoints. Wrapping them independently
+            # would also accept the complementary arc outside the domain.
+            shift = lo - start - slack
+            _require(math.isfinite(shift), "unresolved phase on curve #%d" % cid)
+            delta = math.ceil(shift / math.tau) * math.tau
+            start += delta
+            end += delta
+    _require((lo is None or start >= lo - slack) and (hi is None or end <= hi + slack),
+             "edge outside parameter domain of curve #%d" % cid)
+
+
 class _Boundary:
     """Restore one shell; references remain shared until the native boundary is complete."""
 
@@ -235,10 +270,20 @@ class _Boundary:
     def vec(self, fields):
         return Vec3(*(_real(v, self.h) for v in fields))
 
+    def _local_tolerance(self, row, pos, index):
+        _need(len(row) == pos + 1 and _real(row[pos], self.h) >= 0,
+              "invalid local tolerance on record #%d" % index)
+        # A tolerant entity is accepted at *document* precision only. It
+        # must pass the same positional and carrier checks as an exact one.
+        self.doc.tolerant = True
+
     def vertex(self, index):
         if index not in self.vertices:
             v = self.doc.record(index, minimum=6)
-            _require(v[0] == b"vertex", "unsupported vertex record #%d" % index)
+            if v[0] == b"tvertex-vertex":
+                self._local_tolerance(v, 6, index)
+            else:
+                _require(v[0] == b"vertex", "unsupported vertex record #%d" % index)
             p = self.doc.record(v[5], b"point", 7)
             self.h.charge(352)
             self.vertices[index] = BVertex(self.placement.point(self.vec(p[4:7])), self.placement.tolerance)
@@ -247,7 +292,10 @@ class _Boundary:
     def edge(self, index):
         if index not in self.edges:
             row = self.doc.record(index, minimum=11)
-            _require(row[0] == b"edge", "unsupported edge record #%d" % index)
+            if row[0] == b"tedge-edge":
+                self._local_tolerance(row, 12, index)
+            else:
+                _require(row[0] == b"edge", "unsupported edge record #%d" % index)
             a, b = self.vertex(row[4]), self.vertex(row[6])
             t0, t1 = _real(row[5], self.h), _real(row[7], self.h)
             sign = 1 if _sense(row[10]) else -1
@@ -257,19 +305,33 @@ class _Boundary:
             self.h.charge(768)
             if c[0] == b"straight-curve":
                 _need(len(c) >= 12, "incomplete straight curve #%d" % cid)
-                _require(c[10:] == [b"I", b"I"], "unsupported straight curve parameter bounds #%d" % cid)
-                d = _unit(place.direction(self.vec(c[7:10]))) * sign
+                vector = place.direction(self.vec(c[7:10]))
+                d = _unit(vector) * sign
+                length = math.hypot(*vector) * place.scale
+                _require(math.isfinite(length) and length > 0, "invalid line scale #%d" % cid)
+                _curve_domain(c[10:], cid, self.h, t0, t1, sign, place.tolerance / length)
                 curve = Line(place.point(self.vec(c[4:7])), d)
-                t0, t1 = t0 * place.scale, t1 * place.scale
+                t0, t1 = t0 * length, t1 * length
             elif c[0] == b"ellipse-curve":
                 _need(len(c) >= 16, "incomplete ellipse #%d" % cid)
-                _require(_real(c[13], self.h) == 1, "non-circular ellipse #%d" % cid)
-                _require(c[14:] == [b"I", b"I"], "unsupported ellipse parameter bounds #%d" % cid)
+                ratio = _real(c[13], self.h)
+                _require(0 < ratio <= 1, "invalid ellipse axis ratio #%d" % cid)
                 axis = _unit(place.direction(self.vec(c[7:10]))) * sign
                 major = place.direction(self.vec(c[10:13]))
                 u = _unit(major)
-                _need(abs(u.dot(axis)) <= _NORM_TOL, "circle axis and major direction are not perpendicular")
-                curve = Circle(place.point(self.vec(c[4:7])), math.hypot(*major) * place.scale, axis, u, axis.cross(u))
+                _need(abs(u.dot(axis)) <= _NORM_TOL, "ellipse axis and major direction are not perpendicular")
+                radius = math.hypot(*major) * place.scale
+                _require(math.isfinite(radius) and radius > place.tolerance, "invalid ellipse scale #%d" % cid)
+                _curve_domain(c[14:], cid, self.h, t0, t1, sign, place.tolerance / radius, True)
+                # Bound the lift used by downstream chart operations. A
+                # change by a whole turn never rotates an elliptic basis.
+                if abs(t0) > math.tau:
+                    begin = math.remainder(t0, math.tau)
+                    t0, t1 = begin, begin + (t1 - t0)
+                center = place.point(self.vec(c[4:7]))
+                v = axis.cross(u)
+                curve = (Circle(center, radius, axis, u, v) if ratio == 1 else
+                         Ellipse(center, u, radius, v, radius * ratio, axis))
             else:
                 raise AnalyticBoundaryError("unsupported curve %s #%d" % (c[0].decode("ascii"), cid))
             edge = BEdge(curve, a, b, t0, t1, place.tolerance)
@@ -323,10 +385,17 @@ class _Boundary:
         coedges = []
         previous = None
         while True:
-            r = self.doc.record(current, b"coedge", 11)
+            r = self.doc.record(current, minimum=11)
+            if r[0] == b"tcoedge-coedge":
+                _require(r[10] != _NULL, "missing parameter curve on tolerant coedge #%d" % current)
+            else:
+                _need(r[0] == b"coedge", "invalid coedge type #%d" % current)
             _need(current not in self.coedges and r[9] == index, "invalid coedge ownership or cycle #%d" % current)
             _need(previous is None or r[5] == previous, "inconsistent previous coedge #%d" % current)
-            _require(r[10] == _NULL, "unsupported pcurve on coedge #%d" % current)
+            if r[10] != _NULL:
+                kind = self.doc.record(r[10])[0].decode("ascii")
+                raise AnalyticBoundaryError("unsupported %s #%d on coedge #%d: cannot verify 2D trim "
+                                            "against the spatial edge" % (kind, r[10], current))
             self.h.charge(288)
             ce = _new_coedge(self.edge(r[7]), _sense(r[8]))
             self.coedges[current] = ce
@@ -374,14 +443,109 @@ class _Boundary:
         with self.h.scope():
             trims = _shell_loops(shell, self.placement.tolerance, self.h)
             seams = [(f, loops[0][0], loops[1][0]) for f, loops in trims.items()
-                     if type(f.surface) in (CylinderSurface, ConeSurface) and len(f.loops) == 2]
+                     if type(f.surface) in (CylinderSurface, ConeSurface) and len(f.loops) == len(loops) == 2
+                     and all(len(loop) == 1 and type(loop[0].edge.curve) is Circle
+                             and loop[0].edge.v_start is loop[0].edge.v_end for loop in loops)]
+            charts = [f for f in faces if type(f.surface) is CylinderSurface and len(f.loops) > 1]
             del trims
         if seams:
             self.h.charge(96 * len(seams))
             _sew_periodic_faces(seams, self.placement.tolerance, self.h)
+        for face in charts:
+            if len(face.loops) > 1:
+                try:
+                    _close_chart(face, self.placement.tolerance, self.h)
+                except CoreGapError as exc:
+                    raise AnalyticBoundaryError("cannot resolve cylindrical trim: %s" % exc) from exc
+        if seams or charts:
             with self.h.scope():
                 _shell_loops(shell, self.placement.tolerance, self.h)
         return shell
+
+
+def _close_chart(face, tol, h):
+    """Restore a bounded UV chart from the physical cycles of a cylinder."""
+    s = face.surface
+    rims = []
+    edges = {}
+    for loop in face.loops:
+        if abs(_chart_turn(loop, h)) > math.pi:
+            rims.append(loop)
+        else:
+            loop.is_outer = _wall_integral(face, loop, tol, h) > 0
+        h.charge(352 * len(loop.coedges))
+        for ce in loop.coedges:
+            edges[ce.edge] = loop
+    if not rims:
+        return
+    _require(len(rims) == 2, "cylinder needs two opposite winding cycles")
+    # Prefer the exact old cut, if both of its endpoints still exist.
+    # This avoids adding two vertices on each successive import.
+    n = len(edges)
+    h.stress_amount(1 + 2 * n * n.bit_length())
+    # Edges are unoriented. Collect starts of *uses* so that each vertex
+    # appears just once per cycle.
+    events = sorted((s.project(ce.start_vertex().point)[1] % math.tau, i, ce)
+                    for i, ce in enumerate(ce for lp in face.loops for ce in lp.coedges))
+    values = [entry[0] for entry in events]
+    gaps = [(b-a, a+.5*(b-a)) for a,b in zip(values, values[1:] + [values[0]+math.tau])]
+    for i, (width, _) in enumerate(gaps):
+        if width * s.radius > tol or min(gaps[i-1][0], gaps[(i+1) % n][0]) * s.radius <= 8 * tol:
+            continue
+        a, b = events[i][2], events[(i+1) % n][2]
+        if a.loop is b.loop or a.loop not in rims or b.loop not in rims:
+            continue
+        if any(isinstance(c.edge.curve, Line) for c in (a, a.prev, b, b.prev)):
+            continue
+        d = a.start_vertex().point - b.start_vertex().point
+        if d.length() <= tol or d.normalized().cross(s.axis).length() > _NORM_TOL:
+            continue
+        if all(len(meridian_hits(s, edges, gaps[j][1], h)) == 2 for j in (i-1, (i+1) % n)):
+            _join_rims(face, a, b, tol, h)
+            return
+    # Between consecutive vertex angles the number and order of crossings
+    # of nonintersecting conics cannot change. Avoid axial edges and holes.
+    for width, angle in sorted(gaps, reverse=True):
+        if width * s.radius <= 8 * tol:
+            continue
+        hits = meridian_hits(s, edges, angle, h)
+        if len(hits) != 2 or hits[1][0] - hits[0][0] <= 2 * tol:
+            continue
+        if {edges[e] for _, e in hits} != set(rims):
+            continue
+        uses = []
+        for z, edge in hits:
+            h.stress_amount(1 + sum(len(ce.loop.coedges) for ce in edge.coedges))
+            h.charge(2048 + 48 * sum(len(ce.loop.coedges) for ce in edge.coedges))
+            p = s.unproject(z, angle)
+            t = edge.t0 + (edge.curve.param_of_point(p) - edge.t0) % math.tau
+            _require(edge.t0 < t < edge.t1 and (edge.curve.point(t) - p).length() <= tol,
+                     "unresolved seam parameter")
+            vertex = _split_at_parameter(edge, t)
+            uses.append(next(ce for ce in vertex.coedges if ce.loop is edges[edge]))
+        _join_rims(face, *uses, tol, h)
+        return
+    raise AnalyticBoundaryError("cylinder has no unobstructed single meridian")
+
+
+def _join_rims(face, left, right, tol, h):
+    def rotated(ce):
+        ring = ce.loop.coedges
+        index = ring.index(ce)
+        return ring[index:] + ring[:index]
+    h.stress()
+    h.charge(1024 + 56 * (len(left.loop.coedges) + len(right.loop.coedges)))
+    a, b = left.start_vertex(), right.start_vertex()
+    d = b.point - a.point
+    _require(d.length() > tol, "coincident seam vertices")
+    edge = BEdge(Line(a.point, d), a, b, 0, d.length(), tol)
+    edge.flags.add("seam")
+    up, down = _new_coedge(edge, True), _new_coedge(edge, False)
+    up.mate, down.mate = down, up
+    rest = [lp for lp in face.loops if lp not in (left.loop, right.loop)]
+    ring = _link_loop(rotated(left) + [up] + rotated(right) + [down])
+    ring.face = face
+    face.loops = [ring, *rest]
 
 
 def _sew_periodic_faces(seams, tol, h):
@@ -412,17 +576,7 @@ def _sew_periodic_faces(seams, tol, h):
                     visited.add(other)
                     pending.append(other)
     for face, low, high in seams:
-        h.stress()
-        h.charge(1024)
-        a, b = low.start_vertex(), high.start_vertex()
-        d = b.point - a.point
-        edge = BEdge(Line(a.point, d), a, b, 0, d.length(), tol)
-        edge.flags.add("seam")
-        up, down = _new_coedge(edge, True), _new_coedge(edge, False)
-        up.mate, down.mate = down, up
-        ring = _link_loop([low, up, high, down])
-        ring.face = face
-        face.loops = [ring]
+        _join_rims(face, low, high, tol, h)
 
 
 def _solid_shells(shells, tol, h):
@@ -531,11 +685,9 @@ def decode_sat(data, scene=None, name="sat", limits=None, parent=None, *, axes=N
         if mm <= 0:
             mm = 1.0
             report.note("SAT units unspecified; assumed millimetres")
-        if scene is None:
-            live = 0
+        fresh = scene is None
+        if fresh:
             scene = Scene(unit=mm * 0.001, limits=limits, _h=h)
-        else:
-            live = scene._live_bytes
         scale = mm * 0.001 / scene.unit
         _need(math.isfinite(scale) and scale > 0, "units are outside the scene length range")
         with scene._process(shared=h):
@@ -547,14 +699,19 @@ def decode_sat(data, scene=None, name="sat", limits=None, parent=None, *, axes=N
                 raise MalformedError("SAT import: detached parent")
             frame = file_frame(report, "SAT", axes, scene.axes)
             prepared = _prepare_bodies(doc, scene, name, scale, report)
-            root = _publish(scene, parent, name, prepared, frame)
-    h.charge(scene._live_bytes - live)
+    # Charge each prepared cache through the same attachment path as
+    # Scene.add_body. A host may cancel even the last charge.
+    with scene._process(shared=h), scene.appending(parent or scene.root):
+        if fresh:
+            h.charge(scene._live_bytes)
+        root = _publish(scene, parent, name, prepared, frame)
     return ImportResult(scene, root, report)
 
 
 def _prepare_bodies(doc, scene, name, scale, report):
     h = doc.h
     prepared = []
+    doc.tolerant = False
     labels = set()
     for index in doc.bodies:
         row = doc.record(index, b"body", 7)
@@ -580,8 +737,24 @@ def _prepare_bodies(doc, scene, name, scale, report):
             h.charge(occupied)
             prepared.append(("%s.%d" % (name, len(prepared) + 1), body))
             report.note("SAT %s (%s)" % (piece, "analytic" if curved else "planar faces"))
+    if doc.tolerant and prepared:
+        report.note("SAT tolerant entities checked at document precision; local tolerances are not retained")
+    if report.skipped:
+        # Whole-file inventory, not an assertion that every record is used
+        # by a failed lump. Retain the actual first failure per lump above.
+        counts = {}
+        for record in doc.records.values():
+            h.stress()
+            kind = record[0]
+            if kind in (b"spline-surface", b"intcurve-curve", b"pcurve"):
+                counts[kind] = counts.get(kind, 0) + 1
+        for kind, count in sorted(counts.items()):
+            report.note("SAT file contains unsupported records: " + kind.decode("ascii"), count)
     if not prepared:
         raise UnsupportedError("SAT import: no representable solid bodies\n" + report.text(), code="SAT_NO_BODIES")
+    if report.skipped:
+        report.warning = "Partial SAT import: %d solid(s) imported, %d body/lump(s) skipped" % (
+            len(prepared), len(report.skipped))
     attrs = {}
     for row in doc.records.values():
         h.stress()

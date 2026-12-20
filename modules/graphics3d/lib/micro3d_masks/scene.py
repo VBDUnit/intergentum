@@ -36,17 +36,29 @@ UNITS = {"cq": 0.001, "cadquery": 0.001, "bpy": 1.0, "trimesh": 1.0, "m3d": 1.0}
 
 
 def container(scene, create=True):
-    """Узел-контейнер масок: ребёнок корня с именем CONTAINER_NAME. Нет — создаётся (create)
-    с таблицей осей текущего контекста (`axes.get_axes()`)."""
-    for nd in list(getattr(scene.root, "children", ())):
-        if nd.name == CONTAINER_NAME and (nd.payload is None or isinstance(nd.payload, _m.Empty)):
+    """Return a frame covering the whole scene. Only a writer may normalise a forest."""
+    roots = scene.root.children
+    if len(roots) == 1:
+        nd = roots[0]
+        if (nd.name == CONTAINER_NAME and (nd.payload is None or isinstance(nd.payload, _m.Empty))
+                and _neutral(nd)):
             return nd
     if not create:
         return None
+    # A user group called world may contribute a pose, a constraint or a material.
+    # Only a marked neutral frame can absorb siblings without changing their meaning.
     with scene.edit():
-        nd = scene.add_empty(name=CONTAINER_NAME)
-    _записать_оси(nd, _axes.get_axes())
-    return nd
+        with scene._process() as h:
+            h.stress_amount(len(roots))
+            roots = tuple(roots)
+        frame = next((nd for nd in roots if is_mask_container(nd) and _neutral(nd)), None)
+        if frame is None:
+            frame = scene.add_empty(name=CONTAINER_NAME)
+            _записать_оси(frame, _axes.get_axes())
+        for nd in roots:
+            if nd is not frame:
+                scene.set_parent(nd, frame)
+    return frame
 
 
 def _текст_осей(таблица):
@@ -57,6 +69,34 @@ def _записать_оси(cont, таблица):
     if not isinstance(cont.payload, _m.Empty):
         cont.payload = _m.Empty(CONTAINER_NAME)
     cont.payload.name = CONTAINER_NAME + _МЕТКА_ОСЕЙ + _текст_осей(таблица)
+
+
+def is_mask_container(node):
+    return (isinstance(node.payload, _m.Empty) and node.name == CONTAINER_NAME
+            and node.payload.name.startswith(CONTAINER_NAME + _МЕТКА_ОСЕЙ))
+
+
+def _neutral(node):
+    t, r, s = node.translation, node.rotation, node.scale
+    return (node.material is None and node._constraint is None
+            and (t.x, t.y, t.z, r.x, r.y, r.z, r.w, s.x, s.y, s.z) == (0, 0, 0, 0, 0, 0, 1, 1, 1, 1))
+
+
+def can_unwrap(node):
+    """Keep a container that contributes a pose or is referenced by a child."""
+    with node._scene._process() as h:
+        h.stress()
+        if not _neutral(node):
+            return False
+        for child in node._scene.iter_nodes(node):
+            h.stress()
+            constraint = child._constraint
+            if getattr(constraint, 'target', None) is node or getattr(constraint, 'up_node', None) is node:
+                return False
+            for key in getattr(type(child.payload), 'persist_node_ids', ()):
+                if node.id in (getattr(child.payload, key) or ()):
+                    return False
+        return True
 
 
 def container_axes(cont):
@@ -100,6 +140,19 @@ def mask_nodes(scene, cont=None):
     if cont is None:
         return []
     return [nd for nd in scene.iter_nodes(cont) if nd is not cont]
+
+
+def select_named(scene, cont, name):
+    """Object names are selectors only when they identify a single current node."""
+    found = None
+    with scene._process() as h:
+        h.stress_amount(1 + scene.node_count / 16)
+        for nd in scene.iter_nodes(cont):
+            if nd is not cont and nd is not scene.root and nd.name == name:
+                if found is not None:
+                    raise _m.MalformedError("multiple objects named %r. Assign unique names before selecting one." % name)
+                found = nd
+    return found
 
 
 def set_units(scene, mask):

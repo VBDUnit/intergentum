@@ -14,12 +14,14 @@ import struct as _struct
 import base64 as _b64
 import lzma as _lzma
 
-from ..core.errors import (MalformedError, UnsupportedError)
+from ..core.errors import (GeometryWarning, MalformedError, UnsupportedError)
 from ..core.ident import (stable_id)
-from .faceid import (BORN_FROM, _split_lineage, ensure_face_ids, face_ids)
+from .faceid import (BORN_FROM, ensure_face_ids, face_ids)
 from .geometry_persist import (_MeshPersist, _PolyPersist)
 from ..core.limits import (Homeostasis, _builder_h)
 from ..core.linalg import (Vec3)
+from .regions import regions
+from .shading import angle_masks, corner_normals, fingerprint, shading_key, recover_indices, current_surface, record_surface
 from .table import (PropertyTable)
 from .triangulate import (_triangulate_face_indices)
 from ..scene.context import (_need_camera)
@@ -30,6 +32,28 @@ from ..scene.entity import (GEOMETRY_KINDS, SceneObject, _CHANNEL_TO_KIND, _KIND
 #: каналы вершин, которые устаревают при сдвиге вершин (`with_positions`): производные формы
 #: (письмо канона К8 — касательные тоже, не только нормали)
 _STALE_ON_MOVE = frozenset(("normal", "tangent"))
+
+def _context_h(ctx):
+    if hasattr(ctx, 'stress'):
+        return ctx
+    return _builder_h(getattr(ctx, 'h', None))
+
+
+def _cached_render(geometry, h, smooth_missing=None):
+    h = _builder_h(h)
+    key = (shading_key(h, geometry), smooth_missing)
+    previous = geometry._render_cache
+    if previous is None or previous[0] != key:
+        src = geometry.to_mesh(h)
+        if (smooth_missing is not None and src.smoothing is None
+                and "normal" not in src.channels and "normal" not in src.corners):
+            src = _indexed_copy(h, src)
+            src = auto_smooth(h, src, smooth_missing)
+        result = _render_ready(h, src)
+        geometry._render_cache = (key, None if result is geometry else result)
+    cached = geometry._render_cache[1]
+    return geometry if cached is None else cached
+
 
 class _KernelGeometry(SceneObject):
     """База kernel-примитивов. Хранит позиции (array 'f', 3 на вершину) и
@@ -153,7 +177,7 @@ class Mesh(_MeshPersist, _KernelGeometry):
 
     УГЛЫ (АРХ §22.7а): `corners` — таблица ключей на угол треугольника (3 строки на треугольник, в
     порядке `indices`): значения со швами (UV-развёртка) без разрезания вершин. Рендер-меш строится
-    расщеплением вершин (`compute_normals`), углы становятся ключами его вершин.
+    расщеплением вершин (`render_mesh`), углы становятся ключами его вершин.
     """
     __slots__ = ("indices", "triangle_count", "smoothing", "_faces", "tri_face", "_corners",
                  "_mid_cache", "_adj_cache", "_edge_cache", "_render_cache")
@@ -165,21 +189,21 @@ class Mesh(_MeshPersist, _KernelGeometry):
     def to_mesh(self, h=None):
         return self                        # уже треугольный Mesh
 
-    def render_mesh(self, h=None):
+    def render_mesh(self, h=None, *, smooth_missing=None):
         """Геометрия для рендера (`_render_ready`): сам меш, если он уже готов (нормали есть,
         углов нет, касательные есть или развёртки нет); иначе — производный меш. Считается один
         раз и переиспользуется — как у PolyMesh: рендер-меш и его производные таблицы, например
         рёбра `edge_table`, живут между рендерами."""
-        if _render_ready_already(self):
-            return self
-        if self._render_cache is None:
-            self._render_cache = _render_ready(h if h is not None else Homeostasis(), self)
-        return self._render_cache
+        return _cached_render(self, h, smooth_missing)
 
     def _kernel_buffers(self):
         yield self.positions
         yield self.indices
+        if self.smoothing is not None:
+            yield self.smoothing
         for (_comp, arr) in self.channels.values():
+            yield arr
+        for _comp, arr in self._corners.columns().values():
             yield arr
 
     def __init__(self, positions, vertex_count, indices, triangle_count, channels=None,
@@ -260,12 +284,14 @@ class Mesh(_MeshPersist, _KernelGeometry):
             raise MalformedError("with_positions: length %d ≠ 3·vertex_count %d"
                                  % (len(new_positions), self.vertex_count * 3))
         ch = {k: v for k, v in self.channels.items() if k not in _STALE_ON_MOVE}
-        return Mesh(new_positions, self.vertex_count, self.indices, self.triangle_count,
-                    channels=ch, smoothing=self.smoothing, **_carry_tris(self))
+        out = Mesh(new_positions, self.vertex_count, self.indices, self.triangle_count,
+                   channels=ch, smoothing=self.smoothing, **_carry_tris(self))
+        _discard_directions(out)
+        return out
 
     # ——— объектная модель: что умеет отдавать ————————————————————————————————
     def provides(self):
-        return frozenset(super().provides() | {"triangles", "edges", "silhouette"})
+        return frozenset(super().provides() | {"triangles", "edges", "silhouette", "normals"})
 
     def _adjacency(self):
         """Таблица ребро → смежные треугольники. Строится ОДИН раз, переиспользуется
@@ -375,6 +401,10 @@ class Mesh(_MeshPersist, _KernelGeometry):
                 raise MalformedError("unknown data kind: %r" % (kind,))
             if kind not in self.provides():
                 raise UnsupportedError("mesh does not provide %r" % (kind,))
+        mesh = self.render_mesh(_context_h(context)) if "normals" in want else self
+        return mesh._provide_ready(want, context)
+
+    def _provide_ready(self, want, context):
         out = {}
         # базовые каналы через родителя
         base = want & (super().provides())
@@ -463,17 +493,27 @@ def _corner_table(count, corners, channels):
     return PropertyTable(count, cols)
 
 
-def _render_ready_already(mesh):
-    """Готов ли меш к рендеру как есть: нормали есть, углов нет, у развёртки `uv` есть касательные."""
-    return (mesh.channel("normal") is not None and not mesh.tri_corners.keys()
-            and (mesh.channel("uv") is None or mesh.channel("tangent") is not None))
+def _complete_directions(h, mesh):
+    """Vertex directions may be only partially populated after import or joining."""
+    channel = mesh.channels.get("normal")
+    if channel is None:
+        return False
+    width, data = channel
+    if width != 3 or len(data) != mesh.vertex_count * 3:
+        raise MalformedError("normal requires three components per vertex")
+    h.stress_amount(len(data)/192)
+    for i in range(0, len(data), 3):
+        length = math.hypot(data[i], data[i+1], data[i+2])
+        if not math.isfinite(length) or abs(length - 1) > 1e-6:
+            return False
+    return True
 
 
 def _render_ready(h, mesh):
     """ОДНО правило рендер-меша (АРХ §22.7, §22.7а): расщепление вершин (нормали по группам, если
     своих нет; углы → ключи вершин), затем касательные к развёртке `uv` (если её нет — без них).
     Всё — раз на меш, вне кадра (§22.8)."""
-    has_n = mesh.channel("normal") is not None
+    has_n = _complete_directions(h, mesh)
     if not has_n or mesh.tri_corners.keys():
         mesh = _split_vertices(h, mesh, recompute_normals=not has_n)
     if mesh.channel("uv") is not None and mesh.channel("tangent") is None:
@@ -559,7 +599,7 @@ class PolyMesh(_PolyPersist, _KernelGeometry):
     """
     __slots__ = ("v_half", "f_half", "f_smoothing", "f_material",
                  "he_vertex", "he_face", "he_next", "he_twin",
-                 "face_count", "_tri_cache", "_norm_cache", "_tri_face", "_face_cols",
+                 "face_count", "_has_masks", "_tri_cache", "_tri_key", "_tri_face", "_face_cols",
                  "_render_cache", "_corners", "_tri_he")
     type_name = "poly"
 
@@ -569,13 +609,10 @@ class PolyMesh(_PolyPersist, _KernelGeometry):
     def to_mesh(self, h=None):
         return _poly_to_mesh(self, h if h is not None else Homeostasis())
 
-    def render_mesh(self, h=None):
+    def render_mesh(self, h=None, *, smooth_missing=None):
         """Геометрия для рендера (кеш): триангуляция + нормали по группам сглаживания + колонки
         вершин + грани. Сбрасывается вместе с прежним кешем нормалей при правке топологии/позиций."""
-        if self._render_cache is None:
-            hh = h if h is not None else Homeostasis()
-            self._render_cache = _render_ready(hh, _poly_to_mesh(self, hh))
-        return self._render_cache
+        return _cached_render(self, h, smooth_missing)
 
     def _kernel_buffers(self):
         yield self.positions
@@ -584,6 +621,8 @@ class PolyMesh(_PolyPersist, _KernelGeometry):
         yield self.v_half; yield self.f_half
         yield self.f_smoothing; yield self.f_material
         for (_comp, arr) in self.channels.values():
+            yield arr
+        for _comp, arr in self._corners.columns().values():
             yield arr
 
     def __init__(self, positions, vertex_count, v_half, f_half, f_smoothing, f_material,
@@ -594,13 +633,14 @@ class PolyMesh(_PolyPersist, _KernelGeometry):
         self.v_half = v_half
         self.f_half = f_half
         self.f_smoothing = f_smoothing
+        self._has_masks = True
         self.f_material = f_material
         self.he_vertex = he_vertex
         self.he_face = he_face
         self.he_next = he_next
         self.he_twin = he_twin
         self.face_count = len(f_half)
-        self._tri_cache = None; self._norm_cache = None; self._tri_face = None
+        self._tri_cache = None; self._tri_key = None; self._tri_face = None
         self._render_cache = None
         self._face_cols = {"material_id": (1, f_material)}   # таблица граней (АРХ §3.1)
 
@@ -633,6 +673,10 @@ class PolyMesh(_PolyPersist, _KernelGeometry):
             raise MalformedError("PolyMesh: no faces")
         h.bits_cost(nf, 16)                      # число граней: норма единицы-тысячи
         h.bits_cost(vertex_count, 30)            # число вершин
+        h.stress_amount(nf / 16)
+        total = sum(len(v) for v in faces)
+        stride = 28 if getattr(positions,"typecode",None) == "d" else 16
+        h.charge(total*160 + nf*24 + vertex_count*stride)
         h.stress_amount(nf)
 
         # 1) полурёбра: по одному на (грань, ребро периметра)
@@ -695,7 +739,7 @@ class PolyMesh(_PolyPersist, _KernelGeometry):
         # positions/каналы КОПИРУЕМ в собственные массивы: PolyMesh владеет ими, и
         # мутирующие атомы (split_edge и пр.) дорастят их, не портя чужой/разделяемый
         # исходный массив. Копия — честная разовая стоимость создания.
-        own_pos = _array.array("f", positions)
+        own_pos = _array.array("d" if getattr(positions,"typecode",None) == "d" else "f", positions)
         own_channels = None
         if channels:
             for name, (comp, arr) in channels.items():
@@ -713,6 +757,7 @@ class PolyMesh(_PolyPersist, _KernelGeometry):
         pm = PolyMesh(own_pos, vertex_count, v_half, f_half, f_smoothing,
                       f_material, he_vertex, he_face, he_next, he_twin, own_channels,
                       corners=own_corners)
+        pm._has_masks = smoothing is not None
         if face_table is not None:
             if len(face_table) != nf:
                 raise MalformedError("PolyMesh: %d face table rows ≠ %d faces" % (len(face_table), nf))
@@ -736,8 +781,33 @@ class PolyMesh(_PolyPersist, _KernelGeometry):
     @property
     def tri_corners(self):
         """Углы в порядке углов треугольников триангуляции (копия строк полурёбер)."""
-        self._triangulate(Homeostasis())
-        return self._corners.subset(self._tri_he)
+        h = Homeostasis()
+        self._triangulate(h)
+        return self._triangle_corners(h)
+
+    def _triangle_corners(self, h):
+        rows = self._corners.subset(self._tri_he)
+        sharp = rows.column("sharp_edge")
+        if sharp is not None:
+            h.stress_amount(len(self._tri_he)/32)
+            for i, edge in enumerate(self._tri_he):
+                j = i-2 if i%3 == 2 else i+1
+                if self.he_next[edge] != self._tri_he[j]:
+                    sharp[1][i] = 0
+        return rows
+
+    def set_face_smoothing(self, face, mask, h=None):
+        """Set a mask on this face only. Preserve custom corner normals until explicit reset."""
+        h = _builder_h(h)
+        h.stress()
+        if not (0 <= face < self.face_count) or not isinstance(mask, int) or not 0 <= mask <= 0xffffffff:
+            raise MalformedError("expected an existing face index and a 32-bit smoothing mask")
+        self.f_smoothing[face] = mask
+        self._has_masks = True
+        self._tri_cache = self._render_cache = None
+        if ("normal" in self.channels or "normal" in self.corners) and "cad_smoothing" not in self.faces:
+            _warnings.warn("face %d retains custom normals. Use compute_normals to reset them." % face,
+                           GeometryWarning, stacklevel=2)
 
     def face_halfedges(self, f):
         """Полурёбра грани f по кругу (угол k грани — полуребро k)."""
@@ -784,12 +854,14 @@ class PolyMesh(_PolyPersist, _KernelGeometry):
         """
         Триангуляция всех граней. Выпуклые плоские n-угольники → ВЕЕР (быстро, корректно);
         НЕВЫПУКЛЫЕ → ear_clip через проекцию на плоскость (нормаль Ньюэлла, §3.1) — нужно
-        для текстовых глифов и сложных poly-граней. Неплоские → веер (fallback).
+        для текстовых глифов и сложных poly-граней. Для неплоской грани нужна простая проекция.
         Возвращает (indices, tri_smoothing, tri_material): группа и материал грани
         раздаются её дочерним треугольникам (как в Максе).
         Диагонали триангуляции — НЕ рёбра (provide("edges") их не отдаёт).
         """
-        if self._tri_cache is not None:
+        key = fingerprint(h, self.positions, self.he_vertex, self.f_half, self.he_next,
+                          self.f_smoothing, self.f_material)
+        if self._tri_cache is not None and self._tri_key == key:
             return self._tri_cache
         h.stress()
         nf = self.face_count
@@ -830,77 +902,15 @@ class PolyMesh(_PolyPersist, _KernelGeometry):
                     idx.append(vs[loc[t*3]]); idx.append(vs[loc[t*3+1]]); idx.append(vs[loc[t*3+2]])
                     the.append(hs[loc[t*3]]); the.append(hs[loc[t*3+1]]); the.append(hs[loc[t*3+2]])
                     tsm.append(sm); tmat.append(mt); tface.append(f)
+        self._tri_key = key
         self._tri_cache = (idx, tsm, tmat)
         self._tri_face = tface
         self._tri_he = the
         return self._tri_cache
 
     def _triangulate_normals(self, h):
-        """
-        Нормали вершин по группам сглаживания (VNormal, как compute_normals для Mesh), на
-        ТРИАНГУЛИРОВАННОЙ геометрии. Вершины РАСЩЕПЛЯЮТСЯ по несовпадающим группам (обод
-        цилиндра: одна вершина → нормаль вбок и вверх). Кэшируется.
-        Возвращает (positions, triangles, normals) — СОГЛАСОВАННЫЙ расщеплённый набор.
-        Группа грани раздаётся её дочерним треугольникам; маска 0 → гранёно (см. алгоритм).
-        """
-        if getattr(self, "_norm_cache", None) is not None:
-            return self._norm_cache
-        idx, tsm, _tmat = self._triangulate(h)
-        pos = self.positions
-        vc = self.vertex_count
-        tc = len(idx) // 3
-        h.stress()
-        h.stress_amount((vc + tc) / 256.0)
-        # проход 1: накопление нормалей вершин с расщеплением по маскам (VNormal SDK Max)
-        vlists = [[] for _ in range(vc)]           # вершина → [[nx,ny,nz,mask], ...]
-        corner = _array.array("I", [0]) * (tc * 3)
-        for t in range(tc):
-            a = idx[t*3]; b = idx[t*3+1]; c = idx[t*3+2]
-            ax, ay, az = pos[a*3], pos[a*3+1], pos[a*3+2]
-            bx, by, bz = pos[b*3], pos[b*3+1], pos[b*3+2]
-            cx, cy, cz = pos[c*3], pos[c*3+1], pos[c*3+2]
-            ux, uy, uz = bx-ax, by-ay, bz-az
-            vx, vy, vz = cx-ax, cy-ay, cz-az
-            nx = uy*vz - uz*vy; ny = uz*vx - ux*vz; nz = ux*vy - uy*vx   # 2·площадь взвеш.
-            msk = tsm[t] if tsm is not None else 0
-            for k, vi in enumerate((a, b, c)):
-                lst = vlists[vi]; slot = -1
-                if msk:
-                    for j, e in enumerate(lst):
-                        if e[3] & msk:
-                            slot = j; break
-                if slot < 0:
-                    lst.append([nx, ny, nz, msk]); slot = len(lst) - 1
-                else:
-                    e = lst[slot]; e[0]+=nx; e[1]+=ny; e[2]+=nz; e[3] |= msk
-                corner[t*3 + k] = slot
-        # проход 2: расщеплённые вершины → новые массивы
-        vbase = _array.array("I", [0]) * (vc + 1)
-        total = 0
-        for vi in range(vc):
-            vbase[vi] = total; total += max(1, len(vlists[vi]))
-        vbase[vc] = total
-        new_pos = _array.array("f", [0.0]) * (total * 3)
-        new_nrm = _array.array("f", [0.0]) * (total * 3)
-        for vi in range(vc):
-            bx, by, bz = pos[vi*3], pos[vi*3+1], pos[vi*3+2]
-            lst = vlists[vi]
-            if not lst:
-                o = vbase[vi]
-                new_pos[o*3]=bx; new_pos[o*3+1]=by; new_pos[o*3+2]=bz
-                new_nrm[o*3]=0.0; new_nrm[o*3+1]=0.0; new_nrm[o*3+2]=1.0
-                continue
-            for j, e in enumerate(lst):
-                o = vbase[vi] + j
-                new_pos[o*3]=bx; new_pos[o*3+1]=by; new_pos[o*3+2]=bz
-                L = math.sqrt(e[0]*e[0]+e[1]*e[1]+e[2]*e[2]) or 1.0
-                new_nrm[o*3]=e[0]/L; new_nrm[o*3+1]=e[1]/L; new_nrm[o*3+2]=e[2]/L
-        new_idx = _array.array("I", [0]) * (tc * 3)
-        for t in range(tc):
-            for k, vi in enumerate((idx[t*3], idx[t*3+1], idx[t*3+2])):
-                new_idx[t*3 + k] = vbase[vi] + corner[t*3 + k]
-        self._norm_cache = (new_pos, new_idx, new_nrm)
-        return self._norm_cache
+        mesh = self.render_mesh(h)
+        return mesh.positions, mesh.indices, mesh.channel("normal")
 
     def provide(self, what, context=None):
         want = set(what)
@@ -915,7 +925,7 @@ class PolyMesh(_PolyPersist, _KernelGeometry):
         # triangles/normals вместе): вершины расщеплены по группам сглаживания (VNormal).
         # Это единственный способ дать корректные per-vertex нормали с изломами.
         if "normals" in want:
-            hh = context.h if (context is not None and hasattr(context, "h")) else Homeostasis()
+            hh = _context_h(context)
             npos, nidx, nnrm = self._triangulate_normals(hh)
             if "normals" in want:
                 out["normals"] = nnrm
@@ -936,7 +946,7 @@ class PolyMesh(_PolyPersist, _KernelGeometry):
         if base:
             out.update(super().provide(base, context))
         if "triangles" in want:
-            h = context.h if (context is not None and hasattr(context, "h")) else Homeostasis()
+            h = _context_h(context)
             idx, _tsm, _tmat = self._triangulate(h)
             out["triangles"] = idx
         if "edges" in want:
@@ -996,14 +1006,14 @@ class PolyMesh(_PolyPersist, _KernelGeometry):
     def triangle_smoothing(self):
         """Маски сглаживания дочерних треугольников (после триангуляции)."""
         _idx, tsm, _tmat = self._triangulate(Homeostasis())
-        return tsm
+        return tsm if self._has_masks or any(tsm) else None
 
     @property
     def smoothing(self):
         """Группы сглаживания per-TRIANGLE (Mesh-совместимость: рендер/экспорт читают
         smoothing на треугольник; у Poly раздаётся гранью дочерним при триангуляции)."""
         _idx, tsm, _tmat = self._triangulate(Homeostasis())
-        return tsm
+        return tsm if self._has_masks or any(tsm) else None
 
     @property
     def indices(self):
@@ -1117,6 +1127,7 @@ class PolyMesh(_PolyPersist, _KernelGeometry):
                       _array.array(self.he_next.typecode, self.he_next),
                       _array.array(self.he_twin.typecode, self.he_twin),
                       ch, corners=self._corners.copy())
+        cp._has_masks = self._has_masks
         cp._adopt_face_cols(self.faces.copy().columns())   # все колонки граней (АРХ §23.2)
         return cp
 
@@ -1145,7 +1156,9 @@ class PolyMesh(_PolyPersist, _KernelGeometry):
                       _array.array(self.he_next.typecode, self.he_next),
                       _array.array(self.he_twin.typecode, self.he_twin),
                       ch, corners=self._corners.copy())
+        cp._has_masks = self._has_masks
         cp._adopt_face_cols(self.faces.copy().columns())   # грани те же — их колонки тоже
+        _discard_directions(cp)
         return cp
 
 
@@ -1170,13 +1183,13 @@ def _polymesh_from_faces_list(positions, faces, h=None):
 
 def _poly_to_mesh(pm, h):
     """
-    Триангулировать PolyMesh в Mesh (позиции те же, грани → треугольники веером,
+    Триангулировать PolyMesh в Mesh (позиции те же, грани → треугольники,
     группа и material грани раздаются дочерним). Используется там, где нужен именно
     треугольный Mesh (MultiObject, convert_to_mesh). PolyMesh→Mesh тривиально.
     """
-    g = pm.provide(["triangles", "positions"])
-    idx = g["triangles"]
-    tsm = pm.triangle_smoothing
+    idx, tsm, _ = pm._triangulate(h)
+    if not pm._has_masks and not any(tsm):
+        tsm = None
     faces = pm.faces.copy()
     # прежняя договорённость PolyMesh: «все грани материала 0» = материала не задано (None)
     if all(x == 0 for x in pm.f_material):
@@ -1184,8 +1197,8 @@ def _poly_to_mesh(pm, h):
     mesh = Mesh(pm.positions, pm.vertex_count, idx, len(idx) // 3,
                 dict(pm.channels),
                 smoothing=_array.array("I", tsm) if tsm is not None else None,
-                faces=faces, tri_face=_array.array("I", pm.tri_face),
-                corners=pm.tri_corners if pm.corners.keys() else None)   # углы: веер → полурёбра
+                faces=faces, tri_face=_array.array("I", pm._tri_face),
+                corners=pm._triangle_corners(h) if pm.corners.keys() else None)   # углы: веер → полурёбра
     return mesh
 
 
@@ -1298,186 +1311,54 @@ def clean_mesh(h, mesh, area_eps=1e-12):
                 dict(mesh.channels), smoothing=sm, **_carry_tris(mesh, keep_t))
 
 
-def mesh_to_poly(h, mesh, coplanar_angle_deg=1.0, weld_tol=1e-6):
-    """
-    Mesh → PolyMesh (P3): собрать N-угольные грани из треугольного супа. ЭВРИСТИКА
-    (не идеал — Макс хранит грани явно, probe3; из треугольников их приходится
-    УГАДЫВАТЬ). Критерий склейки (Дмитрий): соседние треугольники — одна грань, если
-    (1) КОПЛАНАРНЫ (угол нормалей < coplanar_angle_deg) И (2) в ОДНОЙ группе сглаживания.
-
-    Шаги: weld вершин → наращивание регионов по критерию → периметр региона в цикл →
-    from_faces (там же расщепление non-manifold, как Макс). Открытые края переживают.
-    (3) Ключи углов (АРХ §22.7а) по общему ребру совпадают: шов развёртки — граница грани;
-    углы многоугольника — из углов его треугольников.
-    (4) Грани-источники (`tri_face`) — тоже граница: многоугольник не сливает две грани и несёт
-    строку своей (АРХ §23.2); у треугольного супа слитая грань берёт строку первого треугольника.
-    """
+def _indexed_copy(h, mesh):
+    """Reconstruct only from paired edges. Vertex attribute discontinuities become corners."""
+    idx = recover_indices(h, mesh.positions, mesh.indices)
+    if idx is mesh.indices or idx == mesh.indices:
+        return mesh
     h.stress()
-    welded = weld_vertices(h, mesh, tolerance=weld_tol)
-    idx = welded.indices
-    tc = welded.triangle_count
-    pos = welded.positions
-    sm = welded.smoothing
-    mid = welded.material_id
-    wtf = welded.tri_face
-    ccols = [(n, comp, data) for n, (comp, data) in sorted(welded.corners.columns().items())]
-    h.bits_cost(tc, 30)
-    h.stress_amount(tc / 128.0)
-
-    cos_thr = math.cos(math.radians(coplanar_angle_deg))
-
-    # нормаль каждого треугольника (единичная)
-    def tri_normal(t):
-        b = t * 3
-        a0, a1, a2 = idx[b], idx[b + 1], idx[b + 2]
-        ax, ay, az = pos[a0*3], pos[a0*3+1], pos[a0*3+2]
-        bx, by, bz = pos[a1*3], pos[a1*3+1], pos[a1*3+2]
-        cx, cy, cz = pos[a2*3], pos[a2*3+1], pos[a2*3+2]
-        ux, uy, uz = bx-ax, by-ay, bz-az
-        vx, vy, vz = cx-ax, cy-ay, cz-az
-        nx = uy*vz - uz*vy; ny = uz*vx - ux*vz; nz = ux*vy - uy*vx
-        L = math.sqrt(nx*nx + ny*ny + nz*nz) or 1.0
-        return (nx/L, ny/L, nz/L)
-
-    normals = [tri_normal(t) for t in range(tc)]
-
-    # смежность НАПРАВЛЕННОГО ребра → треугольник (для склейки соседей по общему ребру)
-    edge_tri = {}
-    for t in range(tc):
-        b = t * 3
-        a0, a1, a2 = idx[b], idx[b+1], idx[b+2]
-        for (u, v) in ((a0, a1), (a1, a2), (a2, a0)):
-            edge_tri[(u, v)] = t
-
-    def corner_at(t, vtx):
-        """Значения всех ключей углов треугольника t в его вершине vtx."""
-        b = t * 3
-        r = b if idx[b] == vtx else (b + 1 if idx[b + 1] == vtx else b + 2)
-        return tuple(v for _n, comp, data in ccols for v in data[r * comp:(r + 1) * comp])
-
-    def same_face(t1, t2, u, v):
-        # шов углов по общему ребру (u, v) — граница грани
-        if ccols and (corner_at(t1, u) != corner_at(t2, u) or corner_at(t1, v) != corner_at(t2, v)):
-            return False
-        # грани-источники — граница (АРХ §23.2)
-        if wtf is not None and wtf[t1] != wtf[t2]:
-            return False
-        # копланарность
-        n1 = normals[t1]; n2 = normals[t2]
-        if n1[0]*n2[0] + n1[1]*n2[1] + n1[2]*n2[2] < cos_thr:
-            return False
-        # одна группа сглаживания (если группы заданы; иначе только копланарность)
-        if sm is not None and sm[t1] != sm[t2]:
-            return False
-        return True
-
-    # наращивание регионов: BFS по общим рёбрам с критерием same_face
-    region = _array.array("i", [-1]) * tc
-    regions = []                                   # список списков треугольников
-    for seed in range(tc):
-        if region[seed] != -1:
-            continue
-        rid = len(regions)
-        stack = [seed]; region[seed] = rid; members = [seed]
-        while stack:
-            t = stack.pop()
-            b = t * 3
-            a0, a1, a2 = idx[b], idx[b+1], idx[b+2]
-            for (u, v) in ((a0, a1), (a1, a2), (a2, a0)):
-                nb = edge_tri.get((v, u))          # сосед по этому ребру (обратное напр.)
-                if nb is not None and region[nb] == -1 and same_face(t, nb, u, v):
-                    region[nb] = rid; stack.append(nb); members.append(nb)
-        regions.append(members)
-        h.stress()
-
-    # периметр каждого региона: граничные рёбра (нет соседа В ТОМ ЖЕ регионе) → цикл
-    faces = []
-    face_sm = []
-    face_mid = []
-    face_rows = []                                 # на грань: строка таблицы граней-источников
-    face_corners = []                              # на грань: значения углов по её вершинам
-    for rid, members in enumerate(regions):
-        # собрать НАПРАВЛЕННЫЕ граничные рёбра региона
-        boundary = {}                              # u -> v (следующая вершина по контуру)
-        mset = set(members)
-        for t in members:
-            b = t * 3
-            a0, a1, a2 = idx[b], idx[b+1], idx[b+2]
-            for (u, v) in ((a0, a1), (a1, a2), (a2, a0)):
-                nb = edge_tri.get((v, u))
-                if nb is None or nb not in mset:   # ребро на границе региона
-                    boundary[u] = v
-        if not boundary:
-            continue
-        # сшить рёбра в цикл (u->v->...) — грань как последовательность вершин
-        start = next(iter(boundary))
-        loop = [start]
-        cur = boundary[start]
-        guard = 0
-        ok = True
-        while cur != start:
-            loop.append(cur)
-            nxt = boundary.get(cur)
-            if nxt is None:                        # разрыв контура (сложная топология)
-                ok = False; break
-            cur = nxt
-            guard += 1
-            if guard > len(boundary) + 1:
-                ok = False; break
-        if not ok or len(loop) < 3:
-            # эвристика не сложила контур → отдаём треугольники региона как есть
-            for t in members:
-                b = t * 3
-                faces.append([idx[b], idx[b+1], idx[b+2]])
-                face_sm.append(sm[t] if sm is not None else 0)
-                face_mid.append(mid[t] if mid is not None else 0)
-                face_rows.append(wtf[t] if wtf is not None else t)
-                if ccols:
-                    face_corners.append([corner_at(t, idx[b + j]) for j in range(3)])
-            continue
-        faces.append(loop)
-        if ccols:
-            at = {}
-            for t in members:
-                for j in range(3):
-                    at.setdefault(idx[t * 3 + j], corner_at(t, idx[t * 3 + j]))
-            face_corners.append([at[v] for v in loop])
-        face_sm.append(sm[members[0]] if sm is not None else 0)
-        face_mid.append(mid[members[0]] if mid is not None else 0)
-        face_rows.append(wtf[members[0]] if wtf is not None else members[0])
-        h.stress()
-
-    ftab = welded.faces.subset(face_rows)
-    ftab.remove("material_id")
-    _split_lineage(ftab, face_rows)
-    face_sm_arr = _array.array("I", face_sm)
-    face_mid_arr = _array.array("I", face_mid)
-    corners = None
-    if ccols:
-        corners = {}
-        off = 0
-        for n, comp, data in ccols:
-            col = _array.array(data.typecode)
-            for fc in face_corners:
-                for vals in fc:
-                    col.extend(vals[off:off + comp])
-            corners[n] = (comp, col)
-            off += comp
-    return PolyMesh.from_faces(h, welded.positions, welded.vertex_count, faces,
-                               smoothing=face_sm_arr, material_id=face_mid_arr,
-                               channels=dict(welded.channels), corners=corners, face_table=ftab)
+    width = sum(c*d.itemsize for c,d in mesh.channels.values())
+    h.stress_amount(len(idx)*(1+width)/32)
+    h.charge(len(idx)*(width*2+200))
+    vertices = {}
+    mapped = _array.array("I", (vertices.setdefault(v, len(vertices)) for v in idx))
+    pos = _array.array(getattr(mesh.positions,"typecode","f"), (mesh.positions[3*v+k] for v in vertices for k in range(3)))
+    channels = {}
+    corners = dict(mesh.corners.columns())
+    for name, (c,d) in mesh.channels.items():
+        if all(d[u*c:u*c+c] == d[v*c:v*c+c] for u,v in zip(mesh.indices, idx)):
+            channels[name] = (c, _array.array(d.typecode, (d[v*c+k] for v in vertices for k in range(c))))
+        else:
+            corners[name] = corner_column(mesh, name, h)
+    return Mesh(pos, len(vertices), mapped, mesh.triangle_count, channels, mesh.smoothing,
+                faces=mesh.faces, tri_face=mesh.tri_face, corners=corners)
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# МУТИРУЮЩИЕ АТОМЫ half-edge (P4.2): низкоуровневые операции, изменяющие топологию
-# PolyMesh НА МЕСТЕ. На них строятся операции моделинга (bevel и пр., P5+).
-#
-# Каждый атом — ПРОЦЕСС (§8): списывает серотонин за работу, оставляет инварианты
-# целыми (проверяемо через validate). Атом мутирует переданный PolyMesh; безопасность
-# «оригинал цел при сбое» — забота ОПЕРАЦИИ (она копирует до мутации, P4.3), не атома.
-#
-# positions/каналы вершины: массивы дорастают (append). Вершины разделяемые.
-# ─────────────────────────────────────────────────────────────────────────────
+def mesh_to_poly(h, mesh, coplanar_angle_deg=1.0, weld_tol=1e-6):
+    """Retain indexed connectivity. Approximate welding is an explicit modelling operation."""
+    h.stress()
+    if not math.isfinite(weld_tol) or weld_tol < 0:
+        raise MalformedError("weld tolerance must be finite and nonnegative")
+    if isinstance(mesh, PolyMesh):
+        return mesh
+    if not mesh.triangle_count:
+        return PolyMesh.empty()
+    mesh.validate(h)
+    if weld_tol > 0:
+        mesh = _indexed_copy(h, mesh)
+    result = _poly_from_samples(h, mesh.positions, mesh.indices, mesh.smoothing, mesh.tri_face,
+                                mesh.faces, mesh.channels, mesh.corners.columns(), coplanar_angle_deg)
+    return record_surface(h,result) if current_surface(h,mesh) else result
+
+
+def _poly_from_samples(h, positions, indices, smoothing, owners, table, channels, corners, angle):
+    """Shared region builder. The CAD path passes its owner rows and parametric samples directly."""
+    with h.scope():
+        raw = regions(h, positions, indices, smoothing, owners, table, channels, corners, angle)
+        result = PolyMesh.from_faces(h, **raw)
+    h.charge(sum(len(a)*getattr(a,"itemsize",8) for a in result._kernel_buffers()) + len(result.faces)*64)
+    return result
+
 
 def _pm_add_vertex(h, pm, x, y, z):
     """Добавить вершину в PolyMesh (позиция + слот v_half). Возвращает её индекс.
@@ -1544,7 +1425,7 @@ def split_edge(h, pm, he, t=0.5):
 
     # v_half новой вершины — любое исходящее (he2 выходит из w)
     pm.v_half[w] = he2
-    pm._tri_cache = None; pm._norm_cache = None; pm._render_cache = None                    # топология изменилась → кэш триангуляции сброшен
+    pm._tri_cache = None; pm._tri_key = None; pm._render_cache = None                    # топология изменилась → кэш триангуляции сброшен
     return w
 
 
@@ -1634,7 +1515,7 @@ def add_face(h, pm, vertex_loop, smoothing=0, material_id=0, corners=None, face=
     pm.f_smoothing.append(smoothing)
     pm.f_material.append(material_id)
     pm.face_count = fi + 1
-    pm._tri_cache = None; pm._norm_cache = None; pm._render_cache = None
+    pm._tri_cache = None; pm._tri_key = None; pm._render_cache = None
     return fi
 
 
@@ -1665,161 +1546,106 @@ def _poly_face_normal(pm, f):
     return _newell_normal(pts)
 
 
+def _discard_directions(mesh):
+    for name in _STALE_ON_MOVE:
+        mesh.channels.pop(name, None)
+        mesh.corners.remove(name)
+    mesh.faces.remove("cad_smoothing")
+    mesh.faces.remove("cad_shape")
+
+
+def _editable_copy(h, mesh):
+    h.stress()
+    if not isinstance(mesh, (Mesh, PolyMesh)):
+        raise UnsupportedError("edit smoothing on a Mesh or PolyMesh, or add an AutoSmooth modifier")
+    h.stress_amount((mesh.vertex_count + len(mesh.corners))/64)
+    h.charge(sum(getattr(a,"itemsize",8)*len(a) for a in mesh._kernel_buffers()) + len(mesh.faces)*64)
+    if isinstance(mesh, PolyMesh):
+        return mesh.copy(h)
+    return Mesh(mesh.positions, mesh.vertex_count, mesh.indices, mesh.triangle_count,
+                dict(mesh.channels), smoothing=mesh.smoothing, **_carry_tris(mesh))
+
+
 def compute_normals(h, mesh):
-    """
-    Нормали вершин по алгоритму `VNormal` из SDK 3ds Max (SMOOTHING_micro3d.md §2).
+    """Explicitly reset custom directions. Only the derived rendering mesh splits vertices."""
+    out = _editable_copy(h, mesh)
+    _discard_directions(out)
+    out.render_mesh(h)
+    return out
 
-    У вершины может быть НЕСКОЛЬКО нормалей — по одной на каждую несовпадающую группу
-    сглаживания, сошедшуюся в ней. Механика: у вершины список (нормаль, маска). Грань с
-    маской m ищет в списке нормаль, чья маска ПЕРЕСЕКАЕТСЯ с m: нашлась — нормаль грани
-    прибавляется, биты объединяются по ИЛИ; не нашлась — заводится НОВАЯ нормаль вершины.
 
-    Маска 0 не пересекается ни с чем (0 & 0 == 0) → каждая такая грань получает свою
-    нормаль → поверхность ГРАНЁНАЯ. «Нет групп = гранёно» — следствие алгоритма, а не
-    отдельное правило. mesh.smoothing = None трактуется как все нули.
-
-    Вершины при этом РАСЩЕПЛЯЮТСЯ: на выходе их может быть больше, чем на входе
-    (обод цилиндра: одна вершина → две, нормаль вбок и нормаль вверх). Так же делает Max.
-    Тем же расщеплением углы (АРХ §22.7а) становятся ключами вершин: шов UV — разные вершины.
-    """
-    return _split_vertices(h, mesh, recompute_normals=True)
+def _unsplit(h, mesh, normals):
+    """Keep the original indices if one normal suffices for every vertex."""
+    with h.scope():
+        used = h.alloc_array("B",mesh.vertex_count)
+        data = h.alloc_array("f",3*mesh.vertex_count)
+        for i,v in enumerate(mesh.indices):
+            if not used[v]:
+                data[3*v:3*v+3] = normals[3*i:3*i+3]
+                used[v] = 1
+            elif data[3*v:3*v+3] != normals[3*i:3*i+3]:
+                return None
+    h.charge(12*mesh.vertex_count)
+    return Mesh(mesh.positions,mesh.vertex_count,mesh.indices,mesh.triangle_count,
+                dict(mesh.channels,normal=(3,data)),smoothing=mesh.smoothing,
+                faces=mesh.faces.copy(),tri_face=mesh.tri_face)
 
 
 def _split_vertices(h, mesh, recompute_normals=True):
-    """
-    ОДНА функция расщепления вершин рендер-меша (АРХ §22.7а). Запись вершины результата =
-    (вершина, слот нормали, значения ВСЕХ ключей углов). Слот нормали — по маскам групп (VNormal,
-    см. `compute_normals`) и от углов НЕ зависит: шов развёртки режет вершину, но не сглаживание
-    (нормаль записи — нормаль её слота, как у Макса: каналы развёртки независимы от нормалей).
-    `recompute_normals=False` — нормаль вершины своя (ключ `normal` переносится как прочие), слот
-    один на вершину. Ключи углов → ключи вершин результата с теми же именами; у результата углов
-    нет. Без углов и с `recompute_normals=True` — прежний `compute_normals` бит-в-бит.
-    """
-    vc = mesh.vertex_count; pos = mesh.positions; idx = mesh.indices
-    tc = mesh.triangle_count
-    sg = mesh.smoothing
+    """Build a disposable indexed draw buffer, with one row per distinct corner tuple."""
     h.stress()
-    h.stress_amount((vc + tc)   / 256.0)
-    ccols = [(name, comp, data) for name, (comp, data) in
-             sorted(getattr(mesh, "tri_corners", PropertyTable(0)).columns().items())]
-    if ccols:
-        h.stress_amount(3 * tc * len(ccols) / 256.0)
-
-    # ── проход 1: накопление нормалей с расщеплением по маскам; внутри слота — по углам ──
-    vlists = [[] for _ in range(vc)]      # вершина → [[nx,ny,nz,mask,{углы: подзапись}], ...]
-    corner = h.alloc_array("I", tc * 3, 0)   # (треугольник,угол) → номер слота нормали
-    csub = h.alloc_array("I", tc * 3, 0) if ccols else None   # → подзапись слота по углам
-    ii = 0
-    for t in range(tc):
-        a = idx[ii]; b = idx[ii + 1]; c = idx[ii + 2]
-        if recompute_normals:
-            ax, ay, az = pos[a * 3], pos[a * 3 + 1], pos[a * 3 + 2]
-            bx, by, bz = pos[b * 3], pos[b * 3 + 1], pos[b * 3 + 2]
-            cx, cy, cz = pos[c * 3], pos[c * 3 + 1], pos[c * 3 + 2]
-            ux, uy, uz = bx - ax, by - ay, bz - az
-            vx, vy, vz = cx - ax, cy - ay, cz - az
-            # нормаль грани НЕ нормируем: длина = 2·площадь → площадное взвешивание
-            nx = uy * vz - uz * vy; ny = uz * vx - ux * vz; nz = ux * vy - uy * vx
-            m = sg[t] if sg is not None else 0
-        else:
-            nx = ny = nz = 0.0; m = -1                # слот — только по углам
-        for k, vi in enumerate((a, b, c)):
-            ck = ()
-            if ccols:
-                r = ii + k
-                ck = tuple(v for _n, comp, data in ccols for v in data[r * comp:(r + 1) * comp])
-            lst = vlists[vi]
-            slot = -1
-            if m:                                   # маска 0 не сливается ни с чем
-                for j, e in enumerate(lst):
-                    if e[3] & m:
-                        slot = j; break
-            if slot < 0:
-                lst.append([nx, ny, nz, m, {ck: 0}])
-                slot = len(lst) - 1
-                e = lst[slot]
-            else:
-                e = lst[slot]
-                e[0] += nx; e[1] += ny; e[2] += nz
-                e[3] |= m                           # биты объединяются по ИЛИ
-            corner[ii + k] = slot
-            if ccols:
-                subs = e[4]
-                sub = subs.get(ck)
-                if sub is None:
-                    sub = subs[ck] = len(subs)
-                csub[ii + k] = sub
-        ii += 3
-
-    # ── проход 2: расщеплённые вершины → новые массивы ──────────────────────────
-    # запись = (слот нормали, подзапись по углам); без углов у слота одна подзапись
-    base = h.alloc_array("I", vc + 1, 0)
-    slot_off = [None] * vc if ccols else None
-    total = 0
-    for v in range(vc):
-        base[v] = total
-        lst = vlists[v]
-        if ccols and lst:
-            offs = []
-            n = 0
-            for e in lst:
-                offs.append(n)
-                n += len(e[4])
-            slot_off[v] = offs
-        else:
-            n = len(lst)
-        total += n if n else 1                      # изолированная вершина остаётся
-    base[vc] = total
-    h.bits_cost(total, 30)
-    h.charge(total * 3 * 4 * 2)                     # позиции + нормали, ДО аллокации
-    new_pos = h.alloc_array("f", total * 3)
-    nrm = h.alloc_array("f", total * 3, 0.0) if recompute_normals else None
-    new_channels = {}
-    for name, (comp, arr) in mesh.channels.items():
-        if name == "normal" and recompute_normals:
-            continue                                # перезапишем
-        new_channels[name] = (comp, h.alloc_array(arr.typecode, total * comp, 0))
-    for name, comp, data in ccols:
-        new_channels[name] = (comp, h.alloc_array(data.typecode, total * comp, 0))
-    for v in range(vc):
-        lst = vlists[v] or [[0.0, 0.0, 1.0, 0, {(): 0}]]
-        o = base[v]
-        for e in lst:
-            if recompute_normals:
-                L = math.sqrt(e[0]*e[0] + e[1]*e[1] + e[2]*e[2])
-            for ck in (e[4] if ccols else ((),)):    # подзаписи слота — в порядке появления
-                new_pos[o * 3] = pos[v * 3]
-                new_pos[o * 3 + 1] = pos[v * 3 + 1]
-                new_pos[o * 3 + 2] = pos[v * 3 + 2]
-                if recompute_normals and L > 0.0:   # нормаль слота — всем его подзаписям
-                    nrm[o * 3] = e[0] / L; nrm[o * 3 + 1] = e[1] / L; nrm[o * 3 + 2] = e[2] / L
-                for name, (comp, arr) in mesh.channels.items():
-                    if name == "normal" and recompute_normals:
-                        continue
-                    dst = new_channels[name][1]
-                    for cc in range(comp):
-                        dst[o * comp + cc] = arr[v * comp + cc]
-                if ck:                              # углы этой записи → ключи вершины
-                    q = 0
-                    for name, comp, _d in ccols:
-                        dst = new_channels[name][1]
-                        for cc in range(comp):
-                            dst[o * comp + cc] = ck[q]; q += 1
-                o += 1
-    new_idx = h.alloc_array("I", tc * 3, 0)
-    if ccols:
-        for k in range(tc * 3):
-            v = idx[k]
-            new_idx[k] = base[v] + slot_off[v][corner[k]] + csub[k]
-    else:
-        for k in range(tc * 3):
-            new_idx[k] = base[idx[k]] + corner[k]
+    idx = mesh.indices
+    n = len(idx)
+    h.bits_cost(n, 30)
+    h.stress_amount((mesh.vertex_count+n)/32)
+    columns = dict(mesh.corners.columns())
     if recompute_normals:
-        new_channels["normal"] = (3, nrm)
-    sm = _array.array("I", sg) if sg is not None else None
-    carried = _carry_tris(mesh)
-    carried.pop("corners", None)                    # углы стали ключами вершин
-    return Mesh(new_pos, total, new_idx, tc, new_channels, smoothing=sm, **carried)
+        columns['normal'] = (3, corner_normals(h, mesh))
+        if len(columns) == 1:
+            same = _unsplit(h,mesh,columns['normal'][1])
+            if same is not None:
+                return same
+    new_idx = h.alloc_array("I", n)
+    with h.scope():
+        h.charge(n*256 + mesh.vertex_count*24)
+        # Keep the first use at its original index. Isolated vertices stay addressable.
+        sources = list(range(mesh.vertex_count))
+        corners = [-1]*mesh.vertex_count
+        other = {}
+        for i, v in enumerate(idx):
+            first = corners[v]
+            if first == -1:
+                corners[v] = i
+                new_idx[i] = v
+            elif all(data[i*c:i*c+c] == data[first*c:first*c+c] for c, data in columns.values()):
+                new_idx[i] = v
+            else:
+                key = (v, tuple(tuple(data[i*c:i*c+c]) for c,data in columns.values()))
+                dest = other.setdefault(key, len(sources))
+                if dest == len(sources):
+                    sources.append(v)
+                    corners.append(i)
+                new_idx[i] = dest
+        total = len(sources)
+        h.bits_cost(total, 30)
+        h.stress_amount(total*(len(columns)+len(mesh.channels)+1)/64)
+        def gather(comp, data, order):
+            result = _array.array(getattr(data, "typecode", "f"))
+            for i in order:
+                if i < 0:
+                    result.extend([0]*comp)
+                else:
+                    result.extend(data[comp*i:comp*i+comp])
+            return result
+        width = 3*getattr(mesh.positions,"itemsize",4) + sum(c*getattr(d, "itemsize", 4) for c,d in (*columns.values(), *mesh.channels.values()))
+        h.charge(total*width)
+        pos = gather(3, mesh.positions, sources)
+        out = {k: (c, gather(c, d, sources)) for k, (c,d) in mesh.channels.items()}
+        for name,(c,d) in columns.items():
+            out[name] = (c, gather(c, d, corners))
+    h.charge(total*width)
+    return Mesh(pos, total, new_idx, mesh.triangle_count, out, smoothing=mesh.smoothing,
+                faces=mesh.faces.copy(), tri_face=mesh.tri_face)
 
 
 def compute_tangents(h, mesh, key="uv"):
@@ -1887,97 +1713,20 @@ def compute_tangents(h, mesh, key="uv"):
 
 
 def auto_smooth(h, mesh, angle_deg=45.0):
-    """
-    АВТОСГЛАЖИВАНИЕ (как кнопка Auto Smooth в 3ds Max). НЕ считает нормали — он
-    НАЗНАЧАЕТ ГРУППЫ: соседние грани с двугранным углом меньше порога попадают в одну
-    группу, иначе разъезжаются. Позже обернётся модификатором (ветка TD-4).
-
-    Раскраска: сначала связные области «гладкой смежности», потом жадная раскраска
-    графа соседства областей — соприкасающиеся области обязаны получить РАЗНЫЕ биты,
-    несоприкасающиеся могут переиспользовать один (поэтому в Максе обе крышки — группа 5).
-    32 бита, как в Максе; если не хватило — циклим (Max ведёт себя так же).
-    Возвращает Mesh с проставленным smoothing.
-    """
-    tc = mesh.triangle_count; idx = mesh.indices; pos = mesh.positions
-    h.stress()
-    h.stress_amount(tc / 128.0)
-    h.bits_cost(tc, 30)
-    cos_thr = math.cos(math.radians(float(angle_deg)))
-
-    def fnorm(t):
-        """Нормаль грани; None для ВЫРОЖДЕННОЙ (нулевая площадь). Вырожденные грани
-        (полюсные «призраки» сеточных сфер) обязаны НЕ создавать ложных острых рёбер."""
-        a = idx[t*3]; b = idx[t*3+1]; c = idx[t*3+2]
-        if a == b or b == c or a == c:
-            return None
-        ax, ay, az = pos[a*3], pos[a*3+1], pos[a*3+2]
-        ux = pos[b*3]-ax; uy = pos[b*3+1]-ay; uz = pos[b*3+2]-az
-        vx = pos[c*3]-ax; vy = pos[c*3+1]-ay; vz = pos[c*3+2]-az
-        nx = uy*vz-uz*vy; ny = uz*vx-ux*vz; nz = ux*vy-uy*vx
-        L2 = nx*nx+ny*ny+nz*nz
-        if L2 < 1e-24:
-            return None
-        L = math.sqrt(L2)
-        return (nx/L, ny/L, nz/L)
-
-    fn = [fnorm(t) for t in range(tc)]
-    edge = {}
-    for t in range(tc):
-        for k in range(3):
-            u = idx[t*3+k]; v = idx[t*3+(k+1) % 3]
-            key = (u, v) if u < v else (v, u)
-            edge.setdefault(key, []).append(t)
-    smooth_adj = [[] for _ in range(tc)]     # гладкая смежность
-    hard_adj = [[] for _ in range(tc)]       # острая смежность
-    for faces in edge.values():
-        if len(faces) != 2:
-            continue
-        t0, t1 = faces
-        if fn[t0] is None or fn[t1] is None:
-            smooth_adj[t0].append(t1); smooth_adj[t1].append(t0)   # вырожденная не рвёт
-            continue
-        d = fn[t0][0]*fn[t1][0] + fn[t0][1]*fn[t1][1] + fn[t0][2]*fn[t1][2]
-        if d >= cos_thr:
-            smooth_adj[t0].append(t1); smooth_adj[t1].append(t0)
-        else:
-            hard_adj[t0].append(t1); hard_adj[t1].append(t0)
-
-    comp = [-1] * tc                          # связные области гладкой смежности
-    ncomp = 0
-    for t in range(tc):
-        if comp[t] >= 0:
-            continue
-        stack = [t]; comp[t] = ncomp
-        while stack:
-            x = stack.pop()
-            for y in smooth_adj[x]:
-                if comp[y] < 0:
-                    comp[y] = ncomp; stack.append(y)
-        ncomp += 1
-    h.stress()
-    h.stress_amount(ncomp / 32.0)
-    # соседство областей через ОСТРЫЕ рёбра → разные биты
-    cadj = [set() for _ in range(ncomp)]
-    for t in range(tc):
-        for y in hard_adj[t]:
-            if comp[t] != comp[y]:
-                cadj[comp[t]].add(comp[y]); cadj[comp[y]].add(comp[t])
-    color = [0] * ncomp
-    for ci in range(ncomp):
-        used = 0
-        for nb in cadj[ci]:
-            if nb < ci:
-                used |= color[nb]
-        bit = 1
-        for _ in range(32):
-            if not (used & bit):
-                break
-            bit <<= 1
-        if bit > (1 << 31):
-            bit = 1                            # 32 бит не хватило — циклим (как Max)
-        color[ci] = bit
-    sm = h.alloc_array("I", tc, 0)
-    for t in range(tc):
-        sm[t] = color[comp[t]]
-    return Mesh(mesh.positions, mesh.vertex_count, mesh.indices, tc,
-                dict(mesh.channels), smoothing=sm, **_carry_tris(mesh))
+    """Assign face masks. Preserve the editable domain and explicit user directions."""
+    out = _editable_copy(h, mesh)
+    with h.scope():
+        masks = angle_masks(h, mesh, float(angle_deg))
+    h.charge(len(masks)*masks.itemsize)
+    if isinstance(out, PolyMesh):
+        out._has_masks = True
+        out.f_smoothing = masks
+    else:
+        out.smoothing = masks
+    if "normal" in out.channels or "normal" in out.corners:
+        if "cad_smoothing" not in out.faces:
+            _warnings.warn("auto_smooth: custom normals retained. Use compute_normals to replace them.",
+                           GeometryWarning, stacklevel=2)
+    out.channels.pop("tangent", None)
+    out.corners.remove("tangent")
+    return out

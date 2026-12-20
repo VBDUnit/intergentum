@@ -194,6 +194,33 @@ class ObjectsToolsStand(_ToolCalls):
         text, (scene,) = await self.answer('import_model', filepath='shelf.m3d', scene='desk.m3d', name='copy')
         self.assertIn('merged the other scene as copy', text, text)
 
+    async def test_merge_preserves_nodes_referenced_by_constraints_and_light_links(self):
+        from modules.graphics3d.lib import micro3d_masks as masks
+        m = self.m3d
+        for link in ('up', 'light'):
+            with self.subTest(link=link):
+                dest, source = m.Scene(), m.Scene()
+                masks.container(dest)
+                world = masks.container(source)
+                target = source.add_box(parent=world, name='subject', translation=(4, 1, 0))
+                if link == 'up':
+                    camera = source.add_camera(parent=world, translation=(2, 1, 5))
+                    source.set_constraint(camera, m.LookAtConstraint(target, up_node=world))
+                else:
+                    source.add_light(m.PointLight(include=[world]), parent=world)
+                self.attach(link + 'base', m.encode_m3d(dest))
+                self.attach(link, m.encode_m3d(source))
+                text, chunks = await self.answer('merge_scenes', scene=link + 'base.m3d', other=link + '.m3d',
+                                                 name='rig')
+                self.assertEqual(len(chunks), 1, text)
+                restored = await self.decoded(chunks[0])
+                rig = next(n for n in restored.iter_nodes() if n.name == 'rig')
+                if link == 'up':
+                    self.assertIs(restored.cameras()[0]._constraint.up_node, rig)
+                else:
+                    lamp = next(n.payload for n in restored.iter_nodes() if isinstance(n.payload, m.Light))
+                    self.assertEqual(lamp.include, {rig.id})
+
     async def test_merge_does_not_rename_or_move_the_destination_container(self):
         base = self.m3d.Scene(unit=0.001)
         world = base.add_empty(name='world')
@@ -309,3 +336,27 @@ class ObjectsToolsStand(_ToolCalls):
                 self.assertEqual(chunks, ())
                 self.assertIn(words, text)
         self.assert_no_warnings(self.kernel)
+
+    async def test_spatial_material_is_readable_without_a_shading_point(self):
+        m = self.m3d
+        scene = m.Scene()
+        texture = m.Noise(mapping=m.BoxMap())
+        scene.add_box(name='object', material=m.StandardMaterial(base_color=texture))
+        self.attach('surface', m.encode_m3d(scene))
+        for tool, kwargs in (('get_scene_info', {'faces': 'false'}), ('get_object_info', {'object_name': 'object'})):
+            text, chunks = await self.answer(tool, scene='surface.m3d', **kwargs)
+            self.assertEqual(chunks, ())
+            self.assertIn('Noise BoxMap(object_position, object_normal)', text, text)
+
+    async def test_one_body_only_limits_measures_and_contacts(self):
+        m = self.m3d
+        scene = m.Scene()
+        scene.add_box(name='selected')
+        group = scene.add_empty(name='pair')
+        for x in (4, 8):
+            scene.add_box(name=f'other{x}', parent=group, translation=(x, 0, 0))
+        self.attach('pair', m.encode_m3d(scene))
+        text, _ = await self.answer('analyze_model', scene='pair.m3d', object_name='selected')
+        self.assertIn('whole scene', text)
+        self.assertIn('FLOATING', text)
+        self.assertIn('none detected', text)

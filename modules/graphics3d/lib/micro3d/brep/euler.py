@@ -289,6 +289,22 @@ def brep_split_edge(edge, point):
         edge.t1 = t_m
     else:
         edge2.t0 = edge.t0; edge2.t1 = edge.t1
+    return _splice_edge(edge, edge2, vm)
+
+
+def _split_at_parameter(edge, t):
+    """Split a shared trimmed edge at an already resolved intrinsic parameter."""
+    if len(edge.coedges) != 2 or not (edge.t0 < t < edge.t1):
+        raise GeometryCoreError("invalid manifold edge split")
+    vertex = BVertex(edge.curve.point(t), edge.tol)
+    right = BEdge(edge.curve, vertex, edge.v_end, t, edge.t1, edge.tol)
+    right.flags = set(edge.flags)
+    edge.t1 = t
+    return _splice_edge(edge, right, vertex)
+
+
+def _splice_edge(edge, edge2, vm):
+    old_v_end = edge.v_end
     new_ces = []
     touched_loops = []
     originals = list(edge.coedges)
@@ -314,6 +330,10 @@ def brep_split_edge(edge, point):
             ce.prev = dm
             dm.next = ce
             ce.vertex = vm
+            if ce in old_v_end.coedges:
+                old_v_end.coedges.remove(ce)
+            old_v_end.coedges.append(dm)
+            vm.coedges.append(ce)
             new_ces.append(dm)
         touched_loops.append(ce.loop)
     edge2.coedges = new_ces

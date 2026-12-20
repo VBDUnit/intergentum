@@ -11,7 +11,7 @@ from ..core.constants import KIND_BODY, Payload
 from ..core.errors import MalformedError, UnsupportedError
 from ..core.linalg import Vec3
 from ..core.limits import _builder_h
-from ..geom.curve import Circle, Line
+from ..geom.curve import Circle, Ellipse, Line
 from ..geom.surface import ConeSurface, CylinderSurface, PlaneSurface
 from .body import CadBody
 from .features import Feature
@@ -71,6 +71,10 @@ def _curve(fields):
     kind, origin, parameters = _shape(fields, 3)
     if kind == "line":
         return Line(_vector(origin), _vector(parameters))
+    if kind == "ellipse":
+        a, b, u, v = _shape(parameters, 4)
+        u, v = _vector(u), _vector(v)
+        return Ellipse(_vector(origin), u, _number(a), v, _number(b), u.cross(v))
     if kind == "circle":
         radius, axis, u, v = _shape(parameters, 4)
         return Circle(_vector(origin), _number(radius), _vector(axis), _vector(u), _vector(v))
@@ -108,7 +112,24 @@ class ImportedSolid(Feature):
         self.tolerance = _number(tolerance)
         if self.tolerance <= 0:
             raise MalformedError("ImportedSolid: tolerance must be positive")
-        self.geometry = _shape(_freeze(geometry, h), 3)
+        start = h.live_bytes
+        self._geometry = _shape(_freeze(geometry, h), 3)
+        self._geometry_bytes = h.live_bytes - start
+        self._token = object()
+
+    @property
+    def geometry(self):
+        """Read-only source tables. Replace the feature to change its boundary."""
+        return self._geometry
+
+    def _frozen_dependency(self, name, h):
+        # Only the constructor owns these deeply immutable tables. Neither
+        # tolerance nor inherited feature fields are covered by this token.
+        if name == "geometry" and self.geometry is self._geometry:
+            h.stress()
+            h.charge(self._geometry_bytes)
+            return self._token
+        return None
 
     @classmethod
     def from_solid(cls, solid, tolerance, *, h=None):
@@ -131,6 +152,9 @@ class ImportedSolid(Feature):
                 c = edge.curve
                 if type(c) is Circle:
                     curve = ("circle", tuple(c.center), (c.radius, tuple(c.axis), tuple(c.u_dir), tuple(c.v_dir)))
+                    start, end = edge.t0, edge.t1
+                elif type(c) is Ellipse:
+                    curve = ("ellipse", tuple(c.center), (c.semi_u, c.semi_v, tuple(c.u_dir), tuple(c.v_dir)))
                     start, end = edge.t0, edge.t1
                 elif type(c) is Line:
                     curve = ("line", tuple(c.origin), tuple(c.direction))

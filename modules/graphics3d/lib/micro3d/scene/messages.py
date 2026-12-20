@@ -90,10 +90,16 @@ MESSAGES = _types.MappingProxyType({
     "measures_open": "open ({open} open edges)",
     "measures_not_solid": "not a closed solid ({n} non-manifold edges)",
     "measures_nonmanifold": ", {n} non-manifold edges",
-    "measures_no_volume": "none (not closed)",
+    "measures_no_volume": "unavailable",
+    "measures_no_geometry": "no triangles",
+    "measures_skipped": ", incomplete construction history",
+    "measures_topology": ", {n} {issue}",
     "measures_inside_out": ", inside out",
     "measures_zero_faces": ", zero-area faces: {faces}",
-    "measures_by_mesh": " (by mesh)",
+    "measures_by_mesh": " (by mesh, approximate)",
+    "measures_boundary": " (boundary integrals)",
+    "measures_formula": " (profile formula)",
+    "measures_integrated": " (surface integration)",
     "rel_separate": "{a} is {gap} from {b}; nearest: {sa} ↔ {sb}",
     "rel_touching": "{a} touches {b} by {touch}; at {sa} ↔ {sb}",
     "rel_intersecting": "{a} intersects {b}: {volume}depth up to {depth}; at {sa} ↔ {sb}",
@@ -198,13 +204,25 @@ class Wording:
     def measures_text(self, m):
         """`scene.measure.Measures` → строка."""
         u = m.unit
-        if m.closed:
+        if not m.triangles:
+            closed = self.say("measures_no_geometry")
+        elif m.closed:
             closed = self.say("measures_closed")
         elif m.open_edges or not m.nonmanifold_edges:
             closed = self.say("measures_open", open=m.open_edges)
         else:
             closed = self.say("measures_not_solid", n=m.nonmanifold_edges)
         extra = ""
+        if not m.construction_ok:
+            extra += self.say("measures_skipped")
+        if m.topology:
+            for field, issue in (("duplicates", "duplicate triangles"), ("degenerate", "degenerate triangles"),
+                                 ("misoriented", "inconsistently oriented edges"), ("split_vertices", "split vertices"),
+                                 ("reversed_shells", "incorrect shell orientations"),
+                                 ("tjunctions", "edges covered at T-junctions")):
+                count = getattr(m.topology, field)
+                if count:
+                    extra += self.say("measures_topology", n=count, issue=issue)
         if m.nonmanifold_edges and m.open_edges:
             extra += self.say("measures_nonmanifold", n=m.nonmanifold_edges)
         if m.inside_out:
@@ -213,6 +231,10 @@ class Wording:
             extra += self.say("measures_zero_faces", faces=", ".join(self.ref(r) for r in m.zero_area))
         if m.by_mesh and m.body and m.body.get("kind", "").startswith("CAD"):
             extra += self.say("measures_by_mesh")
+        elif getattr(m, "integration_delta", None) is not None:
+            extra += self.say("measures_integrated")
+        elif getattr(m, "method", None) in ("formula","boundary"):
+            extra += self.say("measures_"+m.method)
         size = "x".join("%.4g" % ((m.box[1][i] - m.box[0][i]) * (u or 1.0) / self._len_div(m.box, u)) for i in range(3)) \
             if m.box else "?"
         return self.say("measures", body=self.ref(m.body), closed=closed,

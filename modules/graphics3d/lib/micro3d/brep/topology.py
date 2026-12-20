@@ -14,7 +14,8 @@ import struct as _struct
 import base64 as _b64
 import lzma as _lzma
 
-from ..core.limits import _builder_h
+from ..core.errors import CoreGapError
+from ..core.limits import _Block, _builder_h
 from ..core.linalg import (Vec3, _rot_axis_angle, _vec3c)
 
 
@@ -212,11 +213,29 @@ class BRep:
     Контейнер B-rep модели (= Body/Compound). Может держать несколько solid, свободные оболочки/
     рёбра (non-manifold). Верхний объект B-rep представления тела.
     """
-    __slots__ = ("solids", "_next_id")
+    __slots__ = ("solids", "_next_id", "regions", "_storage", "_construction")
 
     def __init__(self, solids=None):
         self.solids = solids or []
         self._next_id = 0
+        self.regions = None
+        self._storage = ()
+        # Optional immutable input for local charts. Valid only with the
+        # exact ordered boundary from which it was issued.
+        self._construction = None
+
+    def _boundary_storage(self):
+        """Private topology and the immutable analytic data it references."""
+        if self.regions is not None:
+            return self._storage
+        # The incidence list also bounds vertices, edge uses and curves.
+        size = 1024 + (self._construction.size if self._construction else 0)
+        for solid in self.solids:
+            for shell in solid.shells:
+                size += 512
+                for face in shell.faces:
+                    size += 1024 + sum(512 + 1536 * len(loop.coedges) for loop in face.loops)
+        return (_Block(size),)
 
     def faces(self):
         return [f for s in self.solids for f in s.faces()]
@@ -301,6 +320,21 @@ def brep_clone(brep, h=None, *, face_map=None):
     коребро → близнец → грань упирался в предел стека). Ссылки внутри копии — на копии; Vec3 и
     числа — значения. Если передан face_map, он получает id исходных граней → новые грани."""
     hh = _builder_h(h)
+    with hh.transaction():
+        start = hh.live_bytes
+        mapping = {} if face_map is not None else None
+        root = _copy_boundary(brep, hh, mapping)
+        size = hh.live_bytes - start
+        # The swept graph, selected cells and proof are immutable. Remapping
+        # allocates a new topology and binding, never another graph.
+        root._storage = (_Block(size),) + brep._storage[1:]
+        hh._retain(root._storage, prepaid=size, borrow=brep._storage[1:])
+        if mapping is not None:
+            face_map.update(mapping)
+        return root
+
+
+def _copy_boundary(brep, hh, face_map):
     hh.stress()
     hh.charge(512)
     memo = {}
@@ -322,7 +356,7 @@ def brep_clone(brep, h=None, *, face_map=None):
 
     def conv(v):
         t = type(v)
-        if t.__module__.startswith(_CLONE_MODULES):
+        if t.__module__.startswith(_CLONE_MODULES) or (brep.regions is not None and t is Vec3):
             return own(v)
         if t is list:
             hh.stress_amount(len(v) / 64)
@@ -346,6 +380,10 @@ def brep_clone(brep, h=None, *, face_map=None):
             return _array.array(v.typecode, v)
         return v
 
+    if brep.regions is not None:
+        brep.regions.check(brep, hh)
+    if brep._construction is not None:
+        hh.charge(brep._construction.size)
     root = own(brep)
     n = 0
     while todo:
@@ -356,8 +394,16 @@ def brep_clone(brep, h=None, *, face_map=None):
             hh.stress_amount(1)
         c = memo[id(o)][1]
         for s in _slots_of(type(o)):
+            if o is brep and s in ("regions", "_storage"):
+                continue
             if hasattr(o, s):
-                object.__setattr__(c, s, conv(getattr(o, s)))
+                value = getattr(o, s)
+                if brep.regions is not None and s == "graph":
+                    # Share only frozen section data. Rebind the resource context.
+                    object.__setattr__(c, s, value)
+                else:
+                    object.__setattr__(c, s, conv(value))
+    root.regions = brep.regions.remap(root, memo, hh) if brep.regions is not None else None
     return root
 
 
@@ -366,13 +412,19 @@ def brep_translate(brep, offset):
     Сдвинуть B-rep тело на вектор offset СОГЛАСОВАННО (B-3.4): вершины + центры/origin кривых +
     origin поверхностей. Нужно для позиционирования тел перед булеаном (и вообще трансформаций).
     """
+    if brep.regions is not None:
+        raise CoreGapError("transform the implicit definition before rebuilding the boundary",
+                           code="SECTION_FRAME")
     d = offset if isinstance(offset, Vec3) else Vec3(*offset)
     for v in brep.all_vertices():
         v.point = v.point + d
+    # Several windows of one spatial curve can be used by different edges.
+    moved = set()
     for e in brep.all_edges():
         c = e.curve
-        if c is None:
+        if c is None or c in moved:
             continue
+        moved.add(c)
         if hasattr(c, "center"):
             c.center = c.center + d
         if hasattr(c, "origin"):
@@ -421,9 +473,18 @@ def brep_rotate(brep, axis, angle):
     (origin/center/normal/axis/u_axis/v_axis). Поворот линеен → точки и направления крутятся
     одной формулой. Пара к brep_translate (произвольное позиционирование тел под булеан).
     """
+    if brep.regions is not None:
+        raise CoreGapError("transform the implicit definition before rebuilding the boundary",
+                           code="SECTION_FRAME")
     k = _vec3c(axis)
     k = k * (1.0 / k.length())
-    ca = math.cos(angle); sa = math.sin(angle)
+    # A declared quarter turn is an exact signed permutation in an
+    # axial frame. Do not introduce a cos(pi/2) gap between its trims.
+    if math.isfinite(angle) and math.remainder(angle, math.pi/2) == 0:
+        q = round(math.remainder(angle, math.tau)/(math.pi/2))
+        ca, sa = ((1.,0.), (0.,1.), (-1.,0.), (0.,-1.))[q % 4]
+    else:
+        ca, sa = math.cos(angle), math.sin(angle)
 
     def rp(p):
         return _rot_axis_angle(_vec3c(p), k, ca, sa)

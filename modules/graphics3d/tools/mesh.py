@@ -53,26 +53,26 @@ MOVE = {
     'en': 'Move vertices by a vector; a vertex is the corner shared by three faces K-M-N. The topology and face names '
           'stay the same.'}
 BOOLEAN = {
-    'ru': 'Булева операция UNION / DIFFERENCE / INTERSECT (как модификатор Boolean в Blender): результат — в '
-          'object_name, target удаляется. Если тела не задевают друг друга или только касаются — отчёт так и скажет '
-          '(ничего не вырезано), с расстоянием. Два CAD-тела — построением в историю; иначе точный булеан по '
-          'плоскостям: медленный, результат гранёный.',
-    'en': 'A boolean UNION / DIFFERENCE / INTERSECT (as the Blender Boolean modifier): the result goes into '
-          'object_name, target is removed. If the bodies do not meet or only touch, the report says so (nothing was '
-          'cut), with the distance. Two CAD bodies — as a step of the history; otherwise an exact boolean on planes: '
-          'slow, the result is faceted.'}
+    'ru': 'UNION / DIFFERENCE / INTERSECT. При успехе результат заменяет object_name, target удаляется. '
+          'Два CAD-тела в общей позе сохраняют историю. Для смешанных входов и перехода с CAD на сетку '
+          'явно укажите as_mesh=true. В CAD пустой результат (BOOLEAN_EMPTY) и отсутствие изменения '
+          '(NO_EFFECT) отклоняются. При отказе оба операнда сохраняются.',
+    'en': 'UNION / DIFFERENCE / INTERSECT. Success replaces object_name and consumes target. Two CAD bodies '
+          'in one pose keep their history. Mixed inputs and CAD conversion require explicit as_mesh=true. '
+          'An empty CAD result (BOOLEAN_EMPTY) or an unchanged first CAD body (NO_EFFECT) is refused. '
+          'A refusal preserves both operands.'}
 DELETE = {
     'ru': 'Удалить объекты вместе с потомками. Отвечает отчётом и новой версией сцены.',
     'en': 'Delete objects together with their children. Answers with the report and a new version of the scene.'}
 ANALYZE = {
     'ru': 'Проверка и меры сцены без изменений: находки (висит в воздухе, тела проросли друг в друга, вывернуто, '
-          'дыры, вне кадра, подозрительно мелко), меры каждого тела (замкнутость, объём, площадь, габарит) и все '
+          'дыры, вне кадра, подозрительно мелко), меры каждого тела (замкнутость, объём, площадь, способ расчёта, габарит) и все '
           'касания, пересечения и вложения тел — кто, где (какой гранью), на каком расстоянии. object_name — только '
-          'это тело.',
+          'меры выбранного тела и его пары. Предупреждения охватывают всю сцену.',
     'en': 'Checks and measures of the scene without changing it: findings (floating, bodies grown into each other, '
-          'inside out, holes, off the frame, suspiciously tiny), measures of each body (closed, volume, area, size) '
+          'inside out, holes, off the frame, suspiciously tiny), measures of each body (closed, volume, area, method, size) '
           'and every contact, intersection and nesting of bodies — who, where (by which face), at what distance. '
-          'object_name — only this body.'}
+          'object_name limits measures and contact pairs to this body. Warnings cover the whole scene.'}
 
 
 def _words(text):
@@ -131,8 +131,9 @@ async def move_vertices(scene, object_name, vertices, offset):
 
 
 @editing
-async def boolean_operation(scene, object_name, target, operation):
+async def boolean_operation(scene, object_name, target, operation, as_mesh=None):
     return await apply_steps(scene, [{'op': 'boolean', 'object': object_name, 'target': target,
+                                      'as_mesh': _switch(as_mesh, 'as_mesh') if as_mesh is not None else False,
                                       'operation': choice(operation, BOOLEAN_OPERATIONS, 'operation')}])
 
 
@@ -358,7 +359,11 @@ def tools(settings):
                     _scene(ToolArgument('target', 'text', {'ru': 'второе тело (удаляется)',
                                                            'en': 'the second body (it is removed)'}),
                            ToolArgument('operation', 'text', {'ru': 'UNION, DIFFERENCE или INTERSECT',
-                                                              'en': 'UNION, DIFFERENCE or INTERSECT'})),
+                                                              'en': 'UNION, DIFFERENCE or INTERSECT'}),
+                           ToolArgument('as_mesh', 'text', {
+                               'ru': 'true — результат PolyMesh без истории CAD. В SAT возможны только плоские грани. По умолчанию false.',
+                               'en': 'true produces PolyMesh without CAD history. SAT export can only use planar facets. Default false.'},
+                                        optional=True)),
                     group=GROUP_MESH, timeout=BOOLEAN_TIMEOUT), boolean_operation),
         (descriptor('delete_object', DELETE,
                     [ToolArgument('scene', 'text', SCENE_HELP),

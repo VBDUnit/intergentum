@@ -96,6 +96,39 @@ class ApplyStand(Graphics3dStandCase):
                 self.assertIn(words, caught.exception.text)
         self.assert_no_warnings(self.kernel)
 
+    async def test_batch_has_one_budget_including_load_and_publication(self):
+        masks = importlib.import_module(f'modules.{MODULE}.lib.micro3d_masks')
+        m = self.m3d
+        scene = m.Scene()
+        container = masks.container(scene)
+        masks.set_units(scene, 'bpy')
+        steps = []
+        for i in range(4):
+            for x, label in ((0, 'main'), (3, 'peer')):
+                profile = m.SketchFeature('outline', entities=m.rect(x, 15 * i, 8, 7))
+                part = m.CADBody(stack=[profile, m.Extrude(5, name='stock')])
+                scene.add_body(part, name=f'{label}{i}', parent=container)
+            steps.append(dict(op='boolean', object=f'main{i}', target=f'peer{i}', operation='UNION', as_mesh=False))
+        data = m.encode_m3d(scene)
+        source = self.chunk(data, 'model/x-m3d', 'm3d')
+
+        async def run(batch, multiplier):
+            args = dict(steps=batch, multiplier=multiplier)
+            result = await within(self.effector('processor_model_apply').invoke_async(source, args), 300)
+            return {n.name for n in (await self.decoded(result)).iter_nodes()}
+
+        for step in steps:
+            self.assertNotIn(step['target'], await run([step], 0.004))
+        with self.assertRaises(EffectorInputError) as caught:
+            await run(steps, 0.004)
+        self.assertIn('effort exhausted', caught.exception.text)
+        self.assertEqual(bytes(await source.read_all_async()), data)
+        names = await run(steps, 1.0)
+        for step in steps:
+            self.assertIn(step['object'], names)
+            self.assertNotIn(step['target'], names)
+        self.assert_no_warnings(self.kernel)
+
     async def test_delete_keeps_the_scene_readable(self):
         made = await self.apply(self.two_boxes(), {'op': 'delete', 'object': 'lid'})
         names = {node.name for node in (await self.decoded(made)).iter_nodes()}
@@ -121,6 +154,24 @@ class ApplyStand(Graphics3dStandCase):
         only = await within(self.effector('analyzer_model_measure').invoke_async(self.two_boxes(), {'object': 'lid'}),
                             300)
         self.assertEqual((only['bodies'], only['volume']), (1, 1.0))
+
+    async def test_no_partial_volume_when_the_scene_contains_an_open_surface(self):
+        masks = importlib.import_module(f'modules.{MODULE}.lib.micro3d_masks')
+        scene = self.m3d.Scene()
+        masks.container(scene)
+        masks.set_units(scene, 'bpy')
+        masks.blender.create_object(scene, 'CUBE', name='block', size=2)
+        masks.blender.create_object(scene, 'PLANE', name='sheet', size=2)
+        chunk = self.chunk(self.m3d.encode_m3d(scene), 'model/x-m3d', 'm3d')
+        report = await within(self.effector('analyzer_model_measure').invoke_async(chunk), 300)
+        self.assertFalse(report['volume_available'])
+        self.assertIsNone(report['volume'])
+        self.assertEqual(report['measured_by_mesh'], 2)
+        self.assertEqual(report['cad_bodies'], 0)
+        self.assertAlmostEqual(report['area'], 28)
+        one = await within(self.effector('analyzer_model_measure').invoke_async(chunk, {'object': 'block'}), 300)
+        self.assertTrue(one['volume_available'])
+        self.assertEqual(one['volume'], 8)
 
     async def test_measure_and_check_clean_assertions(self):
         from kernel.rules import CheckContext

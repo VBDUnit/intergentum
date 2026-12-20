@@ -20,11 +20,13 @@ radius = max([v.co.x for v in subject.data.vertices])
 feet = []
 foot_height = -radius + radius/3
 for sign in [-1,1]:
-    bpy.ops.mesh.primitive_uv_sphere_add(radius=radius/3)
+    # Parenting preserves the local coordinates. Set them at creation to avoid
+    # an extra scene check with the foot centred inside its parent.
+    local_position = (sign * radius, 0, foot_height)
+    bpy.ops.mesh.primitive_uv_sphere_add(radius=radius/3, location=local_position)
     foot = bpy.context.object
     foot.name = "Foot" + str(sign)
     foot.parent = subject
-    foot.location = (sign * radius, 0, foot_height)
     foot.active_material = finish
     feet.append(foot)
 

@@ -14,9 +14,43 @@ import struct as _struct
 import base64 as _b64
 import lzma as _lzma
 
+from ..core.errors import CoreGapError
 from ..core.constants import (_PMC_IN, _PMC_ON, _PMC_OUT)
 from ..core.linalg import (Vec3, _solve_quadratic, _vec3c)
-from ..geom.curve import (IntersectionCurve, _lift_phase)
+from ..geom.surface import _surface_residual
+from ..geom.curve import (_at_parameter, _curve_enclosure, Line, Circle, Ellipse, CylinderSection, IntersectionCurve, _lift_phase, _surface_v_period)
+
+
+def _trim_enclosure(face, h, *, frame=None, margin=0., bounded_arcs=False):
+    """Bound all trim loops. Caller must justify using this for the face interior."""
+    h.stress()
+    n = 3 if frame is None else len(frame[1])
+    low,high = [math.inf]*n,[-math.inf]*n
+    for loop in face.loops:
+        h.stress_amount(1+len(loop.coedges)*n/3)
+        if not loop.coedges:
+            return None
+        for coedge in loop.coedges:
+            edge = coedge.edge
+            if edge is None or edge.v_start is None or edge.v_end is None:
+                return None
+            a,b = edge.v_start.point,edge.v_end.point
+            span = None
+            if bounded_arcs and isinstance(edge.curve,(Circle,Ellipse)):
+                h.stress_amount(8+n)
+                if ((a-b).length()>2*margin and _at_parameter(edge.curve,edge.t0,a,margin)
+                        and _at_parameter(edge.curve,edge.t1,b,margin)):
+                    span = edge.t0,edge.t1
+            if frame is None:
+                intervals = _curve_enclosure(edge.curve,a,b,h=h,span=span)
+            else:
+                intervals = _curve_enclosure(edge.curve,a,b,origin=frame[0],axes=frame[1],h=h,span=span)
+            if intervals is None:
+                return None
+            for i,(lo,hi) in enumerate(intervals):
+                low[i] = min(low[i],lo-margin)
+                high[i] = max(high[i],hi+margin)
+    return (low,high) if all(map(math.isfinite,low+high)) else None
 
 
 def _loop_area_extent(loop):
@@ -158,8 +192,8 @@ def _face_representative_point(face):
         if _point_in_trimmed_face(c, face, 1e-7) and \
                 not _point_on_face_boundary(face, c, 1e-2):
             return c
-    except Exception:
-        return c
+    except (ValueError, ArithmeticError):
+        return None
     cands = []
     npts = len(opts)
     # 1) сэмплы НА КРИВЫХ рёбер внешней петли со сдвигом внутрь по обеим боковым нормалям:
@@ -183,7 +217,7 @@ def _face_representative_point(face):
             for fr in (0.5, 0.25, 0.75):
                 tm = t0g + (t1g - t0g) * fr
                 mids.append((ccur.point(tm), ccur.tangent(tm)))
-        elif g[0] == "march":
+        elif g[0] in ("section", "march"):
             ccur, t0g, t1g = g[1], g[2], g[3]
             for fr in (0.5, 0.25, 0.75):
                 tm = t0g + (t1g - t0g) * fr
@@ -345,11 +379,18 @@ def _point_in_brep_solid(point, brep, tol=1e-6, _depth=0):
     (перекат луча). ON проверяется ПЕРВЫМ. Тело считается герметичным (после sew).
     """
     p = point if isinstance(point, Vec3) else Vec3(*point)
+    # A model-space error envelope, including roundoff of world coordinates.
+    tol = max(tol, 16 * max(math.ulp(x) for x in (p.x, p.y, p.z)))
+    if not all(map(math.isfinite, (p.x,p.y,p.z,tol))):
+        raise CoreGapError("classification: non-finite query point or tolerance")
     # ON: точка на какой-либо грани (в пределах tol) внутри её trimmed-области
     for f in brep.faces():
         if f.surface is None:
             continue
-        if abs(f.surface.implicit(p)) < tol and _point_in_trimmed_face(p, f, tol):
+        residual = _surface_residual(f.surface, p)
+        if not math.isfinite(residual):
+            raise CoreGapError("classification: non-finite surface residual")
+        if residual <= tol and _point_in_trimmed_face(p, f, tol):
             return _PMC_ON
     # RE-CAST directions: несоизмеримые, БЕЗ повторов при переборе (кольцо dirs[depth%N] при
     # depth==N зацикливалось на dirs[0] с тем же дегенератом → тихий мусорный счёт)
@@ -366,15 +407,19 @@ def _point_in_brep_solid(point, brep, tol=1e-6, _depth=0):
         for f in brep.faces():
             if f.surface is None:
                 continue
+            if type(f.surface).__name__ not in ("PlaneSurface","CylinderSurface","ConeSurface","SphereSurface"):
+                raise CoreGapError("classification: no ray test for " + type(f.surface).__name__)
             for tt in _ray_surface_ts(p, rd, f.surface, tol):
+                if not math.isfinite(tt):
+                    raise CoreGapError("classification: non-finite ray intersection")
                 if tt <= tol:
                     continue
                 X = p + rd * tt
                 if not _point_in_trimmed_face(X, f, tol):
-                    if _point_on_face_boundary(f, X, 1e-3):
+                    if _point_on_face_boundary(f, X, tol):
                         clean = False        # впритык к границе — возможен недосчёт
                     continue
-                if _point_on_face_boundary(f, X, 1e-3):
+                if _point_on_face_boundary(f, X, tol):
                     clean = False            # сквозь ребро/вершину — двойной счёт
                     continue
                 n = _face_normal_at(f, X)
@@ -384,14 +429,12 @@ def _point_in_brep_solid(point, brep, tol=1e-6, _depth=0):
                 count += 1
         return count, clean
 
-    parities = []
     for rd in dirs:
         count, clean = _cast(rd)
         if clean:
             return _PMC_IN if (count % 2 == 1) else _PMC_OUT
-        parities.append(count % 2)
-    # все направления с дегенератами (экзотика): голосование чётностей
-    return _PMC_IN if sum(parities) * 2 > len(parities) else _PMC_OUT
+    raise CoreGapError("classification: no reliable ray from (%.9g, %.9g, %.9g)" % (p.x, p.y, p.z),
+                       hint="check boundary contacts, scale and thin features")
 
 
 def _face_normal_at(face, X):
@@ -456,15 +499,6 @@ def _point_in_trimmed_face(X, face, tol=1e-6):
         if _point_in_uv_loop(up, lp, s, tol):     # внутри дырки → снаружи грани
             return False
     return True
-
-
-def _surface_v_period(surf):
-    """Период UV-координаты v поверхности (0 = непериодическая). Cylinder/Sphere/Cone:
-    project() возвращает (u, v=угол вокруг оси) → период v = 2π. Plane — без периода."""
-    t = type(surf).__name__
-    if t in ("CylinderSurface", "SphereSurface", "ConeSurface"):
-        return 2.0 * math.pi
-    return 0.0
 
 
 def _axis_of(surf):
@@ -564,7 +598,7 @@ def _adaptive_samples(loop, surf, base=32, cap=256):
     return max(base, min(cap, n))
 
 
-def _cross_ellipse_horizontal(c, e, surf, u0, v0, samples=8):
+def _cross_ellipse_horizontal(c, e, surf, u0, v0, crossings=None):
     """Пересечения горизонтали v=v0 с ЭЛЛИПС-ребром правее u0 (для точного point-in-loop).
 
     Эллипс в плоскости грани параметризован эксцентрической аномалией. Кривая режется на
@@ -572,8 +606,7 @@ def _cross_ellipse_horizontal(c, e, surf, u0, v0, samples=8):
     параметру: он даёт ТОЧНУЮ точку на кривой, без хорд, поэтому мёртвой полосы не возникает.
     Возвращает число пересечений либо None (не смогли — падаем в полигон-fallback).
     """
-    closed = (e.v_start is e.v_end) or e.t0 is None or e.t1 is None
-    t0, t1 = (0.0, 2.0 * math.pi) if closed else (float(e.t0), float(e.t1))
+    t0, t1 = (0.0, 2.0 * math.pi) if e.t0 is None or e.t1 is None else (float(e.t0), float(e.t1))
     if t1 < t0:
         t0, t1 = t1, t0
     if t1 - t0 < 1e-12:
@@ -585,27 +618,21 @@ def _cross_ellipse_horizontal(c, e, surf, u0, v0, samples=8):
     def ut(t):
         return surf.project(c.point(t))[0]
 
-    # экстремумы v: ищем смену знака производной на сетке
-    n = max(samples, 8)
-    ts = [t0 + (t1 - t0) * i / n for i in range(n + 1)]
+    # v(t) = constant + a*cos(t) + b*sin(t). No sampled-extremum
+    # search: a short interval can contain a turning point near an end.
+    peak = math.atan2(c.semi_v*c.v_dir.dot(surf.v_axis),
+                      c.semi_u*c.u_dir.dot(surf.v_axis))
+    turn = peak+math.pi*math.ceil((t0-peak)/math.pi)
     cuts = [t0]
-    for i in range(1, n):
-        a, b, d = vt(ts[i - 1]), vt(ts[i]), vt(ts[i + 1])
-        if (b - a) * (d - b) < 0:                     # локальный экстремум внутри
-            lo, hi = ts[i - 1], ts[i + 1]
-            for _ in range(40):                       # уточняем золотым делением по |dv|
-                m1 = lo + (hi - lo) / 3.0
-                m2 = hi - (hi - lo) / 3.0
-                if abs(vt(m1) - b) < abs(vt(m2) - b):
-                    hi = m2
-                else:
-                    lo = m1
-            cuts.append(0.5 * (lo + hi))
+    for v in (turn,turn+math.pi,turn+math.tau):
+        if t0<v<t1:
+            cuts.append(v)
     cuts.append(t1)
     cnt = 0
     for i in range(len(cuts) - 1):
         ta, tb = cuts[i], cuts[i + 1]
-        va, vb = vt(ta), vt(tb)
+        va = vt(ta) if ta!=t0 else surf.project(e.v_start.point)[1]
+        vb = vt(tb) if tb!=t1 else surf.project(e.v_end.point)[1]
         if (va > v0) == (vb > v0):                    # half-open: кусок не пересекает уровень
             continue
         lo, hi = ta, tb
@@ -615,12 +642,15 @@ def _cross_ellipse_horizontal(c, e, surf, u0, v0, samples=8):
                 lo = mid
             else:
                 hi = mid
-        if ut(0.5 * (lo + hi)) > u0:
+        hit = ut(0.5 * (lo + hi))
+        if crossings is not None:
+            crossings.append(hit)
+        if hit > u0:
             cnt += 1
     return cnt
 
 
-def _point_in_planar_loop_exact(uv, loop, surf):
+def _point_in_planar_loop_exact(uv, loop, surf, crossings=None):
     """Точка-в-петле на ПЛОСКОСТИ с ТОЧНЫМ учётом дуг окружностей (Fable, письмо #7).
     Луч из точки в +u; для отрезков — стандартный half-open crossing по концам; для дуг —
     аналитическое пересечение горизонтали v=v0 с окружностью, дуга разрезана на v-монотонные
@@ -644,6 +674,8 @@ def _point_in_planar_loop_exact(uv, loop, surf):
             a = surf.project(e.v_start.point); b = surf.project(e.v_end.point)
             if (a[1] > v0) != (b[1] > v0):
                 ux = a[0] + (v0 - a[1]) * (b[0] - a[0]) / (b[1] - a[1])
+                if crossings is not None:
+                    crossings.append(ux)
                 if ux > u0:
                     cross += 1
             continue
@@ -652,7 +684,7 @@ def _point_in_planar_loop_exact(uv, loop, surf):
             # горизонталь v=v0 пересекает эллипс аналитически, кривая режется на v-монотонные
             # куски в экстремумах по v. Без неё эллипс шёл полигоном и давал ту же мёртвую
             # полосу: замер на R=60 — при k=0.999 промахивалось 64 из 72 точек у кромки.
-            res = _cross_ellipse_horizontal(c, e, surf, u0, v0)
+            res = _cross_ellipse_horizontal(c, e, surf, u0, v0, crossings)
             if res is None:
                 return None
             cross += res
@@ -706,6 +738,8 @@ def _point_in_planar_loop_exact(uv, loop, surf):
                 pieces.append((pts[i], pts[i + 1], side))
         for (Apt, Bpt, side) in pieces:
             if (Apt[1] > v0) != (Bpt[1] > v0):
+                if crossings is not None:
+                    crossings.append(uc + side * root)
                 if uc + side * root > u0:
                     cross += 1
     return (cross % 2) == 1
@@ -1060,6 +1094,8 @@ def _edge_geom(e):
                 while t1 <= t0 + 1e-12:
                     t1 += 2.0 * math.pi
         return ("circle", c, t0, t1, closed)
+    if isinstance(c,CylinderSection):
+        return ("section",c,e.t0,e.t1,e.v_start is e.v_end)
     if c is not None and isinstance(c, IntersectionCurve):
         # маршированная кривая: параметр t∈[0,1], период 1.0 (не 2π)
         closed = e.v_start is e.v_end
@@ -1109,9 +1145,23 @@ def _find_face_vertex_near(face, p, tol=1e-6):
     return None
 
 
-def _find_boundary_edge_containing(face, p, tol=1e-6):
+def _find_boundary_edge_containing(face, p, tol=1e-6, *, margin=10.):
     """Ребро петель грани, СТРОГО содержащее точку p (по геометрии ребра)."""
-    for lp in face.loops:
+    return _containing_edge(face.loops, p, tol, margin)
+
+
+def _on_loop_boundary(loop, p, tol):
+    """Inclusive trim membership. The chord of a curved edge is not its boundary."""
+    for ce in loop.coedges:
+        v = ce.start_vertex()
+        if v is not None and (v.point - p).length() <= tol:
+            return True
+    return _containing_edge((loop,), p, tol, 1., inclusive=True) is not None
+
+
+def _containing_edge(loops, p, tol, margin, *, inclusive=False):
+    inset = 0. if inclusive else tol
+    for lp in loops:
         for ce in lp.coedges:
             e = ce.edge
             if e is None:
@@ -1122,7 +1172,15 @@ def _find_boundary_edge_containing(face, p, tol=1e-6):
             if eg[0] == "line":
                 o, d, t0, t1 = eg[1], eg[2], eg[3], eg[4]
                 t = (p - o).dot(d)
-                if t0 + tol < t < t1 - tol and (o + d * t - p).length() < tol * 10:
+                if t0 + inset < t < t1 - inset and (o + d * t - p).length() < tol * margin:
+                    return e
+            elif eg[0] == "section":
+                c,t0,t1 = eg[1:4]
+                try:
+                    t = _lift_phase(c.param_of_point(p),t0,t1)
+                except (ArithmeticError,ValueError):
+                    continue
+                if t is not None and (c.point(t)-p).length()<=tol:
                     return e
             elif eg[0] == "march":
                 # непланарная маршированная кривая: центра/оси нет → дистанция напрямую через
@@ -1133,7 +1191,7 @@ def _find_boundary_edge_containing(face, p, tol=1e-6):
                 except Exception:
                     continue
                 q = c.point(tp)
-                if q is None or (q - p).length() > tol * 10:
+                if q is None or (q - p).length() > tol * margin:
                     continue
                 if closed:
                     return e
@@ -1143,7 +1201,7 @@ def _find_boundary_edge_containing(face, p, tol=1e-6):
                     tpn += 1.0
                 while tpn > hi + 1e-12:
                     tpn -= 1.0
-                if lo + tol < tpn < hi - tol:
+                if lo + inset < tpn < hi - inset:
                     return e
             else:
                 c, t0, t1, closed = eg[1], eg[2], eg[3], eg[4]
@@ -1166,29 +1224,112 @@ def _find_boundary_edge_containing(face, p, tol=1e-6):
                     p_in = p - _cax * _h
                     q = c.point(c.param_of_point(p_in))
                     _din = (p_in - q).length()
-                if (_h * _h + _din * _din) > (tol * 10) ** 2:
+                if (_h * _h + _din * _din) > (tol * margin) ** 2:
                     continue
                 ph = c.param_of_point(p)
                 if closed:
                     return e
-                if _lift_phase(ph, t0 + tol, t1 - tol) is not None:
+                if _lift_phase(ph, t0 + inset, t1 - inset) is not None:
                     return e
     return None
 
 
-def _point_on_face_boundary(face, p, tol=1e-6):
+def _point_on_face_boundary(face, p, tol=1e-6, *, margin=10.):
     return (_find_face_vertex_near(face, p, tol) is not None or
-            _find_boundary_edge_containing(face, p, tol) is not None)
+            _find_boundary_edge_containing(face, p, tol, margin=margin) is not None)
+
+
+def _wall_turn(frame, curve, forward, delta, closed):
+    """Directed change of angle of a bounded arc on a cylindrical chart.
+
+    Spatial sections are cut at their angular turning points. Projected
+    conics may cover the long arc or an entire period, including the seam.
+    """
+    if isinstance(curve, Line):
+        return 0.
+    delta = math.remainder(delta, math.tau)
+    if isinstance(curve, (Circle, Ellipse)):
+        positive = (frame.axis.dot(curve.u_dir.cross(curve.v_dir)) > 0) == forward
+        if closed:
+            return math.tau if positive else -math.tau
+        return delta % math.tau if positive else -((-delta) % math.tau)
+    if not isinstance(curve, CylinderSection):
+        raise CoreGapError("unsupported cylindrical trim")
+    return delta
+
+
+def _in_angular_window(start, end, angle):
+    """Half-open counterclockwise interval between distinct endpoints."""
+    # Section sweeps may use any lift of the query meridian.
+    angle = math.remainder(angle, math.tau)
+    # atan2 can use either sign of pi at a shared meridian.
+    if start == math.pi:
+        start = -math.pi
+    if end == math.pi:
+        end = -math.pi
+    if angle == math.pi:
+        angle = -math.pi
+    if start < end:
+        return start <= angle < end
+    return angle >= start or angle < end
+
+
+def _rim_contains_angle(edge, surface, angle):
+    """Half-open projected window on a circular carrier.
+
+    Use the actual common vertices. At a shared endpoint the ray counts
+    one crossing for consecutive arcs and zero or two for a turning point.
+    Endpoints may straddle the branch cut of atan2.
+    """
+    if edge.v_start is edge.v_end:
+        return True
+    start = surface.project(edge.v_start.point)[1]
+    end = surface.project(edge.v_end.point)[1]
+    turn = _wall_turn(surface, edge.curve, True, end-start, False)
+    if not turn:
+        raise CoreGapError("indistinguishable angular trim endpoints")
+    if turn < 0:
+        start, end = end, start
+    return _in_angular_window(start, end, angle)
+
+
+def _section_height(edge, surface, angle):
+    """Meridian crossing of a monotone quarter (or a subarc).
+
+    Half open angular windows use the actual shared vertices. The common
+    perpendicular is radial on both surfaces, so its coordinate is known
+    without a height search. Select the quadrant of this particular window.
+    """
+    v0 = surface.project(edge.v_start.point)[1]
+    v1 = surface.project(edge.v_end.point)[1]
+    width = math.remainder(v1-v0,math.tau)
+    if width < 0:
+        v0, v1 = v1, v0
+    if not width or not _in_angular_window(v0, v1, angle):
+        return None
+    return _branch_height(edge,surface,angle)
+
+
+def _branch_height(edge, surface, angle):
+    """Height on a known monotone branch. The caller owns endpoint inclusion."""
+    c = edge.curve
+    x = (surface.unproject(0.,angle)-c.origin).dot(c.axis)
+    mid = (edge.t0+edge.t1)*.5
+    if c.branch:
+        t = math.copysign(math.acos(max(-1.,min(1.,x/c.r))), math.sin(mid))
+    else:
+        f = max(0.,min(1.,(x+c.r)/(c.R+c.r-c.d)))
+        t = math.atan2(math.copysign(math.sqrt(f),math.sin(mid)),
+                       math.copysign(math.sqrt(1.-f),math.cos(mid)))
+    return (c.point(t)-surface.origin).dot(surface.axis)
 
 
 def _cyl_face_contains(face, X, tol=1e-6, only_loops=None):
-    """
-    Точка-в-грани для ЦИЛИНДРИЧЕСКОЙ поверхности (B-3.5.2): аналитический меридианный луч —
-    полупрямая вверх по u на самой поверхности из точки. Пересечения с граничными коэджами:
-    дуга/окружность ⊥ оси пересекает луч, если её высота выше точки и фаза точки внутри окна
-    дуги (точный лифт в [t0..t1] кривой); осевые линии — мера ноль (перекат фазы). Никаких
-    развёрток и even-odd в UV: чётность гарантирована герметичностью петель. Шовные «коридоры»
-    (ребро дважды в петле) считаются по числу коэджей — парность корректна.
+    """Parity above the query along a generator of a cylindrical face.
+
+    Analytic rims use half-open angular windows. Do not move the ray near
+    an axial edge: even a small angular displacement can change the cell.
+    Only a legacy marched trace can request a displaced sampling line.
     """
     surf = face.surface
     ax = _vec3c(surf.axis)
@@ -1231,67 +1372,26 @@ def _cyl_face_contains(face, X, tol=1e-6, only_loops=None):
                 g = _edge_geom(e)
                 if g is None:
                     continue
-                if g[0] == "circle":
+                if g[0] in ("circle", "ellipse"):
+                    if not _rim_contains_angle(e, surf, vv):
+                        continue
                     c = g[1]
-                    u_e = (_vec3c(c.center) - o).dot(ax)
-                    if u_e <= u_X + tol:
-                        if abs(u_e - u_X) < tol * 10:
-                            # дуга на высоте точки: мешает только если фаза точки в её окне
-                            if g[4]:
-                                degenerate = True
-                                break
-                            P0 = o + ax * u_e + Pdir1 * c.radius
-                            dp0 = P0 - _vec3c(c.center)
-                            t_P0 = math.atan2(dp0.dot(_vec3c(c.v_dir)),
-                                              dp0.dot(_vec3c(c.u_dir)))
-                            if _lift_phase(t_P0, g[2] - 1e-5, g[3] + 1e-5) is not None:
-                                degenerate = True
-                                break
-                        continue
-                    if g[4]:                          # полный круг
+                    if g[0] == "circle":
+                        height = (_vec3c(c.center)-o).dot(ax)
+                    else:
+                        # The generator meets the plane of the ellipse once.
+                        n = _vec3c(c.u_dir).cross(_vec3c(c.v_dir))
+                        rate = ax.dot(n)
+                        if abs(rate) < 1e-12:
+                            raise CoreGapError("ellipse plane parallel to a generator")
+                        height = (_vec3c(c.center)-o-Pdir1*surf.radius).dot(n)/rate
+                    if abs(height-u_X) <= tol:
+                        return True
+                    cnt += height > u_X
+                elif g[0] == "section":
+                    height = _section_height(e,surf,vv)
+                    if height is not None and height>u_X:
                         cnt += 1
-                        continue
-                    # точка меридиана на высоте дуги → фаза на КРИВОЙ → лифт в окно
-                    P = o + ax * u_e + Pdir1 * c.radius
-                    dp = P - _vec3c(c.center)
-                    t_P = math.atan2(dp.dot(_vec3c(c.v_dir)), dp.dot(_vec3c(c.u_dir)))
-                    t0g, t1g = g[2], g[3]
-                    lifted = _lift_phase(t_P, t0g, t1g)
-                    if lifted is None:
-                        continue
-                    if lifted < t0g + 1e-5 or lifted > t1g - 1e-5:
-                        degenerate = True
-                        break
-                    cnt += 1
-                elif g[0] == "ellipse":
-                    # планарная коника на боковине: высота, где меридиан (угол vv) пересекает
-                    # ПЛОСКОСТЬ эллипса = точка эллипса на этом угле (линейный solve, не atan2).
-                    c = g[1]
-                    n = _vec3c(c.axis) if getattr(c, "axis", None) is not None \
-                        else _vec3c(c.u_dir).cross(_vec3c(c.v_dir))
-                    axn = ax.dot(n)
-                    R = getattr(surf, "radius", None)
-                    if abs(axn) < 1e-12 or R is None:
-                        continue                        # плоскость ∥ оси — меридиан не режет
-                    u_e = -((o + Pdir1 * R - _vec3c(c.center)).dot(n)) / axn
-                    if u_e <= u_X + tol:
-                        if abs(u_e - u_X) < tol * 10:
-                            P0 = o + ax * u_e + Pdir1 * R
-                            if g[4] or _lift_phase(c.param_of_point(P0), g[2] - 1e-5, g[3] + 1e-5) is not None:
-                                degenerate = True
-                                break
-                        continue
-                    if g[4]:                            # полный эллипс — меридиан режет ровно раз
-                        cnt += 1
-                        continue
-                    P = o + ax * u_e + Pdir1 * R        # дуга: параметр точки → лифт в окно
-                    lifted = _lift_phase(c.param_of_point(P), g[2], g[3])
-                    if lifted is None:
-                        continue
-                    if lifted < g[2] + 1e-5 or lifted > g[3] - 1e-5:
-                        degenerate = True
-                        break
-                    cnt += 1
                 elif g[0] == "march":
                     # маршированная (непланарная) дуга: аналитики нет → скан по параметру,
                     # ищем смену знака разности фаз (пересечение меридиана vv) и считаем
@@ -1357,21 +1457,23 @@ def _cyl_face_contains(face, X, tol=1e-6, only_loops=None):
                         except Exception:
                             pass
                         continue
-                    v_e = None
-                    try:
-                        mid = (e.v_start.point + e.v_end.point) * 0.5
-                        rm = mid - o - ax * (mid - o).dot(ax)
-                        if rm.length() > 1e-12:
-                            v_e = math.atan2(rm.dot(_vec3c(e2)), rm.dot(_vec3c(e1)))
-                    except Exception:
-                        pass
-                    if v_e is not None and abs(wrap(v_e - vv)) < 1e-4:
-                        # луч вдоль ребра — перекат, если ребро вообще выше точки
-                        u_lo = min((e.v_start.point - o).dot(ax), (e.v_end.point - o).dot(ax))
-                        u_hi = max((e.v_start.point - o).dot(ax), (e.v_end.point - o).dot(ax))
-                        if u_hi > u_X - tol and u_lo < u_X + tol or u_lo > u_X:
-                            degenerate = True
-                            break
+                    # An axial edge has zero width analytically. Its endpoints
+                    # can have distinct projected angles from rounding. Close
+                    # that half-open interval for rays below both endpoints:
+                    # otherwise one of the adjacent rims can be counted alone.
+                    if "seam" not in e.flags:
+                        a, b = e.v_start.point, e.v_end.point
+                        lo, hi = sorted(((a-o).dot(ax), (b-o).dot(ax)))
+                        if lo-tol <= u_X <= hi+tol:
+                            if (surf._radial(a)-rad).length() <= tol:
+                                return True
+                        elif u_X < lo:
+                            va, vb = surf.project(a)[1], surf.project(b)[1]
+                            width = math.remainder(vb-va, math.tau)
+                            if width < 0:
+                                va, vb = vb, va
+                            if width and _in_angular_window(va, vb, vv):
+                                cnt += 1
             if degenerate:
                 break
         if not degenerate:

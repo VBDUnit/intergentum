@@ -53,6 +53,12 @@ class Mapping(Node):
             raise MalformedError("%s: tiling/offset — %d numbers each" % (type(self).__name__, n))
         self._lin = _linear(n, self.tiling, rotation)
 
+    # Methods of the shading point needed in addition to the declared attribute reads.
+    point_inputs = ()
+
+    def requirements(self):
+        return self.point_inputs + tuple("%s.%s" % pair for pair in self.own_reads())
+
     def coords(self, point, ctx, inputs):
         raise AbstractMethodError()
 
@@ -140,6 +146,10 @@ class XYZMap(Mapping):
         self.space = space
         Mapping.__init__(self, **kw)
 
+    @property
+    def point_inputs(self):
+        return ("object_position" if self.space == "object" else "world_position_d",)
+
     def coords(self, point, ctx, inputs):
         return _xyz(point, self.space)
 
@@ -173,6 +183,10 @@ class PlanarMap(Mapping):
         self.axis = axis; self.space = space
         Mapping.__init__(self, **kw)
 
+    @property
+    def point_inputs(self):
+        return ("object_position" if self.space == "object" else "world_position_d",)
+
     def coords(self, point, ctx, inputs):
         p, dx, dy = _xyz(point, self.space)
         if self.axis is None:
@@ -186,6 +200,8 @@ class BoxMap(Mapping):
     """Кубическая проекция (как UVW Map «Box» в Максе): плоскость — по доминирующей оси
     геометрической нормали треугольника в координатах объекта."""
     persist = ("tiling", "offset", "rotation")  # m3d: аргументы конструктора (АРХ_IO §2)
+
+    point_inputs = ('object_position', 'object_normal')
 
     def coords(self, point, ctx, inputs):
         n = point.object_normal()
@@ -213,6 +229,8 @@ class CylindricalMap(Mapping):
         _check_axis("CylindricalMap", axis)
         self.axis = axis
         Mapping.__init__(self, **kw)
+
+    point_inputs = ('object_position',)
 
     def coords(self, point, ctx, inputs):
         p, dx, dy = point.object_position()
@@ -256,6 +274,8 @@ class SphericalMap(Mapping):
     (АРХ_ОСИ)."""
     persist = ("tiling", "offset", "rotation")  # m3d: аргументы конструктора (АРХ_IO §2)
 
+    point_inputs = ('object_position',)
+
     def coords(self, point, ctx, inputs):
         p, dx, dy = _canon(point, *point.object_position())
         uv = _sphere_uv(*p)
@@ -297,6 +317,8 @@ class ScreenMap(Mapping):
     persist = ("tiling", "offset", "rotation")  # m3d: аргументы конструктора (АРХ_IO §2)
     on_miss = True
 
+    point_inputs = ('screen',)
+
     def coords(self, point, ctx, inputs):
         sc = point.screen()
         if sc is None:
@@ -321,6 +343,8 @@ class DirectionMap(Mapping):
         self.kind = kind
         self.dims = 2 if kind == "latlong" else 3
         Mapping.__init__(self, **kw)
+
+    point_inputs = ('view_dir_d',)
 
     def coords(self, point, ctx, inputs):
         d, ddx, ddy = point.view_dir_d()

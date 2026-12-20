@@ -166,7 +166,7 @@ class Material(Attachable):
         tb = tables if tables is not None else _lobes.EnvTables()
         return _graph.CompiledMaterial(self.name, self.outputs(h), h, tb, self.alpha_mode, self.alpha_cutoff)
 
-    def resolve(self, u=0.0, v=0.0, material_id=0):
+    def resolve(self, u=0.0, v=0.0, material_id=0, *, point=None, h=None):
         """Прежний API нынешних рендереров (до Э5). У произвольного графа плоского вида нет."""
         raise UnsupportedError("%s does not implement resolve()" % type(self).__name__)
 
@@ -241,18 +241,20 @@ class StandardMaterial(Material):
     def emissive(self):
         return self._slot("emissive")
 
-    def resolve(self, u=0.0, v=0.0, material_id=0):
+    def resolve(self, u=0.0, v=0.0, material_id=0, *, point=None, h=None):
         """Прежний плоский вид в точке (u, v) — для нынешних рендереров (до Э5): вычисляется
         через те же узлы-поля. material_id ИГНОРИРУЕТСЯ (у обычного материала набор один)."""
-        p = self.effective_params()
-        pt = _graph._PointUV(u, v)
-        bc = _graph.evaluate_field(_graph.as_node(p["base_color"]), pt)
+        h = _builder_h(h)
+        h.stress()
+        p = self.effective_params(h)
+        pt = point if point is not None else _graph._PointUV(u, v)
+        bc = _graph.evaluate_field(_graph.as_node(p["base_color"]), pt, h)
         bc = tuple(bc)
         if len(bc) == 3:
             bc = (bc[0], bc[1], bc[2], 1.0)
-        met = _graph.evaluate_field(_graph.as_node(p["metallic"]), pt)
-        rough = _graph.evaluate_field(_graph.as_node(p["roughness"]), pt)
-        em = _graph.evaluate_field(_graph.as_node(p["emissive"]), pt)
+        met = _graph.evaluate_field(_graph.as_node(p["metallic"]), pt, h)
+        rough = _graph.evaluate_field(_graph.as_node(p["roughness"]), pt, h)
+        em = _graph.evaluate_field(_graph.as_node(p["emissive"]), pt, h)
         if isinstance(met, (tuple, list)): met = met[0]       # текстура → первый канал
         if isinstance(rough, (tuple, list)): rough = rough[0]
         return {"base_color": bc, "metallic": met, "roughness": rough, "emissive": tuple(em)}
@@ -359,9 +361,11 @@ class MultiMaterial(Material):
         i = material_id if 0 <= material_id < len(subs) else 0
         return subs[i]
 
-    def resolve(self, u=0.0, v=0.0, material_id=0):
+    def resolve(self, u=0.0, v=0.0, material_id=0, *, point=None, h=None):
         """Выбрать под-материал по id и делегировать ему resolve (Multi/Sub)."""
-        return self.sub(material_id).resolve(u, v)
+        h = _builder_h(h)
+        with h.descend():
+            return self.sub(material_id).resolve(u, v, point=point, h=h)
 
     def __repr__(self):
         return "MultiMaterial(%r, %d sub-materials)" % (self.name, len(self.submaterials))

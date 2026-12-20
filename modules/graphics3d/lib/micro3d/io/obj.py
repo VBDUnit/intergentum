@@ -20,6 +20,7 @@ import array as _array
 from ..core.errors import DecodeError, MalformedError, UnsupportedError
 from ..image.decode import decode_image
 from ..image.png import encode_png
+from .common import mesh_export_nodes, require_faces
 from .common import ExportResult, Format, ImportResult, Report, Resolver, as_bytes, file_frame, register, unchecked_groups
 from .gltf import _UVBakeUnavailable, _bake_png, _const3, _is_field, _safe
 from ..materials import graph as _graph
@@ -27,7 +28,9 @@ from ..materials.mapping import UVMap
 from ..materials.material import MultiMaterial, StandardMaterial
 from ..materials.texture import ImageTexture
 from ..mesh.geometry import Mesh, PolyMesh
-from ..scene.entity import Empty, _geom_nodes, _proc_fn
+from ..mesh.shading import corner_normals
+from ..core.linalg import normal_matrix
+from ..scene.entity import Empty, MeshFacade, _proc_fn
 from ..scene.scene import Scene
 
 _P_FACE = 4096                 # вершин в грани: норма 3–8, тяжело ≈ 400 → ×10
@@ -62,19 +65,48 @@ def _obj_ref(tok, nv, nt, nn):
     return vi, ti, ni
 
 
-def _smooth_mask(tok, mode):
-    """Токен `s` → маска групп: «off»/0 — гранёно; номер N — бит N (спецификация); маска — как есть."""
-    if tok in ("off", "0"):
+def _smooth_token(tok, mode):
+    """Keep labels distinct until the complete set of a mesh is known."""
+    if tok.lower() == "off":
         return 0
-    try:
-        n = int(tok)
-    except ValueError:
-        raise MalformedError("OBJ: s %r is not a number" % tok) from None
-    if n < 0 or n.bit_length() > 32:
-        raise MalformedError("OBJ: s %r beyond 32 bits" % tok)
-    if mode == "mask":
-        return n
-    return 1 << ((n - 1) % 32)
+    if mode == "number" and tok.lower() == "on":
+        return 1
+    if tok.isdecimal():
+        digits = tok.lstrip("0") or "0"
+        if len(digits) <= 10:
+            n = int(digits)
+            if mode == "number":
+                return 1 << (n - 1) if 1 <= n <= 32 else (digits if n else 0)
+            if n.bit_length() <= 32:
+                return n
+        elif mode == "number":
+            return digits
+    elif mode == "number" and not tok.startswith(("-", "+")):
+        return tok
+    raise MalformedError("OBJ: invalid smoothing %s %r (mask requires unsigned 32 bits)" %
+                         (mode, tok[:64]))
+
+
+def _group_masks(tokens, rep):
+    if all(t is None for t in tokens):
+        return None
+    reserved, labels = 0, {}
+    for value in tokens:
+        if isinstance(value, str):
+            labels[value] = None
+            if len(labels) > 32:
+                break
+        elif value:
+            reserved |= value
+    if len(labels) + reserved.bit_count() > 32:
+        raise UnsupportedError("OBJ: more than 32 smoothing groups in one mesh. "
+                               "Split the object or export vertex normals instead.", code="SMOOTHING_GROUP_LIMIT")
+    if labels:
+        free = (1 << i for i in range(32) if not reserved & (1 << i))
+        for label in labels:
+            labels[label] = next(free)
+        rep.note("OBJ smoothing labels mapped to unused groups", len(labels))
+    return [labels.get(value, value or 0) for value in tokens]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -221,7 +253,7 @@ class _Group:
         self.faces = []       # [[vi…]]
         self.uvf = []         # [[ti или None…]]
         self.nf = []          # [[ni или None…]]
-        self.sg = []          # маска на грань
+        self.sg = []          # group token per face
         self.mtl = []         # имя материала на грань
 
 
@@ -235,21 +267,22 @@ def decode_obj(data, scene=None, name="obj", limits=None, parent=None, materials
         raise MalformedError("decode_obj: smoothing — number|mask")
     if scene is None:
         scene = Scene(limits)
-    with scene._process():
+    with scene.appending(parent if parent is not None else scene.root):
         return _decode(data, scene, name, parent, materials, resources, smoothing, merge)
 
 
 def _decode(data, scene, name, parent, materials, resources, smode, merge):
     h = scene.h
     rep = Report()
-    file_frame(rep, 'OBJ', None, scene.axes)               # осей формат не несёт (АРХ_ОСИ §5)
+    file_frame(rep, 'OBJ', None, scene.axes)
+    rep.note("OBJ: no unit metadata — coordinates in scene units")               # осей формат не несёт (АРХ_ОСИ §5)
     res = resources if isinstance(resources, Resolver) else Resolver(resources, h)
     text = bytes(data).decode("utf-8", "replace")
     h.stress()
     h.stress_amount(len(text) / 1024.0)            # заряд по длине ДО парса (§14)
     verts, uvs, norms = [], [], []
     groups = [_Group(name)]
-    cur_mtl, cur_sg = None, 0
+    cur_mtl, cur_sg = None, None
     mtl_mats = {}
     skipped = set()
     try:
@@ -290,7 +323,7 @@ def _decode(data, scene, name, parent, materials, resources, smode, merge):
             elif tag == "usemtl":
                 cur_mtl = " ".join(parts[1:]) or None
             elif tag == "s":
-                cur_sg = _smooth_mask(parts[1] if len(parts) > 1 else "off", smode)
+                cur_sg = _smooth_token(parts[1] if len(parts) > 1 else "off", smode)
             elif tag == "mtllib":
                 for lib in parts[1:]:
                     try:
@@ -325,41 +358,31 @@ def _decode(data, scene, name, parent, materials, resources, smode, merge):
 
 
 def _group_mesh(scene, g, verts, uvs, norms, materials, mtl_mats, rep, h):
-    """Группа OBJ → (PolyMesh, материал): вершины — использованные позиции; uv — ключи углов;
-    нормали `vn` — ключ вершин `normal`: у позиции одна нормаль — вершина одна, разные (жёсткое
-    ребро) — вершина режется по нормали (так нормаль и задана)."""
-    full = all(n is not None for fn in g.nf for n in fn) and norms
-    if not full and any(n is not None for fn in g.nf for n in fn):
-        rep.skip("vn «%s»" % g.name, "not on all corners — normals from smoothing groups")
-    by_pos = {}
-    if full:
-        for f, fn in zip(g.faces, g.nf):
-            for vi, ni in zip(f, fn):
-                by_pos.setdefault(vi, set()).add(norms[ni])
+    """Each position index belongs to the editable surface. UV and vn belong to corners."""
     remap = {}
     pos = _array.array("f")
-    nrm = _array.array("f") if full else None
     faces = []
-    split = 0
-    for fi, f in enumerate(g.faces):
+    for f in g.faces:
         h.stress()
+        h.stress_amount(len(f)/16)
         loop = []
-        for j, vi in enumerate(f):
-            key = vi
-            if full and len(by_pos[vi]) > 1:
-                key = (vi, norms[g.nf[fi][j]])
-            k = remap.get(key)
-            if k is None:
-                k = remap[key] = len(remap)
-                pos.extend(verts[vi])
-                if full:
-                    nrm.extend(norms[g.nf[fi][j]])
-                    split += isinstance(key, tuple)
-            loop.append(k)
+        for v in f:
+            if v not in remap:
+                remap[v] = len(remap)
+                pos.extend(verts[v])
+            loop.append(remap[v])
         faces.append(loop)
-    if full:
-        rep.note('vn normals "%s" (vertices split by normal: %d)' % (g.name, split))
-    corners = None
+    corners = {}
+    if any(n is not None for fn in g.nf for n in fn):
+        count = sum(map(len, g.nf))
+        h.charge(count*12)
+        h.stress_amount(count/16)
+        vn = _array.array("f")
+        for fn in g.nf:
+            for n in fn:
+                vn.extend(norms[n] if n is not None else (0,0,0))
+        corners["normal"] = (3, vn)
+        rep.note('vn normals "%s" (per corner)' % g.name)
     have_uv = any(t is not None for fu in g.uvf for t in fu)
     if have_uv:
         uvc = _array.array("f")
@@ -373,7 +396,7 @@ def _group_mesh(scene, g, verts, uvs, norms, materials, mtl_mats, rep, h):
                     uvc.extend(uvs[t])
         if miss:
             rep.skip('uv on %d corners "%s"' % (miss, g.name), "no vt — (0, 0)")
-        corners = {"uv": (2, uvc)}
+        corners["uv"] = (2, uvc)
     names = []
     for mn in g.mtl:
         if mn not in names:
@@ -382,9 +405,8 @@ def _group_mesh(scene, g, verts, uvs, norms, materials, mtl_mats, rep, h):
     if len(names) > 1:
         ix = {n: i for i, n in enumerate(names)}
         mids = [ix[mn] for mn in g.mtl]
-    sg = g.sg if any(g.sg) else None
-    pm = PolyMesh.from_faces(h, pos, len(remap), faces, smoothing=sg, material_id=mids, corners=corners,
-                             channels={"normal": (3, nrm)} if full else None)
+    sg = _group_masks(g.sg, rep)
+    pm = PolyMesh.from_faces(h, pos, len(remap), faces, smoothing=sg, material_id=mids, corners=corners)
 
     def mat_of(mn):
         if mn is None:
@@ -406,10 +428,24 @@ def _group_mesh(scene, g, verts, uvs, norms, materials, mtl_mats, rep, h):
 # Экспорт
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _faces_of(obj, h):
+def _obj_normals(g, h, masks, bake):
+    """Emit the effective authored or analytical field in boundary order."""
+    if "normal" not in g.channels and "normal" not in g.corners and "sharp_edge" not in g.corners:
+        if masks is None or bake == "mask" or (bake == "number" and not any(m & (m-1) for m in masks)):
+            return None
+    directions = corner_normals(h, g.to_mesh(h))
+    if not isinstance(g, PolyMesh):
+        return directions
+    result = h.alloc_array("f", 3*len(g.he_vertex))
+    for j, edge in enumerate(g._tri_he):
+        result[3*edge:3*edge+3] = directions[3*j:3*j+3]
+    return result
+
+
+def _faces_of(obj, h, bake="number"):
     """Грани объекта для OBJ: (позиции, [[вершины грани]], [[uv угла или None]], маски, номера мат.).
     PolyMesh — n-угольники как есть; прочее — треугольники меша."""
-    g = obj.mesh if hasattr(obj, "mesh") and isinstance(getattr(obj, "mesh"), (Mesh, PolyMesh)) else obj
+    g = obj._mesh_in(h) if isinstance(obj, MeshFacade) else obj
     if isinstance(g, PolyMesh):
         faces = [g.face_vertices(f) for f in range(g.face_count)]
         hes = [g.face_halfedges(f) for f in range(g.face_count)]
@@ -421,7 +457,15 @@ def _faces_of(obj, h):
                 cuv = [[(data[2 * e], data[2 * e + 1]) for e in loop] for loop in hes]
             else:
                 cuv = [[(data[2 * v], data[2 * v + 1]) for v in f] for f in faces]
-        return g.positions, faces, cuv, list(g.f_smoothing), list(g.f_material), g.channels.get("normal")
+        masks = list(g.f_smoothing) if g._has_masks or any(g.f_smoothing) else None
+        normals = _obj_normals(g, h, masks, bake)
+        if normals is not None:
+            # The half-edge arena need not follow the face traversal order.
+            ordered = h.alloc_array("f", len(normals))
+            for j, edge in enumerate(e for loop in hes for e in loop):
+                ordered[3*j:3*j+3] = normals[3*edge:3*edge+3]
+            normals = ordered
+        return g.positions, faces, cuv, masks, list(g.f_material), normals
     tm = g.to_mesh(h) if not isinstance(g, Mesh) else g
     idx = tm.indices
     faces = [[idx[3 * t], idx[3 * t + 1], idx[3 * t + 2]] for t in range(tm.triangle_count)]
@@ -435,8 +479,8 @@ def _faces_of(obj, h):
             cuv = [[(data[2 * v], data[2 * v + 1]) for v in f] for f in faces]
     sm = tm.smoothing
     mid = tm.material_id
-    return (tm.positions, faces, cuv, list(sm) if sm is not None else [0] * len(faces),
-            list(mid) if mid is not None else [0] * len(faces), tm.channels.get("normal"))
+    return (tm.positions, faces, cuv, list(sm) if sm is not None else None,
+            list(mid) if mid is not None else [0] * len(faces), _obj_normals(tm, h, sm, bake))
 
 
 def _uv_source(g, h):
@@ -508,23 +552,27 @@ class _Bk:
 
 def _write(scene, node, name, smoothing, bake, rep):
     h = scene.h
-    nodes = _geom_nodes(scene, node)
+    nodes = mesh_export_nodes(scene, node, "OBJ", rep)
     if smoothing not in ("number", "mask"):
         raise MalformedError("encode_obj: smoothing — number|mask")
     lines = ["# micro3d OBJ export"]
     mats, mat_names = [], {}
     body = []
     voff = toff = noff = 0
-    cur_s = "off"                                  # по спецификации файл начинается без сглаживания
+    cur_s = None                                  # по спецификации файл начинается без сглаживания
     multi = 0
     for nd in nodes:
         obj = nd.payload
         h.stress()
-        pos, faces, cuv, sm, mid, nch = _faces_of(obj, h)
+        pos, faces, cuv, sm, mid, nch = _faces_of(obj, h, smoothing)
+        if nch is not None:
+            rep.note("OBJ corner normals", len(nch) // 3)
+        require_faces(len(faces), "OBJ", nd)
         vc = len(pos) // 3
         h.bits_cost(vc, 30)
         h.stress_amount((vc + len(faces)) / 256.0)
         W = nd.world_matrix()
+        flip = W.reflected
         body.append("o %s" % nd.name)
         for v in range(vc):
             wx, wy, wz = W.transform_point(pos[3 * v], pos[3 * v + 1], pos[3 * v + 2])
@@ -533,13 +581,14 @@ def _write(scene, node, name, smoothing, bake, rep):
             for fu in cuv:
                 for (u, v) in fu:
                     body.append("vt %r %r" % (u, v))
-        nv = None
-        if nch is not None and nch[0] == 3:              # свои нормали объекта — vn по вершине
-            nv = nch[1]
-            for v in range(vc):
-                nx, ny, nz = W.transform_dir(nv[3 * v], nv[3 * v + 1], nv[3 * v + 2])
-                ln = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
-                body.append("vn %r %r %r" % (nx / ln, ny / ln, nz / ln))
+        nv = nch
+        if nv is not None:
+            transform = normal_matrix(W.m)
+            h.stress_amount(len(nv)/48)
+            for i in range(0, len(nv), 3):
+                n = [sum(transform[3*k+j]*nv[i+j] for j in range(3)) for k in range(3)]
+                size = math.hypot(*n) or 1.0
+                body.append("vn %r %r %r" % tuple(v/size for v in n))
         mat = nd.material
         cur_m = None
         for fi, f in enumerate(faces):
@@ -555,7 +604,7 @@ def _write(scene, node, name, smoothing, bake, rep):
                 if mn != cur_m:
                     body.append("usemtl %s" % mn)
                     cur_m = mn
-            mask = sm[fi]
+            mask = sm[fi] if sm is not None else 0
             if mask == 0:
                 s = "off"
             elif smoothing == "mask":
@@ -564,23 +613,27 @@ def _write(scene, node, name, smoothing, bake, rep):
                 s = str((mask & -mask).bit_length())       # номер — младший бит маски
                 if mask & (mask - 1):
                     multi += 1
-            if s != cur_s:
+            if s != cur_s and (sm is not None or cur_s is not None):
                 body.append("s %s" % s)
                 cur_s = s
             if cuv is not None and nv is not None:
-                body.append("f " + " ".join("%d/%d/%d" % (v + voff + 1, toff + k + 1, v + noff + 1)
+                body.append("f " + " ".join("%d/%d/%d" % (v + voff + 1, toff + k + 1, k + noff + 1)
                                             for k, v in enumerate(f)))
             elif cuv is not None:
                 body.append("f " + " ".join("%d/%d" % (v + voff + 1, toff + k + 1) for k, v in enumerate(f)))
             elif nv is not None:
-                body.append("f " + " ".join("%d//%d" % (v + voff + 1, v + noff + 1) for v in f))
+                body.append("f " + " ".join("%d//%d" % (v + voff + 1, k + noff + 1) for k,v in enumerate(f)))
             else:
                 body.append("f " + " ".join(str(v + voff + 1) for v in f))
+            if flip:
+                # A reference carries position, UV and normal together.
+                refs = body[-1].split()
+                body[-1] = " ".join(refs[:2] + refs[:1:-1])
             if cuv is not None:
                 toff += len(f)
+            if nv is not None:
+                noff += len(f)
         voff += vc
-        if nv is not None:
-            noff += vc
     if multi:
         rep.skip("smoothing masks of several groups ×%d" % multi,
                  'the OBJ number is one group (the lowest); lossless — smoothing="mask" (Max)')

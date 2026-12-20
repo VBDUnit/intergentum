@@ -14,7 +14,7 @@ import warnings
 from kernel.multimodal import AsyncSingleShotSession, EffectorInputError, Field
 from modules.graphics3d import libdoor
 from modules.graphics3d.lib import fontgate
-from modules.graphics3d.lib import micro3d
+from modules.graphics3d.lib import micro3d, micro3d_masks as masks
 from modules.graphics3d.lib.micro3d.core import host as micro3d_host
 from modules.graphics3d.lib.micro3d.core.errors import (DecodeError, LimitExceededError, MalformedError,
                                                          Micro3DWarning, UnsupportedError)
@@ -47,9 +47,12 @@ def input_refusal(error):
 
 def find_node(scene, cont, name):
     """Узел сцены по имени (под контейнером масок, если он есть); нет — отказ с подсказкой."""
-    for node in scene.iter_nodes(cont):
-        if node is not cont and node.name == name:
-            return node
+    try:
+        found = masks.select_named(scene, cont, name)
+    except MalformedError as error:
+        raise EffectorInputError(str(error)) from error
+    if found is not None:
+        return found
     raise EffectorInputError(f'no object named {name!r} in the scene')
 
 
@@ -105,14 +108,18 @@ class Warnings:
         self._catcher.__exit__(*exc)
         return False
 
-    def texts(self):
+    def texts(self, *, checks_reported=False):
         """Предупреждения строками (категория и текст), без повторов, по порядку."""
         out = []
+        seen = set()
         for item in self.items:
+            if checks_reported and issubclass(item.category, micro3d.CheckWarning):
+                continue
             if not issubclass(item.category, Micro3DWarning):
                 continue
             line = f'{item.category.__name__}: {item.message}'
-            if line not in out:
+            if line not in seen:
+                seen.add(line)
                 out.append(line)
         return out
 
@@ -121,12 +128,21 @@ class Micro3dSession(AsyncSingleShotSession):
     """Предок пуловых сеансов модуля: готовит либу и зовёт `run(вход, параметры, предупреждения)` под перехватом
     предупреждений."""
 
+    action = ''
+
     async def process(self, input, parameters):
         prepare()
         with Warnings() as caught:
             try:
                 return await self.run(input, parameters, caught)
+            except micro3d.StackError as error:
+                reason = masks.blender.refusal_text(error)
+                if reason is None:
+                    raise
+                raise EffectorInputError(reason) from error
             except (DecodeError, MalformedError, UnsupportedError, LimitExceededError) as error:
+                if self.action and not isinstance(error, (DecodeError, LimitExceededError)):
+                    raise EffectorInputError(f'{self.action} failed. {error}') from error
                 raise input_refusal(error) from error
 
     async def run(self, input, parameters, caught):

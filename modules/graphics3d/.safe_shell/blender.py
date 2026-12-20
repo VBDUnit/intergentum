@@ -9,11 +9,11 @@
 команды оболочки SafeShell не может (у движка команд нет двери к исполнителю языка). Такая
 сборка Blender в природе есть — `WITH_PYTHON=OFF`, — и отвечает она ровно так: версия,
 справка, а на `-P` и `--python-expr` — что Python в сборке нет. Строка после — рецепт: тот же
-скрипт идёт в инструмент кода, без `import bpy`.
+скрипт идёт в инструмент кода, с пакетом ThreeD.
 
 **Файлы.** Blender открывает только `.blend`; `.glb`, `.obj`, `.stl` на входе — «File format
 is not supported», как у настоящего. `.blend` здесь не читается ничем (формат закрытый,
-кодека нет) — отказ с рецептом: сцена без потерь — `.m3d`, обмен — `.glb`.
+кодека нет). Для `.m3d` подсказываем `m3d.load`, для `.sat` — `m3d.import_file`.
 
 **Кто что делает.**
 
@@ -46,10 +46,10 @@ from safeshell.executor import CommandFailure
 
 ШАПКА = "Blender 4.2.0 (hash a51f293548ad built 2024-07-16 06:29:34)\n"
 
-РЕЦЕПТ = ("This Blender build has no Python. Run the same script in the code tool instead: "
-          "bpy, bmesh and mathutils are ready there — drop the 'import' lines and keep the "
-          "rest (bpy.ops…, bpy.data…, scene.render.filepath + bpy.ops.render.render("
-          "write_still=True)).\n")
+РЕЦЕПТ = ("This Blender build has no Python. Use the code tool run_python or run_python_file "
+          "with package ThreeD. Import bpy, bmesh or mathutils as needed. "
+          "m3d.measure(obj) reports volume, area and method. "
+          "For a saved scene use analyze_model for diagnostics and render_scene to render.\n")
 
 СПРАВКА = (
     "Blender 4.2.0\n"
@@ -91,7 +91,7 @@ from safeshell.executor import CommandFailure
     "'sys.argv'.\n")
 
 СЦЕНЫ = {".glb", ".gltf", ".obj", ".stl", ".ply", ".fbx", ".dae", ".usd", ".usdc", ".usda",
-         ".abc", ".3ds", ".x3d", ".m3d", ".3mf", ".dxf"}
+         ".abc", ".3ds", ".x3d", ".3mf", ".dxf"}
 
 
 @command(
@@ -163,6 +163,10 @@ class Blender:
                 ctx.write_error('Error: Cannot read file "%s": No such file or directory\n'
                                 % путь)
                 код = 1
+            elif расш == ".m3d":
+                ctx.write_error('Error: Open the editable scene in the code tool with ThreeD: m3d.load(%r).\n'
+                                % путь)
+                код = 1
             elif расш == ".sat":
                 ctx.write_error('Error: Import SAT in the code tool with ThreeD: m3d.import_file(%r).\n'
                                 % путь)
@@ -170,9 +174,12 @@ class Blender:
             elif расш in СЦЕНЫ:
                 ctx.write_error('Error: Cannot read file "%s": File format is not supported\n'
                                 % путь)
-                вывод.append("Open it from a script instead: bpy.ops.import_scene.gltf("
-                             "filepath='%s') (or obj_import, stl_import) — in the code tool.\n"
-                             % путь)
+                if расш in (".glb", ".gltf"):
+                    вывод.append("Use bpy.ops.import_scene.gltf(filepath=%r) in the code tool with ThreeD.\n" % путь)
+                elif расш in (".obj", ".stl", ".ply", ".3ds", ".3mf", ".dxf"):
+                    вывод.append("Use import_model or m3d.import_file(%r) in the code tool with ThreeD.\n" % путь)
+                else:
+                    вывод.append("ThreeD cannot read this format. Convert to GLB or OBJ first.\n")
                 код = 1
             elif расш == ".blend":
                 ctx.write_error('Error: Cannot read file "%s": the .blend file was saved by a '

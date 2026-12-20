@@ -16,8 +16,8 @@ import lzma as _lzma
 
 from ..core.linalg import (Vec3)
 from .curve import IntersectionCurve
-from .conic import (Conic, _CONIC_CIRCLE, _CONIC_ELLIPSE, _CONIC_LINE, _plane_cylinder_conic, _plane_plane_line, _plane_quadric_conic, _plane_sphere_conic, _sphere_sphere_conic)
-from .curve import (IntersectionCurve)
+from .conic import (Conic, _CONIC_CIRCLE, _CONIC_ELLIPSE, _CONIC_LINE, _plane_cylinder_conic, _plane_cylinder_sections, _plane_plane_line, _plane_quadric_conic, _plane_sphere_conic, _sphere_sphere_conic)
+from .curve import CylinderSection
 from ..core.limits import _builder_h
 from .march import (_march_newton_correct, _march_tangent)
 from .surface import (ConeSurface, CylinderSurface, PlaneSurface, SphereSurface, _surface_center, _surface_extent)
@@ -187,15 +187,15 @@ def _trace_all_branches(surf_f, surf_g, box, step=0.05, h=None):
 
 def _cylinder_cylinder_intersect(c1, c2, box=None, *, h=None):
     """
-    Цилиндр ∩ цилиндр (C-4.A). Детектор вырождений ДО маршинга (грабли ресёрча — иначе прямые
-    не находятся turning-сидингом): параллельные оси → прямые (образующие); соосные → совпадение/
-    пусто. Общий случай (скрещённые/пересекающиеся оси) → маршинг всех ветвей. Возвращает список
-    Conic (прямые) или «сырые» полилинии (маршинг) как Conic-обёртки через lines.
+    Intersect the two radial intervals along the common perpendicular.
+    Parallel axes and the two crossing ellipses have simpler conic carriers.
     """
     h = _builder_h(h)
     h.stress()
     w1 = c1.axis; w2 = c2.axis; r1 = c1.radius; r2 = c2.radius
     cross = w1.cross(w2)
+    if 64*math.ulp(1.) < cross.length() < 1e-9:
+        raise CoreGapError("nearly parallel cylinder axes require a better conditioned frame")
     if cross.length() < 1e-9:
         # ПАРАЛЛЕЛЬНЫЕ оси → пересечение = прямые (образующие) или совпадение/пусто
         # расстояние между осями
@@ -219,14 +219,17 @@ def _cylinder_cylinder_intersect(c1, c2, box=None, *, h=None):
             return [Conic.line(base, w1)]             # касание — 1 прямая
         yv = math.sqrt(yy)
         return [Conic.line(base + v * yv, w1), Conic.line(base - v * yv, w1)]
+    # The common perpendicular bounds the distance between all axis points.
+    if abs((c2.origin-c1.origin).dot(cross)) > (r1+r2)*cross.length():
+        return [Conic.empty()]
     # РАВНЫЕ РАДИУСЫ + ПЕРЕСЕКАЮЩИЕСЯ ОСИ → ДВА ЭЛЛИПСА в биссектрисных плоскостях
-    # (Miller/Goldman fast-path вместо маршинга): пересечение двух равных цилиндров с
+    # Пересечение двух равных цилиндров с
     # пересекающимися осями симметрично относительно обеих биссектрис (нормали w1±w2 через
     # точку пересечения осей P); каждая биссектрисная плоскость режет ОБА цилиндра в одном
     # эллипсе. Тройник труб равного диаметра — самый частый реальный кейс.
-    if abs(r1 - r2) < 1e-9 * max(1.0, r1):
+    if abs(r1-r2) <= 64*math.ulp(max(r1,r2)):
         dP = c2.origin - c1.origin
-        if abs(dP.dot(cross)) < 1e-9 * max(1.0, dP.length()):   # оси КОМПЛАНАРНЫ → пересекаются
+        if abs(dP.dot(cross)) <= 64*math.ulp(max(r1,r2))*cross.length():   # оси КОМПЛАНАРНЫ → пересекаются
             cl2 = cross.dot(cross)
             s = (dP.cross(w2)).dot(cross) / cl2                  # P = c1.origin + s·w1
             P = c1.origin + w1 * s
@@ -239,35 +242,32 @@ def _cylinder_cylinder_intersect(c1, c2, box=None, *, h=None):
                     out.append(con)
             if len(out) == 2:
                 return out
-    # ОБЩИЙ случай (скрещённые/пересекающиеся) → маршинг всех ветвей
-    if box is None:
-        # оценить box по радиусам и положению
-        c = (c1.origin + c2.origin) * 0.5
-        half = max(r1, r2) * 3 + (c2.origin - c1.origin).length()
-        box = (c.x, c.y, c.z, half)
-    branches = _trace_all_branches(c1, c2, box=box, step=0.05, h=h)
-    out = []
-    for br in branches:
-        # ПРОЦЕДУРНАЯ кривая пересечения: хранит ОБЕ поверхности → point/tangent релаксируются
-        # Ньютоном на истинные поверхности (не аппроксимация). Замкнутость — по зазору
-        # конец↔начало относительно шага маршинга.
-        closed = False
-        if len(br) > 2:
-            gap = (br[0] - br[-1]).length()
-            step_len = (br[1] - br[0]).length()
-            closed = gap < max(2.5 * step_len, 1e-6)
-        cv = IntersectionCurve(c1, c2, polyline=br, closed=closed)
-        cv.lines = br            # обратная совместимость (старые тесты читают .lines)
-        out.append(cv)
-    return out
+    h.stress_amount(8)
+    h.charge(2048)
+    a, b = (c1,c2) if r1 <= r2 else (c2,c1)
+    n = a.axis.cross(b.axis)
+    sine = n.length()
+    n = n*(1./sine)
+    delta = a.origin-b.origin
+    offset = delta.dot(n)
+    if offset < 0:
+        n, sine, offset = n*(-1.), -sine, -offset
+    r, outer = a.radius, b.radius
+    eps = 64*math.ulp(max(r,outer,offset))
+    if min(abs(offset-(outer-r)), abs(offset-(outer+r))) <= eps:
+        raise CoreGapError("cylinder contact at an endpoint of the radial intervals")
+    # Origin at the foot on the smaller axis. The other foot is origin - n*d.
+    origin = a.origin - a.axis*(delta.dot(b.axis.cross(n))/sine)
+    u, v = b.axis*(-1./sine), a.axis*(1./sine)
+    sides = (-1,1) if offset < outer-r else (0,)
+    return [CylinderSection(origin,n,u,v,r,outer,offset,k) for k in sides]
 
 
 def _surface_intersect(a, b, *, h=None):
     """
-    Двойной диспетч (C-4.2): кривая(и) пересечения двух поверхностей по паре типов. Симметризует
-    (плоскость∩сфера = сфера∩плоскость). Возвращает список Conic (обычно 1, но плоскость∩сфера
-    вне касания = 1 окружность; некоторые пары → 2). Плоскость∩плоскость — прямая.
-    Квадрика∩квадрика (не через плоскость) → C-4.4 (квартика).
+    Подбирает вычислитель по паре поверхностей. Результат см. в Surface.intersect.
+    Симметричные пары используют общий вычислитель, но порядок и параметризация
+    полученных ветвей могут зависеть от порядка операндов.
     """
     h = _builder_h(h)
     h.stress()
@@ -280,7 +280,7 @@ def _surface_intersect(a, b, *, h=None):
         if isinstance(b, SphereSurface):
             return [_plane_sphere_conic(a, b)]
         if isinstance(b, CylinderSurface):
-            return [_plane_cylinder_conic(a, b)]
+            return _plane_cylinder_sections(a,b)
         if isinstance(b, PlaneSurface):
             return _plane_plane_line(a, b)
         if isinstance(b, ConeSurface):
@@ -291,7 +291,7 @@ def _surface_intersect(a, b, *, h=None):
     # сфера∩сфера = окружность
     if isinstance(a, SphereSurface) and isinstance(b, SphereSurface):
         return [_sphere_sphere_conic(a, b)]
-    # цилиндр∩цилиндр (параллельные→прямые, общий→маршинг)
+    # Цилиндры дают прямые, эллипсы или аналитические пространственные ветви.
     if isinstance(a, CylinderSurface) and isinstance(b, CylinderSurface):
         return _cylinder_cylinder_intersect(a, b, h=h)
     # КОАКСИАЛЬНЫЕ цилиндр/конус → окружность АНАЛИТИЧЕСКИ (до маршинга): это путь фаски
@@ -299,6 +299,11 @@ def _surface_intersect(a, b, *, h=None):
     _co = _coaxial_pair_circles(a, b)
     if _co is not None:
         return _co
+    cylinder,sphere = (a,b) if isinstance(a,CylinderSurface) else (b,a)
+    if isinstance(cylinder,CylinderSurface) and isinstance(sphere,SphereSurface):
+        d = cylinder._radial(sphere.center).length()
+        if abs(d-cylinder.radius) > sphere.radius:
+            return [Conic.empty()]
     # ЛЮБАЯ другая пара квадрик (сфера∩цилиндр, конус∩*, ...) → маршинг всех ветвей
     if a.is_quadric() and b.is_quadric():
         return _march_quadric_pair(a, b, h=h)
@@ -424,8 +429,10 @@ def _march_quadric_pair(a, b, box=None, *, h=None):
                 bad = True
                 break
         if bad:
-            continue
+            raise CoreGapError("quadric intersection: an unreliable branch cannot be discarded")
         cv = IntersectionCurve(a, b, polyline=br, closed=closed)
         cv.lines = br                       # обратная совместимость (старый код читает .lines)
         out.append(cv)
-    return out if out else [Conic.empty()]
+    if not out:
+        raise CoreGapError("quadric search found no branch and could not prove separation")
+    return out

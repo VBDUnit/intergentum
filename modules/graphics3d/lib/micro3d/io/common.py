@@ -14,21 +14,24 @@
 import base64
 import binascii
 import json
+import math
 import re
 
 from ..core import host as _host
 from ..core.axes import Axes
-from ..core.errors import DecodeError, MalformedError, UnsupportedError
+from ..core.errors import DecodeError, MalformedError, StackError, UnsupportedError
 from ..core.limits import _builder_h
+from ..scene.entity import Node, SceneObject, histories, is_geometry
 
 _P_URI_CHARS = 40_960            # URI ресурса: 10–200 знаков, тяжело 4096 → ×10
 
 
 class Report:
     """Отчёт кодека: что прочитано/записано и что ПРОПУЩЕНО с причиной (молчаливых пропусков нет)."""
-    __slots__ = ("read", "skipped")
+    __slots__ = ("read", "skipped", "warning")
 
     def __init__(self):
+        self.warning = ""
         self.read = []           # (что, сколько)
         self.skipped = []        # (что, почему)
 
@@ -46,7 +49,8 @@ class Report:
 
     def text(self):
         """Отчёт строками (агенту)."""
-        rows = ["read: %s ×%s" % (w, c) for w, c in self.read]
+        rows = [self.warning] if self.warning else []
+        rows += ["read: %s ×%s" % (w, c) for w, c in self.read]
         rows += ["skipped: %s — %s" % (w, why) for w, why in self.skipped]
         return "\n".join(rows)
 
@@ -70,6 +74,75 @@ class ExportResult:
         self.files = files; self.main = main; self.report = report
 
 
+def require_complete(payload, name, h):
+    """A diagnostic render may show the last evaluated shape. An exchange file must not."""
+    for owner in histories(payload, h):
+        for diag in owner.stack_report(h=h):
+            h.stress()
+            if diag.status in ("skipped", "failed"):
+                raise StackError("%s: incomplete construction. %s" % (name, diag),
+                                 code=diag.code, hint=diag.hint)
+
+
+def export_frames(scene, node):
+    """Check attachment and return parent frames, nearest first, excluding the scene root."""
+    frames = []
+    if node is None or node is scene.root:
+        return frames
+    h = scene.h
+    while node is not scene.root:
+        h.stress()
+        if not isinstance(node, Node) or node._scene is not scene:
+            raise MalformedError("export: node belongs to a different scene")
+        parent = node.parent
+        if parent is not None:
+            h.stress_amount(1 + len(parent.children) / 16)
+        if parent is None or node not in parent.children:
+            raise MalformedError("export: detached node. Choose an object in the current scene.")
+        if parent is not scene.root:
+            frames.append(parent)
+        node = parent
+    return frames
+
+
+def mesh_export_nodes(scene, node, fmt, report, *, points=False):
+    """Select an entire subtree before writing. Point-only PLY is a separate profile."""
+    h = scene.h
+    export_frames(scene, node)
+    meshes, clouds = [], []
+    omitted = {}
+    h.stress_amount(1 + scene.node_count / 16)
+    for nd in scene.iter_nodes(node):
+        obj = nd.payload
+        if is_geometry(obj):
+            require_complete(obj, nd.name, h)
+            meshes.append(nd)
+        elif isinstance(obj, SceneObject) and obj.provides():
+            if points and "points" in obj.provides():
+                clouds.append(nd)
+            else:
+                key = type(obj).__name__
+                omitted[key] = omitted.get(key, 0) + 1
+    if meshes and clouds:
+        omitted["point clouds"] = len(clouds)
+    if not meshes and not clouds:
+        raise UnsupportedError("%s: no exportable faces%s in the selected subtree" %
+                               (fmt, " or points" if points else ""), code="NO_EXPORTABLE_GEOMETRY")
+    for kind, count in omitted.items():
+        message = "%s: no representation in the selected profile" % fmt
+        if report is None:
+            raise UnsupportedError("%s (%s). Select a compatible subtree or supply report=Report()." %
+                                   (message, kind))
+        report.skip("%s ×%d" % (kind, count), message)
+    return meshes or clouds
+
+
+def require_faces(count, fmt, node):
+    if not count:
+        raise UnsupportedError("%s: %r has no exportable faces" % (fmt, node.name),
+                               code="NO_EXPORTABLE_GEOMETRY")
+
+
 def unchecked_groups(scene, root):
     """Группы импорта чужого формата (узел `root` и его потомки с детьми) — исключение FLOATING
     проверки сцены (решение Дмитрия 2026-11-02): детали файла врозь — замысел автора (буквы логотипа
@@ -80,6 +153,18 @@ def unchecked_groups(scene, root):
         if nd.children:
             scene.check.ignore(nd, "FLOATING")
             stack.extend(nd.children)
+
+
+def import_scale(rep, fmt, unit, scene):
+    """Metres per file unit → local scene units. Scale the hierarchy only once."""
+    if not (math.isfinite(scene.unit) and scene.unit > 0):
+        raise MalformedError("%s: destination scene unit must be positive and finite" % fmt)
+    factor = unit / scene.unit
+    if not math.isfinite(factor) or factor <= 0:
+        raise MalformedError("%s: unrepresentable scale from file to scene" % fmt)
+    if factor != 1:
+        rep.note("%s: %g m/unit → %g m/unit (scale %g)" % (fmt, unit, scene.unit, factor))
+    return factor
 
 
 def file_frame(rep, fmt, file_axes, scene_axes, export=False):
@@ -364,6 +449,8 @@ def save(scene, path, node=None, format=None, **kw):
     fmt = format_of(path, format)
     if fmt.encode is None:
         raise UnsupportedError("format %s: export is not supported" % fmt.name)
+    if fmt.name in ("stl", "ply", "3mf", "glb"):
+        kw.setdefault("report", Report())
     out = fmt.encode(scene, node=node, **kw)
     if isinstance(out, ExportResult):
         base = _host.path_module().dirname(path)
@@ -371,4 +458,4 @@ def save(scene, path, node=None, format=None, **kw):
             write_file(path if name == out.main else _host.path_module().join(base, name), data)
         return out.report
     write_file(path, out)
-    return Report()
+    return kw.get("report") or Report()

@@ -680,7 +680,23 @@ def evaluate_field(node, point, h=None):
     ctx.object = getattr(point, "object", None)
     ctx.face = getattr(point, "face", None)
 
+    memo = {}
+
     def ev(nd):
+        h.stress()
+        if nd in memo:
+            return memo[nd]
+        h.charge(256 + 64 * len(nd.inputs))
         with h.descend():
-            return nd.compute(ctx, {n: ev(c) for n, c in nd.inputs.items()})
+            for method in getattr(nd, "point_inputs", ()):
+                if not callable(getattr(point, method, None)):
+                    raise MalformedError("%s requires %s from a surface or camera sample; UV alone is insufficient"
+                                         % (type(nd).__name__, method))
+            for table, key in nd.own_reads():
+                if isinstance(point, _PointUV) and (table, key) != ("vertex", "uv"):
+                    raise MalformedError("UV sample lacks %s.%s" % (table, key))
+            value = nd.compute(ctx, {n: ev(c) for n, c in nd.inputs.items()})
+        memo[nd] = value
+        return value
+
     return ev(node)

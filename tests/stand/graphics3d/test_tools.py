@@ -628,6 +628,83 @@ class FilesStand(_ToolCalls):
         short, _ = await self.answer('get_scene_info', scene='desk.m3d', faces='false')
         self.assertLess(len(short), len(text))
 
+    async def test_append_export_and_lookup_cover_all_roots(self):
+        m = self.m3d
+        src = m.Scene(unit=.001)
+        group = src.add_empty(name='world', translation=(1, 2, 3))
+        src.add_box(name='original', width=40, height=20, depth=12, parent=group)
+        original = m.encode_m3d(src)
+        chunk = self.attach('original', original)
+        extra = m.Scene(unit=.001)
+        extra.add_box(name='part', width=5, height=9, depth=7)
+        sat = m.encode_sat(extra)
+        self.attach('extra', sat.files[sat.main], hint='model/x-sat', extension='sat')
+        _, (merged,) = await self.answer('import_model', scene='original.m3d', filepath='extra.sat',
+                                        name='original', location='100,0,0')
+        dst = await self.decoded(merged)
+        self.assertEqual(self.world_centre(dst, 'original'), (1, 2, 3))
+        names = [nd.name for nd in dst.iter_nodes()]
+        self.assertEqual(names.count('original'), 1)
+        self.assertIn('original.001', names)
+        self.attach('both', bytes(await merged.read_all_async()))
+        info, _ = await self.answer('get_object_info', scene='both.m3d', object_name='original')
+        self.assertIn('original', info)
+        for fmt in ('sat', '3mf', 'stl'):
+            text, (result,) = await self.answer('export_model', scene='both.m3d', format=fmt)
+            doc = m.FORMATS[fmt].decode(bytes(await result.read_all_async())).scene
+            nodes = [nd for nd in doc.iter_nodes() if m.is_geometry(nd.payload)]
+            self.assertAlmostEqual(sum(doc.measure(nd).volume for nd in nodes), 9915, places=2, msg=text)
+        self.assertEqual(bytes(await chunk.read_all_async()), original)
+
+    async def test_export_parameters_and_selection_refusals(self):
+        m = self.m3d
+        scene = m.Scene()
+        scene.add_box(name='same')
+        scene.add_box(name='same', translation=(5, 0, 0))
+        scene.add_empty(name='empty')
+        self.attach('items', m.encode_m3d(scene))
+        for fmt in ('obj', 'stl', 'ply', '3mf'):
+            text, files = await self.answer('export_model', scene='items.m3d', format=fmt, object_name='empty')
+            self.assertFalse(files)
+            self.assertIn('no exportable', text)
+        for args, why in ((dict(parameters='unit: inch'), 'unit'), (dict(object_name='same'), 'multiple')):
+            text, files = await self.answer('export_model', scene='items.m3d', format='stl', **args)
+            self.assertFalse(files)
+            self.assertIn(why, text)
+
+    async def test_obj_mask_and_ply_polygon_profile(self):
+        data = b'v 0 0 0\nv 2 0 0\nv 2 2 0\nv 0 2 0\ns 5\nf 1 2 3 4\n'
+        self.attach('quad', data, hint='model/obj', extension='obj')
+        text, (scene,) = await self.answer('import_model', filepath='quad.obj', smoothing='mask')
+        decoded = await self.decoded(scene)
+        poly, = [nd.payload for nd in decoded.iter_nodes() if isinstance(nd.payload, self.m3d.PolyMesh)]
+        self.assertEqual(list(poly.f_smoothing), [5], text)
+        self.attach('edited', bytes(await scene.read_all_async()))
+        _, files = await self.answer('export_model', scene='edited.m3d', format='obj', parameters='smoothing: mask')
+        self.assertIn(b'\ns 5\n', bytes(await files[0].read_all_async()))
+        for params, count in (('binary: false', 1), ('binary: false\ntriangles: true', 2)):
+            text, (ply,) = await self.answer('export_model', scene='edited.m3d', format='ply', parameters=params)
+            decoded = self.m3d.decode_ply(bytes(await ply.read_all_async()))
+            self.assertEqual(decoded.root.payload.face_count, count, text)
+
+    async def test_scaled_file_preserves_physical_size_in_another_scene(self):
+        m = self.m3d
+        scene = self.placed(m.Scene(unit=.001))
+        original, = [nd for nd in scene.iter_nodes() if m.is_geometry(nd.payload)]
+        bounds = scene.measure(original).box
+        self.attach('board', m.encode_m3d(scene))
+        for fmt, mime in (('3mf', 'model/3mf'), ('glb', 'model/gltf-binary')):
+            _, (exported,) = await self.answer('export_model', scene='board.m3d', format=fmt)
+            self.attach('part', bytes(await exported.read_all_async()), mime, fmt)
+            _, (back,) = await self.answer('import_model', filepath='part.' + fmt, name='copy')
+            result = await self.decoded(back)
+            solid, = [nd for nd in result.iter_nodes() if m.is_geometry(nd.payload)]
+            report = result.measure(solid)
+            for coords, expected in zip(report.box, bounds):
+                for value, mm in zip(coords, expected):
+                    self.assertAlmostEqual(value * result.unit * 1000, mm, places=5)
+            self.assertAlmostEqual(report.volume * (result.unit * 1000)**3, .4, places=5)
+
     async def test_export_glb_and_import_it_back_keeps_the_pose(self):
         self.attach('desk', self.m3d.encode_m3d(self.placed(self.m3d.Scene())))
         text, (glb,) = await self.answer('export_model', scene='desk.m3d', format='glb')

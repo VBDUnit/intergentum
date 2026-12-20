@@ -3,8 +3,8 @@
 """scene.sense — осмысленность действий (АРХ_МЕРЫ_И_СМЫСЛ §6, ТЗ С5–С6): одно место, где из записей операций
 и изменившихся тел рождаются находки-события журнала (ДАННЫЕ; текст — конвертер по таблице `messages`).
 
-  before(scene, key, node, other, h, **kw) — дверь операции: снять, что контракт просит ДО (зазор операндов
-                                             булеана), и записать в журнал событие `operation`;
+  operation(scene, key, node, other, h)     — снять данные об исходных телах и записать событие
+                                             только при успешном завершении операции.
   settle(scene, h)                         — перед чтением журнала (`Scene.changes`): отношения тел, которые
                                              добавили, сдвинули или изменили (`relation`), и находки по
                                              контрактам записанных операций (`finding`).
@@ -12,11 +12,13 @@
 Контракт операции — поле `sense` записи реестра `scene/operations.py` (что проверить ПОСЛЕ). Настройки и
 выключатели — правила `scene.check` (`INTERSECTS`, `INSIDE_ANOTHER`, `TOUCHING`, `NEAREST`, `NOT_TOUCHING`,
 `TOUCH_ONLY`, `SELF_INTERSECT`, `NO_EFFECT`, `EMPTY_RESULT`, `DEGENERATE`)."""
+from contextlib import contextmanager
+
 from .entity import is_geometry
 from .names import body_ref, site_ref
 from .operations import OPERATIONS
 from .proximity import (_dist2, _tri_box, band_width, box_gap, distance, relate, representative_pair, scene_size,
-                        seg_tri, world_part)
+                        seg_tri, world_part, world_parts, pair_value)
 
 
 _RELATION_CODES = ("INTERSECTS", "INSIDE_ANOTHER", "TOUCHING", "NEAREST")
@@ -31,8 +33,7 @@ def _band(scene, parts):
     return band_width(scene_size(parts), getattr(scene, "unit", 1.0) or 1.0, scene.check.rule("TOUCHING"))
 
 
-def _sites(scene, A, B, near, frames):
-    reg = scene.names
+def _sites(reg, A, B, near, frames):
     eps = max(A.diag, B.diag) * 1e-6 + near.distance * 1e-6
     fa = frames.get(A.node.id, A.name)
     fb = frames.get(B.node.id, B.name)
@@ -46,27 +47,48 @@ def _ref(node, part, frames):
 
 
 # ——— запись операции (дверь) ————————————————————————————————————————————————————
-def before(scene, key, node, other, h, op=None):
-    """Дверь операции `key` (ключ реестра операций) над `node` (с операндом `other`): снять, что просит
-    контракт, и записать событие `operation`. Реестр ставит узлу ожидание изменения (`NO_EFFECT`), если
-    контракт его не объясняет сам (операнды не встретились — `NOT_TOUCHING` / `TOUCH_ONLY`)."""
+@contextmanager
+def operation(scene, key, node, other, h, op=None):
+    """Observe the old scene. A refused operation leaves no pending checks.
+
+    The registry keeps the pre-edit names until the next sync. No geometry
+    evaluation or budget check may follow the commit of the two operands.
+    """
+    reg = scene.names
+    with h.scope():
+        event, size = _capture(scene, reg, key, node, other, h, op)
+    reserved = h.charge(size)
+    published = False
+    try:
+        yield
+        reg.note(event)
+        published = True
+    finally:
+        if not published:
+            h.release(reserved)
+
+
+def _capture(scene, reg, key, node, other, h, op):
+    """Only references and the relation survive the temporary world meshes."""
     h.stress()
+    size = h.charge(2048)
     rec = OPERATIONS.get(key)
     sense = rec["sense"] if rec is not None else ()
     ev = {"kind": "operation", "op": key, "node": node.name, "node_id": node.id, "label": op or key.rsplit(".", 1)[-1],
           "sense": list(sense), "params": {}}
     if other is not None and ("NOT_TOUCHING" in sense or "TOUCH_ONLY" in sense):
-        frames = scene.names.frames
+        frames = reg.frames
         A, B = world_part(node, h), world_part(other, h)
         if A is not None and B is not None:
             r = relate(A, B, _band(scene, [A, B]), h, volume=None)
             ev["params"] = {"other": _ref(other, B, frames), "relation": r.kind, "touch": r.touch,
-                            "gap": r.near.distance, "sites": _sites(scene, A, B, r.near, frames),
+                            "gap": r.near.distance, "sites": _sites(reg, A, B, r.near, frames),
                             "unit": getattr(scene, "unit", 1.0) or 1.0}
             # операнды не встретились — пустоту результата объясняет NOT_TOUCHING/TOUCH_ONLY, не NO_EFFECT
             ev["explained"] = r.kind in ("separate", "touching") and op in ("difference", "intersection", "union")
-    scene.names.note(ev)
-    return ev
+            count = sum(len(site.get("names", ())) for site in ev["params"]["sites"] if site)
+            size += h.charge(2048 + 128*count)
+    return ev, size
 
 
 # ——— проверка после ———————————————————————————————————————————————————————————————
@@ -125,7 +147,7 @@ def self_crossing(part, h):
     return None
 
 
-def _relations(scene, dirty, h):
+def _relations(scene, reg, dirty, h):
     """Отношения тел, которые добавили, сдвинули или изменили, к соседям по габариту: пересечение,
     вложение, касание (по настройке), «ни с чем не соприкасается» — расстояние до ближайшего."""
     if not dirty or not any(_rule_on(scene, c) for c in _RELATION_CODES):
@@ -139,76 +161,60 @@ def _relations(scene, dirty, h):
         return [{"kind": "finding", "node": want[0].name, "node_id": want[0].id, "code": "RELATIONS_SKIPPED",
                  "params": {"n": len(want), "limit": int(lim)}}]
     h.stress()
-    boxes = {}
-    for n in nodes:
-        bb = scene.world_aabb(n, include_children=False)
-        if bb is not None:
-            boxes[n.id] = (bb[0][0], bb[0][1], bb[0][2], bb[1][0], bb[1][1], bb[1][2])
-    parts = {}
-
-    def part(n):
-        if n.id not in parts:
-            parts[n.id] = world_part(n, h)
-        return parts[n.id]
-    frames = scene.names.frames                          # сверка только что прошла (settle)
+    current = world_parts(scene, h)
+    h.charge(384 * len(current))
+    parts = {p.node.id: p for p in current}
+    band = _band(scene, current)
+    frames = reg.frames
     out = []
     seen = set()
     for n in want:
-        if n.id not in boxes:
-            continue
-        A = part(n)
+        A = parts.get(n.id)
         if A is None:
             continue
-        others = sorted((box_gap(boxes[n.id], boxes[o.id]), i, o) for i, o in enumerate(nodes)
-                        if o.id != n.id and o.id in boxes)
-        h.stress_amount(len(others) / 64.0)
-        size = scene_size([A] + [p for p in parts.values() if p is not None])
-        band = band_width(size, getattr(scene, "unit", 1.0) or 1.0, scene.check.rule("TOUCHING"))
+        h.stress_amount(1 + len(current) * len(current).bit_length() / 16)
+        others = sorted((box_gap(A.box, p.box), i, p.node) for i, p in enumerate(current) if p is not A)
         met = False
         nearest = None
         for gb, _i, o in others:
-            if gb > band * 4 + A.error + 1e-300:
-                break
-            B = part(o)
-            if B is None:
+            B = parts[o.id]
+            if gb > band + A.error + B.error:
                 continue
             pair = frozenset((n.id, o.id))
-            r = relate(A, B, band, h, volume="sample")
+            if pair in seen:
+                met = True
+                continue
+            r = relate(A, B, band, h, volume="sample", sites=False)
             if r.kind == "separate":
-                if nearest is None or r.near.distance < nearest[0].near.distance:
-                    nearest = (r, o, B)
                 continue
             met = True
-            if pair in seen:
-                continue
             seen.add(pair)
             code = {"intersecting": "INTERSECTS", "inside": "INSIDE_ANOTHER", "touching": "TOUCHING"}[r.kind]
             if not _rule_on(scene, code):
                 continue
+            h.charge(2048)
+            near = pair_value(A, B, h, "sites", lambda: representative_pair(A, B, r.near, h))
             params = {"other": _ref(o, B, frames), "unit": getattr(scene, "unit", 1.0) or 1.0,
-                      "sites": _sites(scene, A, B, r.near, frames), "touch": r.touch, "depth": r.depth,
+                      "sites": _sites(reg, A, B, near, frames), "touch": r.touch, "depth": r.depth,
                       "volume": r.volume, "inner": r.inner}
             out.append({"kind": "relation", "code": code, "node": n.name, "node_id": n.id, "params": params})
         if met or not _rule_on(scene, "NEAREST"):
             continue
         for gb, _i, o in others:                         # ближайшее тело: по габаритам, пока габарит ближе лучшего
-            if nearest is not None and gb > nearest[0].near.distance:
+            if nearest is not None and gb > nearest[0].distance:
                 break
-            B = part(o)
-            if B is None:
-                continue
-            nr = distance(A, B, h, representative=False)    # пару уточнит победитель
-            if nearest is None or nr.distance < nearest[0].near.distance:
-                class _R:                                # отношение «на расстоянии» (вид не нужен)
-                    near = nr
-                nearest = (_R, o, B)
+            B = parts[o.id]
+            nr = pair_value(A, B, h, "distance", lambda: distance(A, B, h, representative=False))
+            if nearest is None or nr.distance < nearest[0].distance:
+                nearest = (nr, o, B)
         if nearest is not None and frozenset((n.id, nearest[1].id)) not in seen:
-            r, o, B = nearest
-            seen.add(frozenset((n.id, o.id)))            # пара названа — у второго тела не повторяется
-            near = representative_pair(A, B, r.near, h)
+            nr, o, B = nearest
+            h.charge(2048)
+            seen.add(frozenset((n.id, o.id)))
+            near = pair_value(A, B, h, "sites", lambda: representative_pair(A, B, nr, h))
             out.append({"kind": "relation", "code": "NEAREST", "node": n.name, "node_id": n.id, "params": {
                 "other": _ref(o, B, frames), "gap": near.distance, "unit": getattr(scene, "unit", 1.0) or 1.0,
-                "sites": _sites(scene, A, B, near, frames)}})
+                "sites": _sites(reg, A, B, near, frames)}})
     return out
 
 
@@ -222,6 +228,6 @@ def settle(scene, h):
     evs = []
     for ev in ops:
         evs.extend(_op_findings(scene, ev, h))
-    evs.extend(_relations(scene, dirty, h))
+    evs.extend(_relations(scene, reg, dirty, h))
     for e in evs:
         reg.note(e)

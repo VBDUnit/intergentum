@@ -6,13 +6,15 @@ import math
 import array as _array
 import struct as _struct
 
+from ..core.linalg import normal_matrix
 from ..core.colorspace import unit_to_byte
 from ..core.errors import (MalformedError, UnsupportedError)
 from ..mesh.geometry import PolyMesh
 from ..mesh.sets import (PointSet)
+from .common import mesh_export_nodes, require_faces
 from .common import Format, ImportResult, Report, as_bytes, file_frame, register
 from .obj import _faces_of
-from ..scene.entity import (_geom_nodes, _proc_fn)
+from ..scene.entity import (_proc_fn)
 from ..scene.scene import (Scene)
 
 
@@ -161,9 +163,10 @@ def decode_ply(data, scene=None, name="ply", limits=None, parent=None):
     data = as_bytes(data, "decode_ply")
     if scene is None:
         scene = Scene(limits)
-    with scene._process():
+    with scene.appending(parent if parent is not None else scene.root):
         rep = Report()
-        file_frame(rep, 'PLY', None, scene.axes)               # осей формат не несёт (АРХ_ОСИ §5)
+        file_frame(rep, 'PLY', None, scene.axes)
+        rep.note("PLY: no unit metadata — coordinates in scene units")               # осей формат не несёт (АРХ_ОСИ §5)
         nd = _decode_ply_impl(data, scene, name, parent, rep)
         return ImportResult(scene, nd, rep)
 
@@ -300,60 +303,109 @@ def _decode_ply_impl(data, scene, name, parent, rep):
     return _build(scene, name, parent, positions, normals, colors, indices, have_n, have_c, h)
 
 
-@_proc_fn
-def encode_ply(scene, node=None, binary=False, triangles=False):
-    """Меши поддерева → PLY (`binary=True` — binary_little_endian), мировые координаты; грани
-    PolyMesh — n-угольники как есть (`triangles=True` — треугольники: часть читателей, например
-    trimesh, двоичный PLY со смешанными длинами граней не читает); нормали — если у всех объектов
-    свои. Узел-облако → точки (+цвета)."""
-    h = scene.h
-    if node is not None and isinstance(node.payload, PointSet):
-        ps = node.payload
-        W = node.world_matrix()
-        vc = ps.vertex_count
-        h.bits_cost(vc, 30)
-        h.stress()
-        h.stress_amount(vc / 256.0)
-        color = ps.channel("color")
-        rows = []
-        pos = ps.positions
-        for v in range(vc):
-            row = list(W.transform_point(pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]))
-            if color is not None:
-                row += [unit_to_byte(color[v * 3 + k]) for k in range(3)]
+def _encode_clouds(nodes, binary, h, report):
+    colors = [nd.payload.channel("color") for nd in nodes]
+    have_color = all(col is not None for col in colors)
+    if not have_color and any(col is not None for col in colors):
+        if report is None:
+            raise UnsupportedError("PLY: only some point clouds have colors. Select one or supply report=Report().")
+        report.skip("vertex colors", "not present on every point cloud")
+    rows = []
+    for nd, color in zip(nodes, colors):
+        pos = nd.payload.positions
+        h.bits_cost(nd.payload.vertex_count, 30)
+        h.stress_amount(1 + nd.payload.vertex_count / 256)
+        W = nd.world_matrix()
+        for v in range(0, len(pos), 3):
+            row = list(W.transform_point(*pos[v:v+3]))
+            if have_color:
+                row += [unit_to_byte(color[v + k]) for k in range(3)]
             rows.append(row)
-        props = [("float", "x"), ("float", "y"), ("float", "z")]
-        if color is not None:
-            props += [("uchar", "red"), ("uchar", "green"), ("uchar", "blue")]
-        return _ply_bytes(props, rows, None, binary, h)
-    nodes = _geom_nodes(scene, node)           # TD-4
-    geo = [(nd, _faces_of(nd.payload.to_mesh(h) if triangles else nd.payload, h)) for nd in nodes]
+    if not rows:
+        raise UnsupportedError("PLY: empty point cloud")
+    props = [("float", "x"), ("float", "y"), ("float", "z")]
+    if have_color:
+        props += [("uchar", "red"), ("uchar", "green"), ("uchar", "blue")]
+    return _ply_bytes(props, rows, None, binary, h)
+
+
+def _with_normals(pos, faces, normals, W, rows, out, h):
+    """Split only the output rows that actually carry distinct corner directions."""
+    transform = normal_matrix(W.m)
+    flip = W.reflected
+    start, corner = len(rows), 0
+    size = sum(map(len, faces))
+    h.charge(264 * size)
+    h.stress_amount(1 + size / 16)
+    rows.extend([None] * (len(pos) // 3))
+    variants = {}
+    for face in faces:
+        indices = []
+        for v in face:
+            normal = tuple(normals[corner:corner+3]) if normals is not None else (0, 0, 0)
+            corner += 3
+            key = v, normal
+            index = variants.get(key)
+            if index is None:
+                index = start + v
+                if rows[index] is not None:
+                    index = len(rows)
+                    rows.append(None)
+                n = [sum(transform[3*k+j]*normal[j] for j in range(3)) for k in range(3)]
+                length = math.hypot(*n) or 1.0
+                rows[index] = list(W.transform_point(*pos[3*v:3*v+3])) + [x/length for x in n]
+                variants[key] = index
+            indices.append(index)
+        if flip:
+            indices[1:] = indices[:0:-1]
+        out.append(indices)
+    for i in range(len(pos) // 3):
+        if rows[start+i] is None:
+            rows[start+i] = list(W.transform_point(*pos[3*i:3*i+3])) + [0, 0, 0]
+    return len(rows) - start - len(pos) // 3
+
+
+@_proc_fn
+def encode_ply(scene, node=None, binary=False, triangles=False, *, report=None):
+    """Мировые координаты, n-угольники или треугольники, нормали на вершинах.
+    Разрывы нормалей разделяют только вершины файла. Отдельно поддержаны облака точек."""
+    h = scene.h
+    nodes = mesh_export_nodes(scene, node, "PLY", report, points=True)
+    if isinstance(nodes[0].payload, PointSet):
+        return _encode_clouds(nodes, binary, h, report)
+    geo = [(nd, _faces_of(nd.payload.to_mesh(h) if triangles else nd.payload, h, "normals"))
+           for nd in nodes]
     total_v = sum(len(g[0]) // 3 for _nd, g in geo)
     total_f = sum(len(g[1]) for _nd, g in geo)
-    h.bits_cost(total_v, 30); h.bits_cost(total_f, 30)
-    h.stress()
-    h.stress_amount((total_v + total_f) / 256.0)
-    any_n = bool(geo) and all(g[5] is not None and g[5][0] == 3 for _nd, g in geo)
+    h.bits_cost(total_v, 30)
+    h.bits_cost(total_f, 30)
+    h.stress_amount(1 + (total_v + total_f) / 256)
+    any_n = any(g[5] is not None for _nd, g in geo)
     rows, faces = [], []
-    voff = 0
+    splits = 0
     for nd, (pos, fcs, _cuv, _sm, _mid, nch) in geo:
+        require_faces(len(fcs), "PLY", nd)
         W = nd.world_matrix()
-        vc = len(pos) // 3
-        for v in range(vc):
-            row = list(W.transform_point(pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]))
-            if any_n:
-                nrm = nch[1]
-                nx, ny, nz = W.transform_dir(nrm[v * 3], nrm[v * 3 + 1], nrm[v * 3 + 2])
-                L = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
-                row += [nx / L, ny / L, nz / L]
-            rows.append(row)
-        for f in fcs:
-            faces.append([v + voff for v in f])
-        voff += vc
+        if any_n:
+            with h.scope():
+                splits += _with_normals(pos, fcs, nch, W, rows, faces, h)
+        else:
+            offset = len(rows)
+            flip = W.reflected
+            rows.extend(list(W.transform_point(*pos[v:v+3])) for v in range(0, len(pos), 3))
+            for f in fcs:
+                face = [v + offset for v in f]
+                if flip:
+                    face[1:] = face[:0:-1]
+                faces.append(face)
         h.stress()
     props = [("float", "x"), ("float", "y"), ("float", "z")]
     if any_n:
         props += [("float", "nx"), ("float", "ny"), ("float", "nz")]
+        if report is not None:
+            report.note("PLY vertex normals", len(rows))
+            if splits:
+                report.note("vertices split at normal seams", splits)
     return _ply_bytes(props, rows, faces, binary, h)
 
 

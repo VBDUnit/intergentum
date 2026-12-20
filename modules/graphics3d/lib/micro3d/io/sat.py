@@ -8,14 +8,14 @@ from ..brep.analytic import AnalyticBoundaryError, _circle_axis, _require, _shel
 from ..brep.query import _edge_geom
 from ..core.errors import MalformedError, StackError, UnsupportedError
 from ..core.linalg import Mat4, Vec3
-from ..geom.curve import Circle, Line
+from ..geom.curve import Circle, Ellipse, Line
 from ..geom.surface import ConeSurface, CylinderSurface, PlaneSurface
 from ..mesh.geometry import Mesh, PolyMesh
 from ..scene.entity import Empty, _proc_fn
 from ..scene.modifiers import ModifiedObject
 from ..scene.multi import MultiObject
 from ..scene.primitives.base import GeneratedObject
-from .common import ExportResult, Format, Report, register
+from .common import ExportResult, Format, Report, export_frames, register, require_complete
 from .sat_facets import faceted_solids
 from .sat_read import decode_sat
 
@@ -80,6 +80,16 @@ def _curve_record(edge, placement):
             origin, direction, t0, t1 = c.origin, c.direction, edge.t0, edge.t1
         return ("straight-curve", *placement.point(origin), *placement.direction(direction), "I", "I"), (
             t0 * placement.distance_scale, t1 * placement.distance_scale)
+    if type(c) is Ellipse:
+        # Only a circle permits an arbitrary change of phase. SAT measures
+        # the parameter from the major axis, in the sense of the u,v frame.
+        a, b, major, phase = c.semi_u, c.semi_v, c.u_dir, 0.0
+        if b > a:
+            a, b, major, phase = b, a, c.v_dir, math.pi / 2
+        radius = a * placement.distance_scale
+        return ("ellipse-curve", *placement.point(c.center), *placement.direction(_circle_axis(c)),
+                *(d * radius for d in placement.direction(major)), b / a, "I", "I"), (
+                    edge.t0 - phase, edge.t1 - phase)
     radius = c.radius * placement.distance_scale
     # SAT circle parameters start at the major vector. Put that vector at the
     # actual trim start, so a full circle has the conventional range [0, 2π].
@@ -118,6 +128,12 @@ class _Records:
         self.h = h
         self.bodies = []
         self.rows = []
+        self.incomplete = False
+
+    def omit(self, report, label, reason):
+        """Mark lost geometry separately from unsupported scene metadata."""
+        self.incomplete = True
+        report.skip(label, reason)
 
     def reserve(self, count):
         self.h.stress()
@@ -229,14 +245,14 @@ def _write_facets(mesh, name, matrix, mm_per_unit, out, report):
                                               sense < 0, _RESABS, h)
             temporary = h.live_bytes - before
     except AnalyticBoundaryError as exc:
-        report.skip(name, str(exc))
+        out.omit(report, name, str(exc))
         return
     h.charge(temporary)
     try:
         placement = _Placement(Mat4.identity(), 1.0)
         for index, reason in rejected:
             h.charge(512 + 4 * (len(name) + len(reason)))
-            report.skip("%s / component %d" % (name, index), reason)
+            out.omit(report, "%s / component %d" % (name, index), reason)
         for index, solid in solids:
             h.stress()
             h.charge(512 + 4 * len(name))
@@ -244,7 +260,7 @@ def _write_facets(mesh, name, matrix, mm_per_unit, out, report):
             try:
                 out.solid(solid, placement)
             except AnalyticBoundaryError as exc:
-                report.skip(label, str(exc))
+                out.omit(report, label, str(exc))
             else:
                 report.note("SAT body %s (planar faces from %s)" % (label, type(mesh).__name__))
     finally:
@@ -265,16 +281,17 @@ def _write_payload(payload, name, matrix, mm_per_unit, out, report):
             finally:
                 h.release(8 * len(members))
         if not members:
-            report.skip(name, "empty MultiObject")
+            out.omit(report, name, "empty MultiObject")
         return
     body = None
     mesh = payload
     try:
         if isinstance(payload, ModifiedObject):
+            require_complete(payload, name, h)
             body = payload.body(h=h)
             for diag in payload.stack_report(h=h):
                 h.stress()
-                if diag.status in ("skipped", "converted"):
+                if diag.status == "converted":
                     details = (diag.message, diag.hint, getattr(diag.item, "name", None))
                     h.charge(256 + 8 * sum(len(s) for s in details if isinstance(s, str)))
                     report.skip(name, str(diag))
@@ -286,7 +303,7 @@ def _write_payload(payload, name, matrix, mm_per_unit, out, report):
         if exc.code == "INTERNAL":
             raise
         h.charge(8 * sum(len(arg) for arg in exc.args if isinstance(arg, str)))
-        report.skip(name, "stack evaluation failed: %s" % exc)
+        out.omit(report, name, "stack evaluation failed: %s" % exc)
         return
     if body is None:
         if isinstance(mesh, (Mesh, PolyMesh)):
@@ -295,12 +312,12 @@ def _write_payload(payload, name, matrix, mm_per_unit, out, report):
             report.skip(name, "%s has no exportable solid geometry" % type(payload).__name__)
         return
     if not body.brep.solids:
-        report.skip(name, "the evaluated stack has no non-empty BODY output")
+        out.omit(report, name, "the evaluated stack has no non-empty BODY output")
         return
     try:
         placement = _Placement(matrix, mm_per_unit)
     except AnalyticBoundaryError as exc:
-        report.skip(name, str(exc))
+        out.omit(report, name, str(exc))
         return
     for index, solid in enumerate(body.brep.solids, 1):
         h.stress()
@@ -309,7 +326,7 @@ def _write_payload(payload, name, matrix, mm_per_unit, out, report):
         try:
             curved = out.solid(solid, placement)
         except AnalyticBoundaryError as exc:
-            report.skip(label, str(exc))
+            out.omit(report, label, str(exc))
         else:
             report.note("SAT body %s (%s)" % (label, "analytic" if curved else "planar faces"))
 
@@ -318,8 +335,7 @@ def _write_payload(payload, name, matrix, mm_per_unit, out, report):
 def encode_sat(scene, node=None):
     """Export evaluated solids in a single SAT 7.0 file with an ExportResult report."""
     h = scene.h
-    if node is not None and node._scene is not scene:
-        raise MalformedError("SAT export: node belongs to a different scene")
+    export_frames(scene, node)
     mm_per_unit = scene.unit * 1000
     if not math.isfinite(mm_per_unit) or mm_per_unit <= 0:
         raise MalformedError("SAT export: scene unit is outside the SAT length range")
@@ -332,7 +348,11 @@ def encode_sat(scene, node=None):
             _write_payload(nd.payload, nd.name, nd.world_matrix(), mm_per_unit, out, report)
         if not out.bodies:
             raise UnsupportedError("SAT export: no representable solid bodies\n" + report.text(),
-                                   code="SAT_NO_BODIES")
+                                   code="SAT_NO_BODIES",
+                                   hint="keep the original .m3d for complete geometry and history")
+        if out.incomplete:
+            report.warning = ("Partial SAT export. Bodies written: %d. Geometry was omitted. "
+                              "Check the skipped entries and keep the original .m3d." % len(out.bodies))
         report.skip("scene data", "SAT transfers solid geometry and placement; names, hierarchy, CAD history "
                     "and appearance are kept in .m3d")
         return ExportResult({"scene.sat": out.bytes()}, "scene.sat", report)

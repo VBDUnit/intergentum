@@ -52,6 +52,15 @@ MISSING_FORMATS = {
 }
 
 
+# Shared by the tool, the pool descriptors and ThreeD. CAD sampling is
+# exposed separately through CadQuery with dimensional arguments.
+EXPORT_OPTIONS = {
+    "glb": ("bake_size",), "gltf": ("bake_size",),
+    "obj": ("smoothing", "bake_size"), "3mf": ("unit",),
+    "ply": ("binary", "triangles"),
+}
+
+
 class FormatError(ValueError):
     """Формата нет или он не читается/не пишется; текст — для агента, с рецептом."""
 
@@ -74,14 +83,104 @@ def check_format(fmt, write=False):
     return f
 
 
-def import_file(scene, data, fmt, resources=None, name=None, up=None, container=None):
+def scene_inventory(scene, cont):
+    """Report the actual contents, irrespective of how the objects were created."""
+    with scene._process() as h:
+        h.stress()
+        h.stress_amount(scene.node_count / 16)
+        objects = lights = cameras = geometry = 0
+        for node in scene.iter_nodes(cont):
+            if node is not cont:
+                objects += 1
+                geometry += _m.is_geometry(node.payload)
+                lights += isinstance(node.payload, _m.Light)
+                cameras += isinstance(node.payload, _m.Camera)
+        active = scene.active_camera()
+        axes = _scene.container_axes(cont)
+        return (objects, geometry, cameras, lights, active.name if active else 'none', scene.unit,
+                '/'.join(axes[k] for k in ('x', 'y', 'z')), type(scene.environment).__name__)
+
+
+def assembly_text(mode, before, after, renamed=(), report=None):
+    labels = ('nodes', 'geometry', 'cameras', 'lights', 'active camera', 'm/unit', 'axes', 'environment')
+    changes = ['%s %s' % (key, b if a == b else '%s → %s' % (a, b))
+               for key, a, b in zip(labels, before, after)]
+    if renamed:
+        changes.append('renamed %d (%s)' % (len(renamed), ', '.join('%s → %s' % pair for pair in renamed[:5])))
+    if report:
+        changes.extend('%s: %s' % pair for pair in report.skipped if pair[0].startswith(('source scale', 'file axes')))
+    return '%s: %s' % (mode, ', '.join(changes))
+
+
+def name_branches(scene, cont, roots, requested=''):
+    """Only incoming nodes get new names. Links refer to nodes, not the spelling."""
+    with scene._process() as h:
+        h.stress()
+        h.stress_amount(scene.node_count / 16)
+        h.charge(256 * scene.node_count)
+        added = [node for root in roots for node in scene.iter_nodes(root)]
+        ids = {node.id for node in added}
+        taken = {node.name for node in scene.iter_nodes(cont) if node.id not in ids}
+        suffixes = {}
+        renamed = []
+        for node in added:
+            base = (requested if node is added[0] and requested else node.name) or 'object'
+            name = base
+            k = suffixes.get(base, 0)
+            while name in taken:
+                h.stress()
+                k += 1
+                name = '%s.%03d' % (base, k)
+            suffixes[base] = k
+            taken.add(name)
+            if name != node.name:
+                renamed.append((node.name, name))
+                node.name = name
+        return renamed
+
+
+def copy_object(scene, obj):
+    """Clone through the object codec on the caller's process, including both passes."""
+    with scene._process() as h, h.transaction():
+        record = _m.dump_object(obj, h=h)
+        result = _m.load_object(record, h=h)
+        h.release(len(record))
+        return result
+
+
+def append_m3d(scene, cont, data, *, group=False, name=None):
+    """Append editable branches, keeping authored transforms and all external references internal."""
+    with scene.appending(cont):
+        start = len(cont.children)
+        result = _m.decode_m3d(data, scene=scene, parent=cont)
+        roots = cont.children[start:]
+        # Unwrap only an untransformed mask container. A user's empty named world is a real object.
+        if len(roots) == 1 and _scene.is_mask_container(roots[0]):
+            wrapper = roots[0]
+            if _scene.container_axes(wrapper) != _scene.container_axes(cont):
+                raise _m.MalformedError("another axes table: restore as a separate scene with replace=True")
+            if _scene.can_unwrap(wrapper):
+                roots = list(wrapper.children)
+                with scene.edit():
+                    for child in roots:
+                        scene.set_parent(child, cont)
+                    scene.remove_node(wrapper)
+        if group and len(roots) > 1:
+            roots = [scene.group(roots, name=name or 'import', parent=cont)]
+        renamed = name_branches(scene, cont, roots, name or '')
+        return roots, renamed, result.report
+
+
+def import_file(scene, data, fmt, resources=None, name=None, up=None, container=None, *, smoothing=None):
     """Байты файла формата `fmt` → узлы под контейнером масок, с поправкой осей формата.
 
     up — None (по формату: glb/gltf/3mf — 'y', прочие — 'z'), 'y' (файл Y-вверх: под обёртку
     с `file_fix()`) или 'z' (как есть). → (root, report): root — обёртка (Y-вверх) или корень
     прочитанного (None, если файл пуст); report — отчёт кодека либы.
-    Внутри `scene.edit()` не звать: правку делает сама. Позы новых узлов — `Pose.read`."""
+    Внутри `scene.edit()` расходует общий запас правки. Позы новых узлов — `Pose.read`."""
     f = check_format(fmt)
+    if smoothing is not None and (f != "obj" or smoothing not in ("number", "mask")):
+        raise FormatError("smoothing applies only to OBJ: number (default) or mask")
     if up is None:
         up = "y" if f in Y_UP_FORMATS else "z"
     up = str(up).lower()
@@ -91,64 +190,82 @@ def import_file(scene, data, fmt, resources=None, name=None, up=None, container=
     cont = container if container is not None else _scene.container(scene)
     имя = name or "import"
     if f == "m3d":
-        # Декодер может вернуть точку присоединения всего импорта. Узлы для позы и имени
-        # берём из добавленных веток, сохраняя иерархию и локальные координаты файла.
-        start = len(cont.children)
-        res = формат.decode(bytes(data), scene=scene, parent=cont)
-        roots = cont.children[start:]
-        if len(roots) > 1:
-            root = scene.group(roots, name=_scene.unique_name(scene, имя, cont), parent=cont)
-        elif roots:
-            root = roots[0]
-            root.name = _scene.unique_name(scene, root.name, cont, exclude=root)
-        else:
-            root = None
+        roots, renamed, report = append_m3d(scene, cont, bytes(data), group=True, name=name)
+        if renamed:
+            report.note("renamed nodes", len(renamed))
+        return (roots[0] if roots else None), report
+    with scene.appending(cont):
+        родитель = cont
+        if up == "y":
+            with scene.edit():
+                родитель = scene.add_empty(name=_scene.unique_name(scene, имя + "_import", cont),
+                                           parent=cont, rotation=_axes.file_fix())
+        кв = {"scene": scene, "parent": родитель, "name": имя}
+        if smoothing is not None:
+            кв["smoothing"] = smoothing
+        if f == "dxf":
+            # Nodes under the mask container use the mask coordinates.
+            # The optional Y-up wrapper already accounts for the user override.
+            кв["axes"] = scene.axes
+        if формат.multi:
+            кв["resources"] = _m.Resolver(resources if resources is not None else {}, h=scene.h)
+        res = формат.decode(bytes(data), **кв)
+        if res.root is None and родитель is not cont:
+            with scene.edit():
+                scene.remove_node(родитель)
+            return None, res.report
+        root = родитель if родитель is not cont else res.root
+        if root is not None:
+            renamed = name_branches(scene, cont, [root])
+            if renamed:
+                res.report.note("renamed incoming nodes", len(renamed))
         return root, res.report
-    родитель = cont
-    if up == "y":
-        with scene.edit():
-            родитель = scene.add_empty(name=_scene.unique_name(scene, имя + "_import", cont),
-                                       parent=cont, rotation=_axes.file_fix())
-    кв = {"scene": scene, "parent": родитель, "name": имя}
-    if формат.multi:
-        кв["resources"] = _m.Resolver(resources if resources is not None else {})
-    res = формат.decode(bytes(data), **кв)
-    if res.root is None and родитель is not cont:
-        with scene.edit():
-            scene.remove_node(родитель)
-        return None, res.report
-    return (родитель if родитель is not cont else res.root), res.report
 
 
 def export_file(scene, fmt, node=None, name="scene", report=None, container=None, **options):
     """Сцена (или узел `node`) → формат `fmt`, с поворотом контейнера в оси файла для glb/gltf/3mf.
 
-    options: binary (ply; glb/gltf — по формату), triangles (ply, по умолчанию True),
+    options: binary (ply; glb/gltf — по формату), triangles (ply, по умолчанию False),
     smoothing (obj, 'number'), bake_size (glTF/obj, 1024), unit (3mf).
     → bytes или результат кодера либы (`.files` {имя: bytes}, `.main`, `.report`).
     У gltf и obj рядом лежат .bin / .mtl / текстуры. У SAT главный файл один.
     report — `micro3d.Report` для пропущенного."""
     f = check_format(fmt, write=True)
+    valid = EXPORT_OPTIONS.get(f, ())
+    if f == "stl":
+        valid = ("tolerance", "angular_tolerance")
+    elif f == "dxf":
+        valid = ("tolerance",)
+    invalid = sorted(set(options).difference(valid))
+    if invalid:
+        raise FormatError("%s: unsupported export options %s. Available: %s" %
+                          (f, ", ".join(invalid), ", ".join(valid) or "none"))
+    for flag in ("binary", "triangles"):
+        if flag in options and not isinstance(options[flag], bool):
+            raise FormatError("%s must be a boolean" % flag)
     cont = container if container is not None else _scene.container(scene)
     корень = node if node is not None else cont
     if f == "m3d":
-        return _m.encode_m3d(scene, node=корень)
+        return _m.encode_m3d(scene, node=корень, report=report)
     if f in ("glb", "gltf"):
         with _views.in_lib_axes(scene, cont, axes="file"):
             return _m.encode_gltf(scene, node=корень, binary=(f == "glb"), name=name,
                                   bake_size=options.get("bake_size", 1024), report=report)
     if f == "3mf":
         with _views.in_lib_axes(scene, cont, axes="file"):
-            return _m.encode_3mf(scene, node=корень, unit=options.get("unit"))
+            return _m.encode_3mf(scene, node=корень, unit=options.get("unit"), report=report)
     if f == "obj":
         return _m.encode_obj_files(scene, node=корень, name=name,
                                    smoothing=options.get("smoothing", "number"),
                                    bake_size=options.get("bake_size", 1024))
     if f == "stl":
-        return _m.encode_stl(scene, node=корень)
+        return _m.encode_stl(scene, node=корень, tolerance=options.get("tolerance"),
+                             angular_tolerance=options.get("angular_tolerance"), report=report)
     if f == "ply":
         return _m.encode_ply(scene, node=корень, binary=options.get("binary", True),
-                             triangles=options.get("triangles", True))
+                             triangles=options.get("triangles", False), report=report)
     if f == "sat":
         return _m.encode_sat(scene, node=корень)
-    return _m.encode_dxf(scene, node=корень)
+    tolerance = options.get("tolerance")
+    return _m.FORMATS[f].encode(scene, node=корень, name=name, report=report, axes=scene.axes,
+                                 tolerance=.01 if tolerance is None else tolerance)

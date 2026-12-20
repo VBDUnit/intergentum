@@ -22,12 +22,13 @@
   «дугу в другую сторону провёл — грань вогнутая»), сетка и габарит.
 """
 from ..core import host as _host
-from ..core.limits import armed
+from ..core.limits import _builder_h
 import math
 
 from .sketch2d import Seg2, Arc2, Circle2
 from .contours import build_contours
-from ..core.errors import UnsupportedError, Micro3DError
+from .planar import bounds,contact
+from ..core.errors import UnsupportedError
 
 
 # ── геометрия сущностей ─────────────────────────────────────────────────────────────────────
@@ -132,21 +133,17 @@ def _gaps(sketch, tol=1e-6):
     return gaps
 
 
-def _joints(sketch, tol=1e-6):
+def _joints(sketch, tol, h):
     """Стыки: пары концов в одной точке — угол между касательными (0 = гладко)."""
     eps = _endpoints(sketch)
     out = []
-    seen = set()
     for k, (i, w, p) in enumerate(eps):
         for j, (i2, w2, q) in enumerate(eps):
             if j <= k or i2 == i:
                 continue
             if math.hypot(p[0] - q[0], p[1] - q[1]) > tol:
                 continue
-            key = (min(i, i2), max(i, i2))
-            if key in seen:
-                continue
-            seen.add(key)
+            h.charge(512)
             t1 = _tangent_at_end(sketch.entities[i], w)
             t2 = _tangent_at_end(sketch.entities[i2], w2)
             if t1 is None or t2 is None:
@@ -158,62 +155,53 @@ def _joints(sketch, tol=1e-6):
                 t2 = (-t2[0], -t2[1])
             dot = max(-1.0, min(1.0, t1[0] * t2[0] + t1[1] * t2[1]))
             ang = math.degrees(math.acos(dot))
-            out.append({"entities": key, "point": p, "turn_deg": ang,
+            out.append({"entities": (i, i2), "point": p, "turn_deg": ang,
                         "tangent": ang < 0.5 or abs(ang - 180.0) < 0.5})
     return out
 
 
-def _intersections(sketch):
+def _intersections(sketch, h):
     out = []
-    ents = [e for e in sketch.entities if not getattr(e, "construction", False)]
-    polys = [(i, _pts(e)) for i, e in enumerate(sketch.entities) if not getattr(e, "construction", False)]
-    for a in range(len(polys)):
-        for b in range(a + 1, len(polys)):
-            ia, pa = polys[a]; ib, pb = polys[b]
-            for s in range(len(pa) - 1):
-                for t in range(len(pb) - 1):
-                    p = _seg_x(pa[s], pa[s + 1], pb[t], pb[t + 1])
-                    if p is not None:
-                        out.append({"entities": (ia, ib), "point": p})
+    tol = sketch.tol_sketch
+    ents = [(i,e) for i,e in enumerate(sketch.entities) if not e.construction]
+    for k,(i,e) in enumerate(ents):
+        h.stress()
+        for j in range(k+1,len(ents)):
+            index,other = ents[j]
+            shared = []
+            if not isinstance(e,Circle2) and not isinstance(other,Circle2):
+                shared = [a for a in e.ends() for b in other.ends() if math.dist(a,b)<=tol]
+            p = contact(e,other,tol,shared)
+            if p is not None:
+                h.charge(896)
+                out.append({"entities":(i,index),"point":p})
     return out
 
 
-def _seg_x(a, b, c, d, eps=1e-9):
-    """Пересечение отрезков (ВНУТРЕННЕЕ, не в общих концах)."""
-    r = (b[0] - a[0], b[1] - a[1]); s = (d[0] - c[0], d[1] - c[1])
-    den = r[0] * s[1] - r[1] * s[0]
-    if abs(den) < 1e-15:
-        return None
-    qp = (c[0] - a[0], c[1] - a[1])
-    t = (qp[0] * s[1] - qp[1] * s[0]) / den
-    u = (qp[0] * r[1] - qp[1] * r[0]) / den
-    if eps < t < 1 - eps and eps < u < 1 - eps:
-        return (a[0] + r[0] * t, a[1] + r[1] * t)
-    return None
+def _bounds(entities):
+    boxes = [bounds(e) for e in entities]
+    return (min(b[0] for b in boxes),min(b[1] for b in boxes),
+            max(b[2] for b in boxes),max(b[3] for b in boxes))
 
 
-def _contours(sketch):
-    out = []
+def _contours(sketch,h):
     try:
-        cs = build_contours(sketch)
-    except Micro3DError as ex:
-        return [], {"code": getattr(ex, "code", None), "message": str(ex)}
-    flat = []
-    for c in cs:
-        flat.append(c)
-        flat.extend(getattr(c, "holes", []) or [])
-    for k, c in enumerate(flat):
-        pts = c.points()
-        A2 = 0.0
-        for i in range(len(pts)):
-            x1, y1 = pts[i]; x2, y2 = pts[(i + 1) % len(pts)]
-            A2 += x1 * y2 - x2 * y1
-        idx = [sketch.entities.index(e) for e in c.entities]
-        xs = [p[0] for p in pts]; ys = [p[1] for p in pts]
-        out.append({"index": k, "entities": idx, "area": abs(A2) / 2.0,
-                    "orientation": "CCW" if A2 > 0 else "CW", "is_hole": bool(c.is_hole),
-                    "holes": len(c.holes), "bbox": (min(xs), min(ys), max(xs), max(ys))})
-    return out, None
+        cs = build_contours(sketch,h)
+    except UnsupportedError as ex:
+        return [], {"code":getattr(ex,"code",None),"message":str(ex)}
+    out = []
+    indices = {id(e):i for i,e in enumerate(sketch.entities)}
+    for region,c in enumerate(cs):
+        for ring in (c,*c.holes):
+            area = ring.area()
+            out.append({"index":len(out),"region":region,"depth":ring.depth,
+                        "entities":[indices[id(e)] for e in ring.entities],
+                        "area":abs(area),"orientation":"CCW" if area>0 else "CW",
+                        "is_hole":ring.is_hole,"holes":len(ring.holes),
+                        "material_area":abs(area)-sum(abs(x.area()) for x in ring.holes)
+                                        if not ring.is_hole else 0.,
+                        "bbox":_bounds(ring.entities)})
+    return out,None
 
 
 CHECKS = []
@@ -240,7 +228,7 @@ def _chk_xs(rep, sketch):
     return [{"level": "error", "code": "SKETCH_SELF_INTERSECT",
              "message": "entities #%d and #%d intersect at %s" % (x["entities"][0], x["entities"][1],
                                                                     tuple(round(v, 3) for v in x["point"])),
-             "hint": "the contour must be simple; cut or remove one of the entities"}
+             "hint": "separate nonadjacent curves and leave only their intended joints"}
             for x in rep["intersections"]]
 
 
@@ -252,10 +240,15 @@ def _chk_tiny(rep, sketch):
             for e in rep["entities"] if 0 < e["length"] < 1e-3]
 
 
-@armed(size_of=lambda sk, *a, **k: len(sk.real_entities()), quad=0.01)
-def sketch_report(sketch, run_checks=True):
+def sketch_report(sketch, run_checks=True, *, h=None):
+    h = _builder_h(h)
+    h.stress()
+    n = len(sketch.entities)
+    h.bits_cost(n,30)
+    h.stress_amount(n+n*n/8.)
+    h.charge(n*2432)
     ents = [_entity_info(i, e) for i, e in enumerate(sketch.entities)]
-    contours, err = _contours(sketch)
+    contours, err = _contours(sketch,h)
     pl = getattr(sketch, "plane", None)
     frame = None
     if pl is not None and hasattr(pl, "origin"):
@@ -270,30 +263,30 @@ def sketch_report(sketch, run_checks=True):
         except Exception:
             frame = None
     rep = {"plane": getattr(pl, "name", None), "frame": frame,
-           "entities": ents, "joints": _joints(sketch), "gaps": _gaps(sketch),
+           "entities": ents, "joints": _joints(sketch,sketch.tol_sketch,h), "gaps": _gaps(sketch,sketch.tol_sketch),
            "contours": contours, "contours_error": err,
-           "intersections": _intersections(sketch)}
-    allp = [p for e in sketch.entities for p in _pts(e)]
-    if allp:
-        rep["bbox"] = (min(p[0] for p in allp), min(p[1] for p in allp),
-                       max(p[0] for p in allp), max(p[1] for p in allp))
-    else:
-        rep["bbox"] = None
+           "intersections": _intersections(sketch,h)}
+    rep["bbox"] = _bounds(sketch.entities) if sketch.entities else None
     rep["diagnostics"] = []
     if run_checks:
         for name, fn in CHECKS:
             for d in fn(rep, sketch) or ():
                 d["check"] = name
                 rep["diagnostics"].append(d)
-    rep["ok"] = not any(d["level"] == "error" for d in rep["diagnostics"])
+        if err and not any(d["code"]==err["code"] for d in rep["diagnostics"]):
+            rep["diagnostics"].append(dict(err,level="error",check="contours"))
+    rep["ok"] = err is None and not any(d["level"] == "error" for d in rep["diagnostics"])
     return rep
 
 
 # ── SVG ─────────────────────────────────────────────────────────────────────────────────────
 
-@armed(size_of=lambda sk, *a, **k: len(sk.real_entities()))
-def sketch_svg(sketch, path=None, size=600, margin=40, report=None):
-    rep = report or sketch_report(sketch)
+def sketch_svg(sketch, path=None, size=600, margin=40, report=None, *, h=None):
+    meter = _builder_h(h)
+    meter.stress()
+    meter.stress_amount(len(sketch.entities))
+    meter.charge(6144*len(sketch.entities))
+    rep = report or sketch_report(sketch,h=meter)
     bb = rep["bbox"] or (0, 0, 1, 1)
     w = max(bb[2] - bb[0], 1e-9); h = max(bb[3] - bb[1], 1e-9)
     sc = (size - 2 * margin) / max(w, h)
@@ -308,17 +301,17 @@ def sketch_svg(sketch, path=None, size=600, margin=40, report=None):
         return '<polyline points="%s" %s/>' % (d, attrs)
 
     out = ['<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">' % (W, H, W, H),
-           '<rect width="100%%" height="100%%" fill="#fbfbf8"/>']
+           '<rect width="100%" height="100%" fill="#fbfbf8"/>']
     # сетка по осям через 0
     o = X((0.0, 0.0))
     out.append('<line x1="0" y1="%.1f" x2="%d" y2="%.1f" stroke="#ddd"/>' % (o[1], W, o[1]))
     out.append('<line x1="%.1f" y1="0" x2="%.1f" y2="%d" stroke="#ddd"/>' % (o[0], o[0], H))
     # замкнутые контуры — заливка
     try:
-        cs = build_contours(sketch)
-    except Micro3DError:
+        cs = build_contours(sketch,h=meter)
+    except UnsupportedError:
         cs = []
-    for c in cs:
+    for c in sorted((r for region in cs for r in (region,*region.holes)),key=lambda c:c.depth):
         pts = c.points()
         fill = "#ffffff" if c.is_hole else "#cfe3f5"
         out.append('<polygon points="%s" fill="%s" stroke="none" fill-opacity="0.8"/>'

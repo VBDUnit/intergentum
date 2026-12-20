@@ -31,9 +31,9 @@ from ..core.errors import DecodeError, MalformedError, UnsupportedError
 from ..core.limits import _builder_h
 from ..core.linalg import Mat4, Quat, Vec3
 from ..render.scene_post import scene_post_from_specs, scene_post_spec
-from .common import Format, ImportResult, Report, as_bytes, json_guarded, register
-from .m3d_registry import CLASSES, CONSTANTS, ENUMS, NAME_OF
-from ..scene.entity import Node, _shadow_flags
+from .common import Format, ImportResult, Report, as_bytes, export_frames, json_guarded, register
+from .m3d_registry import CLASSES, CONSTANTS, ENUMS, NAME_OF, VALUE_CODECS
+from ..scene.entity import Empty, Node, _shadow_flags
 from ..scene.scene import Scene
 
 MAGIC = b"M3D\0"
@@ -154,7 +154,8 @@ class _Writer:
         k = self.index.get(id(o))
         if k is not None:
             return k
-        name = NAME_OF.get(type(o))
+        codec = VALUE_CODECS.get(type(o))
+        name = NAME_OF.get(codec or type(o))
         if name is None:
             raise UnsupportedError("m3d: object %s is not saved (the class is not in the m3d registry)" % type(o).__name__)
         if id(o) in self.busy:
@@ -162,7 +163,7 @@ class _Writer:
         self.busy.add(id(o))
         h = self.h
         with h.descend():
-            args, sets = persist_args_of(o)
+            args, sets = (codec.encode(o, h), {}) if codec else persist_args_of(o)
             for key in getattr(type(o), "persist_node_ids", ()):
                 args[key] = self._node_ids(args.get(key))
             entry = {"t": name, "a": {k2: self.value(v2) for k2, v2 in args.items()}}
@@ -189,12 +190,14 @@ class _Writer:
 
     # — контейнер —
     def finish(self, doc):
-        if self.text:
-            return json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         js = json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        self.h.charge(len(js))
+        if self.text:
+            return js
         js += b" " * (-len(js) % 4)
+        self.h.charge(16 + len(js) + len(self.bin))
         return b"".join((MAGIC, struct.pack("<II", VERSION, len(js)), js,
-                         struct.pack("<I", len(self.bin)), bytes(self.bin)))
+                         struct.pack("<I", len(self.bin)), self.bin))
 
 
 def _preorder(start, h):
@@ -209,20 +212,56 @@ def _preorder(start, h):
     return out
 
 
-def _encode_scene(w, scene, node):
+def _selection(scene, nodes, selection, h):
+    """Retain local coordinate frames, without copying unselected geometry or siblings."""
+    selected = set()
+    for nd in selection:
+        h.stress()
+        if not isinstance(nd, Node) or nd._scene is not scene or nd is scene.root:
+            raise MalformedError("m3d: select attached objects in the current scene")
+        selected.add(nd)
+    if not selected:
+        raise MalformedError("m3d: no objects selected")
+    h.charge(160 * len(nodes))
+    included = set(selected)
+    for nd in reversed(nodes):
+        if nd in included:
+            included.add(nd.parent)
+    subset = [nd for nd in nodes if nd in included]
+    if len(subset) + 1 != len(included) or scene.root not in included:
+        raise MalformedError("m3d: selection contains a detached object")
+    return subset, included - selected
+
+
+def _encode_scene(w, scene, node, selection):
     h = w.h
+    parents = export_frames(scene, node)
     start = node if node is not None else scene.root
     nodes = [n for n in _preorder(start, h) if n is not scene.root]
+    frames = set()
+    if selection is not None:
+        if node is not None:
+            raise MalformedError("m3d: choose a subtree or an exact selection")
+        nodes, frames = _selection(scene, nodes, selection, h)
+    elif parents:
+        frames = set(parents)
+        nodes[:0] = reversed(parents)
     for k, nd in enumerate(nodes):
         w.node_index[id(nd)] = k
         w.id_index[nd.id] = k
     rows = []
     for nd in nodes:
         par = w.node_index.get(id(nd.parent), -1)
+        payload = nd.payload
+        material = nd.material
+        if nd in frames:
+            if not isinstance(payload, Empty):
+                payload = Empty(nd.name)
+            material = None
         t, r, s = nd.translation, nd.rotation, nd.scale
         row = {"name": nd.name, "parent": par,
                "t": [t.x, t.y, t.z], "r": [r.x, r.y, r.z, r.w], "s": [s.x, s.y, s.z],
-               "p": w.value(nd.payload), "m": w.value(nd.material),
+               "p": w.value(payload), "m": w.value(material),
                "cs": bool(nd.cast_shadows), "rs": bool(nd.receive_shadows), "salt": nd.color_salt}
         rows.append(row)
     late = []                                    # связи — после узлов (они ссылаются на узлы)
@@ -235,12 +274,14 @@ def _encode_scene(w, scene, node):
         except _Outside as e:
             w.report.skip("link of node %r" % nd.name, "target %r outside the saved subtree" % (e.args[0],))
     cam = scene.active_camera()
+    if cam in frames:
+        cam = None
     doc = {"m3d": VERSION, "kind": "scene", "unit": scene.unit,
            "objects": w.objects, "nodes": rows, "constraints": late,
            "camera": w.node_index.get(id(cam)) if cam is not None else None,
            "environment": w.value(scene.environment),
            "fonts": {k: w.value(v) for k, v in persist_args_of(scene.fonts)[0].items()},
-           "names": _names_state(w, scene, nodes),
+           "names": _names_state(w, scene, [None if nd in frames else nd for nd in nodes] if frames else nodes),
            "check": scene.check.as_dict(),                 # настройки проверки сцены (ТЗ_MVP М2)
            "surfaces": scene.surfaces.as_dict()}           # настройки поверхностей (ТЗ_MVP М3)
     if not scene.auto_exposure or scene.exposure_compensation:
@@ -258,6 +299,8 @@ def _names_state(w, scene, nodes):
     reg = scene.names                                 # сверка — при обращении
     per = []
     for k, nd in enumerate(nodes):
+        if nd is None:
+            continue
         nm = reg.node_names(nd)
         if nm:
             per.append([k, [[fid, nm[fid]] for fid in sorted(nm)]])
@@ -265,20 +308,35 @@ def _names_state(w, scene, nodes):
             "materials": [[a, b] for a, b in reg.material_shorts().items()], "nodes": per}
 
 
-def encode_m3d(scene, node=None, text=False, report=None):
-    """Сцена (или поддерево `node`) → байты `.m3d` (`text=True` — читаемый JSON)."""
-    with scene._process():
-        w = _Writer(scene.h, text, scene, report)
-        doc = _encode_scene(w, scene, node)
-        return w.finish(doc)
+def encode_m3d(scene, node=None, text=False, report=None, *, selection=None):
+    """Сцена (или поддерево `node`) → байты `.m3d` (`text=True` — читаемый JSON).
+    `selection` сохраняет только выбранные узлы с пустыми группами для поз предков."""
+    with scene._process() as h, h.transaction():
+        with h.scope():
+            w = _Writer(h, text, scene, report)
+            try:
+                doc = _encode_scene(w, scene, node, selection)
+            except _Outside as e:
+                raise MalformedError("m3d: external target %r, export a common parent" % e.args[0]) from None
+            if w.report.skipped and report is None:
+                what, reason = w.report.skipped[0]
+                raise MalformedError("m3d: %s: %s. Export a common parent or supply a report for lossy export."
+                                     % (what, reason))
+            data = w.finish(doc)
+        h.charge(len(data))
+        return data
 
 
 def dump_object(obj, text=False, h=None):
     """Любой сохраняемый объект (материал, генератор, стек…) → байты `.m3d` вида «object»."""
     h = _builder_h(h)
-    w = _Writer(h, text)
-    root = w.value(obj)
-    return w.finish({"m3d": VERSION, "kind": "object", "objects": w.objects, "root": root})
+    with h.transaction():
+        with h.scope():
+            w = _Writer(h, text)
+            root = w.value(obj)
+            data = w.finish({"m3d": VERSION, "kind": "object", "objects": w.objects, "root": root})
+        h.charge(len(data))
+        return data
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -317,7 +375,7 @@ def _parse_container(data, h):
         raise DecodeError("m3d: no version field")
     if doc["m3d"] > VERSION:
         raise UnsupportedError("m3d: version %d is newer than the reader (%d)" % (doc["m3d"], VERSION))
-    return doc, binv, text
+    return doc, binv, text, len(data) + len(js)
 
 
 class _Reader:
@@ -543,10 +601,9 @@ def decode_m3d(data, scene=None, name="m3d", limits=None, parent=None, *, scene_
             raise MalformedError("m3d: scene_factory must return a new empty Scene")
     elif fresh:
         scene = Scene(limits)
-    with scene._process():
-        h = scene.h
+    with scene._process() as h, scene.appending(parent or scene.root):
         rep = Report()
-        doc, binv, text = _parse_container(data, h)
+        doc, binv, text, scratch = _parse_container(data, h)
         if doc.get("kind") != "scene":
             raise DecodeError("m3d: a file of kind %r is not a scene (load_object)" % (doc.get("kind"),))
         objs, rows = doc.get("objects"), doc.get("nodes")
@@ -554,19 +611,19 @@ def decode_m3d(data, scene=None, name="m3d", limits=None, parent=None, *, scene_
             raise DecodeError("m3d: no objects/nodes tables")
         h.strangeness(len(objs), _P_OBJECTS)
         h.strangeness(len(rows), _P_NODES)
+        u = doc.get("unit", 1.0)
+        if type(u) not in (int, float) or not (u > 0 and math.isfinite(u)):
+            raise DecodeError("m3d: unit")
+        up = doc.get("up", "Y")
+        if up not in ("Y", "Z"):
+            raise DecodeError('m3d: up — "Y" or "Z"')
         if fresh:
-            u = doc.get("unit", 1.0)
-            if type(u) not in (int, float) or not (u > 0 and math.isfinite(u)):
-                raise DecodeError("m3d: unit")
             exposure = doc.get("view_exposure", [True, 0.0])
             if (not isinstance(exposure, list) or len(exposure) != 2 or type(exposure[0]) is not bool
                     or type(exposure[1]) not in (int, float) or not -64 <= exposure[1] <= 64):
                 raise DecodeError("m3d: view_exposure")
             scene.auto_exposure, scene.exposure_compensation = exposure
             scene.unit = float(u)
-            up = doc.get("up", "Y")
-            if up not in ("Y", "Z"):
-                raise DecodeError('m3d: up — "Y" or "Z"')
             scene.set_up(up)
         r = _Reader(h, binv, text, rep, scene)
         base = scene._next_id
@@ -649,15 +706,18 @@ def decode_m3d(data, scene=None, name="m3d", limits=None, parent=None, *, scene_
                 except (MalformedError, TypeError, ValueError) as e:
                     raise DecodeError("m3d: check settings — %s" % e) from None
         else:
+            if u != scene.unit:
+                rep.skip("source scale %g m/unit" % u,
+                         "coordinates unchanged, destination uses %g m/unit" % scene.unit)
             rep.skip("environment, camera, fonts, face names", "import into an existing scene — its own ones")
             if "postprocess" in doc:
                 rep.skip("scene postprocess", "import into an existing scene — its own chain")
-            up = doc.get("up", "Y")
             if up != scene.up:                            # как `set_up` (АРХ_ОСИ §6 п.5): позы — координаты
                 rep.skip("file axes (%s up)" % up, "scene %s up: poses as in the file, generators stand along the scene vertical" % scene.up)
         rep.note("nodes", len(made))
         rep.note("objects", len(objs))
         root = made[0] if len(made) == 1 else (top if parent is not None else scene.root)
+        h.release(scratch)
         return ImportResult(scene, root, rep)
 
 
@@ -732,25 +792,28 @@ def _restore_names(scene, names, made, rep, h):
         if not isinstance(p, list) or len(p) != 2 or not all(isinstance(x, str) for x in p):
             raise DecodeError("m3d: material short name — [name, short]")
         shorts[p[0]] = p[1]
-    scene._names.restore(counter, shorts, table, h)
+    scene._names.restore(counter, shorts, table, h, on_stale=rep.skip)
 
 
 def load_object(data, limits=None, h=None):
     """Байты `.m3d` вида «object» → объект (`dump_object` наоборот)."""
     data = as_bytes(data, "load_object")
     h = h if h is not None else _builder_h(None, limits)
-    rep = Report()
-    doc, binv, text = _parse_container(data, h)
-    if doc.get("kind") != "object":
-        raise DecodeError("m3d: a file of kind %r is not an object" % (doc.get("kind"),))
-    objs = doc.get("objects")
-    if not isinstance(objs, list):
-        raise DecodeError("m3d: no objects table")
-    h.strangeness(len(objs), _P_OBJECTS)
-    r = _Reader(h, binv, text, rep)
-    for i, e in enumerate(objs):
-        r.built.append(r.build(e, i))
-    return r.value(doc.get("root"))
+    with h.transaction():
+        rep = Report()
+        doc, binv, text, scratch = _parse_container(data, h)
+        if doc.get("kind") != "object":
+            raise DecodeError("m3d: a file of kind %r is not an object" % (doc.get("kind"),))
+        objs = doc.get("objects")
+        if not isinstance(objs, list):
+            raise DecodeError("m3d: no objects table")
+        h.strangeness(len(objs), _P_OBJECTS)
+        r = _Reader(h, binv, text, rep)
+        for i, e in enumerate(objs):
+            r.built.append(r.build(e, i))
+        obj = r.value(doc.get("root"))
+        h.release(scratch)
+        return obj
 
 
 register(Format("m3d", (".m3d",), decode_m3d, encode_m3d))

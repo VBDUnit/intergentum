@@ -33,6 +33,16 @@ class RecognitionStand(Graphics3dStandCase):
                 answer = await within(self.effector('analyzer_model_is_content').invoke_async(chunk))
             self.assertEqual(answer['value'], hint, fmt)
 
+    async def test_dxf_recognition_respects_comment_pairs(self):
+        identify = self.effector('analyzer_model_is_content')
+        for prefix in (b'999\nfile\n', b'\xef\xbb\xbf999\r\n\r\n999\r\nSECTION\r\n'):
+            data = prefix + b'  0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n'
+            ok, answer = identify.try_invoke(self.chunk(data, None, 'bin'))
+            self.assertTrue(ok)
+            self.assertEqual(answer['value'], RECOGNIZED['dxf'])
+        _, answer = identify.try_invoke(self.chunk(b'999\n0\nSECTION\n', None, 'bin'))
+        self.assertIsNone(answer['value'])
+
     async def test_gltf_json_and_text_m3d(self):
         written = self.m3d.FORMATS['gltf'].encode(self.scene())
         chunk = self.chunk(bytes(written.files[written.main]), None, 'bin')
@@ -82,6 +92,24 @@ def importlib_exr(case):
 
 
 class CodecStand(Graphics3dStandCase):
+    async def test_dxf_worker_round_trip_preserves_closure_and_conversion_report(self):
+        data = b"0\nSECTION\n2\nENTITIES\n0\nCIRCLE\n10\n2\n20\n5\n40\n10\n0\nENDSEC\n0\nEOF\n"
+        source = self.chunk(data, 'image/vnd.dxf', 'dxf')
+        read = self.effector('decoder_model_vnd_dxf')
+        scene = await within(read.invoke_async(source))
+        found, report = scene.meta.find_visible('graphics3d.report')
+        self.assertTrue(found)
+        self.assertIn('approximated', str(report))
+        written = await within(self.effector('encoder_model_vnd_dxf').invoke_async(scene))
+        self.assertEqual(written.type_hint, 'image/vnd.dxf')
+        found, report = written.meta.find_visible('graphics3d.report')
+        self.assertTrue(found)
+        self.assertIn('chords', str(report))
+        back = await self.decoded(await within(read.invoke_async(written)))
+        outline, = [n.payload for n in back.iter_nodes() if isinstance(n.payload, self.m3d.Spline)]
+        self.assertTrue(outline.closed)
+        self.assertGreater(len(outline.verts), 8)
+
     async def test_glb_decodes_to_m3d_with_a_codec_report(self):
         chunk = self.chunk(self.encoded('glb'), 'model/gltf-binary', 'glb')
         m3d = await within(self.effector('decoder_model_gltf_binary').invoke_async(chunk))

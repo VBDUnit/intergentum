@@ -3,196 +3,139 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """ops.classify — модуль пакета micro3d (см. ARCHITECTURE.md)."""
 import math
-import array as _array
-import contextlib as _contextlib
-import warnings as _warnings
-import abc as _abc
-import enum as _enum
-from fractions import Fraction as _Fraction
-import zlib as _zlib
-import struct as _struct
-import base64 as _b64
-import lzma as _lzma
 
-from ..brep.query import (_face_representative_point, _point_in_brep_solid, _point_in_trimmed_face, _point_on_face_boundary)
-from ..core.constants import (_PMC_OUT)
-from ..core.errors import (UnsupportedError, CoreGapError)
+from ..brep.query import _point_in_planar_loop_exact, _face_representative_point, _point_in_brep_solid, _point_in_trimmed_face, _point_on_face_boundary
+from ..core.constants import _PMC_ON
+from ..core.errors import UnsupportedError, CoreGapError
 from ..core.limits import _builder_h
-from ..core.linalg import (_vec3c)
-from ..geom.conic import (_CONIC_LINE, _CONIC_POINT)
-from ..geom.curve import (Circle, IntersectionCurve, Line, _curve_winding_on_cylinder)
-from ..geom.surface import (ConeSurface, CylinderSurface, _same_surface, _surface_key, _surfaces_tangent_at)
-from ..mesh.boolean_quadric import (_point_in_quadric_body)
-from .imprint import (_circle_seam_point)
+from ..core.linalg import _vec3c
+
+from ..geom.curve import Circle, Ellipse, Line
+from ..geom.surface import PlaneSurface, ConeSurface, CylinderSurface, _same_surface
+from .periodic import meridian_hits
 
 
 ALLOW_RIM_CROSSING = False   # S6+ эксперимент: пустить кривую через обод общим путём открытых сегментов
 
 
-def _classify_brep_face(face, other_body_quadrics, tol=1e-6):
-    """Классифицировать грань B-rep относительно другого тела (B-3.3): IN/OUT/ON по
-    представительной точке (PMC через знаки implicit — из C-4)."""
-    p = _face_representative_point(face)
-    if p is None:
-        return _PMC_OUT
-    return _point_in_quadric_body(p, other_body_quadrics, tol)
+def _wall_witness(face,tol,h,fraction):
+    """Interior of a positive-width meridian interval, never a UV centroid.
+
+    The section graph inserted every angular extremum as well as chart
+    endpoints. Between consecutive events the ordered intervals persist.
+    """
+    s = face.surface
+    edges = [ce.edge for lp in face.loops for ce in lp.coedges]
+    n = len(edges)
+    h.stress_amount(1+n*n.bit_length())
+    levels = [s.project(e.v_start.point)[1] for e in edges]
+    levels.extend(s.project(e.v_end.point)[1] for e in edges)
+    levels.sort()
+    slabs = sorted(((b-a,a+(b-a)*fraction) for a,b in zip(levels,levels[1:]+[levels[0]+math.tau])
+                    if (b-a)*s.radius>2*tol),reverse=True)
+    for _,v in slabs:
+        h.stress_amount(1+n*n.bit_length())
+        p = s.unproject(0.,v)
+        heights = [z for z,e in meridian_hits(s,edges,v,h)]
+        for a,b in zip(heights[::2],heights[1::2]):
+            if b-a>2*tol:
+                h.stress_amount(1+n)
+                witness = p+s.axis*(a+(b-a)*fraction)
+                if _point_in_trimmed_face(witness,face,tol) and not _point_on_face_boundary(face,witness,tol,margin=1.):
+                    return witness
+    return None
 
 
-def _brep_body_quadrics(brep):
+def _interior_point(face, tol, h, fraction=.5):
+    """A witness strictly between successive crossings of a regular scan line.
+
+    A centroid can lie in a hole. Use the same analytic crossings as the
+    trim predicate. Slab midpoints avoid vertices and circle extrema.
     """
-    Извлечь уникальные аналитические поверхности граней тела (для PMC-классификации, этап 3.5.1).
-    Нормали должны смотреть НАРУЖУ тела. Для выпуклых тел (Box/Cylinder/Sphere/Cone) даёт
-    пересечение полупространств. ВРЕМЕННО: заменится ray casting (3.5.3) для невыпуклых тел.
-    """
-    quads = []
-    seen = []
-    for f in brep.faces():
-        s = f.surface
-        if s is None:
-            continue
-        # уникальность по типу+ключевым параметрам
-        key = _surface_key(s)
-        if key in seen:
-            continue
-        seen.append(key)
-        quads.append(s)
-    return quads
+    s = face.surface
+    n = sum(len(loop.coedges) for loop in face.loops)
+    h.stress_amount(1+n)
+    if isinstance(s,CylinderSurface):
+        with h.scope():
+            h.charge(2048+768*n)
+            return _wall_witness(face,tol,h,fraction)
+    if not isinstance(s,PlaneSurface) or any(
+            ce.edge.curve is not None and not isinstance(ce.edge.curve,(Line,Circle,Ellipse))
+            for loop in face.loops for ce in loop.coedges):
+        # The general curved-face candidate search also considers vertex pairs.
+        h.stress_amount(1+n*n)
+        with h.scope():
+            h.charge(1024*(1+n*n))
+            return _face_representative_point(face)
+    with h.scope():
+        h.charge(1024*(n+1))
+        levels = []
+        for loop in face.loops:
+            for ce in loop.coedges:
+                levels.append(s.project(ce.start_vertex().point)[1])
+                curve = ce.edge.curve
+                if isinstance(curve,Circle):
+                    v = s.project(curve.center)[1]
+                    levels.extend((v-curve.radius,v+curve.radius))
+                elif isinstance(curve,Ellipse):
+                    v = s.project(curve.center)[1]
+                    size = math.hypot(curve.semi_u*curve.u_dir.dot(s.v_axis),
+                                      curve.semi_v*curve.v_dir.dot(s.v_axis))
+                    levels.extend((v-size,v+size))
+        h.stress_amount(1+len(levels)*len(levels).bit_length())
+        levels.sort()
+        slabs = sorted(((b-a,a+(b-a)*fraction) for a,b in zip(levels,levels[1:]) if b-a>2*tol),
+                       reverse=True)
+        for width,v in slabs:
+            h.stress_amount(1+n)
+            hits = []
+            for loop in face.loops:
+                if _point_in_planar_loop_exact((-math.inf,v),loop,s,hits) is None:
+                    raise CoreGapError("unsupported planar boundary in classification")
+            if len(hits)%2 or not all(map(math.isfinite,hits)):
+                raise CoreGapError("ambiguous planar crossings in classification")
+            h.stress_amount(1+len(hits)*len(hits).bit_length())
+            hits.sort()
+            for a,b in zip(hits[::2],hits[1::2]):
+                if b-a<=2*tol:
+                    continue
+                h.stress_amount(1+n)
+                p = s.unproject(a+(b-a)*fraction,v)
+                if _point_in_trimmed_face(p,face,tol) and not _point_on_face_boundary(face,p,tol,margin=1.):
+                    return p
+    return None
 
 
 def _classify_face_vs_body(face, other_body, tol=1e-6, *, h=None):
-    """Классификация грани относительно ДРУГОГО ТЕЛА через ray casting (B-3.5.3): рабоче и для
-    невыпуклых тел (повторная резка). Представительная точка → _point_in_brep_solid."""
+    return _face_witness(face,other_body,tol,h)[0]
+
+
+def _face_witness(face,other_body,tol,h):
+    """Return the classified point together with its material state."""
     h = _builder_h(h)
     h.stress()
-    # The boundary test and each of the fixed recast directions can visit every face.
-    for solid in other_body.solids:
-        for shell in solid.shells:
-            h.stress_amount(len(shell.faces) * 10)
-    p = _face_representative_point(face)
-    if p is None:
-        raise CoreGapError(
-            "brep_boolean: no representative point of the face found (candidates fail the trimmed test) — "
-            "refusing honestly instead of a false classification")
-    return _point_in_brep_solid(p, other_body, tol)
-
-
-def _check_degenerate_pairs(faces_a, faces_b, tol=1e-6, *, h=None):
-    """ЗАХОД 3 (пп. 3,4): детект вырождений ДО imprint. Вырождение — конфигурация, где нет
-    однозначного манифолдного результата даже при бесконечной точности. Не обрабатываем —
-    честно отказываем с человеческим текстом и подсказкой, что сделать пользователю.
-    Проверяется: (а) совпадающие поверхности с перекрывающимися областями; (б) касание
-    поверхностей (нормали коллинеарны в точке кривой пересечения)."""
-    h = _builder_h(h)
-    h.stress()
-    for fa in faces_a:
-        for fb in faces_b:
-            desc = _same_surface(fa.surface, fb.surface, tol)
-            if desc is None:
-                continue
-            # перекрываются ли ОБЛАСТИ граней (иначе это просто соосные, но разнесённые куски)
-            overlap = False
-            for src, dst in ((fa, fb), (fb, fa)):
-                try:
-                    p = _face_representative_point(src)
-                except (UnsupportedError, ArithmeticError, ValueError):
-                    p = None
-                if p is not None and _point_in_trimmed_face(p, dst, max(tol, 1e-5)):
-                    overlap = True
-                    break
-            if overlap:
-                raise UnsupportedError(
-                    "brep_boolean: the faces lie on the same surface (%s) and overlap — coincident faces are not "
-                    "supported. Move one of the bodies by >=0.01 or change a size to get an overlap." % (desc,))
-    # касание: ищем точку, где нормали коллинеарны, на кривой пересечения
-    for fa in faces_a:
-        for fb in faces_b:
-            with h.scope():
-                try:
-                    curves = fa.surface.intersect(fb.surface, h=h)
-                except (UnsupportedError, ArithmeticError, ValueError):
-                    continue
-                for cu in curves or ():
-                    pts = []
-                    sf = getattr(cu, "sample_full", None)
-                    if callable(sf):
-                        try:
-                            pts = [p for p in sf(24) if p is not None]
-                        except (UnsupportedError, ArithmeticError, ValueError):
-                            pts = []
-                    if not pts:
-                        k = getattr(cu, "kind", None)
-                        if k == _CONIC_POINT:
-                            c = getattr(cu, "point", None)
-                            pts = [_vec3c(c)] if c is not None and not callable(c) else []
-                        elif k == _CONIC_LINE:
-                            # прямая: у касающихся цилиндров пересечение вырождается именно в неё
-                            o = getattr(cu, "point", None)
-                            d = getattr(cu, "direction", None)
-                            if o is not None and d is not None and not callable(o):
-                                o = _vec3c(o); d = _vec3c(d)
-                                pts = [o + d * s for s in (-1.0, 0.0, 1.0)]
-                            else:
-                                ln = getattr(cu, "lines", None)
-                                if ln:
-                                    pts = list(ln[:: max(1, len(ln) // 8)])
-                    for p in pts:
-                        if not (_point_in_trimmed_face(p, fa, max(tol, 1e-5))
-                                and _point_in_trimmed_face(p, fb, max(tol, 1e-5))):
-                            continue
-                        if _surfaces_tangent_at(fa.surface, fb.surface, p, tol):
-                            raise UnsupportedError(
-                                "brep_boolean: the surfaces TOUCH at point (%.4g,%.4g,%.4g) — touching is not supported (no manifold "
-                                "result). Move one of the bodies by >=0.01 or change the radius."
-                                % (p.x, p.y, p.z))
-                curves = cu = sf = pts = None
-
-
-def _check_seam_conflict(body_a, body_b, tol=1e-6, *, h=None):
-    """ЗАХОД 3 (п.1, «избегать, а не поддерживать»): у маршированной ЗАМКНУТОЙ петли разбиение
-    на дуги задаётся двумя путями — кольцевым (режет в t=0 и t=0.5) и seam-путём (режет ШВОМ
-    тела). Совпадают они, только когда шов приходит в t≈0 или t≈0.5; иначе куски рёбер на телах
-    разные, sew их не парит и получается НЕМАНИФОЛДНОЕ тело (замер: шов под 45° → 8 свободных
-    рёбер). Перепараметризация шва вне скоупа — честный отказ с подсказкой пользователю."""
-    h = _builder_h(h)
-    h.stress()
-    fa_list = [f for f in body_a.faces()
-               if f.surface is not None and isinstance(f.surface, CylinderSurface)]
-    fb_list = [f for f in body_b.faces()
-               if f.surface is not None and isinstance(f.surface, CylinderSurface)]
-    for fa in fa_list:
-        for fb in fb_list:
-            with h.scope():
-                try:
-                    curves = fa.surface.intersect(fb.surface, h=h)
-                except (UnsupportedError, ArithmeticError, ValueError):
-                    continue
-                for cu in curves or ():
-                    if not isinstance(cu, IntersectionCurve) or not cu.is_closed():
-                        continue
-                    for own_surf, own_body in ((fa.surface, body_a), (fb.surface, body_b)):
-                        try:
-                            w = _curve_winding_on_cylinder(cu, own_surf)
-                        except (UnsupportedError, ArithmeticError, ValueError):
-                            continue
-                        if abs(w) < 0.5:
-                            continue          # на этом теле петля — дырка, режется кольцевым путём
-                        try:
-                            seed = _circle_seam_point(cu, own_body)
-                        except (UnsupportedError, ArithmeticError, ValueError):
-                            seed = None
-                        if seed is None:
-                            continue
-                        try:
-                            ts = cu.param_of_point(seed) % 1.0
-                        except (UnsupportedError, ArithmeticError, ValueError):
-                            continue
-                        if min(min(ts, 1.0 - ts), abs(ts - 0.5)) > 1e-4:
-                            raise UnsupportedError(
-                                "brep_boolean: the cylinder seam meets the intersection curve at t=%.3f, while the curve is split on "
-                                "the other body at t=0/0.5 — edge pieces will not match and the result will be non-manifold. Rotate "
-                                "this body about ITS OWN axis so that the seam faces along the line of centers (for a tube along X "
-                                "crossing a tube along Z — seam in the XZ plane)." % (ts,))
-                curves = cu = None
+    # A regular interior point of one trim may lie exactly on an isolated
+    # tangency or a generator of a different carrier. Only a common sheet
+    # licenses a two-sided ON decision. Move the query inside the same
+    # open slab when necessary, without changing the model or tolerance.
+    for fraction in (.5,1./3,2./3):
+        p = _interior_point(face,tol,h,fraction)
+        if p is None:
+            continue
+        for solid in other_body.solids:
+            for shell in solid.shells:
+                h.stress_amount(1+len(shell.faces)*10)
+        state = _point_in_brep_solid(p,other_body,tol)
+        if state!=_PMC_ON:
+            return state,p
+        for mate in other_body.faces():
+            h.stress()
+            if _same_surface(face.surface,mate.surface,tol) is not None:
+                h.stress_amount(1+sum(len(lp.coedges) for lp in mate.loops))
+                if _point_in_trimmed_face(p,mate,tol):
+                    return state,p
+    raise CoreGapError("no strict interior witness between the trimmed boundaries",
+                       hint="check unresolved contacts and the local wall thickness")
 
 
 def _rimmed_side_bounds(face, tol, h):
@@ -301,7 +244,7 @@ def _rimmed_side_bounds(face, tol, h):
     return lower, upper
 
 
-def _check_curve_crosses_rim(body_a, body_b, tol=1e-6, *, h=None):
+def _check_curve_crosses_rim(body_a, body_b, tol=1e-6, *, h=None, sections=None):
     """ЗАХОД 3 (п.2 + контракт п.5): кривая пересечения, ПЕРЕСЕКАЮЩАЯ ОБОД цилиндра (переходит
     с боковины на крышку), требует разрезки кривой по граням и вершины степени 3 на ободе.
     Машинерия открытых путей это в общем случае не проводит: замер показал, что до z=3.4 всё
@@ -310,10 +253,10 @@ def _check_curve_crosses_rim(body_a, body_b, tol=1e-6, *, h=None):
     h = _builder_h(h)
     with h.scope():
         h.charge(4096)  # two face boxes and fixed-size analytic scratch space
-        _check_curve_crosses_rim_scoped(body_a, body_b, tol, h)
+        _check_curve_crosses_rim_scoped(body_a, body_b, tol, h, sections)
 
 
-def _check_curve_crosses_rim_scoped(body_a, body_b, tol, h):
+def _check_curve_crosses_rim_scoped(body_a, body_b, tol, h, sections):
     h.stress()
     for own, other in ((body_a, body_b), (body_b, body_a)):
         cyl_faces = [f for f in own.faces()
@@ -348,10 +291,7 @@ def _check_curve_crosses_rim_scoped(body_a, body_b, tol, h):
                                 hi_a < lo_b or hi_b < lo_a
                                 for lo_a, hi_a, lo_b, hi_b in zip(*bounds, *other_bounds)):
                             continue
-                    try:
-                        curves = surf.intersect(of.surface, h=h)
-                    except (UnsupportedError, ArithmeticError, ValueError):
-                        continue
+                    curves = sections.get(cf,of) if sections is not None else surf.intersect(of.surface, h=h)
                     for cu in curves or ():
                         sf = getattr(cu, "sample_full", None)
                         if not callable(sf):

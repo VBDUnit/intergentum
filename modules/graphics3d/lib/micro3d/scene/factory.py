@@ -17,12 +17,16 @@ import lzma as _lzma
 from ..core.errors import (MalformedError, UnsupportedError)
 from ..core.limits import (Homeostasis, _builder_h)
 from ..core.rational import (_to_rat32 as _to_rat)
+from ..mesh.shading import compact_masks, current_surface, record_surface
 from ..mesh.corners import (transfer_corners, transfer_faces)
-from ..mesh.boolean_exact import (_poly_difference, _poly_intersection, _poly_union, _rpolys_to_polymesh)
+from ..mesh.boolean_exact import (_convex_patch, _poly_boolean, _poly_difference, _poly_intersection, _poly_union, _rpolys_to_polymesh)
 from ..mesh.geometry import (Mesh, PolyMesh, auto_smooth, clean_mesh, compute_normals, mesh_to_poly, weld_vertices)
 from .entity import (_node_kw, _scene_op, is_geometry)
-from .modifiers import (ModifiedObject)
+from .cad_object import CADBody
+from ..cad.sampling import body_geometry
+from .modifiers import (AutoSmooth, ModifiedObject)
 from .multi import (MultiObject)
+from ..mesh.topology import require_solid
 from .primitives.base import (GeneratedObject)
 from .primitives.basic import (Box, Plane, Pyramid, TorusKnot)
 from .primitives.hedra import (Hedra)
@@ -34,61 +38,121 @@ from .primitives.text import (Text)
 
 # ── Извлечение тел ↔ полигоны (C-1.5) ─────────────────────────────────────────
 
-def _body_to_rpolys(obj, h=None):
-    """
-    Тело (PolyMesh / Mesh / примитив / ModifiedObject) → список полигонов в ТОЧНЫХ
-    Fraction-вершинах для булеана. PolyMesh — грани как есть; Mesh — треугольники.
-    Координаты (float32 позиций) — кратчайшей десятичной записью в точности float32 (`_to_rat32`).
-    """
+def _body_to_rpolys(obj, h=None, *, source=None):
+    """Send only planar convex patches to the exact clipper. Retain the source face and triangle."""
     hh = _builder_h(h)
-    # привести к геометрии в родном типе
-    g = obj
-    if isinstance(g, (GeneratedObject, ModifiedObject, MultiObject)):
-        g = g.mesh
+    hh.stress()
+    g = _corner_source(obj, hh)
+    mesh = g.to_mesh(hh)
+    hh.stress_amount((len(mesh.positions)+len(mesh.indices))/8)
+    hh.charge(mesh.vertex_count*640 + mesh.triangle_count*360)
+    pos = mesh.positions
+    points = [tuple(_to_rat(v) for v in pos[i:i+3]) for i in range(0,len(pos),3)]
     polys = []
+    compact = set()
     if isinstance(g, PolyMesh):
-        pos = g.positions
         for f in range(g.face_count):
-            vs = g.face_vertices(f)
-            polys.append([(_to_rat(pos[v*3]), _to_rat(pos[v*3+1]), _to_rat(pos[v*3+2]))
-                          for v in vs])
-    elif isinstance(g, Mesh):
-        pos = g.positions; idx = g.indices
-        for t in range(g.triangle_count):
-            i0, i1, i2 = idx[t*3], idx[t*3+1], idx[t*3+2]
-            polys.append([
-                (_to_rat(pos[i0*3]), _to_rat(pos[i0*3+1]), _to_rat(pos[i0*3+2])),
-                (_to_rat(pos[i1*3]), _to_rat(pos[i1*3+1]), _to_rat(pos[i1*3+2])),
-                (_to_rat(pos[i2*3]), _to_rat(pos[i2*3+1]), _to_rat(pos[i2*3+2]))])
-    else:
-        # прочее с триангуляцией
-        gg = g.provide(["triangles", "positions"], hh)
-        pos = gg["positions"]; idx = gg["triangles"]
-        for t in range(len(idx) // 3):
-            i0, i1, i2 = idx[t*3], idx[t*3+1], idx[t*3+2]
-            polys.append([
-                (_to_rat(pos[i0*3]), _to_rat(pos[i0*3+1]), _to_rat(pos[i0*3+2])),
-                (_to_rat(pos[i1*3]), _to_rat(pos[i1*3+1]), _to_rat(pos[i1*3+2])),
-                (_to_rat(pos[i2*3]), _to_rat(pos[i2*3+1]), _to_rat(pos[i2*3+2]))])
+            loop = [points[v] for v in g.face_vertices(f)]
+            if _convex_patch(loop, hh):
+                polys.append(loop)
+                compact.add(f)
+                if source is not None:
+                    source.append((f, None, g.f_smoothing[f]))
+    for t in range(mesh.triangle_count):
+        f = mesh.tri_face[t] if mesh.tri_face is not None else t
+        if f in compact:
+            continue
+        polys.append([points[v] for v in mesh.indices[3*t:3*t+3]])
+        if source is not None:
+            source.append((f, t, mesh.smoothing[t] if mesh.smoothing is not None else 0))
     return polys
 
 
+def _contains_cad(obj, h):
+    with h.descend():
+        if isinstance(obj, CADBody):
+            return True
+        if isinstance(obj, MultiObject):
+            return any(_contains_cad(child, h) for child in obj.bodies)
+        if isinstance(obj, ModifiedObject):
+            return _contains_cad(obj.base, h)
+        return False
+
+
 def _boolean(op, a, b, h):
-    """Общий путь булеана мешей: точный булеан на плоскостях (дробление + классификация) → PolyMesh; ключи углов операндов
-    (развёртка UV) и идентичность граней переносятся по геометрии (АРХ §22.7а, §23.2) — булеан
-    несёт развёртку и id обоих (id второго операнда солятся)."""
+    """Clip convex pieces, then recover attributes from their exact source patches."""
     hh = _builder_h(h)
-    res = _rpolys_to_polymesh(op(_body_to_rpolys(a, hh), _body_to_rpolys(b, hh), hh), hh)
-    srcs = [_corner_source(x, hh) for x in (a, b)]
-    if any(s.tri_corners.keys() for s in srcs):
-        transfer_corners(hh, srcs, res)
-    transfer_faces(hh, srcs, res)              # идентичность граней по геометрии (АРХ §23.2)
-    return res
+    hh.stress()
+    if _contains_cad(a, hh) or _contains_cad(b, hh):
+        raise UnsupportedError("mesh Boolean needs explicit CAD conversion", code="BOOLEAN_MIXED",
+                               hint="pass body.to_mesh() or use Scene.boolean for CAD history")
+    a, b = _corner_source(a, hh), _corner_source(b, hh)
+    for label, obj in (("left", a), ("right", b)):
+        require_solid(obj, hh, "mesh Boolean " + label + " operand")
+    parents = ([], [])
+    left = _body_to_rpolys(a, hh, source=parents[0])
+    right = _body_to_rpolys(b, hh, source=parents[1])
+    origins = []
+    name = {_poly_union: "union", _poly_difference: "difference", _poly_intersection: "intersection"}[op]
+    fragments = _poly_boolean(name, left, right, hh, origins)
+    # An original collinear corner can carry a deliberate break in UV or shading.
+    original = (v for side in (left,right) for loop in side for v in loop)
+    hh.charge(sum(map(len, left)) * 80 + sum(map(len, right)) * 80)
+    res = _rpolys_to_polymesh(fragments, hh, origins=origins, protected=original)
+    if res.face_count:
+        require_solid(res, hh, "mesh Boolean result")
+    else:
+        return res
+    lineage = [(side, *parents[side][index]) for side, index in origins]
+    sources = (a, b)
+    transfer_corners(hh, sources, res, parents=lineage, reverse=name == "difference")
+    transfer_faces(hh, sources, res, parents=lineage)
+    _inherit_masks(hh, sources, res, lineage)
+    return record_surface(hh,res)
+
+
+def _inherit_masks(h, sources, result, lineage):
+    """Smoothing bits are local to each operand. Reuse an occupied bit only within its owner."""
+    h.stress_amount(len(lineage)/8)
+    used = [0, 0]
+    for side, _, _, mask in lineage:
+        used[side] |= mask
+    compact = None
+    if sum(n.bit_count() for n in used) > 32:
+        compact = compact_masks(h, result, lineage)
+    else:
+        available = iter(1 << i for i in range(32) if not used[0] & (1 << i))
+        mapping = [(1 << i, next(available)) for i in range(32) if used[1] & (1 << i)]
+    analytic = result.faces.column("cad_smoothing")
+    if analytic:
+        current = [current_surface(h,obj) for obj in sources]
+        result.faces.add("cad_smoothing", _array.array("q", analytic[1]))
+        analytic = result.faces.column("cad_smoothing")
+    for row, (side, face, _, mask) in enumerate(lineage):
+        if compact is not None:
+            value = compact[row]
+        else:
+            value = sum(new for old,new in mapping if mask & old) if side else mask
+        result.f_smoothing[row] = value
+        if analytic is not None:
+            src = sources[side].faces.column("cad_smoothing")
+            if not src or src[1][face] < 0:
+                analytic[1][row] = -1
+            elif current[side] and src[1][face] == mask:
+                analytic[1][row] = value
+            else:
+                # The analytic normal was already invalidated by an edit before clipping.
+                analytic[1][row] = 1 << 32
 
 
 def _corner_source(obj, h):
     """Геометрия операнда для переноса углов: родной Mesh/PolyMesh или его триангуляция."""
-    g = obj.mesh if isinstance(obj, (GeneratedObject, ModifiedObject, MultiObject)) else obj
+    g = obj._mesh_in(h) if isinstance(obj, (GeneratedObject, ModifiedObject, MultiObject)) else obj
+    if isinstance(obj, ModifiedObject):
+        for diagnostic in obj._diags:
+            if diagnostic.status in ("skipped", "failed"):
+                raise UnsupportedError("mesh Boolean: incomplete input: %s" % diagnostic,
+                                       code="BOOLEAN_INCOMPLETE_INPUT", hint=diagnostic.hint)
     return g if isinstance(g, (Mesh, PolyMesh)) else g.to_mesh(h)
 
 
@@ -233,28 +297,17 @@ def _add_spindle(self, radius=1.0, height=2.0, cap_height=0.7, segments=32,
 
 
 def _convert_to_mesh(self, node):
-    """
-    «Convert To Mesh» (максовский Collapse): схлопнуть генератор в редактируемый меш,
-    ПОТЕРЯВ параметры. Группы сглаживания и нормали сохраняются.
-    Меш-операции (weld/clean/compute_normals/auto_smooth) делают это неявно: они
-    возвращают Mesh, и узел перестаёт быть примитивом.
-    """
+    """Collapse the node to editable indexed triangles, keeping face and corner data."""
     obj = node.payload
     if isinstance(obj, Mesh):
         return node                        # уже редактируемый Mesh
     if not is_geometry(obj):
         raise UnsupportedError("%s does not provide triangles" % type(obj).__name__)
-    # объект сам схлопывается в Mesh (полиморфно). Collapse хочет нормали по группам —
-    # досчитываем их поверх (VNormal), если их ещё нет. Тип не разбираем.
-    # СУЩЕСТВО ПРОЦЕССА СЦЕНЫ, а не своё `Homeostasis()` (канон §8 одно существо, §17 множитель):
-    # прежнее дефолтное существо игнорировало лимиты сцены — голодная сцена его не останавливала,
-    # а множитель ×1000, выданный для тяжёлой честной работы, здесь терялся (честное душилось).
+    # Draw-time splits must never become part of the editing topology.
     with self._process():
         h = self.h
         h.stress()                                     # §1 пол + §2 упорство
         mesh = obj.to_mesh(h)
-        if mesh.channel("normal") is None:
-            mesh = compute_normals(h, mesh)
     return _op_replace(self, node, mesh)
 
 
@@ -282,7 +335,9 @@ def _op_replace(self, node, newmesh):
     # (по identity — clean/compute_normals делят positions/indices со старым).
     new_arrays = list(_geom_arrays(newmesh))
     new_ids = set(id(a) for a in new_arrays)
-    old_arrays = list(_geom_arrays(old.mesh if isinstance(old, GeneratedObject) else old))
+    # A CAD cache is released as a unit by the payload transition.
+    # Its mesh may still be shared with a second instance or a feature.
+    old_arrays = [] if hasattr(old, "_residency") else list(_geom_arrays(old))
     old_ids = set(id(a) for a in old_arrays)
     freed = sum(a.itemsize * len(a) for a in old_arrays if id(a) not in new_ids)
     added = sum(a.itemsize * len(a) for a in new_arrays if id(a) not in old_ids)
@@ -302,17 +357,19 @@ def _scene_weld(self, node, tolerance=1e-6):
 
 
 def _scene_to_poly(self, node, coplanar_angle_deg=1.0, weld_tol=1e-6):
-    """
-    Собрать N-угольные грани из узла (Mesh→PolyMesh, P3). Генератор схлопывается в
-    меш и конвертируется; уже-PolyMesh остаётся как есть. Эвристика (копланарность +
-    группа) — приближение (Макс хранит грани явно; из треугольников — угадываем).
-    """
+    """Collapse to editable faces. Preserve analytic ownership whenever it exists."""
     with self._process():
         p = node.payload
         if isinstance(p, PolyMesh):
-            return node                    # уже poly — предусловие, не диспетч
-        src = p.to_mesh(self.h)            # начинка сама схлопывается в Mesh
-        return _op_replace(self, node, mesh_to_poly(self.h, src,
+            return node
+        if isinstance(p, CADBody):
+            body = p.body(h=self.h)
+            if body is not None:
+                return _op_replace(self, node, body_geometry(body, self.h, poly=True))
+        src = p._mesh_in(self.h) if isinstance(p, (GeneratedObject, ModifiedObject, MultiObject)) else p
+        if isinstance(src, PolyMesh):
+            return _op_replace(self, node, src)
+        return _op_replace(self, node, mesh_to_poly(self.h, src.to_mesh(self.h),
                                                     coplanar_angle_deg, weld_tol))
 
 
@@ -324,13 +381,26 @@ def _scene_clean(self, node, area_eps=1e-12):
 
 def _scene_compute_normals(self, node):
     """Пересчитать нормали меша узла по геометрии."""
-    with self._process():
-        return _op_replace(self, node, compute_normals(self.h, node.payload))
+    with self._process() as h:
+        if not isinstance(node.payload, (Mesh, PolyMesh)):
+            raise UnsupportedError("compute_normals needs editable geometry. Convert explicitly first.")
+        return _op_replace(self, node, compute_normals(h, node.payload))
 
 
 def _scene_auto_smooth(self, node, angle_deg=45.0):
     """Назначить группы сглаживания по углу между гранями (кнопка Auto Smooth в Максе).
     Нормали НЕ считает — их посчитает compute_normals, читая назначенные маски."""
+    if not isinstance(node.payload, (Mesh, PolyMesh)):
+        angle = float(angle_deg)
+        if not 0 <= angle <= 180:
+            raise MalformedError("auto_smooth angle must be between 0 and 180 degrees")
+        p = node.payload
+        if isinstance(p, ModifiedObject) and p.stack and isinstance(p.stack[-1], AutoSmooth):
+            p.stack[-1].angle = angle
+            p.stack[-1].enabled = True
+            p.invalidate()
+            return node
+        return self.add_modifier(node, AutoSmooth(angle))
     return _op_replace(self, node, auto_smooth(self.h, node.payload, angle_deg))
 
 

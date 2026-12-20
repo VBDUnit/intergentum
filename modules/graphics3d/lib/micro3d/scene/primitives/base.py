@@ -18,7 +18,7 @@ from ...core.errors import (GeometryWarning, MalformedError, UnsupportedError)
 from ...core.limits import (Homeostasis, Representation, _builder_h)
 from ...geom.surface import (PlaneSurface)
 from ...mesh.faceid import (ensure_face_ids)
-from ...mesh.geometry import (Mesh, PolyMesh, _poly_to_mesh, compute_normals, mesh_to_poly)
+from ...mesh.geometry import (Mesh, PolyMesh, _poly_to_mesh, mesh_to_poly)
 from ..entity import (MeshFacade, SceneObject)
 
 
@@ -105,16 +105,12 @@ class GeneratedObject(MeshFacade, SceneObject):
                 mesh = built                           # poly сам считает нормали по запросу
             elif isinstance(built, Mesh):
                 mesh = built
-                if self.auto_normals and mesh.channel("normal") is None:
-                    mesh = compute_normals(h, mesh)    # по группам: гладко/гранёно
             else:                                      # сырьё (to_apex/Teapot): (pos, idx[, sm])
                 if len(built) == 3:
                     pos, idx, sm = built
                 else:
                     pos, idx = built; sm = None
                 mesh = Mesh(pos, len(pos) // 3, idx, len(idx) // 3, smoothing=sm)
-                if self.auto_normals and mesh.channel("normal") is None:
-                    mesh = compute_normals(h, mesh)
             # представление (§11): MESH → треугольный Mesh, POLY/CAD → PolyMesh.
             # Централизовано здесь — примитивы строят своё родное, база приводит к repr.
             if self.representation == Representation.MESH and isinstance(mesh, PolyMesh):

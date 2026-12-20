@@ -141,10 +141,10 @@ class MeshFacade:
     __slots__ = ()
 
     def to_mesh(self, h=None):
-        return self.mesh.to_mesh(h)
+        return self._mesh_in(h).to_mesh(h)
 
     def render_mesh(self, h=None):
-        return self.mesh.render_mesh(h)    # геометрия рендера — у кэш-меша (АРХ §3–§4)
+        return self._mesh_in(h).render_mesh(h)    # геометрия рендера — у кэш-меша (АРХ §3–§4)
 
     @property
     def positions(self):
@@ -373,11 +373,20 @@ class Node:
     def payload(self, obj):
         """Начинка узла. Любая замена (стек модификаторов, операции, загрузка) сообщает объекту оси сцены
         (`on_axes`, АРХ_ОСИ §4.1) — одно место вместо каждой операции."""
-        self._payload = obj
         hook = getattr(obj, "on_axes", None)
         sc = self._scene
         if hook is not None and sc is not None and getattr(sc, "_axes", None) is not None:
             hook(sc._axes)
+        if self.parent is not None and sc is not None:
+            old = getattr(self._payload, "_residency", None)
+            new = getattr(obj, "_residency", None)
+            if old is not new:
+                with sc._process() as h, h.transaction():
+                    if new is not None:
+                        new.link(sc, h, 1)
+                    if old is not None:
+                        old.link(sc, h, -1)
+        self._payload = obj
 
     # ——— трансформ (внутреннее; правки идут через Scene API) ———————————————————
 
@@ -519,7 +528,22 @@ def is_geometry(obj):
     Публичная замена `isinstance(payload, Mesh)`: в объектной модели начинкой узла
     может быть что угодно, лишь бы оно реализовало provide("triangles").
     """
-    return isinstance(obj, SceneObject) and "triangles" in obj.provides()
+    # All MeshFacade objects provide triangles. Asking for their full channel
+    # list would run the stack before the caller can supply its process budget.
+    return isinstance(obj, SceneObject) and (isinstance(obj, MeshFacade) or "triangles" in obj.provides())
+
+
+def histories(obj, h):
+    """Owners of construction histories, including modifier bases and grouped bodies."""
+    if hasattr(obj, "stack_report"):
+        yield obj
+        base = getattr(obj, "base", None)
+        if isinstance(base, MeshFacade):
+            with h.descend():
+                yield from histories(base, h)
+    for child in getattr(obj, "bodies", ()):
+        with h.descend():
+            yield from histories(child, h)
 
 
 def _geom_nodes(scene, node=None):

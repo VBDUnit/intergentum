@@ -20,14 +20,16 @@ from ..core.limits import armed
 import math
 
 from ..core.linalg import Vec3, _vec3c
-from ..geom.curve import Line, Circle, Ellipse, IntersectionCurve
+from ..geom.curve import Line, Circle, Ellipse, IntersectionCurve, _at_parameter
+from .analytic import _plane_loop_area, _closed_in_chart, _wall_integral, AnalyticBoundaryError
+from ..geom.surface import PlaneSurface, CylinderSurface
 from .query import _face_normal_at, _point_in_trimmed_face, _surface_v_period
 from ..core.errors import GeometryCoreError
 
 
 def _period(c):
     n = type(c).__name__
-    if n in ("Circle", "Ellipse"):
+    if n in ("Circle", "Ellipse", "CylinderSection"):
         return 2.0 * math.pi
     if n == "IntersectionCurve":
         return 1.0 if c._closed else None
@@ -72,8 +74,7 @@ def align_edge_curve(edge, tol=1e-6):
         return False
     vs, ve = edge.v_start.point, edge.v_end.point
     closed = edge.v_start is edge.v_end
-    scale = max(1.0, vs.length(), ve.length())
-    eps = tol * scale
+    # A translation must not enlarge the allowed gap at an edge endpoint.
     changed = False
     n = type(c).__name__
 
@@ -82,8 +83,8 @@ def align_edge_curve(edge, tol=1e-6):
         L = d.length()
         if closed or L < 1e-12:
             raise GeometryCoreError("align: closed or zero line")
-        if (c.point(0.0) - vs).length() > eps or (c.point(L) - ve).length() > eps or \
-                edge.t0 is None or edge.t1 is None or abs(edge.t0) > 1e-12 or abs(edge.t1 - L) > eps:
+        if not _at_parameter(c,0.,vs,tol) or not _at_parameter(c,L,ve,tol) or \
+                edge.t0 is None or edge.t1 is None or abs(edge.t0) > 1e-12 or abs(edge.t1 - L) > tol:
             edge.curve = Line(vs, d)
             edge.t0, edge.t1 = 0.0, L
             changed = True
@@ -94,7 +95,7 @@ def align_edge_curve(edge, tol=1e-6):
         return False
 
     def ok(cc, a, b):
-        return (cc.point(a) - vs).length() <= eps and (cc.point(b) - ve).length() <= eps
+        return _at_parameter(cc,a,vs,tol) and _at_parameter(cc,b,ve,tol)
 
     if closed:
         if per is None:
@@ -102,7 +103,7 @@ def align_edge_curve(edge, tol=1e-6):
         t0 = float(c.param_of_point(vs))
         t1 = t0 + per
         if edge.t0 is None or edge.t1 is None or abs(edge.t0 - t0) > 1e-9 or abs(edge.t1 - t1) > 1e-9:
-            if (c.point(t0) - vs).length() > eps:
+            if not ok(c, t0, t1):
                 raise GeometryCoreError("align: the curve of a closed edge does not pass through the vertex")
             edge.t0, edge.t1 = t0, t1
             changed = True
@@ -143,6 +144,9 @@ def align_edge_curve(edge, tol=1e-6):
 
 def brep_align_geometry(brep, tol=1e-6):
     """Нормализовать все рёбра тела под I8. Возвращает число изменённых рёбер."""
+    if brep.regions is not None:
+        brep.regions.check(brep)
+        return 0
     n = 0
     for e in brep.all_edges():
         try:
@@ -160,12 +164,11 @@ def check_I8(brep, tol=1e-6):
         if c is None or e.t0 is None or e.t1 is None:
             continue
         vs, ve = e.v_start.point, e.v_end.point
-        eps = tol * max(1.0, vs.length(), ve.length())
         try:
-            p0 = c.point(float(e.t0)); p1 = c.point(float(e.t1))
+            fits = _at_parameter(c,float(e.t0),vs,tol) and _at_parameter(c,float(e.t1),ve,tol)
         except Exception:
             errs.append("I8: point(t) of the edge cannot be computed"); continue
-        if (p0 - vs).length() > eps or (p1 - ve).length() > eps:
+        if not fits:
             errs.append("I8: the edge curve does not run from v_start to v_end with increasing parameter (%s)" % type(c).__name__)
             continue
         if e.v_start is e.v_end:
@@ -340,8 +343,27 @@ def coedge_material_left(ce, h=1e-3, centroid=None):
         return None
 
 
-def loop_verdict(loop):
-    """Вердикт петли по большинству решённых коэджей: True/False, или None (нет кворума ≥ 2/3)."""
+def loop_verdict(loop, h=None):
+    """Use oriented planar area when available, otherwise vote on coedge orientation."""
+    face = loop.face
+    if (face is not None and isinstance(face.surface,CylinderSurface) and
+            loop.coedges):
+        try:
+            if _closed_in_chart(loop,h):
+                return (_wall_integral(face,loop,1e-7,h)>0) == loop.is_outer
+        except AnalyticBoundaryError:
+            return None
+    # A vertex average can lie in the missing portion of a concave loop.
+    # Integrate bounded planar lines and arcs in the outward frame instead.
+    if (face is not None and isinstance(face.surface,PlaneSurface) and loop.coedges
+            and all(ce.edge is not None and isinstance(ce.edge.curve,(Line,Circle,Ellipse))
+                    and ce.edge.t0 is not None and ce.edge.t1 is not None
+                    and ce.edge.v_start is not None and ce.edge.v_end is not None
+                    for ce in loop.coedges)):
+        try:
+            return (_plane_loop_area(face,loop,1e-7,None)>0) == loop.is_outer
+        except AnalyticBoundaryError:
+            pass
     good = bad = 0
     cen = _shared_centroid(loop)
     for ce in loop.coedges:
@@ -357,12 +379,12 @@ def loop_verdict(loop):
     return good > bad          # простое большинство: петля с 3 против / 2 за — против
 
 
-def check_I9(brep):
+def check_I9(brep, h=None):
     """I9: петля обходит грань с материалом слева (кворум ≥ 2/3 решённых коэджей)."""
     errs = []
     for f in brep.faces():
         for lp in f.loops:
-            if loop_verdict(lp) is False:
+            if loop_verdict(lp,h) is False:
                 errs.append("I9: the loop goes around the face with the material on the RIGHT (%s, %s)" % (
                     type(f.surface).__name__ if f.surface else "None",
                     "outer" if lp.is_outer else "inner"))
@@ -420,9 +442,9 @@ def reverse_loop(loop):
         ce.loop = loop
 
 
-def ensure_loop_sense(loop):
+def ensure_loop_sense(loop, h=None):
     """Петля из ОТКРЫТЫХ рёбер: если по кворуму она обходит грань против материала — развернуть."""
-    if loop_verdict(loop) is False:
+    if loop_verdict(loop,h) is False:
         reverse_loop(loop)
         return True
     return False
@@ -431,13 +453,16 @@ def ensure_loop_sense(loop):
 REPAIR_COUNT = {"loops": 0, "closed": 0}     # гейт: после S2–S4 обе цифры обязаны быть 0
 
 
-@armed(size_of=lambda b, *a, **k: sum(len(l.coedges) for f in b.faces() for l in f.loops))
-def brep_normalize(brep, tol=1e-6):
+@armed(size_of=lambda b, *a, **k: sum(len(l.coedges) for f in b.faces() for l in f.loops), pass_h=True)
+def brep_normalize(brep, tol=1e-6, *, h=None):
     """Полная нормализация под I8/I9 на выходе операции: (1) окна кривых по вершинам; (2) смысл
     обхода замкнутых рёбер — по определению (смена флагов пары); (3) петли из открытых рёбер,
     обходящие грань против материала, — разворот. Пункты 2–3 — переходная страховка для
     конструкций, которые ещё не строят обход правильно (карман sweep'ом внутрь, seam-circles);
     счётчик REPAIR_COUNT — гейт: после переписывания операций (S2–S4) он обязан быть нулевым."""
+    if brep.regions is not None:
+        brep.regions.check(brep, h)
+        return 0, 0, 0
     n_align = brep_align_geometry(brep, tol)
     # (а) петли целиком против материала — разворот (в том числе с замкнутыми рёбрами в составе:
     #     разворот меняет и их флаг, mate в соседней грани проверяется своей петлёй)
@@ -448,7 +473,7 @@ def brep_normalize(brep, tol=1e-6):
                 continue
             # (петля с замкнутым ребром тоже разворачивается: пару замкнутого коэджа затем
             #  чинит (б) — оно умеет исправлять одинаковые пары)
-            if ensure_loop_sense(lp):
+            if ensure_loop_sense(lp,h):
                 n_loops += 1
     # (б) замкнутые рёбра: смысл обхода — сменой флагов пары (после (а) обычно уже верно)
     n_closed = 0

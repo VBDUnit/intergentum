@@ -84,6 +84,14 @@ class Limits:
 DEFAULT = Limits()
 
 
+class _Block:
+    """Identity and charged size of one piece of a result. No process or budget."""
+    __slots__ = ("size",)
+
+    def __init__(self, size):
+        self.size = size
+
+
 class Homeostasis:
     """
     Тревожное животное, а не бухгалтер. Грубая пугливая оценка, округлённая в
@@ -104,7 +112,8 @@ class Homeostasis:
     interruption_errors = ()
 
     __slots__ = ("_sero", "_cortisol_ceiling", "_cortisol_live",
-                 "_max_bits", "_ops", "_depth", "_lim", "_totals")
+                 "_max_bits", "_ops", "_depth", "_lim", "_totals",
+                 "_issued", "_references", "_pending", "_undo", "_level")
 
     #: сенсибилизация: капля упорства = int(pow(SENS_BASE, ops / SENS_DIV)).
     #: Выведено методом канона (§10/§11/§19-A): база мала → капля растёт плавными
@@ -128,6 +137,11 @@ class Homeostasis:
         self._max_bits = int(L.max_bits)
         self._ops = 0
         self._depth = 0
+        self._issued = {}
+        self._references = {}
+        self._pending = []
+        self._undo = []
+        self._level = 0
         self._totals = None                    # суммы величин за задачу (fear_total), лениво
 
     @staticmethod
@@ -343,6 +357,72 @@ class Homeostasis:
         if self._cortisol_live < 0:
             self._cortisol_live = 0
 
+    def transaction(self):
+        """Keep allocations on success only. Never undo work, fear or the peak."""
+        return _CortisolScope(self, temporary=False)
+
+    def _retain(self, blocks, previous=(), *, prepaid=0, borrow=(), cache=False):
+        """Issue a detached result. The first block identifies its private allocation.
+
+        Shared blocks have separate lifetimes. A clone borrows foreign storage
+        without transferring its cost. Never subtract an input owned by another
+        process. Defer retirements until commit so abort never needs a charge.
+        """
+        added = None
+        if blocks and blocks[0] not in self._issued:
+            added = blocks[0]
+            paid = blocks
+            if borrow:
+                paid = tuple(b for b in blocks if b not in borrow or b in self._references)
+            size = sum(b.size for b in paid if b not in self._references)
+            if size > prepaid:
+                self.charge(size - prepaid)
+            self._issued[added] = paid
+            for b in paid:
+                self._references[b] = self._references.get(b, 0) + 1
+        old = previous[0] if previous and previous != blocks else None
+        if self._level:
+            keep = blocks[0] if blocks else None
+            if keep is not None or old is not None:
+                transfer = (blocks, previous, prepaid) if cache else None
+                self._pending.append((added, old, keep, transfer))
+        elif old is not None:
+            self._retire(old)
+
+    @_contextlib.contextmanager
+    def _evaluation(self):
+        """Scratch for rebuilding a persistent cache, inside its transaction.
+
+        A nested evaluation can replace a live dependency. Transfer these
+        reservations to the parent after freeing intermediate representations.
+        A failed transfer still aborts the enclosing transaction and restores
+        all dependent caches. Plain scope() never exports allocations.
+        """
+        assert self._level
+        start = len(self._pending)
+        with self.scope():
+            yield
+            transfers = [item[3] for item in self._pending[start:] if item[3] is not None]
+        for blocks, previous, prepaid in transfers:
+            self._retain(blocks, previous, prepaid=prepaid, cache=True)
+
+    def _on_rollback(self, restore):
+        """Attach a non-allocating restoration to the current reservation."""
+        if self._level:
+            self._undo.append(restore)
+
+    def _retire(self, key, *, rollback=False):
+        freed = 0
+        for b in self._issued.pop(key, ()):
+            count = self._references[b] - 1
+            if count:
+                self._references[b] = count
+            else:
+                del self._references[b]
+                freed += b.size
+        if freed and not rollback:
+            self.release(freed)
+
     def scope(self):
         """Контекст транзитной памяти: всё, что заряжено внутри, отпускается на выходе."""
         return _CortisolScope(self)
@@ -392,12 +472,11 @@ class _Descent:
 
     def __enter__(self):
         h = self._h
-        h._depth += 1
         # Реестр int-перевода #3: экспонента ГЛУБИНЫ (§15). 2**depth целочисленно →
         # 1<<depth (чистый int, быстрее float). Норма вложенности — единицы-десятки;
         # за ~100 уровней уже кольцо/бездна. Сдвиг депта на разумный максимум, чтобы
         # до него молчать, дальше — экспонента выжигает (кольцо гибнет эмерджентно).
-        d = h._depth
+        d = h._depth + 1
         h.stress()                             # §1 пол + §2 упорство
         if d > 60:
             # 1<<d за 60 бит — уже мегатонны; сначала оплати саму глубину линейно,
@@ -405,6 +484,7 @@ class _Descent:
             h.stress_amount(d)
             h._panic_sero("nesting beyond reason (ring/abyss, §15)")
         h.stress_amount(1 << d)                # §15 экспонента глубины, целым
+        h._depth = d
         return h
 
     def __exit__(self, *exc):
@@ -413,21 +493,47 @@ class _Descent:
 
 
 class _CortisolScope:
-    __slots__ = ("_h", "_mark")
+    __slots__ = ("_h", "_mark", "_first", "_temporary", "_actions")
 
-    def __init__(self, h):
+    def __init__(self, h, temporary=True):
         self._h = h
+        self._temporary = temporary
 
     def __enter__(self):
-        self._mark = self._h._cortisol_live
-        return self._h
-
-    def __exit__(self, *exc):
-        # отпустить всё, что нарастили внутри скоупа (транзитная память кадра/буфера)
         h = self._h
-        delta = h._cortisol_live - self._mark
-        if delta > 0:
-            h.release(delta)
+        self._mark = h._cortisol_live
+        self._first = len(h._pending)
+        self._actions = len(h._undo)
+        h._level += 1
+        return h
+
+    def __exit__(self, kind, value, tb):
+        h = self._h
+        h._level -= 1
+        if kind is not None:
+            while len(h._undo) > self._actions:
+                h._undo.pop()()
+        if not h._level:
+            h._undo.clear()
+        if self._temporary or kind is not None:
+            while len(h._pending) > self._first:
+                added = h._pending.pop()[0]
+                if added is not None:
+                    h._retire(added, rollback=True)
+            delta = h._cortisol_live - self._mark
+            if delta > 0:
+                h.release(delta)
+        elif not h._level:
+            # A later link in the same transaction can take ownership back.
+            retire = {}
+            for _, old, keep, _ in h._pending:
+                if old is not None:
+                    retire[old] = None
+                if keep is not None:
+                    retire.pop(keep, None)
+            h._pending.clear()
+            for old in retire:
+                h._retire(old)
         return False
 
 
@@ -489,7 +595,7 @@ def _chk_seg(h, name, v, lo=3):
     return v
 
 
-def armed(size_of=None, quad=0.0, bytes_per=256):
+def armed(size_of=None, quad=0.0, bytes_per=256, *, pass_h=False):
     """Вооружить ПРЯМОЙ ВХОД в операцию (канон §20: каждый слой сам, не надеясь на вызывающего).
 
     Одна конструкция на все входы одного характера — вместо копии страха в каждой функции
@@ -519,6 +625,9 @@ def armed(size_of=None, quad=0.0, bytes_per=256):
                     if quad:
                         h.stress_amount(n * n * quad)
                     h.charge(n * bytes_per)
+            # Variable work inside a batched operation shares the same budget.
+            if pass_h:
+                return fn(*a, h=h, **kw)
             return fn(*a, **kw)
         wrap._veg_armed = True
         return wrap

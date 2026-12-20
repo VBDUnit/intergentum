@@ -22,7 +22,7 @@ from ..core.errors import MalformedError, Micro3DWarning
 from .entity import is_geometry
 from .messages import Wording
 from .names import body_ref, frame_names
-from .proximity import _dot, _sub, band_width, box_gap, distance, inside, relate, scene_size, world_parts
+from .proximity import _dot, _sub, band_width, box_gap, candidates, distance, inside, pair_value, relate, scene_size, within_distance, world_parts
 
 
 class CheckWarning(Micro3DWarning):
@@ -58,10 +58,11 @@ class Finding:
     правила), поля для текста (`params`: числа и ссылки), важность (`warning` — предупреждение, `info` —
     строка отчёта), точка (мировая или None), `unit` — метров в единице сцены. Текст — только конвертер
     (`messages.Wording.finding`, таблица по коду); `str(finding)` — им же."""
-    __slots__ = ("code", "nodes", "value", "params", "point", "severity", "unit")
+    __slots__ = ("code", "nodes", "ids", "value", "params", "point", "severity", "unit")
 
     def __init__(self, code, nodes, value, params=None, severity="warning", point=None, unit=1.0):
         self.code = code
+        self.ids = ()
         self.nodes = tuple(nodes)
         self.value = value
         self.params = dict(params or {})
@@ -143,6 +144,14 @@ class CheckSettings:
     def ignored(self, node, code):
         return (node.color_salt, code) in self._ignored
 
+    def omissions(self):
+        if not self.enabled:
+            return ["scene checks disabled"]
+        out = [code for code, cls in CHECK_RULES.items() if cls.ENABLED and not self.rule(code).enabled]
+        if self._ignored:
+            out.append("%d exclusions (%s)" % (len(self._ignored), ", ".join(sorted({k for _, k in self._ignored}))))
+        return out
+
     def as_dict(self):
         """Для `.m3d`."""
         return {"enabled": self.enabled, "on_render": self.on_render, "tol_rel": self.tol_rel,
@@ -202,19 +211,27 @@ class FloatingRule(_Rule):
             # связность «касается» внутри группы; висят все компоненты, кроме главной (больше всех
             # деталей, при равенстве — с наибольшим габаритом): у пары врозь висит меньшая, не обе
             n = len(members)
-            gap = {}
-            for i in range(n):
-                for j in range(i + 1, n):
-                    gap[(i, j)] = gap[(j, i)] = distance(members[i], members[j], ctx.h).distance
+            h = ctx.h
+            h.charge(384 * n)
             comp = list(range(n))
+            weights = [1] * n
 
             def root(i):
                 while comp[i] != i:
+                    comp[i] = comp[comp[i]]
                     i = comp[i]
                 return i
-            for (i, j), g in gap.items():
-                if i < j and g <= ctx.tol:
-                    comp[root(i)] = root(j)
+
+            for i, j in candidates(members, ctx.tol, h):
+                x, y = root(i), root(j)
+                if x == y:
+                    continue
+                A, B = members[i], members[j]
+                if pair_value(A, B, h, ("within", ctx.tol), lambda: within_distance(A, B, ctx.tol, h)):
+                    if weights[x] < weights[y]:
+                        x, y = y, x
+                    comp[y] = x
+                    weights[x] += weights[y]
             groups_of = {}
             for i in range(n):
                 groups_of.setdefault(root(i), []).append(i)
@@ -228,7 +245,18 @@ class FloatingRule(_Rule):
                     p = members[i]
                     if ctx.skip(p, self.code):
                         continue
-                    g, k = min((gap[(i, j)], j) for j in main)
+                    h.stress_amount(1 + len(main) * len(main).bit_length() / 16)
+                    order = sorted((box_gap(p.box, members[j].box), j) for j in main)
+                    best = None
+                    for lower, j in order:
+                        if best is not None and lower > best[0]:
+                            break
+                        A, B = (p, members[j]) if i < j else (members[j], p)
+                        near = pair_value(A, B, h, "distance", lambda: distance(A, B, h, representative=False))
+                        candidate = (near.distance, j)
+                        if best is None or candidate < best:
+                            best = candidate
+                    g, k = best
                     yield ctx.finding(self.code, (p.node,), g, gap=g, group=p.node.parent.name,
                                       other=ctx.ref(members[k].node))
 
@@ -242,34 +270,32 @@ class InterpenetrationRule(_Rule):
 
     def run(self, ctx):
         ps = ctx.parts
-        for i in range(len(ps)):
-            for j in range(i + 1, len(ps)):
-                A, B = ps[i], ps[j]
-                if box_gap(A.box, B.box) > 0.0 or not (A.closed_ok and B.closed_ok):
-                    continue
-                if ctx.skip(A, self.code) or ctx.skip(B, self.code):
-                    continue
-                small, big = (A, B) if A.diag <= B.diag else (B, A)
-                inside_small = both = 0
-                bx = small.box
-                for a in range(self.N):
-                    for b in range(self.N):
-                        for c in range(self.N):
-                            ctx.h.stress()
-                            p = (bx[0] + (a + 0.5) * (bx[3] - bx[0]) / self.N,
-                                 bx[1] + (b + 0.5) * (bx[4] - bx[1]) / self.N,
-                                 bx[2] + (c + 0.5) * (bx[5] - bx[2]) / self.N)
-                            if inside(p, small):
-                                inside_small += 1
-                                if inside(p, big):
-                                    both += 1
-                if not both:
-                    continue
-                frac = both / float(inside_small or 1)
+        for i, j in candidates(ps, 0.0, ctx.h):
+            A, B = ps[i], ps[j]
+            if not (A.closed_ok and B.closed_ok) or ctx.skip(A, self.code) or ctx.skip(B, self.code):
+                continue
+            small, big = (A, B) if A.diag <= B.diag else (B, A)
+            frac = pair_value(small, big, ctx.h, ("share", self.N), lambda: self.share(small, big, ctx))
+            if frac:
                 sev = "warning" if frac > ctx.settings.rule(self.code).ratio else "info"
                 yield ctx.finding(self.code, (small.node, big.node), frac, severity=sev, small=ctx.ref(small.node),
                                   big=ctx.ref(big.node), share="%.0f" % (frac * 100),
                                   threshold="%.0f" % (ctx.settings.rule(self.code).ratio * 100))
+    def share(self, small, big, ctx):
+        inside_small = both = 0
+        bx = small.box
+        for a in range(self.N):
+            for b in range(self.N):
+                for c in range(self.N):
+                    ctx.h.stress()
+                    p = (bx[0] + (a + 0.5) * (bx[3] - bx[0]) / self.N,
+                         bx[1] + (b + 0.5) * (bx[4] - bx[1]) / self.N,
+                         bx[2] + (c + 0.5) * (bx[5] - bx[2]) / self.N)
+                    if inside(p, small):
+                        inside_small += 1
+                        if inside(p, big):
+                            both += 1
+        return both / float(inside_small or 1)
 
 
 class InsideOutRule(_Rule):
@@ -366,15 +392,14 @@ class TouchingRule(_Rule):
     def run(self, ctx):
         band = band_width(ctx.size, ctx.unit, ctx.settings.rule(self.code))
         ps = ctx.parts
-        for i in range(len(ps)):
-            for j in range(i + 1, len(ps)):
-                A, B = ps[i], ps[j]
-                if box_gap(A.box, B.box) > band + A.error + B.error or ctx.skip(A, self.code) or ctx.skip(B, self.code):
-                    continue
-                r = relate(A, B, band, ctx.h, volume=None)
-                if r.kind == "touching":
-                    yield ctx.finding(self.code, (A.node, B.node), r.near.distance, severity="info",
-                                      other=ctx.ref(B.node), touch=r.touch)
+        for i, j in candidates(ps, band, ctx.h, errors=True):
+            A, B = ps[i], ps[j]
+            if ctx.skip(A, self.code) or ctx.skip(B, self.code):
+                continue
+            r = relate(A, B, band, ctx.h, volume=None, sites=False)
+            if r.kind == "touching":
+                yield ctx.finding(self.code, (A.node, B.node), r.near.distance, severity="info",
+                                  other=ctx.ref(B.node), touch=r.touch)
 
 
 def _change_rule(code_, doc, defaults=None):
@@ -416,8 +441,10 @@ class _Ctx:
         return body_ref(node, self.frames.get(node.id, node.name), self.closed.get(node.id, False))
 
     def finding(self, code, nodes, value, severity="warning", point=None, **params):
-        return Finding(code, [self.ref(n) for n in nodes], value, params, severity=severity, point=point,
-                       unit=self.unit)
+        f = Finding(code, [self.ref(n) for n in nodes], value, params, severity=severity,
+                    point=point, unit=self.unit)
+        f.ids = tuple(n.id for n in nodes)
+        return f
 
 
 class SceneCheck:
@@ -433,10 +460,11 @@ class SceneCheck:
         (`_Rule.view`: камера сменилась, геометрия нет — без мировых треугольников)."""
         if scope not in ("all", "scene", "view"):
             raise MalformedError("SceneCheck.run: scope — all|scene|view")
+        h.stress()
         st = self.scene.check
         if not st.enabled:
             return []
-        h.stress()
+        h.charge(320 * self.scene.node_count)
         ctx = _Ctx()
         ctx.scene = self.scene
         ctx.settings = st
@@ -447,8 +475,6 @@ class SceneCheck:
                           if nd.payload is not None and is_geometry(nd.payload)
                           for bb in (self.scene.world_aabb(nd, include_children=False),) if bb is not None]
         ctx.parts = world_parts(self.scene, h) if scope != "view" else []
-        for p in ctx.parts:
-            p.closed_ok = p.boundary == 0
         if not ctx.view_boxes:
             return []
         ctx.frames = frame_names(self.scene)
@@ -456,11 +482,12 @@ class SceneCheck:
         ctx.unit = getattr(self.scene, "unit", 1.0) or 1.0
         ctx.size = scene_size(ctx.parts) or 1.0
         ctx.tol = st.tol_rel * ctx.size
-        h.bits_cost(len(ctx.parts) * len(ctx.parts), 20)     # пары узлов — вегетативный гейт работы
         out = []
         for code, cls in CHECK_RULES.items():
             if cls.scope == "scene" and st.rule(code).enabled and (scope == "all" or (scope == "view") == cls.view):
-                out.extend(cls().run(ctx))
+                for finding in cls().run(ctx):
+                    h.charge(1536)
+                    out.append(finding)
         return out
 
 

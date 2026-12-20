@@ -42,12 +42,13 @@ _MATCH_DIST = 0.05
 _MATCH_AREA = 2.0
 
 
-def _geometry(payload):
+def _geometry(payload, h):
     """Геометрия начинки узла: сам Mesh/PolyMesh или его вычисленный меш (кэш объекта)."""
     if isinstance(payload, (Mesh, PolyMesh)):
         return payload
-    g = getattr(payload, "mesh", None)
-    return g if isinstance(g, (Mesh, PolyMesh)) else payload.to_mesh()
+    cached = getattr(payload, "_mesh_in", None)
+    g = cached(h) if cached is not None else getattr(payload, "mesh", None)
+    return g if isinstance(g, (Mesh, PolyMesh)) else payload.to_mesh(h)
 
 
 def _faces_of(geom, h):
@@ -134,7 +135,7 @@ def _tool_miss(reg, nd, item, label, frame, h):
     A = world_part(nd, h)
     if rm is None or A is None or not rm.triangle_count:
         return None
-    T = mesh_part(nd, rm, nd.world_matrix(), True, 0.0, h)
+    T = mesh_part(nd, rm, nd.world_matrix(), True, 0.0, h=h)
     if T is None:
         return None
     near = representative_pair(A, T, distance(A, T, h, representative=False), h)
@@ -333,27 +334,36 @@ class NameRegistry:
         """{имя материала: короткое имя} — выданные (сохранение сцены, АРХ_IO §2)."""
         return dict(self._materials)
 
-    def restore(self, counter, materials, per_node, h):
+    def restore(self, counter, materials, per_node, h, *, on_stale=None):
         """Восстановить выданные имена после загрузки сцены (`.m3d`, АРХ_IO §2): `per_node` —
         {узел: {локальный id грани: имя}}; геометрия узла — уже загруженная (сверка её не
         пересчитывает). Журнал начинается заново (отметка 0 — загруженная сцена). Имя на грани,
-        которой нет у геометрии, повтор имени, номер имени за счётчиком — отказ."""
+        которой нет у геометрии, повтор имени, номер имени за счётчиком — отказ.
+        При загрузке незавершённой истории устаревшие имена выводятся из обращения
+        с записью в отчёт кодека. Для исправного узла проверка остаётся строгой."""
         h.stress()
         if self._nodes or self._log:
             raise MalformedError("restore: the registry already tracks the scene")
         by_name = {}
         nodes = {}
+        retired = set()
+        missing = []
         for nd, names in per_node.items():
-            geom = _geometry(nd.payload) if nd.payload is not None and is_geometry(nd.payload) else None
+            h.stress()
+            h.stress_amount(len(names) / 64)
+            h.charge(160 * len(names))
+            geom = _geometry(nd.payload, h) if nd.payload is not None and is_geometry(nd.payload) else None
             if geom is None:
                 raise MalformedError("restore: names on node %r without geometry" % nd.name)
             ids = face_ids(geom)
             h.stress_amount(len(ids) / 256.0)
+            h.charge(96 * len(ids))
             have = set(ids)
+            issue = next((d for d in getattr(nd.payload, "_diags", ())
+                          if d.status in ("skipped", "failed")), None)
+            kept = {}
             for fid, nm in names.items():
-                if fid not in have:
-                    raise MalformedError("restore: node %r has no face %r" % (nd.name, fid))
-                if nm in by_name:
+                if nm in by_name or nm in retired:
                     raise MalformedError("restore: name %r issued twice" % nm)
                 try:
                     num = number_of(nm)
@@ -361,17 +371,29 @@ class NameRegistry:
                     raise MalformedError("restore: %r is not an alphabet name" % nm) from None
                 if not (0 < num <= counter):
                     raise MalformedError("restore: name %r beyond the counter %d" % (nm, counter))
+                if fid not in have:
+                    if on_stale is None or issue is None:
+                        raise MalformedError("restore: node %r has no face %r" % (nd.name, fid))
+                    retired.add(nm)
+                    continue
                 by_name[nm] = (nd.id, fid)
+                kept[fid] = nm
             st = _NodeState(nd)
             st.geom = geom
             st.material = nd.material
             st.faces = list(ids)
-            st.names = dict(names)
+            st.names = kept
+            if len(kept) != len(names):
+                on_stale("face names on %r" % nd.name,
+                         "%d stale names retired, history retained: %s" % (len(names) - len(kept), issue))
+                missing.extend((st, fid) for fid in ids if fid not in kept)
             nodes[nd.id] = st
         self.counter = counter
         self._materials = dict(materials)
         self._nodes = nodes
         self._by_name = by_name
+        for st, fid in missing:
+            st.names[fid] = self._issue(st.node.id, fid)
         return self
 
     def mark(self):
@@ -439,7 +461,7 @@ class NameRegistry:
                 st = self._nodes[nd.id] = _NodeState(nd)
                 self._log.append({"kind": "node_created", "node": nd.name, "node_id": nd.id})
                 self._dirty.add(nd.id)
-            geom = _geometry(nd.payload)
+            geom = _geometry(nd.payload, h)
             if geom is not st.closed_of:                   # замкнутость — объявленная или по обходу геометрии
                 dec = expected_closed(nd.payload)
                 st.closed = dec if dec is not None else _digest_of(geom, h)[0].closed

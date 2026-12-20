@@ -74,3 +74,31 @@ class BlenderCommandStand(ShellStandCase):
                 text = self.text_of(await self.call(line, 'blender, head', paths=f'{self.work} rw'))
                 self.assertIn(f'[exit code: {code}]', text, text)
                 self.assertIn(piece, text, text)
+
+    async def test_file_hints_match_available_readers(self):
+        for ext, method in (('obj', 'm3d.import_file'), ('dxf', 'm3d.import_file'), ('fbx', 'Convert to GLB')):
+            name = 'part.' + ext
+            self.put(name, b'file')
+            text = self.text_of(await self.call(f'blender -b {self.work}/{name}', 'blender', paths=f'{self.work} rw'))
+            self.assertIn('[exit code: 1]', text)
+            self.assertIn(method, text)
+            self.assertNotIn('import_scene.gltf', text)
+
+    async def test_cad_inputs_point_to_their_own_loaders(self):
+        m = importlib.import_module(f'modules.{GRAPHICS}.lib.micro3d')
+        scene = m.Scene(unit=.001)
+        scene.add_body(m.CADBody(stack=[
+            m.SketchFeature("sk", entities=m.rect(0, 0, 40, 30)),
+            m.Extrude(10, name="base"),
+            m.Hole(m.faces(name="base.end"), [(0, 0)], 4)]), name="plate")
+        sat = m.encode_sat(scene)
+        for ext, data, method in (('sat', sat.files[sat.main], 'm3d.import_file'),
+                                  ('m3d', m.encode_m3d(scene), 'm3d.load')):
+            with self.subTest(ext=ext):
+                name = 'plate.' + ext
+                self.put(name, data)
+                text = self.text_of(await self.call(f'blender {self.work}/{name}', 'blender', paths=f'{self.work} rw'))
+                self.assertIn('[exit code: 1]', text, text)
+                self.assertIn(method + '(', text, text)
+                with open(os.path.join(self.work, name), 'rb') as src:
+                    self.assertEqual(src.read(), data)

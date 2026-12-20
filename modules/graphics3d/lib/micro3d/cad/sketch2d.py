@@ -61,8 +61,15 @@ class Arc2:
         self.construction = bool(construction)
 
     def point(self, t):
-        a = self.a0 + (self.a1 - self.a0) * t
-        return (self.c[0] + self.r * math.cos(a), self.c[1] + self.r * math.sin(a))
+        a = self.a1 if t == 1 else self.a0 + (self.a1 - self.a0) * t
+        # A specified quarter turn is exact in the sketch convention.
+        # Never round a neighbouring angle to the same endpoint.
+        if t in (0, 1) and math.isfinite(a) and not math.remainder(a, math.pi/2):
+            k = int(round(math.remainder(a, math.tau)/(math.pi/2)))
+            x, y = ((1,0), (0,1), (-1,0), (0,-1))[k % 4]
+        else:
+            x, y = math.cos(a), math.sin(a)
+        return self.c[0] + self.r*x, self.c[1] + self.r*y
 
     def ends(self):
         return self.point(0.0), self.point(1.0)
@@ -145,17 +152,16 @@ _ALLOWED = (Seg2, Arc2, Circle2)
 class Sketch:
     """Эскиз: плоскость + список 2D-сущностей (§3.4).
 
-    Контуры собираются при apply и кэшируются (§3.5) — здесь только хранение и хелперы.
+    Контуры строятся из текущих сущностей при каждом применении построения.
     """
 
-    __slots__ = ("name", "plane", "entities", "tol_sketch", "_contours")
+    __slots__ = ("name", "plane", "entities", "tol_sketch")
 
     def __init__(self, name, plane, entities=None, tol_sketch=TOL_SKETCH):
         self.name = name
         self.plane = plane
         self.entities = []
         self.tol_sketch = float(tol_sketch)
-        self._contours = None
         for e in (entities or ()):
             self.add(e)
 
@@ -167,7 +173,6 @@ class Sketch:
                 hint="allowed: Seg2, Arc2, Circle2; there are no ellipses or splines — use slot() for slots, the Poly "
                      "floor for ellipses/splines")
         self.entities.append(e)
-        self._contours = None       # кэш контуров протух
         return self
 
     def extend(self, items):

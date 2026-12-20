@@ -12,6 +12,7 @@
 """
 import math
 
+from .datums import face_center as _face_center
 from ..core.errors import (MalformedError, UnsupportedError, CODE_SELECTOR_EMPTY,
                                  CODE_SELECTOR_AMBIGUOUS)
 from ..core.linalg import Vec3
@@ -20,21 +21,6 @@ from ..brep.query import _point_in_trimmed_face
 
 def _v(p):
     return p if isinstance(p, Vec3) else Vec3(*p)
-
-
-def _face_center(face):
-    """Центр грани: у круглой (одно замкнутое ребро) — центр окружности, иначе среднее вершин."""
-    lp = face.outer_loop()
-    if lp is not None and len(lp.coedges) == 1:
-        e = lp.coedges[0].edge
-        c = getattr(getattr(e, "curve", None), "center", None)
-        if c is not None:
-            return _v(c)
-    vs = [ce.start_vertex().point for l in face.loops for ce in l.coedges]
-    if not vs:
-        return Vec3(0, 0, 0)
-    n = float(len(vs))
-    return Vec3(sum(v.x for v in vs) / n, sum(v.y for v in vs) / n, sum(v.z for v in vs) / n)
 
 
 def _face_normal(face):

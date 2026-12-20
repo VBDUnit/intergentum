@@ -15,6 +15,7 @@ import base64 as _b64
 import lzma as _lzma
 
 from ..core.linalg import (Vec3)
+from ..core.errors import CoreGapError
 from .surface import _surface_center
 
 
@@ -136,23 +137,31 @@ def _plane_sphere_conic(plane, sphere):
     return Conic.circle(center, radius, n, u, v)
 
 
+def _plane_cylinder_sections(plane, cyl):
+    """The axial plane gives zero, one or two generators."""
+    n,w = plane.normal,cyl.axis
+    if abs(n.dot(w)) >= 1e-9:
+        return [_plane_cylinder_conic(plane,cyl)]
+    d = (cyl.origin-plane.origin).dot(n)
+    r = cyl.radius
+    if abs(d) > r+1e-12:
+        return [Conic.empty()]
+    foot = cyl.origin-n*d
+    if abs(d) >= r-1e-12:
+        return [Conic.line(foot,w)]
+    offset = w.cross(n)*math.sqrt((r-d)*(r+d))
+    return [Conic.line(foot-offset,w), Conic.line(foot+offset,w)]
+
+
 def _plane_cylinder_conic(plane, cyl):
-    """
-    Плоскость ∩ цилиндр (C-4.1): ⟂ оси → окружность (r); наклон → эллипс (малая r, большая
-    r/|cosα|, cosα=n·w); ∥ оси → прямые (0/1/2 по расстоянию оси до плоскости).
-    """
-    n = plane.normal
-    w = cyl.axis; r = cyl.radius; B = cyl.origin
+    """Single-conic clients cannot select one of two generators implicitly."""
+    n,w,r,B = plane.normal,cyl.axis,cyl.radius,cyl.origin
     cos_a = n.dot(w)
-    if abs(cos_a) < 1e-9:
-        # плоскость ∥ оси → прямые: расстояние от оси до плоскости
-        d = (B - plane.origin).dot(n)                 # знаковое расстояние точки оси
-        if abs(d) > r + 1e-12:
-            return Conic.empty()
-        # прямая(-ые) вдоль оси, смещённые в плоскости. Упрощённо — одна прямая при касании.
-        # (полная пара прямых — редкий случай, вернём касательную линию по центру)
-        foot = B - n * d
-        return Conic.line(foot, w)
+    if abs(cos_a)<1e-9:
+        result = _plane_cylinder_sections(plane,cyl)
+        if len(result)!=1:
+            raise CoreGapError("the axial cylinder section has two generators")
+        return result[0]
     # центр сечения: точка оси на плоскости. t = (O−B)·n / (w·n)
     t = (plane.origin - B).dot(n) / cos_a
     center = B + w * t
@@ -274,18 +283,11 @@ def _plane_plane_line(p1, p2):
     """Плоскость ∩ плоскость = прямая (направление = n1×n2). Параллельные → пусто."""
     d = p1.normal.cross(p2.normal)
     dl = d.length()
-    if dl < 1e-12:
-        return [Conic.empty()]                        # параллельны
-    d = d * (1.0 / dl)
-    # точка на прямой: решаем систему (p−o1)·n1=0, (p−o2)·n2=0, вдоль d=0
-    n1 = p1.normal; n2 = p2.normal
-    h1 = p1.origin.dot(n1); h2 = p2.origin.dot(n2)
-    # p = c1·n1 + c2·n2 (в плоскости ⟂ d); решаем 2×2
-    n1n1 = n1.dot(n1); n1n2 = n1.dot(n2); n2n2 = n2.dot(n2)
-    det = n1n1 * n2n2 - n1n2 * n1n2
-    if abs(det) < 1e-18:
+    if dl <= 32*math.ulp(1.):
         return [Conic.empty()]
-    c1 = (h1 * n2n2 - h2 * n1n2) / det
-    c2 = (h2 * n1n1 - h1 * n1n2) / det
-    point = n1 * c1 + n2 * c2
+    # Work in the first plane's local frame. Evaluating 1 - dot(n1,n2)^2
+    # rounds to zero for nearly parallel normals long before the cross does.
+    d = d * (1.0 / dl)
+    step = (p2.origin-p1.origin).dot(p2.normal)/dl
+    point = p1.origin + d.cross(p1.normal)*step
     return [Conic.line(point, d)]

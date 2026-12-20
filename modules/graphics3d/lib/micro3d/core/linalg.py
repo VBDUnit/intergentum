@@ -181,6 +181,12 @@ class Mat4:
     def __init__(self, m=None):
         self.m = tuple(m) if m is not None else _IDENTITY16
 
+    @property
+    def reflected(self):
+        """Whether baking this affine transform reverses face orientation."""
+        a, b, c, _, d, e, f, _, g, h, i = self.m[:11]
+        return a*(e*i - f*h) - b*(d*i - f*g) + c*(d*h - e*g) < 0
+
     @staticmethod
     def identity():
         return Mat4(_IDENTITY16)

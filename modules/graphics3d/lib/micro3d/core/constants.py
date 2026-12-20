@@ -78,7 +78,7 @@ _KINDS = (KIND_SPLINE, KIND_POLY, KIND_MESH, KIND_BODY)
 class Payload:
     """Что течёт по стеку: тип + данные. BODY несёт BRep + именованные построения."""
 
-    __slots__ = ("kind", "data")
+    __slots__ = ("kind", "data", "notice")
 
     def __init__(self, kind, data):
         if kind not in _KINDS:
@@ -86,6 +86,7 @@ class Payload:
                                  % (kind, ", ".join(_KINDS)))
         self.kind = kind
         self.data = data
+        self.notice = None  # optional diagnostic of this evaluation only
 
     def __repr__(self):
         return "Payload(%s, %s)" % (self.kind, type(self.data).__name__)

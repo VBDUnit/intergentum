@@ -23,6 +23,7 @@ from ..mesh.geometry import (Mesh, PolyMesh, _KernelGeometry)
 from ..mesh.sets import (LineSet, PointSet)
 from ..core.axes import (Axes)
 from ..core.linalg import (Vec3, as_quat, as_vec3)
+from .proximity import PairCache, world_sources
 from .cameras import (Camera, PerspectiveCamera, view_rotation)
 from .lights import (Light, PointLight)
 from .entity import (Constraint, Empty, LookAtConstraint, _shadow_flags, Node, SceneObject, _NODE_BYTES, _scene_op, is_geometry)
@@ -30,7 +31,7 @@ from .factory import (_geom_bytes)
 from .names import (NameRegistry)
 from .track import (track as _track)
 from .check import (CheckSettings, SceneCheck, emit as _emit_findings)
-from .measure import contacts as _contacts, gap as _gap, measure as _measure
+from .measure import contacts as _contacts, gap as _gap, is_solid as _is_solid, measure as _measure
 from .sense import settle as _settle
 from ..mesh.surfaces import (SurfaceSettings, ensure_surfaces as _ensure_surfaces)
 from .modify import (boolean as _boolean, modify as _modify)
@@ -55,9 +56,9 @@ class Scene:
       - рендер/декод/энкод — свои процессы (заводят существо внутри).
     """
 
-    __slots__ = ("_axes", "_active_h", "_live_bytes", "_limits", "root", "_next_id", "_next_salt",
+    __slots__ = ("__weakref__", "_axes", "_active_h", "_live_bytes", "_limits", "root", "_next_id", "_next_salt",
                  "node_count", "_active_camera", "unit", "_environment", "_fonts", "_names", "_check",
-                 "_check_sig", "_surfaces", "auto_exposure", "exposure_compensation", "_postprocess")
+                 "_check_sig", "_pairs", "_prepared", "_last_check", "_surfaces", "auto_exposure", "exposure_compensation", "_postprocess")
 
     def __init__(self, limits=None, unit=1.0, up="Y", *, _h=None):
         """unit — метров в одной единице сцены (1.0 — метры, как glTF; 0.001 — мм). Читает его
@@ -89,6 +90,9 @@ class Scene:
         self._fonts = FontLibrary()            # шрифты сцены (АРХ §24): лениво пустая, одна на сцену
         self._names = NameRegistry()           # короткие имена граней и журнал дельты (АРХ §23)
         self._check = CheckSettings()          # механическая проверка (ТЗ_MVP М2): по умолчанию ВКЛ
+        self._prepared = None
+        self._last_check = None
+        self._pairs = PairCache()
         self._check_sig = None                 # подпись сцены последней проверки рендера
         self._surfaces = SurfaceSettings()     # поверхности (ТЗ_MVP М3): угол — вкл, 30°
         # построение корня — тоже процесс (разовый)
@@ -147,9 +151,9 @@ class Scene:
         вершина). Генератор/Mesh — схлопывается в PolyMesh (событие `collapsed`); CAD — отказ."""
         return _modify(self, node, op, faces=faces, edges=edges, vertices=vertices)
 
-    def boolean(self, a, b, op="union"):
-        """Булеан узлов в мире (ТЗ_MVP М4): результат в `a`, `b` убран; CAD∘CAD — фича `Boolean`."""
-        return _boolean(self, a, b, op)
+    def boolean(self, a, b, op="union", *, as_mesh=False):
+        """Булеан узлов в мире (ТЗ_MVP М4): результат в `a`, `b` убран; as_mesh=True явно снимает историю CAD."""
+        return _boolean(self, a, b, op, as_mesh=as_mesh)
 
     @property
     def surfaces(self):
@@ -171,11 +175,28 @@ class Scene:
         `tol_rel`, `rule(код).enabled` и пороги, `ignore(узел, код)`. Хранятся в `.m3d`."""
         return self._check
 
+    @_contextlib.contextmanager
+    def _diagnostic_pass(self):
+        """Share transient world geometry only across adjacent read-only operations."""
+        with self._process() as h:
+            previous = self._prepared
+            if previous is None:
+                self._prepared = {}
+            try:
+                yield h
+            finally:
+                self._prepared = previous
+
     def check_scene(self, camera=None, aspect=None):
         """Механическая проверка сцены сейчас (ТЗ_MVP М2) → [Finding]; находки важности `warning` —
         предупреждения (`CheckWarning`). Выключена (`check.enabled = False`) — пусто."""
         with self._process() as h:
             return _emit_findings(SceneCheck(self, camera, aspect).run(h))
+
+    def is_solid(self, node):
+        """Проверить построения и замкнутость ориентированного тела без интегрирования."""
+        with self._process() as h:
+            return _is_solid(self, node, h)
 
     def measure(self, node):
         """Меры тела узла в мире (АРХ_МЕРЫ_И_СМЫСЛ §5) → `Measures`: замкнуто ли (и сколько открытых рёбер),
@@ -192,24 +213,28 @@ class Scene:
         with self._process() as h:
             return _gap(self, a, b, h, volume=volume)
 
-    def contacts(self, volume="sample"):
+    def contacts(self, volume="sample", *, nodes=None):
         """Все касания, пересечения и вложения тел сцены → [`Contact`] (какие детали стыкуются)."""
         with self._process() as h:
-            return _contacts(self, h, volume=volume)
+            return _contacts(self, h, volume=volume, nodes=nodes)
 
     def _render_check(self, camera_node, aspect):
         """Проверка перед кадром (`Renderer.render`): правила геометрии — раз на ревизию сцены
-        (подпись: id узла, объект геометрии, мировая матрица), правила вида — раз на камеру/аспект
+        (учитываются буферы сетки, мировые матрицы, иерархия и настройки), правила вида — раз на камеру/аспект
         (`_Rule.view`, по габаритам — дёшево). Смена одной камеры не гонит мировые треугольники."""
         st = self._check
         if not (st.enabled and st.on_render):
+            self._check_sig = None
             return None
-        geo = []
-        for nd in self.iter_nodes():
-            if nd.payload is not None and is_geometry(nd.payload):
-                g = getattr(nd.payload, "mesh", nd.payload)
-                geo.append((nd.id, id(g), nd.world_matrix().m))
-        geo = tuple(geo)
+        with self._diagnostic_pass() as h:
+            sources = world_sources(self, h)
+            h.charge(8192 + len(st._ignored) * 256)
+            geo = (self._pairs.revision, self.unit, st.as_dict(),
+                   tuple((n.id, n.name, n.color_salt, n.parent.id, n.parent.name, n.parent.color_salt)
+                         for n, *_ in sources))
+            return self._check_frame(geo, camera_node, aspect)
+
+    def _check_frame(self, geo, camera_node, aspect):
         optical = getattr(camera_node, "payload", None)
         if not isinstance(optical, Camera):
             view = None
@@ -316,11 +341,10 @@ class Scene:
     def edit(self):
         """Сессия правок как контекст-менеджер (§8.1): `with scene.edit() as e: ...`.
         Одно существо на всю пачку; умирает на выходе даже при исключении."""
-        h = self.begin_editing()
-        try:
+        # Context-managed child commands join the enclosing edit. The
+        # explicit begin/end API still requires an exclusive pair.
+        with self._process():
             yield self
-        finally:
-            self.end_editing()
 
     # ——— внутреннее ———————————————————————————————————————————————————————————
 
@@ -360,8 +384,31 @@ class Scene:
         except MemoryError:
             raise MemoryExceededError("%s: allocation failed" % what)
 
+    @_contextlib.contextmanager
+    def appending(self, parent):
+        """Guard an append-only import. Only new branches may be edited in this block."""
+        if getattr(parent, "_scene", None) is not self:
+            raise MalformedError("append: parent belongs to another scene")
+        start = len(parent.children)
+        saved = (self._next_id, self._next_salt, self.node_count, self._live_bytes - self._pairs.size,
+                 self._active_camera, self._last_check)
+        done = False
+        try:
+            with self._process() as h, h.transaction():
+                yield
+            done = True
+        finally:
+            if not done:
+                # The process may already be out of budget. Roll back without evaluating geometry.
+                del parent.children[start:]
+                self._next_id, self._next_salt, self.node_count, base, self._active_camera, self._last_check = saved
+                self._live_bytes = base + self._pairs.size
+
     def _attach(self, node, parent):
         parent = parent if parent is not None else self.root
+        residency = getattr(node.payload, "_residency", None)
+        if residency is not None:
+            residency.link(self, self.h, 1)
         node.parent = parent
         parent.children.append(node)
         return node
@@ -386,14 +433,15 @@ class Scene:
         if view is not None:
             rotation = view_rotation(view, self._axes)
         tnode = self._target_node(target)
-        n = self._mk_node(name if name is not None else obj.type_name, obj, translation, rotation, scale)
-        _shadow_flags(n, cast_shadows, receive_shadows)
-        if material is not None:
-            n.material = material
-        self._attach(n, parent)
-        self._aim(n, tnode, target)
-        obj.on_added(self, n)
-        return n
+        with self.appending(parent or self.root):
+            n = self._mk_node(name if name is not None else obj.type_name, obj, translation, rotation, scale)
+            _shadow_flags(n, cast_shadows, receive_shadows)
+            if material is not None:
+                n.material = material
+            self._attach(n, parent)
+            self._aim(n, tnode, target)
+            obj.on_added(self, n)
+            return n
 
     @_scene_op
     def add_mesh_buffers(self, positions, vertex_count, indices, triangle_count,
@@ -403,7 +451,7 @@ class Scene:
         """
         Принять УЖЕ выделенные (под кортизолом) буферы — для декодеров и построителей,
         без копии. `smoothing` — маски групп сглаживания (третий элемент, который
-        возвращают extrude/revolve/sweep); без них нормали усредняются по всем граням.
+        возвращают extrude/revolve/sweep). Без масок и заданных нормалей грани плоские.
         `material_id` — номер под-материала на треугольник (для MultiMaterial, P0).
         """
         mesh = Mesh(positions, vertex_count, indices, triangle_count,
@@ -660,7 +708,10 @@ class Scene:
         geom_freed = 0
         for nd in nodes:
             if isinstance(nd.payload, SceneObject):
-                nd.payload.on_removed(self, nd)          # протокол размещения (АРХ_СЦЕНА_API §2)
+                nd.payload.on_removed(self, nd)
+                residency = getattr(nd.payload, "_residency", None)
+                if residency is not None:
+                    residency.link(self, self.h, -1)          # протокол размещения (АРХ_СЦЕНА_API §2)
             if isinstance(nd.payload, _KernelGeometry):
                 geom_freed += _geom_bytes(nd.payload)   # буферы умерли → кортизол вниз
             nd.parent = None

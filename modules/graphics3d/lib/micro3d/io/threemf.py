@@ -19,11 +19,12 @@ import xml.etree.ElementTree as _ET
 from ..core.colorspace import linear_to_srgb8
 from ..core.errors import DecodeError, MalformedError, UnsupportedError
 from ..core.linalg import Mat4, Quat, Vec3, _mat3_to_quat
+from .common import import_scale, mesh_export_nodes, require_faces
 from .common import Format, ImportResult, Report, as_bytes, file_frame, register, unchecked_groups
 from .zipc import read_zip, unpack, write_zip
 from ..materials.material import MultiMaterial, StandardMaterial
 from ..mesh.geometry import PolyMesh
-from ..scene.entity import Empty, _geom_nodes, _proc_fn
+from ..scene.entity import Empty, _proc_fn
 from ..scene.scene import Scene
 
 NS = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
@@ -109,7 +110,7 @@ def decode_3mf(data, scene=None, name="3mf", limits=None, parent=None):
     fresh = scene is None
     if fresh:
         scene = Scene(limits)
-    with scene._process():
+    with scene.appending(parent if parent is not None else scene.root):
         h = scene.h
         rep = Report()
         h.stress_amount(len(data) / 4096.0)
@@ -136,8 +137,7 @@ def decode_3mf(data, scene=None, name="3mf", limits=None, parent=None):
             raise MalformedError("3MF: units %r" % unit)
         if fresh:
             scene.unit = _UNITS[unit]
-        else:
-            rep.note("file units %s — the scene keeps its own units (scale not applied)" % unit)
+        factor = import_scale(rep, "3MF", _UNITS[unit], scene)
         res = root.find(_Q + "resources")
         if res is None:
             raise MalformedError("3MF: no resources")
@@ -155,7 +155,8 @@ def decode_3mf(data, scene=None, name="3mf", limits=None, parent=None):
             else:
                 rep.skip("resource %s" % el.tag.replace(_Q, ""), "3MF extension is not supported")
         f = file_frame(rep, "3MF", "Z", scene.axes)           # 3MF — Z вверх по спецификации (АРХ_ОСИ §5)
-        top = scene.add(Empty(name), parent, name, rotation=None if f.identity else f.quat)
+        top = scene.add(Empty(name), parent, name, rotation=None if f.identity else f.quat,
+                        scale=(factor,) * 3)
         build = root.find(_Q + "build")
         if build is None:
             raise MalformedError("3MF: no build")
@@ -266,7 +267,7 @@ def _hex(c):
 
 
 @_proc_fn
-def encode_3mf(scene, node=None, unit=None):
+def encode_3mf(scene, node=None, unit=None, *, report=None):
     """Меши поддерева → байты 3MF: объект на узел (треугольники в МИРОВЫХ координатах сцены, Y → Z
     вверх), базовые материалы — цвет base_color; единицы — из `Scene.unit` (или `unit=`)."""
     h = scene.h
@@ -276,7 +277,7 @@ def encode_3mf(scene, node=None, unit=None):
     if rep_unit not in _UNITS:
         raise MalformedError("encode_3mf: unit — %s" % ", ".join(_UNITS))
     k = scene.unit / _UNITS[rep_unit]
-    nodes = _geom_nodes(scene, node)
+    nodes = mesh_export_nodes(scene, node, "3MF", report)
     out = ['<?xml version="1.0" encoding="UTF-8"?>',
            '<model unit="%s" xml:lang="en-US" xmlns="%s">' % (rep_unit, NS), "<resources>"]
     bases, bidx = [], {}
@@ -284,6 +285,7 @@ def encode_3mf(scene, node=None, unit=None):
     for nd in nodes:
         h.stress()
         tm = nd.payload.to_mesh(h)
+        require_faces(tm.triangle_count, "3MF", nd)
         W = nd.world_matrix()
         mat = nd.material
         tri_mat = None
@@ -305,7 +307,7 @@ def encode_3mf(scene, node=None, unit=None):
                 bc = (0.8, 0.8, 0.8, 1.0)
             out.append('<base name="%s" displaycolor="%s"/>' % (_esc(mm.name), _hex(bc)))
         out.append("</basematerials>")
-    f = file_frame(Report(), "3MF", "Z", scene.axes, export=True)     # сцена → Z вверх (3MF); отчёта у кодека нет
+    f = file_frame(report if report is not None else Report(), "3MF", "Z", scene.axes, export=True)
     for i, (nd, tm, W, tri_mat) in enumerate(objs):
         out.append('<object id="%d" name="%s" type="model"><mesh><vertices>' % (i + 2, _esc(nd.name)))
         P = tm.positions
@@ -315,8 +317,9 @@ def encode_3mf(scene, node=None, unit=None):
             out.append('<vertex x="%r" y="%r" z="%r"/>' % (x * k, y * k, z * k))       # оси сцены → Z вверх
         out.append("</vertices><triangles>")
         I = tm.indices
+        flip = int(W.reflected)
         for t in range(tm.triangle_count):
-            a = '<triangle v1="%d" v2="%d" v3="%d"' % (I[3 * t], I[3 * t + 1], I[3 * t + 2])
+            a = '<triangle v1="%d" v2="%d" v3="%d"' % (I[3 * t], I[3 * t + 1 + flip], I[3 * t + 2 - flip])
             if tri_mat is not None:
                 a += ' pid="1" p1="%d"' % bidx[id(tri_mat[t])]
             out.append(a + "/>")

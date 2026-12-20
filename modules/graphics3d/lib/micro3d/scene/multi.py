@@ -20,6 +20,7 @@ from ..materials.material import (DEFAULT_MATERIAL)
 from ..mesh.table import (PropertyTable, concat_tables)
 from ..mesh.faceid import (face_ids, salted_face_id)
 from ..mesh.geometry import (Mesh, corner_column)
+from .modifiers import _Residency
 from .entity import (MeshFacade, SceneObject, _op_replace_payload, _node_kw, is_geometry)
 
 
@@ -33,7 +34,7 @@ class MultiObject(MeshFacade, SceneObject):
     attach — влить в контейнер ещё одно тело; explode — вернуть список тел обратно.
     """
     persist = ("bodies",)  # m3d: аргументы конструктора (АРХ_IO §2)
-    __slots__ = ("bodies", "_mesh", "_key")
+    __slots__ = ("bodies", "_mesh", "_key", "_residency")
     type_name = "multi"
     auto_normals = False   # тела уже несут свои нормали/группы; не пересчитываем поверх
 
@@ -56,6 +57,7 @@ class MultiObject(MeshFacade, SceneObject):
             if not is_geometry(b):
                 raise MalformedError("MultiObject: a body does not provide triangles")
         object.__setattr__(self, "bodies", bs)
+        object.__setattr__(self, "_residency", _Residency())
         object.__setattr__(self, "_mesh", None)
         object.__setattr__(self, "_key", None)
 
@@ -110,13 +112,11 @@ class MultiObject(MeshFacade, SceneObject):
             h = Homeostasis()                          # сборка — ПРОЦЕСС (§8)
         # ключ кэша — по ИСХОДНЫМ телам (id + ревизия генератора), а не по производным
         # мешам: poly-тела конвертируются в новый Mesh каждый вызов, их id нестабилен.
-        def body_key(b):
-            rev = getattr(b, "_rev", None)
-            gen = getattr(b, "_geom_dirty", None)
-            return (id(b), rev, gen, getattr(b, "_axes", None))
-        key = tuple(body_key(b) for b in self.bodies)
-        if self._key == key and self._mesh is not None:
-            return self._mesh
+        return self._residency.rebuild(h, self, self.bodies, self._combine, ("_key", "_mesh"))
+
+    def _combine(self, h, key, size):
+        if key is not None:
+            h.charge(size)
         parts = [self._body_mesh(b, h) for b in self.bodies]
         if not parts:
             raise MalformedError("MultiObject: no bodies")

@@ -9,6 +9,8 @@
 from ..cad.features import (ALL, EXCEPT, ONLY, AxisFeature, Boolean, Chamfer, Extrude, Hole,
                                   PlaneFeature, PointFeature, Revolve, SketchFeature, ToBody, ToPoly)
 from ..cad.imported import ImportedSolid
+from ..brep.topology import BRep
+from ..cad.implicit import RegionFeature, RegionBoundary
 from ..cad.select import edges, faces
 from ..cad.sketch2d import Arc2, Circle2, Seg2
 from ..core.limits import Representation
@@ -50,6 +52,7 @@ _LIST = (
     # стеки
     AutoSmooth, BevelModifier, Bend, Taper, Twist,
     PointFeature, AxisFeature, PlaneFeature, SketchFeature, Extrude, Revolve, Hole, Chamfer, Boolean, ImportedSolid,
+    RegionFeature, RegionBoundary,
     ToPoly, ToBody, ALL, ONLY, EXCEPT, faces, edges, Seg2, Arc2, Circle2,
     # камеры, лампы, связи
     PerspectiveCamera, OrthographicCamera, PanoramaCamera, FisheyeCamera,
@@ -67,6 +70,8 @@ _LIST = (
 CLASSES = {c.__name__: c for c in _LIST}
 #: класс → имя в файле
 NAME_OF = {c: n for n, c in CLASSES.items()}
+# Direct boundary records use a value codec, not the topology constructors.
+VALUE_CODECS = {BRep: RegionBoundary}
 #: общие объекты-константы библиотеки: тождество переживает круг
 CONSTANTS = {"DEFAULT_MATERIAL": DEFAULT_MATERIAL}
 #: перечисления, которые встречаются значениями

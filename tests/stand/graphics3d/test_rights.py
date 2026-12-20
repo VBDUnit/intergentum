@@ -135,6 +135,7 @@ ENUMS = {
     ('render_preview', 'projection'): ('ORTHO', 'PERSP'),
     ('render_scene', 'engine'): ('WORKBENCH', 'EEVEE', 'CYCLES', 'RAYCAST', 'RAYTRACE', 'PROGRESSIVE'),
     ('render_ascii', 'mode'): ('BRIGHTNESS', 'BLOCK', 'BLOCK5', 'BLOCK3'),
+    ('import_model', 'smoothing'): ('number', 'mask'),
     ('export_model', 'format'): ('m3d', 'glb', 'gltf', 'obj', 'stl', 'ply', '3mf', 'dxf', 'sat'),
     ('get_viewport_screenshot', 'layout'): ('frames', 'collage'),
     ('render_preview', 'layout'): ('frames', 'collage'),
@@ -152,7 +153,7 @@ KIND = {'scene': 'path', 'filepath': 'path', 'other': 'path', 'image': 'path', '
         'tolerance': 'tolerance', 'threshold': 'positive', 'strength': 'positive', 'angle': 'degrees',
         'surface_angle': 'degrees', 'closed': 'flag', 'markup': 'flag', 'hardware': 'flag', 'invert': 'flag',
         'frame': 'flag', 'visible': 'flag', 'enabled': 'flag', 'surfaces_enabled': 'flag', 'cast_shadows': 'flag',
-        'receive_shadows': 'flag'}
+        'receive_shadows': 'flag', 'as_mesh': 'flag'}
 SPECIAL = {('extrude_faces', 'amount'): 'signed', ('bevel_edges', 'amount'): 'signed',
            ('inset_faces', 'amount'): 'share', ('create_object', 'target'): 'target',
            ('get_scene_info', 'faces'): 'flag', ('get_object_info', 'face'): 'cad_document', ('delete_object', 'object_name'): 'names',

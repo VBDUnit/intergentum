@@ -96,7 +96,7 @@ class MoveVertices(PolyOperation):
         dx, dy, dz = self.offset.x, self.offset.y, self.offset.z
         for v in sel:
             p[v*3] += dx; p[v*3+1] += dy; p[v*3+2] += dz
-        pm._tri_cache = None; pm._norm_cache = None; pm._render_cache = None                    # позиции изменились → кэш триангуляции сброшен
+        pm._tri_cache = None; pm._tri_key = None; pm._render_cache = None                    # позиции изменились → кэш триангуляции сброшен
         return sel                              # топология цела → выделение то же
 
 
@@ -672,7 +672,7 @@ def _pm_adopt(dst, src):
     dst._corners = src._corners
     dst._face_cols = src._face_cols        # пересобранные грани: колонки источника потеряны —
     #                                        apply перенесёт их родословной (АРХ §23.2)
-    dst._tri_cache = None; dst._norm_cache = None; dst._render_cache = None
+    dst._tri_cache = None; dst._tri_key = None; dst._render_cache = None
 
 
 def bevel_edges(h, pm, sel, amount=0.1):

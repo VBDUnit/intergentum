@@ -5,9 +5,9 @@
 import math
 
 from ..core.errors import UnsupportedError
-from ..geom.curve import Circle, Line
+from ..geom.curve import Circle, CylinderSection, Ellipse, Line, _at_parameter
 from ..geom.surface import ConeSurface, CylinderSurface, PlaneSurface
-from .query import _edge_geom
+from .query import _edge_geom, _wall_turn
 from .topology import BCoEdge, BLoop
 
 
@@ -55,7 +55,7 @@ def _check_edge(edge, tol):
         _require(line is not None and math.isfinite(line[4]) and line[4] > tol,
                  "degenerate straight edge")
         return
-    _require(type(c) in (Line, Circle), "unsupported edge curve %s" % type(c).__name__)
+    _require(type(c) in (Line, Circle, Ellipse), "unsupported edge curve %s" % type(c).__name__)
     _require(edge.t0 is not None and edge.t1 is not None, "edge has no trim interval")
     span = edge.t1 - edge.t0
     _require(math.isfinite(span) and span > 0,
@@ -64,16 +64,20 @@ def _check_edge(edge, tol):
         _require(edge.v_start is not edge.v_end and span > tol
                  and abs(c.direction.length() - 1) <= _RESNOR, "degenerate straight edge")
     else:
-        _require(math.isfinite(c.radius) and c.radius > tol and abs(c.u_dir.length() - 1) <= _RESNOR
+        major, minor = (c.radius, c.radius) if type(c) is Circle else (c.semi_u, c.semi_v)
+        _require(all(math.isfinite(r) and r > tol for r in (major, minor))
+                 and abs(c.u_dir.length() - 1) <= _RESNOR
                  and abs(c.v_dir.length() - 1) <= _RESNOR
-                 and abs(c.axis.length() - 1) <= _RESNOR
-                 and _circle_axis(c).cross(c.axis).length() <= _RESNOR
-                 and abs(c.u_dir.dot(c.v_dir)) <= _RESNOR, "invalid circle frame or radius")
+                 and abs(c.u_dir.dot(c.v_dir)) <= _RESNOR, "invalid conic frame or radii")
+        if c.axis is not None:
+            _require(abs(c.axis.length() - 1) <= _RESNOR
+                     and _circle_axis(c).cross(c.axis).length() <= _RESNOR, "invalid conic normal")
         closed = edge.v_start is edge.v_end
-        _require(abs(span - _TAU) <= _RESNOR if closed else tol < c.radius * min(span, _TAU - span),
-                 "circle interval does not match its endpoint topology")
-    _require((c.point(edge.t0) - edge.v_start.point).length() <= tol
-             and (c.point(edge.t1) - edge.v_end.point).length() <= tol,
+        _require(abs(span - _TAU) <= _RESNOR if closed else
+                 span < _TAU and (edge.v_end.point - edge.v_start.point).length() > tol,
+                 "conic interval does not match its endpoint topology")
+    _require(_at_parameter(c,edge.t0,edge.v_start.point,tol)
+             and _at_parameter(c,edge.t1,edge.v_end.point,tol),
              "edge curve misses its topological endpoints")
 
 
@@ -84,7 +88,8 @@ def _plane_loop_area(face, loop, tol, h):
     origin = loop.coedges[0].start_vertex().point
     signed_area = 0.0
     for ce in loop.coedges:
-        h.stress()
+        if h is not None:  # loop_verdict is batched by normalization / validation
+            h.stress()
         edge = ce.edge
         a, b = edge.v_start.point, edge.v_end.point
         _require(abs((a - surf.origin).dot(normal)) <= tol, "boundary vertex is off the face plane")
@@ -94,6 +99,14 @@ def _plane_loop_area(face, loop, tol, h):
                      and normal.cross(c.axis).length() <= _RESNOR, "circle is off the face plane")
             area = (c.center - origin).cross(b - a).dot(normal)
             area += c.radius * c.radius * (edge.t1 - edge.t0) * _circle_axis(c).dot(normal)
+        elif type(c) is Ellipse:
+            _require(abs((c.center - surf.origin).dot(normal)) <= tol
+                     and max(abs(c.u_dir.dot(normal)),abs(c.v_dir.dot(normal))) <= _RESNOR,
+                     "ellipse is off the face plane")
+            area = (c.center-origin).cross(b-a).dot(normal)
+            area += c.semi_u*c.semi_v*(edge.t1-edge.t0)*_circle_axis(c).dot(normal)
+        elif c is not None and type(c) is not Line:
+            raise AnalyticBoundaryError("unsupported planar boundary curve")
         else:
             area = (a - origin).cross(b - origin).dot(normal)
         signed_area += area if ce.orientation == face.orientation else -area
@@ -138,39 +151,101 @@ def _rim_forward(ce, axis, forward):
     return (_circle_axis(ce.edge.curve).dot(axis) > 0) == (ce.orientation == forward)
 
 
-def _cylinder_loops(face, tol):
-    """Circumferential rims and axial boundaries, including artificial full-turn seams."""
+def _physical_cycles(face, h):
+    """Quotient a periodic chart by its paired cut edges, without editing the shell."""
+    count = sum(len(loop.coedges) for loop in face.loops)
+    h.charge(240 * count)
+    boundary = {}
+    cuts = set()
+    for loop in face.loops:
+        for ce in loop.coedges:
+            h.stress()
+            if ce.mate is not None and ce.mate.loop is not None and ce.mate.loop.face is face:
+                _require(ce.mate.mate is ce and ce.mate.edge is ce.edge
+                         and ce.mate.orientation != ce.orientation, "invalid paired seam")
+                cuts.add(ce)
+            else:
+                boundary[ce] = None
+    cycles = []
+    for start in tuple(boundary):
+        if start not in boundary:
+            continue
+        cycle = []
+        ce = start
+        while True:
+            h.stress()
+            _require(ce in boundary, "self-intersecting chart boundary")
+            del boundary[ce]
+            cycle.append(ce)
+            following = ce.next
+            while following in cuts:
+                h.stress()
+                cuts.remove(following)
+                following = following.mate.next
+            _require(following.start_vertex() is ce.next.start_vertex(), "disconnected chart cut")
+            if following is start:
+                break
+            ce = following
+        cycles.append(cycle)
+    _require(cycles and not cuts, "seam without a physical boundary")
+    return cycles
+
+
+def _on_cylinder(s, e, tol):
+    """Certify the entire support, including arcs that share just their endpoints."""
+    c = e.curve
+    if type(c) is Line:
+        _require(c.direction.cross(s.axis).length() <= _RESNOR
+                 and (e.t1 - e.t0) * c.direction.cross(s.axis).length() <= tol
+                 and all(abs(s._radial(v.point).length() - s.radius) <= tol
+                         for v in (e.v_start, e.v_end)), "invalid axial boundary")
+        return
+    _require(type(c) in (Circle, Ellipse), "unsupported cylinder boundary")
+    a, b = (c.radius, c.radius) if type(c) is Circle else (c.semi_u, c.semi_v)
+    p = s._radial(c.center)
+    u = (c.u_dir - s.axis * c.u_dir.dot(s.axis)) * a
+    v = (c.v_dir - s.axis * c.v_dir.dot(s.axis)) * b
+    # Sum of absolute Fourier coefficients bounds the squared radial error
+    # for every parameter, even on very short or nearly tangent trims.
+    uu, vv = u.dot(u), v.dot(v)
+    error = (abs(p.dot(p) + .5 * (uu + vv) - s.radius * s.radius)
+             + 2 * (abs(p.dot(u)) + abs(p.dot(v))) + .5 * abs(uu - vv) + abs(u.dot(v)))
+    _require(math.isfinite(error) and error <= tol * (2 * s.radius - tol), "rim is off the cylinder")
+
+
+def _cylinder_loops(face, tol, h):
     s = face.surface
     _require(s.radius > tol and math.isfinite(s.radius), "degenerate cylinder radius")
-    rims, sides = _round_trim(face.loops, "cylinder")
-    for ce in sides:
-        _require(ce.edge.curve.direction.cross(s.axis).length() <= _RESNOR,
-                 "cylinder side does not follow the axis")
-
-    def height(ce):
-        return (ce.edge.curve.center - s.origin).dot(s.axis)
-
-    rims.sort(key=height)
-    _require(height(rims[1]) - height(rims[0]) > tol, "coincident cylinder rims")
-    spans = []
-    for ce, forward in zip(rims, (face.orientation, not face.orientation)):
-        e = ce.edge
-        c = e.curve
-        _require(s._radial(c.center).length() <= tol and abs(c.radius - s.radius) <= tol
-                 and c.axis.cross(s.axis).length() <= _RESNOR, "rim is off the cylinder")
-        _require(_rim_forward(ce, s.axis, forward), "cylinder rim has inconsistent winding")
-        spans.append(e.t1 - e.t0)
-    _require(abs(spans[0] - spans[1]) * s.radius <= tol, "cylinder rim arcs have different sweeps")
-
-    # ACIS represents a full cylinder with two circular loops. A repeated axial
-    # edge internal to this face serves only to connect the loops in micro3d.
-    full = all(ce.edge.v_start is ce.edge.v_end for ce in rims)
-    if full:
-        _require(not sides or (sides[0].edge is sides[1].edge and sides[0].mate is sides[1]),
-                 "full cylindrical side has an ambiguous seam")
-        return [(ce,) for ce in rims]
-    _require(sides and sides[0].edge is not sides[1].edge, "unbounded or ambiguous partial cylinder")
-    return [face.loops[0].coedges]
+    for loop in face.loops:
+        for ce in loop.coedges:
+            h.stress()
+            _on_cylinder(s, ce.edge, tol)
+    cycles = _physical_cycles(face, h)
+    # Opposite winding cycles bound one band. A contractible outer cycle
+    # may instead enclose holes. Use a single axial datum for the whole wall.
+    winding = []
+    outer = 0
+    areas = []
+    for cycle in cycles:
+        view = BLoop()
+        view.face = face
+        view.coedges = cycle
+        turn = _chart_turn(view, h)
+        order = round(turn / _TAU)
+        _require(abs(turn - order * _TAU) * s.radius <= tol * len(cycle)
+                 and abs(order) <= 1, "invalid cylinder winding")
+        area = _wall_integral(face, view, tol, h, s.origin) / s.radius
+        areas.append(area)
+        if order:
+            winding.append(order)
+        else:
+            _require(abs(area) > tol * tol, "zero area cylinder boundary")
+            outer += area > 0
+    _require((not winding and outer == 1) or
+             (outer == 0 and len(winding) == 2 and sum(winding) == 0),
+             "inconsistent cylinder boundary winding")
+    _require(math.fsum(areas) > tol * tol, "cylinder rim has inconsistent winding")
+    return cycles
 
 
 def _cone_trim(loops, origin, axis, radius, slope, tol):
@@ -255,7 +330,7 @@ def _shell_loops(shell, tol, h):
             elif kind is ConeSurface:
                 faces[face] = _cone_loops(face, tol)
             else:
-                faces[face] = _cylinder_loops(face, tol)
+                faces[face] = _cylinder_loops(face, tol, h)
         except AnalyticBoundaryError as exc:
             raise AnalyticBoundaryError("face %d: %s" % (index, exc)) from None
 
@@ -280,14 +355,7 @@ def _shell_loops(shell, tol, h):
             for i, ce in enumerate(loop):
                 next_coedge[ce] = loop[(i + 1) % len(loop)]
                 stars.setdefault(ce.start_vertex(), []).append(ce)
-    for fan in stars.values():
-        h.stress()
-        step = next_coedge[fan[0].mate]
-        reached = 1
-        while step is not fan[0] and reached < len(fan):
-            step = next_coedge[step.mate]
-            reached += 1
-        _require(step is fan[0] and reached == len(fan), "shell has a non-manifold vertex")
+    _check_fans(stars, next_coedge.__getitem__, h)
 
     pending = [shell.faces[0]]
     visited = {pending[0]}
@@ -304,10 +372,142 @@ def _shell_loops(shell, tol, h):
     return faces
 
 
+def _check_fans(stars, successor, h):
+    """Walking across an edge and around the next face must visit one ring."""
+    for vertex, fan in stars.items():
+        h.stress_amount(1+len(fan)/8)
+        step = fan[0]
+        for i in range(len(fan)):
+            _require(step.start_vertex() is vertex and (not i or step is not fan[0]),
+                     "shell has a non-manifold vertex at (%.9g, %.9g, %.9g)" % tuple(vertex.point))
+            step = successor(step.mate)
+        _require(step is fan[0], "shell has an open vertex link")
+
+
+def _closed_in_chart(loop, h):
+    """A winding rim has no independent signed area, even if subdivided."""
+    return abs(_chart_turn(loop, h)) < math.pi
+
+
+def _chart_turn(loop, h):
+    frame = loop.face.surface
+    def turns():
+        for ce in loop.coedges:
+            if h is not None:
+                h.stress()
+            edge = ce.edge
+            if edge is None or edge.v_start is None or edge.v_end is None:
+                raise AnalyticBoundaryError("missing cylindrical trim")
+            _require(isinstance(edge.curve, (Line, Circle, Ellipse, CylinderSection)),
+                     "unsupported cylindrical trim")
+            start = frame.project(edge.v_start.point)[1]
+            end = frame.project(edge.v_end.point)[1]
+            yield _wall_turn(frame, edge.curve, ce.orientation,
+                             end-start if ce.orientation else start-end,
+                             edge.v_start is edge.v_end)
+    return math.fsum(turns())
+
+
+# Positive half of the 8-point Gauss-Legendre rule on [-1,1].
+_RULE = ((.1834346424956498,.362683783378362),
+         (.525532409916329,.3137066458778873),
+         (.7966664774136267,.2223810344533745),
+         (.9602898564975363,.1012285362903763))
+
+
+def _integral(f, a, b, eps, h):
+    """Bounded adaptive quadrature on one smooth angular window."""
+    def value(x,y):
+        if h is not None:
+            h.stress_amount(4)
+        mid,half = (x+y)*.5,(y-x)*.5
+        return half*math.fsum(w*(f(mid-half*t)+f(mid+half*t)) for t,w in _RULE)
+    pending = [(a,b,value(a,b),0)]
+    total = 0.
+    while pending:
+        lo,hi,coarse,depth = pending.pop()
+        mid = (lo+hi)*.5
+        left,right = value(lo,mid),value(mid,hi)
+        if abs(left+right-coarse)<=max(eps,2e-13*(abs(left)+abs(right))):
+            total += left+right
+        else:
+            _require(depth<12,"unresolved cylindrical boundary integral")
+            pending.extend(((lo,mid,left,depth+1),(mid,hi,right,depth+1)))
+    return total
+
+
+def _wall_integral(face, loop, tol, h, pivot=None):
+    """Green's theorem in (angle,height), independent of the cut meridian.
+
+    For area integrate -height*R d(angle). For volume flux multiply the
+    integrand by the signed radial distance from the reference point. Each
+    lifted cycle with zero winding admits an arbitrary constant datum.
+    A pair of winding rims instead requires one common height datum.
+    """
+    if h is None:
+        return _wall_terms(face,loop,tol,h,pivot)
+    h.stress()
+    with h.scope():
+        h.charge(6144+64*len(loop.coedges))
+        return _wall_terms(face,loop,tol,h,pivot)
+
+
+def _wall_terms(face,loop,tol,h,pivot):
+    s = face.surface
+    # For flux, a single datum for the *whole* wall is essential. Two
+    # closed rims can have nonzero (opposite) angular winding individually.
+    base = loop if pivot is None else face.loops[0]
+    datum = base.coedges[0].start_vertex().point
+    r = s.radius
+    offset = s.origin-pivot if pivot is not None else None
+    scale = max(r,offset.length()) if offset is not None else 1.
+    result = []
+    for ce in loop.coedges:
+        if h is not None:
+            h.stress()
+        e = ce.edge
+        c = e.curve
+        sense = 1 if ce.orientation == face.orientation else -1
+        if isinstance(c,(Circle,Line)):
+            _check_edge(e,tol)
+        if isinstance(c,Line):
+            _require(c.direction.cross(s.axis).length()<=_RESNOR and
+                     abs(s._radial(e.v_start.point).length()-r)<=tol and
+                     abs(s._radial(e.v_end.point).length()-r)<=tol, "invalid axial boundary")
+            continue
+        if isinstance(c,Circle):
+            normal = _circle_axis(c)
+            _require(s._radial(c.center).length() <= tol and abs(c.radius-r) <= tol
+                     and normal.cross(s.axis).length() <= _RESNOR, "rim is off the cylinder")
+            dz = (c.center-datum).dot(s.axis)
+            angle = (e.t1-e.t0)*normal.dot(s.axis)
+            weight = r*angle
+            if offset is not None:
+                # Integral of the unit radial vector over a directed arc.
+                # A complete revolution contributes zero, even at a seam.
+                chord = e.v_start.point-e.v_end.point
+                weight = r*weight+offset.dot(s.axis.cross(chord))
+            result.append(-sense*dz*weight)
+            continue
+        _require(isinstance(c,(Ellipse,CylinderSection)),"unsupported cut cylinder boundary")
+        def integrand(t):
+            p = c.point(t)
+            radial = s._radial(p)
+            weight = 1. if offset is None else r+offset.dot(radial)/r
+            return -(p-datum).dot(s.axis)*weight*s.axis.dot(radial.cross(c.tangent(t)))/r
+        result.append(sense*_integral(integrand,e.t0,e.t1,
+                                      max(1e-14*r*r,tol*tol*.01)*scale,h))
+    return math.fsum(result)
+
+
 def _signed_volume(shell, tol, h):
-    """Volume sign from the exact face flux, independent of the display tessellation."""
+    """Oriented face flux, independent of the display tessellation."""
+    return _shell_integrals(shell,tol,h,False)[0]
+
+
+def _shell_integrals(shell, tol, h, with_area):
     pivot = shell.faces[0].loops[0].coedges[0].start_vertex().point
-    flux = 0.0
+    flux = area_sum = 0.0
     for face in shell.faces:
         h.stress()
         s = face.surface
@@ -315,24 +515,56 @@ def _signed_volume(shell, tol, h):
         if type(s) is PlaneSurface:
             area = sum(_plane_loop_area(face, loop, tol, h) for loop in face.loops) * 0.5
             flux += sign * (s.origin - pivot).dot(s.normal) * area
+            if with_area:
+                area_sum += abs(area)
         elif type(s) is ConeSurface:
             low, high = (loop[0].edge.curve for loop in _cone_loops(face, tol))
             height = (high.center - low.center).dot(s.axis)
             slope = (s.radius2 - s.radius1) / s.height
             r0 = s._radius_at_axial((low.center - s.origin).dot(s.axis))
             r1 = s._radius_at_axial((high.center - s.origin).dot(s.axis))
+            if with_area:
+                area_sum += math.pi*(r0+r1)*math.hypot(height,r1-r0)
             # The radial term containing the pivot integrates to zero over 2π.
             flux += sign * math.pi * height * (r0 + r1) * (r0 - slope * (low.center - pivot).dot(s.axis))
         else:
-            rims = [ce.edge for loop in _cylinder_loops(face, tol) for ce in loop if type(ce.edge.curve) is Circle]
-            a, b = rims
-            height = abs((a.curve.center - b.curve.center).dot(s.axis))
-            span = a.t1 - a.t0
-            term = s.radius * span
-            if a.v_start is not a.v_end:
-                # ∫r̂ dθ = axis × (r̂_start − r̂_end), with θ directed about the surface axis.
-                along = 1 if a.curve.axis.dot(s.axis) > 0 else -1
-                radial_integral = s.axis.cross(a.v_start.point - a.v_end.point) * (along / a.curve.radius)
-                term += (s.origin - pivot).dot(radial_integral)
-            flux += sign * height * s.radius * term
-    return flux / 3
+            _require(isinstance(s,CylinderSurface) and math.isfinite(s.radius) and s.radius>tol,
+                     "expected a regular cylindrical wall")
+            # Sum oriented boundary flux over every component. The encoding
+            # of a two-rim band for exchange is not a geometric invariant.
+            flux += sign * math.fsum(_wall_integral(face,lp,tol,h,pivot) for lp in face.loops)
+            if with_area:
+                # A pivot on the axis gives constant radial weight R and
+                # a common height datum even for separate winding rims.
+                wall = math.fsum(_wall_integral(face,lp,tol,h,s.origin) for lp in face.loops)
+                area_sum += abs(wall)/s.radius
+    return flux / 3, area_sum
+
+
+def boundary_measures(body, h, tol=1e-6):
+    """Integrate a complete supported boundary or defer both measures.
+
+    The caller has validated the CAD stack and the indexed solid. Signed
+    flux subtracts cavities, while both sides of a wall contribute area.
+    Numerical limits and arithmetic failures must reach the caller.
+    """
+    h.stress()
+    with h.scope():
+        volumes,areas = [],[]
+        for solid in body.solids:
+            h.stress_amount(1+len(solid.shells))
+            h.charge(384+144*len(solid.shells))
+            for shell in solid.shells:
+                try:
+                    v,a = _shell_integrals(shell,tol,h,True)
+                except AnalyticBoundaryError:
+                    return None
+                if not (math.isfinite(v) and math.isfinite(a) and a>0):
+                    return None
+                volumes.append(v)
+                areas.append(a)
+        v,a = math.fsum(volumes),math.fsum(areas)
+    if v<=0:
+        return None
+    h.charge(512)
+    return dict(volume=v,area=a,method="boundary")

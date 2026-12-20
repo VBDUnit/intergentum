@@ -797,6 +797,11 @@ tools:
           assert: str.value_in
           values: ["UNION", "DIFFERENCE", "INTERSECT"]
           case_sensitive: false
+      as_mesh:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
   - tool: delete_object
     arguments:
       scene:
@@ -1107,6 +1112,11 @@ tools:
               max: 64
             - assert: str.chars_only_from
               chars: "0123456789.,-+e[] "
+      smoothing:
+        constraint: |
+          assert: str.value_in
+          values: ["number", "mask"]
+          case_sensitive: true
   - tool: export_model
     arguments:
       scene:
@@ -1509,6 +1519,9 @@ For custom topology adapt [the indexed mesh example](scripts/build_indexed_mesh.
   Report bounds as bounds when that is the dimension the tool can confirm.
 - Contacts as planned: touching by face where parts meet; no "intersects" or "inside" where they must not.
 - `analyze_model` shows no problems you did not intend (floating, inside out, open, tiny).
+- OBJ uses group numbers by default. For files that encode smoothing as 32-bit masks, pass
+  `parameters="smoothing: mask"` to `export_model` and `smoothing="mask"` to `import_model`.
+  PLY preserves polygons unless you request `parameters="triangles: true"`.
 - Reopen the exported file with `import_model` and check the geometry expected in that format. For SAT, check
   the body count, dimensions and closure against the export report.
 

@@ -17,6 +17,8 @@ import lzma as _lzma
 from ..core.limits import _builder_h
 from ..core.errors import MalformedError, EffortExhaustedError
 from .monotone import triangulate_with_holes
+from .section_tess import sample_regions
+from ..geom.curve import CylinderSection
 from .query import (_edge_geom, _face_normal_at, _loop_uv_polygon_spanfix, _point_in_trimmed_face, _surface_v_period)
 
 
@@ -319,7 +321,7 @@ def _tess_refine_axis(tris, ang_step, axis=1, max_rounds=12, boundary=None):
 def _tess_refine_v(tris, ang_step, max_rounds=12, boundary=None):
     return _tess_refine_axis(tris, ang_step, 1, max_rounds, boundary)
 
-def _tess_face(face, ang_step=0.2, ctx=None):
+def _tess_face(face, ang_step=0.2, ctx=None, *, h=None):
     """Треугольники одной trimmed-грани: [(Vec3,Vec3,Vec3), ...].
 
     При переданном `ctx` (фазовая тесселяция, план Fable #12) границы берутся ИЗ ГОТОВЫХ
@@ -382,14 +384,17 @@ def _tess_face(face, ang_step=0.2, ctx=None):
             vmin = min(q[1] for q in op)
             vmax = max(q[1] for q in op)
             hc = sum(q[1] for q in hp) / len(hp)
-            while hc < vmin - 1e-9:
-                hp = [(q[0], q[1] + per) for q in hp]
-                uv3d.update({(q[0], q[1]): uv3d.get((q[0], q[1] - per)) for q in hp if (q[0], q[1] - per) in uv3d})
-                hc += per
-            while hc > vmax + 1e-9:
-                hp = [(q[0], q[1] - per) for q in hp]
-                uv3d.update({(q[0], q[1]): uv3d.get((q[0], q[1] + per)) for q in hp if (q[0], q[1] + per) in uv3d})
-                hc -= per
+            # Lift UV and the corresponding edge sample together. Looking up
+            # (v + period) - period in a float-keyed map loses shared points.
+            shift = 0.
+            if hc < vmin - 1e-9:
+                shift = math.ceil((vmin-1e-9-hc)/per)*per
+            elif hc > vmax + 1e-9:
+                shift = -math.ceil((hc-vmax-1e-9)/per)*per
+            if shift:
+                moved = [(u,v+shift) for u,v in hp]
+                uv3d.update({q:uv3d[p] for p,q in zip(hp,moved) if p in uv3d})
+                hp = moved
         holes.append(hp)
     periodic = False
     try:
@@ -417,10 +422,7 @@ def _tess_face(face, ang_step=0.2, ctx=None):
         tris_uv = None
         if MONOTONE_FILL:
             FILL_STATS["monotone"] += 1
-            try:
-                tris_uv = triangulate_with_holes([op] + holes)
-            except Exception:
-                tris_uv = None
+            tris_uv = triangulate_with_holes([op] + holes, h=h)
         if tris_uv is None:
             FILL_STATS["fallback"] += 1      # монотонная не справилась — считаем (гейт «0»)
             if STRIP_FILL is True:
@@ -467,10 +469,7 @@ def _tess_face(face, ang_step=0.2, ctx=None):
         tris_uv = None
         if MONOTONE_FILL:
             FILL_STATS["monotone"] += 1
-            try:
-                tris_uv = triangulate_with_holes([op] + holes)
-            except Exception:
-                tris_uv = None
+            tris_uv = triangulate_with_holes([op] + holes, h=h)
         if not tris_uv:
             FILL_STATS["fallback"] += 1
             merged = _tess_merge_holes(op, holes) if holes else list(op)
@@ -577,7 +576,7 @@ STITCH_STATS = {"calls": 0, "splits": 0}
 FILL_STATS = {"monotone": 0, "fallback": 0}
 
 
-def _stitch_tjunctions(tris, rel_eps=1e-7, max_rounds=10):
+def _stitch_tjunctions(tris, rel_eps=1e-7, max_rounds=10, *, owners=None, h=None):
     """Сшивка T-вершин (Fable #10): вершина, лежащая НА ребре чужого треугольника (не в его
     концах), расщепляет это ребро — треугольник делится веером. Источник T-вершин —
     трапецеидация внутри полос: скан по u режет линию стыка соседних полос в u-координатах
@@ -587,7 +586,11 @@ def _stitch_tjunctions(tris, rel_eps=1e-7, max_rounds=10):
     def key(p, eps):
         return (round(p.x / eps), round(p.y / eps), round(p.z / eps))
     STITCH_STATS["calls"] += 1
+    h = _builder_h(h)
+    h.stress()
     for _ in range(max_rounds):
+        h.stress_amount(len(tris)/32)
+        h.charge(len(tris)*1024)
         if not tris:
             return tris
         xs = [q.x for t in tris for q in t]; ys = [q.y for t in tris for q in t]; zs = [q.z for t in tris for q in t]
@@ -607,6 +610,7 @@ def _stitch_tjunctions(tris, rel_eps=1e-7, max_rounds=10):
                 verts.setdefault(key(q, eps), q)
         vitems = list(verts.items())
         splits = {}
+        h.stress_amount(len(bnd)*len(vitems)/128)
         for k in bnd:
             (ka, kb) = k
             A = verts[ka]; B = verts[kb]
@@ -643,11 +647,15 @@ def _stitch_tjunctions(tris, rel_eps=1e-7, max_rounds=10):
         for k, lst in splits.items():
             pending[k] = [V for (_, V) in lst]      # отсортированы от verts[ka] к verts[kb]
         work = list(tris)
+        source = list(owners) if owners is not None else []
+        children = []
         out = []
         guard = 0
         while work and guard < 10 * len(tris) + 100000:
             guard += 1
             a, b, c = work.pop()
+            if owners is not None:
+                owner = source.pop()
             done = True
             for (P, Q, R) in ((a, b, c), (b, c, a), (c, a, b)):
                 k = ekey(P, Q)
@@ -658,18 +666,29 @@ def _stitch_tjunctions(tris, rel_eps=1e-7, max_rounds=10):
                 # порядок точек вдоль P→Q
                 seq = lst if key(P, eps) == ka else list(reversed(lst))
                 V = seq[0]
+                h.stress()
+                h.stress_amount(len(seq)/64)
+                h.charge(240 + len(seq)*8)
                 rest = seq[1:]
                 del pending[k]
                 if rest:
                     # оставшиеся точки лежат на (V,Q)
                     kk = ekey(V, Q)
                     pending[kk] = rest if key(V, eps) == kk[0] else list(reversed(rest))
+                if owners is not None:
+                    source.extend((owner, owner))
                 work.append((P, V, R)); work.append((V, Q, R))
                 STITCH_STATS["splits"] += 1   # гейт «0 срабатываний» (Fable #17)
                 done = False
                 break
             if done:
                 out.append((a, b, c))
+                if owners is not None:
+                    children.append(owner)
+        if work:
+            raise MalformedError("tessellation: unresolved edge subdivision")
+        if owners is not None:
+            owners[:] = children
         tris = out
     return tris
 
@@ -761,6 +780,11 @@ def _fear_tessellation(h, brep, ang_step):
         kind = type(f.surface).__name__ if f.surface is not None else ""
         if kind in _TESS_SCALE_N1:
             k1 += 1
+            for loop in f.loops:
+                h.stress_amount(1+len(loop.coedges)/8)
+                for ce in loop.coedges:
+                    if ce.edge is not None and isinstance(ce.edge.curve,CylinderSection):
+                        k1 += (ce.edge.t1-ce.edge.t0)*2/math.tau
         elif kind in _TESS_SCALE_N2:
             k2 += 1
     n = 2.0 * math.pi / step                           # float: абсурдный шаг даёт inf → паника
@@ -790,6 +814,8 @@ def brep_tessellate(brep, ang_step=0.2, ctx=None, h=None):
     `h` — существо процесса (канон §8). Не передано — вызов сам себе процесс (§20).
     """
     h = _builder_h(h)
+    if brep.regions is not None:
+        return [tri for _,tri,_ in sample_regions(brep,ang_step,h)]
     _fear_tessellation(h, brep, ang_step)              # §5: испугаться ДО работы
     if ctx is None:
         ctx = _prepare_ctx(brep, ang_step)
@@ -799,8 +825,8 @@ def brep_tessellate(brep, ang_step=0.2, ctx=None, h=None):
             continue
         h.stress()                                     # §22: батч = грань, пол за каждую
         step = getattr(f, "tess_ang_step", None) or ang_step
-        tris.extend(_tess_face(f, step, ctx))
-    return _stitch_tjunctions(tris)
+        tris.extend(_tess_face(f, step, ctx, h=h))
+    return _stitch_tjunctions(tris, h=h)
 
 
 def brep_edge_polylines(brep, ang_step=0.2, h=None):
@@ -820,6 +846,8 @@ def brep_edge_polylines(brep, ang_step=0.2, h=None):
     if not (step > 0.0) or step != step or step == float("inf"):
         raise MalformedError("ang_step must be a finite positive number, given %r"
                              % (ang_step,))
+    if brep.regions is not None:
+        return sample_regions(brep, step, h, wire=True)
     n_edges = 0
     for _e in brep.all_edges():
         n_edges += 1
@@ -873,47 +901,27 @@ def brep_tessellate_faces(brep, ang_step=0.2, ctx=None, h=None):
     # Сшивка T-вершин — ПО ВСЕМУ ТЕЛУ (стыки полос внутри грани и стыки соседних граней), потом
     # нормали — аналитические, по грани-владельцу вершины (Fable #10).
     h = _builder_h(h)                                  # §8/§20: процесс или свой
+    if brep.regions is not None:
+        return sample_regions(brep, ang_step, h)
     _fear_tessellation(h, brep, ang_step)              # §5: испугаться ДО работы
     if ctx is None:
         ctx = _prepare_ctx(brep, ang_step)
-    per_face = []
+    owners = []
     all_tris = []
     for f in brep.faces():
         if f.surface is None:
             continue
         step = getattr(f, "tess_ang_step", None) or ang_step
-        ft = _tess_face(f, step, ctx)
-        per_face.append((f, len(ft)))
+        ft = _tess_face(f, step, ctx, h=h)
+        h.stress()
+        h.stress_amount(len(ft)/64)
+        h.charge(len(ft)*32)
+        owners.extend([f]*len(ft))
         all_tris.extend(ft)
-    n_before = len(all_tris)
-    all_tris = _stitch_tjunctions(all_tris)
-    # владелец треугольника: сшивка делит треугольники веером, сохраняя порядок → восстанавливаем
-    # грань по позиции только если число не изменилось; иначе — по ближайшей грани (implicit≈0)
+    # Subdivision inherits the owner even where several trimmed faces share a surface.
+    all_tris = _stitch_tjunctions(all_tris, owners=owners, h=h)
     out = []
-    if len(all_tris) == n_before:
-        owners = []
-        for f, k in per_face:
-            owners.extend([f] * k)
-    else:
-        owners = [None] * len(all_tris)
-    faces = [f for f, _ in per_face]
-    for idx, tri in enumerate(all_tris):
-        f = owners[idx]
-        if f is None:
-            a, b, c = tri
-            cen = (a + b + c) * (1.0 / 3.0)
-            best = None
-            for ff in faces:
-                try:
-                    d = abs(ff.surface.implicit(cen)) if hasattr(ff.surface, "implicit") else None
-                except Exception:
-                    d = None
-                if d is None:
-                    continue
-                if best is None or d < best[0]:
-                    if _point_in_trimmed_face(cen, ff, 1e-6) or best is None:
-                        best = (d, ff)
-            f = best[1] if best else faces[0]
+    for f,tri in zip(owners, all_tris, strict=True):
         ns = []
         for v in tri:
             try:
@@ -1159,7 +1167,10 @@ class TessContext:
                     t0 = tv; t1 = tv + span
             except Exception:
                 pass
-        n = max(4, int(math.ceil(abs(span) / max(1e-3, self.ang_step))))
+        # One chord approximates the cut in two charts. Bound the angular
+        # step on the shared curve (a partial circuit contains sin²(t)).
+        rate = 2 if isinstance(c,CylinderSection) else 1
+        n = max(4, int(math.ceil(rate*abs(span) / max(1e-3, self.ang_step))))
         prm = [t0 + span * i / n for i in range(n + 1)]
         pts = [c.point(t) for t in prm]
         if замкн and len(pts) > 1:

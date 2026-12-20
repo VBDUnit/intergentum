@@ -127,9 +127,13 @@ def _3ds(head, size):
 
 
 def _dxf(head):
-    """DXF текстом: группа `0` и `SECTION` первой парой (арх §6)."""
-    lines = [line.strip() for line in head.splitlines()[:8] if line.strip()]
-    return len(lines) >= 2 and lines[0] == b'0' and lines[1].upper() == b'SECTION'
+    """Text DXF starts with SECTION after optional 999 comments. Keep code/value pairs aligned."""
+    lines = head.removeprefix(b'\xef\xbb\xbf').splitlines()
+    for i in range(0, len(lines) - 1, 2):
+        code = lines[i].strip()
+        if code != b'999':
+            return code == b'0' and lines[i + 1].strip().upper() == b'SECTION'
+    return False
 
 
 def _sat(head):

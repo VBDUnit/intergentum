@@ -21,6 +21,7 @@ from ..core.errors import (GeometryCoreError, MalformedError, UnsupportedError)
 from ..core.limits import (_builder_h)
 from ..core.rational import (_rat_bits, _to_rat)
 from .geometry import (PolyMesh)
+from .regions import simple_boundary
 from .polyops import (_rebuild_poly_compact)
 
 
@@ -223,12 +224,42 @@ def _bbox_touch(a, b):
     return not (a[3] < b[0] or b[3] < a[0] or a[4] < b[1] or b[4] < a[1] or a[5] < b[2] or b[5] < a[2])
 
 
+def _convex_patch(points, h, plane=None):
+    """Check all supporting half-planes, including planarity, in the clipper's arithmetic."""
+    n = len(points)
+    if n <= 3:
+        return True
+    if plane is None and n > 64:
+        return False
+    h.stress_amount(n*n/8)
+    if plane is None:
+        try:
+            plane = RPlane.from_points(*points[:3], h, _norm_bits([points], [], h))
+        except MalformedError:
+            return False
+    if len(set(points)) != n or any(plane.eval(v, h) for v in points):
+        return False
+    normal = (plane.a, plane.b, plane.c)
+    axis = max(range(3), key=lambda k: abs(normal[k]))
+    x, y = (axis+1)%3, (axis+2)%3
+    for i, b in enumerate(points):
+        a = points[i-1]
+        for c in points:
+            cross = (b[x]-a[x])*(c[y]-a[y]) - (c[x]-a[x])*(b[y]-a[y])
+            if cross*normal[axis] < 0:
+                return False
+    return True
+
+
 class _Solid:
     """Тело-операнд: полигоны (точные вершины), их плоскости и габариты — считаются один раз."""
     __slots__ = ("polys", "planes", "boxes", "box")
 
     def __init__(self, polys, h, norm=40):
-        self.polys = [list(p) for p in polys if len(p) >= 3]
+        h.stress_amount(sum(map(len, polys))/32)
+        self.polys = [list(p) for p in polys]
+        if any(len(p) < 3 for p in self.polys):
+            raise MalformedError("Boolean input has a patch with fewer than three corners")
         self.planes = []
         self.boxes = []
         for p in self.polys:
@@ -240,6 +271,9 @@ class _Solid:
                     break
                 except MalformedError:
                     continue
+            if pl is None or not _convex_patch(p, h, pl):
+                raise MalformedError("Boolean input patch %d is degenerate, nonplanar or nonconvex. "
+                                     "Triangulate the source face before clipping." % len(self.planes))
             self.planes.append(pl)
             self.boxes.append(_bbox(p))
         self.box = (min(b[0] for b in self.boxes), min(b[1] for b in self.boxes), min(b[2] for b in self.boxes),
@@ -769,84 +803,114 @@ def _remove_collinear(loop, keep=None):
     return cur
 
 
-def _bridge_holes(outer, holes):
-    """
-    Соединить внешний контур с дырками мостиками (keyhole, Eberly) → ОДИН простой полигон
-    (C-2.2.3). PolyMesh не держит грань с дыркой, поэтому мостик: от вершины дырки к видимой
-    вершине внешнего контура двойным ребром (проходится дважды). Дырку берём с максимальной
-    вершиной, соединяем ближайшей вершиной контура. Для нескольких дырок — итеративно.
-    Простой практичный вариант: соединяем по ближайшей паре вершин (contour_vertex, hole_vertex).
-    """
-    if not holes:
-        return list(outer)
-    result = list(outer)
-    for hole in holes:
-        # ближайшая пара (вершина result, вершина hole) по евклиду (float — тай-брейк выбора моста)
-        best = None; bi = bj = 0
-        for i, cv in enumerate(result):
-            for j, hv in enumerate(hole):
-                dx = float(cv[0] - hv[0]); dy = float(cv[1] - hv[1]); dz = float(cv[2] - hv[2])
-                d2 = dx * dx + dy * dy + dz * dz
-                if best is None or d2 < best:
-                    best = d2; bi = i; bj = j
-        # вставить мостик: ...result[bi], hole[bj..], hole[bj], result[bi]...
-        hole_seq = hole[bj:] + hole[:bj] + [hole[bj]]
-        result = result[:bi + 1] + hole_seq + result[bi:]
-    return result
+def _merge_cluster_faces(polys, h=None, origins=None, protected=()):
+    """Cancel paired halfedges within one source patch, retaining every inner cycle.
 
+    A pair of patches is replaced only if its remaining boundary is one simple loop.
+    In particular the last two patches surrounding an opening cannot become one.
+    """
+    h = _builder_h(h)
+    h.stress()
+    n = sum(map(len, polys))
+    h.charge(n*432)
+    h.stress_amount(n/8)
+    labels = origins if origins is not None else [_plane_key(p) for p in polys]
+    if len(labels) != len(polys):
+        raise MalformedError("Boolean: fragment count changed before patch assembly")
+    # Use small integer ids for boundary operations on exact vertices.
+    points = {}
+    def index(point):
+        return points.setdefault(point, len(points))
+    loops = [[index(p) for p in poly] for poly in polys]
+    vertices = list(points)
+    adjacent = {}
+    pairs = []
+    for i, loop in enumerate(loops):
+        for j, v in enumerate(loop):
+            u = loop[j-1]
+            twin = adjacent.get((v, u))
+            if twin is not None and labels[i] == labels[twin]:
+                pairs.append((twin, i))
+            adjacent[u, v] = i
+    roots = list(range(len(loops)))
 
-def _merge_cluster_faces(polys, h=None):
-    """
-    Co-planar merge (C-2.2.3, сборка): слить копланарные смежные грани в минимальные полигоны.
-    Кластеризация → граничные рёбра → трассировка → классификация дырок → keyhole-мост +
-    удаление коллинеарных. Возвращает новый список полигонов (Fraction). Требует, чтобы вход
-    был УЖЕ сшит по T-junctions (_weld_tjunctions).
-    """
-    hh = _builder_h(h)
-    hh.stress()
-    groups = _cluster_coplanar(polys, hh)
-    # вершины-«углы», нужные более чем одной плоскости (T-junction защита при чистке коллинеарных)
-    # вершина сохраняется, если она — угол (принадлежит >2 граничным рёбрам разных плоскостей)
-    out = []
-    for key, idxs in groups.items():
-        if key is None:
-            continue                                 # вырожденные пропускаем
-        if len(idxs) == 1:
-            out.append(polys[idxs[0]])               # одиночная грань — как есть
+    def find(i):
+        while roots[i] != i:
+            roots[i] = roots[roots[i]]
+            i = roots[i]
+        return i
+
+    for a, b in pairs:
+        i, j = find(a), find(b)
+        if i == j:
             continue
-        boundary = _boundary_edges(polys, idxs)
-        loops = _trace_loops(boundary)
-        if not loops:
-            for i in idxs:
-                out.append(polys[i])
-            continue
-        classified = _classify_loops(loops, key)
-        for outer, holes in classified:
-            outer = _remove_collinear(outer)
-            holes = [_remove_collinear(hl) for hl in holes]
-            merged = _bridge_holes(outer, holes)
-            if len(merged) >= 3:
-                out.append(merged)
-    return out
+        h.stress()
+        size = len(loops[i]) + len(loops[j])
+        h.stress_amount(size/16)
+        with h.scope():
+            h.charge(size*384)
+            edges = {}
+            for loop in (loops[i], loops[j]):
+                for k, v in enumerate(loop):
+                    u = loop[k-1]
+                    if (v,u) in edges:
+                        del edges[v,u]
+                    elif (u,v) in edges:
+                        raise UnsupportedError("Boolean: overlapping fragments on source %s" % (labels[i],))
+                    else:
+                        edges[u,v] = True
+            path = simple_boundary(edges)
+        if path:
+            loops[i] = path
+            loops[j] = []
+            roots[j] = i
+    # Remove subdivision points only when *every* incident patch agrees.
+    compact, kept, parents = [], set(protected), []
+    for i, loop in enumerate(loops):
+        if loop:
+            poly = [vertices[v] for v in loop]
+            compact.append(poly)
+            kept.update(_remove_collinear(poly))
+            parents.append(labels[i])
+    if origins is not None:
+        origins[:] = parents
+    return [[v for v in poly if v in kept] for poly in compact]
 
 
-def _rpolys_to_polymesh(polys, h=None, weld=True):
-    """
-    Полигоны в Fraction-вершинах → PolyMesh. Дедупликация вершин по ТОЧНОМУ Fraction-ключу
-    (совпадающие точки булеана — буквально равные дроби, эпсилон НЕ нужен — плюс точной
-    арифметики). Координаты → float на выходе (топология уже зафиксирована). Отбрасывает
-    вырожденные грани (<3 уникальных вершин). weld=True: сшить T-junctions (C-2.1) —
-    вставить вершины, лежащие посреди рёбер, чтобы результат был замкнут.
-    """
+def _require_links(h, polys):
+    """Check each oriented segment while intersections still have rational coordinates."""
+    n = sum(map(len, polys))
+    h.stress()
+    h.stress_amount(n/4)
+    with h.scope():
+        h.charge(n*200)
+        edges = {}
+        for face, loop in enumerate(polys):
+            for i, b in enumerate(loop):
+                a = loop[i-1]
+                if a == b or (a,b) in edges:
+                    raise UnsupportedError("Boolean exact assembly: repeated edge on patch %d" % face,
+                                           code="INVALID_SOLID")
+                edges[a,b] = face
+        for (a,b),face in edges.items():
+            if (b,a) not in edges:
+                raise UnsupportedError("Boolean exact assembly: unpaired edge on patch %d" % face,
+                                       code="INVALID_SOLID")
+
+
+def _rpolys_to_polymesh(polys, h=None, weld=True, *, origins=None, protected=()):
+    """Keep the exact decomposition. No bridges between independent boundary cycles."""
     hh = _builder_h(h)
     hh.stress()
     if weld:
         polys = _weld_tjunctions(polys, hh)
-        polys = _merge_cluster_faces(polys, hh)      # C-2.2: co-planar merge (после сшивки)
-        # слияние чистит коллинеарные точки контура плоскости, а соседняя грань другой плоскости
-        # могла их получить сваркой (разрез кусков доходит до края грани) — вторая сварка
-        # возвращает их туда, где их ждут: рёбра снова парные
-        polys = _weld_tjunctions(polys, hh)
+        polys = _merge_cluster_faces(polys, hh, origins, protected)
+    if origins is not None:
+        _require_links(hh, polys)
+    count = sum(map(len, polys))
+    hh.charge(count*408)
+    hh.stress_amount(count/8)
+    stored = {}
     vidx = {}                       # Fraction-ключ (x,y,z) → индекс вершины
     positions = _array.array("f")
     faces = []
@@ -858,15 +922,17 @@ def _rpolys_to_polymesh(polys, h=None, weld=True):
             if vi is None:
                 vi = len(positions) // 3
                 vidx[key] = vi
-                positions.append(float(x)); positions.append(float(y)); positions.append(float(z))
-            # не добавлять подряд идущий дубль (вырожденное ребро)
-            if not idxs or idxs[-1] != vi:
-                idxs.append(vi)
-        # замкнуть: если первый==последний — убрать хвост
-        if len(idxs) >= 2 and idxs[0] == idxs[-1]:
-            idxs.pop()
-        if len(idxs) >= 3:
-            faces.append(idxs)
+                point = _array.array("f", key)
+                if stored.setdefault(tuple(point), vi) != vi:
+                    raise UnsupportedError("Boolean float32 conversion: distinct intersections coincide at "
+                                           "%s on fragment %d" % (tuple(point), len(faces)),
+                                           code="BOOLEAN_PRECISION",
+                                           hint="use local coordinates nearer the origin or increase feature separation")
+                positions.extend(point)
+            idxs.append(vi)
+        if len(idxs) < 3 or len(set(idxs)) != len(idxs):
+            raise UnsupportedError("Boolean fragment %d has a repeated vertex or a collapsed boundary" % len(faces))
+        faces.append(idxs)
     hh.bits_cost(len(faces), 20)
     if not faces:
         # пустой результат булеана (например A − A = пусто) — ВАЛИДЕН, не ошибка.

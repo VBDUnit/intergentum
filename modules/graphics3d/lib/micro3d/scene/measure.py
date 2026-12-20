@@ -8,13 +8,14 @@
 import array as _array
 import math
 
-from ..core.errors import MalformedError
+from ..brep.validate import require_brep
+from ..core.errors import MalformedError, StackError, UnsupportedError
 from ..mesh.geometry import Mesh
-from .entity import is_geometry
+from .entity import histories, is_geometry
 from .factory import boolean_intersection
 from .messages import Wording
 from .names import body_ref, frame_names, site_ref
-from .proximity import (band_width, box_gap, digest, relate, scene_size, world_part, world_parts, zero_area_faces)
+from .proximity import (band_width, candidates, digest, relate, scene_size, world_part, world_parts, zero_area_faces)
 
 
 class Measures:
@@ -22,7 +23,7 @@ class Measures:
     (None — открыто), площадь, габарит (min, max), треугольников, граней; вырожденные грани (ссылки);
     вывернутость; `by_mesh` — меры по сетке (у CAD — с погрешностью хорды); `unit` — метров в единице."""
     __slots__ = ("body", "closed", "open_edges", "nonmanifold_edges", "volume", "area", "box", "triangles",
-                 "faces", "zero_area", "inside_out", "by_mesh", "unit")
+                 "faces", "zero_area", "inside_out", "by_mesh", "method", "integration_delta", "unit", "topology", "construction_ok")
 
     def __str__(self):
         return Wording().measures_text(self)
@@ -52,9 +53,37 @@ def _node_of(scene, node):
         if len(hits) != 1:
             raise MalformedError("measure: %r nodes named — %d (exactly one is needed)" % (node, len(hits)))
         nd = hits[0]
-    if nd is None or nd.payload is None or not is_geometry(nd.payload):
+    if getattr(nd, "_scene", None) is not scene or (nd is not scene.root and nd.parent is None):
+        raise MalformedError("measure: node %r is not in this scene. Select it again in the current scene."
+                             % (getattr(nd, "name", node),))
+    if nd.payload is None or not is_geometry(nd.payload):
         raise MalformedError("measure: node %r has no geometry" % (getattr(nd, "name", node),))
     return nd
+
+
+def _complete(payload, h):
+    """Force each current history, including nested groups, before mesh validation."""
+    h.stress()
+    for owner in histories(payload, h):
+        if any(d.status in ("skipped", "failed") for d in owner.stack_report(h=h)):
+            return False
+        body = getattr(owner, "_cad_body", None)
+        if body is not None and not body.is_empty():
+            require_brep(body.brep, h, "is_solid")
+    return True
+
+
+def is_solid(scene, node, h):
+    """Test construction and world-space topology without requesting integrals."""
+    h.stress()
+    nd = _node_of(scene, node)
+    try:
+        if not _complete(nd.payload, h):
+            return False
+        part = world_part(nd, h)
+        return bool(part and part.dg.solid)
+    except (MalformedError, StackError, UnsupportedError):
+        return False
 
 
 def measure(scene, node, h):
@@ -67,7 +96,12 @@ def measure(scene, node, h):
     p = world_part(nd, h)
     m = Measures()
     m.unit = getattr(scene, "unit", 1.0) or 1.0
+    m.method = "mesh"
     m.by_mesh = True
+    m.integration_delta = None
+    m.topology = p.dg if p is not None else None
+    m.construction_ok = not any(d.status in ("skipped", "failed")
+                                for owner in histories(nd.payload, h) for d in getattr(owner, "_diags", ()))
     if p is None:
         m.body = body_ref(nd, fr, False)
         m.closed = False
@@ -79,21 +113,34 @@ def measure(scene, node, h):
         m.inside_out = False
         return m
     dg = p.dg
-    m.body = body_ref(nd, fr, dg.closed)
-    m.closed = dg.closed
-    m.open_edges = dg.boundary
-    m.nonmanifold_edges = dg.nonmanifold
-    m.volume = dg.volume if dg.closed else None
+    m.body = body_ref(nd, fr, dg.watertight)
+    m.closed = dg.watertight
+    m.open_edges = dg.unpaired
+    m.nonmanifold_edges = dg.multiple
+    m.volume = dg.volume if m.construction_ok and dg.solid else None
     m.area = dg.area
     m.box = (dg.box[:3], dg.box[3:])
     m.triangles = dg.tris
     m.faces = len(p.faces) if p.faces is not None else dg.tris
     m.zero_area = [site_ref(reg, p, ("face", (f,)), fr) for f in zero_area_faces(dg)]
     m.inside_out = dg.closed and dg.volume < 0.0
-    ex = _exact(nd, p, dg, h)
-    if ex is not None:
+    ex = _exact(nd, p, dg, h) if m.volume is not None else None
+    if ex is not None and m.volume is not None:
         m.volume, m.area = ex
+        m.method = "formula"
         m.by_mesh = False
+    elif m.volume is not None and dg.closed:
+        fn = getattr(nd.payload, "integrated_measures", None)
+        s = _uniform_scale(nd.world_matrix()) if fn is not None else None
+        if s is not None:
+            result = fn(h)
+            if result is not None:
+                m.volume = result["volume"] * s**3
+                m.area = result["area"] * s**2
+                m.method = result["method"]
+                if m.method == "integration":
+                    m.integration_delta = result["volume_delta"] * s**3, result["area_delta"] * s**2
+                m.by_mesh = False
     return m
 
 
@@ -152,8 +199,11 @@ def _exact_volume(h):
     return fn
 
 
-def _contact(scene, A, B, band, frames, h, volume):
-    r = relate(A, B, band, h, volume=volume, exact_volume=_exact_volume(h))
+def _contact(scene, A, B, band, frames, h, volume, *, include_separate=True):
+    r = relate(A, B, band, h, volume=volume, exact_volume=_exact_volume(h),
+               sites=True if include_separate else "contact")
+    if not include_separate and r.kind == "separate":
+        return None
     reg = scene.names
     c = Contact()
     c.unit = getattr(scene, "unit", 1.0) or 1.0
@@ -181,28 +231,33 @@ def gap(scene, a, b, h, volume="sample"):
     if na is nb:
         raise MalformedError("gap: the same body")
     h.stress()
-    A, B = world_part(na, h), world_part(nb, h)
+    parts = world_parts(scene, h)
+    by_id = {p.node.id: p for p in parts}
+    A, B = by_id.get(na.id), by_id.get(nb.id)
     if A is None or B is None:
         raise MalformedError("gap: the body has no triangles")
-    parts = world_parts(scene, h)
     return _contact(scene, A, B, _band(scene, parts), frame_names(scene), h, volume)
 
 
-def contacts(scene, h, volume="sample"):
+def contacts(scene, h, volume="sample", nodes=None):
     """Все касания, пересечения и вложения тел сцены (пары, сблизившиеся не дальше полосы касания)."""
     h.stress()
     parts = world_parts(scene, h)
     band = _band(scene, parts)
     frames = frame_names(scene)
-    h.bits_cost(len(parts) * len(parts), 20)
-    out = []
-    for i in range(len(parts)):
-        for j in range(i + 1, len(parts)):
-            A, B = parts[i], parts[j]
-            if box_gap(A.box, B.box) > band + A.error + B.error:
-                continue
+    only = None
+    if nodes is not None:
+        only = set()
+        for node in nodes:
             h.stress()
-            c = _contact(scene, A, B, band, frames, h, volume)
-            if c.kind != "separate":
-                out.append(c)
-    return out
+            h.charge(96)
+            only.add(_node_of(scene, node).id)
+    out = []
+    for i, j in candidates(parts, band, h, errors=True, only=only):
+        h.stress()
+        c = _contact(scene, parts[i], parts[j], band, frames, h, volume, include_separate=False)
+        if c is not None:
+            h.charge(2048)
+            out.append((i, j, c))
+    h.stress_amount(len(out) * len(out).bit_length() / 32)
+    return [c for i, j, c in sorted(out)]

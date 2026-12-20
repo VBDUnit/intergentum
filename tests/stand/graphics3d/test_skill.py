@@ -38,6 +38,51 @@ class CadSkillStand(SkillsStandCase):
         self.assertTrue(await self.wait_for(answer, CHILD_DEADLINE), tool)
         return answer()
 
+    async def test_artist_runs_boolean_file_and_sees_incomplete_exchange(self):
+        from modules.graphics3d.lib import micro3d
+
+        self.allow_loud('roles.grouping_overflow')
+        self.register(self.kernel, 'finish_task', arguments=(A('answer'), A('attachments', 'chunks', optional=True)))
+        self.register(self.kernel, 'set_my_name', arguments=(A('text'),))
+        await self.wait_skill(SKILL)
+        worker = self.agent()
+        await self.call_module_async('roles', 'roles_set', worker, 'graphics3d.artist')
+        await self.call_from_feed(worker, 'load_skill', skill_name='files')
+        await self.call_from_feed(worker, 'load_skill', skill_name=SKILL)
+        sat = Path(self.workspace, 'pieces.sat')
+        path = Path(self.workspace, 'measure.py')
+        path.write_text(f"""import cadquery as cq
+def pair():
+    stock = cq.Workplane("XY").box(40, 30, 10)
+    vertical = cq.Workplane("XY").circle(3).extrude(6, both=True)
+    horizontal = cq.Workplane("XZ").circle(2).extrude(16, both=True)
+    return stock.cut(vertical), horizontal
+a, b = pair()
+print(cq.exporters.export(b.cut(a), {str(sat)!r}))
+a, b = pair()
+piece = a.intersect(b)
+print("measured", piece.val().isValid(), round(piece.val().Volume()))
+try:
+    cq.exporters.export(piece, {str(sat)!r})
+except ValueError as error:
+    print("refused", str(error))
+print("retained", round(piece.val().Volume()))
+""", encoding='utf-8')
+        answer = await self.call_from_feed(worker, 'run_python_file', path=str(path), packages='ThreeD',
+                                           paths=f'{self.workspace} rw')
+        result = '\n'.join(c.text for c in answer.chunks if isinstance(c, TextChunk))
+        # Unequal radii give a nonconic section. Integrate the axial
+        # material length of the horizontal bore on transverse strips.
+        strips = 2048
+        ys = ((i+.5)*4/strips-2 for i in range(strips))
+        volume = round(sum((30 - 2*math.sqrt(9-y*y))*2*math.sqrt(4-y*y) for y in ys)*4/strips)
+        for marker in ('Partial SAT export', f'measured True {volume}', 'refused SAT_NO_BODIES', f'retained {volume}'):
+            self.assertIn(marker, result)
+        refusal = result.split('refused SAT_NO_BODIES', 1)[1]
+        self.assertIn('CylinderSection', refusal)
+        self.assertIn('.m3d', refusal)
+        self.assertEqual(len(micro3d.decode_sat(sat.read_bytes()).root.children), 2)
+
     async def test_stock_artist_loads_and_uses_the_cad_skill(self):
         await self.wait_skill(SKILL)
         skill = self.catalog().find(SKILL)

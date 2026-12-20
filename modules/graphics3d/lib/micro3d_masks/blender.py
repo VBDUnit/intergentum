@@ -40,8 +40,10 @@
 """
 
 import math
+from contextlib import ExitStack
 
 from . import axes as _axes
+from . import files as _files
 from . import pose as _pose
 from . import report as _report
 from . import scene as _scene
@@ -1078,7 +1080,7 @@ def _основа_имени(имя):
 
 def _копия_узла(scene, nd, родитель, cont):
     p = nd.payload
-    копия = _m.load_object(_m.dump_object(p)) if p is not None and not isinstance(p, _m.Empty) \
+    копия = _files.copy_object(scene, p) if p is not None and not isinstance(p, _m.Empty) \
         else None
     имя = _scene.unique_name(scene, _основа_имени(nd.name), cont)
     if копия is None:
@@ -1112,8 +1114,14 @@ def duplicate(scene, nodes, offset=(0.0, 0.0, 0.0), children=True):
     итог = []
     with _axes.using(scene):
         cont = _контейнер(scene)
-        with scene.edit():
+        # Держим все ветви в одной транзакции до последней копии и установки позы.
+        with scene.edit(), ExitStack() as ветви:
+            родители = set()
             for nd in nodes:
+                родитель = nd.parent if nd.parent is not None else scene.root
+                if родитель not in родители:
+                    ветви.enter_context(scene.appending(родитель))
+                    родители.add(родитель)
                 н, поза = _копия_узла(scene, nd, nd.parent, cont) if children else \
                     _копия_узла_без_детей(scene, nd, cont)
                 if any(сдвиг):
@@ -1620,7 +1628,7 @@ def smooth(scene, node, angle=None):
     """Сглаживание: angle=None — гладко везде (`shade_smooth`), 0 — плоско (`shade_flat`),
     угол в радианах — по углу (`shade_smooth_by_angle`). Детали CAD сглаживаются по своим
     поверхностям — для них ничего не меняется (→ False)."""
-    if isinstance(node.payload, (_m.CADBody, _m.ModifiedObject)):
+    if isinstance(node.payload, _m.CADBody):
         return False
     градусы = 180.0 if angle is None else math.degrees(_число(angle, "angle"))
     with scene.edit():
@@ -1790,13 +1798,13 @@ BLENDER_WORLD_COLOR = (0.0509, 0.0509, 0.0509)
 
 
 def world_environment(color=BLENDER_WORLD_COLOR, strength=1.0, visible=True, texture=None,
-                      image=None):
+                      image=None, *, h=None):
     """Окружение micro3d по миру Blender: цвет фона (Background: Color, Strength) или картинка
     по направлению (Environment Texture: equirectangular HDR — `image` micro3d или готовая
     `texture`). visible=False — фон прозрачен (`film_transparent`), свет остаётся."""
     s = _число(strength, "strength")
     if image is not None:
-        texture = _m.ImageTexture(image, mapping=_m.DirectionMap("latlong"))
+        texture = _m.ImageTexture(image, mapping=_m.DirectionMap("latlong"), h=h)
     if texture is not None:
         if not isinstance(texture, _m.Texture):
             _не_то("texture must be a micro3d texture")
@@ -1807,7 +1815,8 @@ def world_environment(color=BLENDER_WORLD_COLOR, strength=1.0, visible=True, tex
 def set_world(scene, color=BLENDER_WORLD_COLOR, strength=1.0, visible=True, texture=None,
               image=None):
     """Мир сцены (`bpy.data.worlds`): светит он, лайтбокса нет."""
-    scene.environment = world_environment(color, strength, visible, texture, image)
+    with scene._process() as h:
+        scene.environment = world_environment(color, strength, visible, texture, image, h=h)
     return world_settings(scene)
 
 
@@ -1841,6 +1850,15 @@ def refusal_text(error):
     if getattr(error, "for_agent", False):
         return str(error)
     СТЕК = _report.STACK_CODES
+    if isinstance(error, _m.StackError):
+        if error.code == "INTERNAL":
+            return None
+        code = ("[" + error.code + "] ") if error.code and error.code not in str(error) else ""
+        detail = code + str(error)
+        hint = error.hint or СТЕК.get(error.code)
+        if hint and hint not in detail:
+            detail += ". " + hint
+        return "Check the construction history. " + (detail[:2045] + "..." if len(detail) > 2048 else detail)
     if isinstance(error, _m.LimitExceededError):
         return ("this call needs more work or memory than the run allows; make it smaller "
                 "(fewer pixels, samples or segments)")
@@ -1848,6 +1866,12 @@ def refusal_text(error):
         return СТЕК.get("KERNEL_GAP", "this operation is not available for this shape yet")
     if isinstance(error, _m.UnsupportedError):
         код = getattr(error, "code", None)
+        if код in ("NO_EXPORTABLE_GEOMETRY", "SMOOTHING_GROUP_LIMIT",
+                   "BOOLEAN_MIXED", "BOOLEAN_POSE", "BOOLEAN_DEPENDENCY", "BOOLEAN_INCOMPLETE_INPUT",
+                   "BOOLEAN_PRECISION", "TESSELLATION_TOLERANCE", "SAT_NO_BODIES",
+                   "BOOLEAN_EMPTY", "BOOLEAN_NORMALIZATION", "STACK_CYCLE", "PROFILE_INNER_LOOPS",
+                   "EMPTY_SOLID", "INVALID_SOLID", "INVALID_BREP", "EMPTY_GROUP"):
+            return f"{код}: {error}" + (f". {error.hint}" if error.hint else "")
         if код and код in СТЕК:
             return СТЕК[код]
         return "this operation or option is not supported for this input"

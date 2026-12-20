@@ -84,6 +84,9 @@ def measure_body(argument, name, inner, ctx=None):
     for chunk in chunks:
         found = yield fetch(lambda: NOT_READY, lambda chunk=chunk: _analyzed('analyzer_model_measure', chunk),
                             'scene measures')
+        if name == 'volume' and not found['volume_available']:
+            return fail(ctx, 'у сцены нет полного измерения объёма',
+                        'total volume requires a valid closed solid for every body')
         result = yield inner(found[name])
         if result is not True:
             return result

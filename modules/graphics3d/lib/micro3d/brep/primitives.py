@@ -14,7 +14,7 @@ import struct as _struct
 import base64 as _b64
 import lzma as _lzma
 
-from ..core.limits import _builder_h
+from ..core.limits import _Block, _builder_h
 from ..core.errors import MalformedError
 from .align import brep_align_geometry
 from .euler import (lmef, lmev, mvfs, sweep_face)
@@ -75,7 +75,16 @@ def _fear_primitive(h, *dims):
         if fd != fd or fd in (float("inf"), float("-inf")):
             raise MalformedError("primitive size must be finite")
     # B-rep примитива: вершины/рёбра/коэджи/грани — десятки объектов по ~200 байт (§16, вверх)
-    h.charge(16384)
+    h.charge(_PRIMITIVE_BYTES)
+
+
+_PRIMITIVE_BYTES = 16384
+
+
+def _built(brep, h):
+    brep._storage = (_Block(_PRIMITIVE_BYTES),)
+    h._retain(brep._storage, prepaid=_PRIMITIVE_BYTES)
+    return brep
 
 
 def make_box_brep(width=2.0, height=2.0, depth=2.0, h=None):
@@ -102,7 +111,7 @@ def make_box_brep(width=2.0, height=2.0, depth=2.0, h=None):
     for f in brep.faces():
         _assign_plane_to_face(f)
     _align(brep)
-    return brep
+    return _built(brep, h)
 
 
 def make_sphere_brep(radius=1.0, h=None):
@@ -123,7 +132,7 @@ def make_sphere_brep(radius=1.0, h=None):
     E1.flags.add("seam")
     face.surface = SphereSurface(center=(0, 0, 0), radius=radius)
     _align(brep)
-    return brep
+    return _built(brep, h)
 
 
 def make_cone_brep(radius=1.0, height=2.0, h=None):
@@ -156,7 +165,7 @@ def make_cone_brep(radius=1.0, height=2.0, h=None):
         else:
             f.surface = PlaneSurface(origin=(0, 0, 0), normal=(0, 0, -1))
     _align(brep)
-    return brep
+    return _built(brep, h)
 
 
 def _last_vertex(loop, point, tol=1e-6):
@@ -209,4 +218,4 @@ def make_cylinder_brep(radius=1.0, height=2.0, h=None):
             nrm = (0, 0, 1) if z > height / 2 else (0, 0, -1)
             f.surface = PlaneSurface(origin=(0, 0, z), normal=nrm)
     _align(brep)
-    return brep
+    return _built(brep, h)

@@ -55,7 +55,7 @@ def _цвет(имя):
                                "named plane",
     "SKETCH_NOT_FOUND": "there is no sketch to use; draw one before this step",
     "SKETCH_OPEN": "the sketch outline is not closed",
-    "SKETCH_SELF_INTERSECT": "the sketch outline crosses itself",
+    "SKETCH_SELF_INTERSECT": "a contour crosses itself or two boundaries touch or intersect",
     "SKETCH_BAD_ENTITY": "a sketch element is invalid (zero radius, collinear arc points, "
                          "fewer than 3 sides)",
     "SKETCH_UNSUPPORTED_ENTITY": "only lines, arcs and circles can be used in a sketch here "
@@ -78,12 +78,15 @@ def _цвет(имя):
     "PROFILE_EMPTY": "the profile has no length away from the axis",
     "PROFILE_TOUCHES_AXIS_INSIDE": "the profile touches the axis in the middle; split it in "
                                    "two bodies or keep a small gap",
-    "PROFILE_CLOSED_OFF_AXIS": "a closed profile away from the axis (a ring) cannot be revolved "
-                               "a full turn; revolve an open profile up to the axis and cut "
-                               "the bore with a hole",
+    "PROFILE_AXIS_CONTACT": "use a continuous straight boundary along the axis or leave a clearance",
+    "PROFILE_OVERLAP": "the swept regions may overlap. Select one material region at a time",
+    "HOLE_DIMENSIONS": "check the bore diameter, shoulder diameter, angle and depth",
+    "SKETCH_BAD_TOLERANCE": "choose a finite positive tolerance in sketch units",
+    "ARC_TOPOLOGY": "chords alter the profile. Reduce the chord tolerance",
+    "ARC_TOLERANCE": "choose a positive chord tolerance resolvable at this scale",
     "REVOLVE_TOPOLOGY": "the profile must be one simple chain of segments",
     "ANGLE_OUT_OF_RANGE": "the angle must be between 0 and 360 degrees",
-    "ARCS_REFUSED": "the profile has an arc; it is revolved with chords (faceted)",
+    "ARCS_REFUSED": "curved meridian. Set arcTolerance to allow a chord approximation",
     "AXIS_DEGENERATE": "the axis is degenerate: give two different points",
     "AXIS_NOT_COPLANAR": "the axis must lie in the sketch plane",
     "AXIS_NO_FACE_AXIS": "this face has no axis: pick a cylindrical or conical face",
@@ -359,10 +362,7 @@ class _ОтчётТекстом(_m.ReportText):
         return "warnings (%d):\n" % len(строки) + "\n".join(строки)
 
     def findings_section(self, rep):
-        важные = [f for f in rep.findings if f.severity == "warning"]
-        if not важные:
-            return ""
-        return "check (%d):\n" % len(важные) + "\n".join("  ? " + _находка(f) for f in важные)
+        return self.compact_findings(rep, _находка)
 
     def error_section(self, rep):
         if rep.error is None:
@@ -383,18 +383,28 @@ _СЛОВА_ОТЧЁТА = (
 )
 
 
+def _строки_кодека(entries, label, render):
+    """Bound the text for agents. The codec and the chunk keep the full records."""
+    def line(entry):
+        text = render(*entry)
+        return text if len(text) <= 480 else text[:360] + " … " + text[-112:]
+
+    if len(entries) <= 12:
+        return [line(item) for item in entries]
+    middle = "  … %d more %s entries (%d total)" % (len(entries) - 12, label, len(entries))
+    return [line(item) for item in entries[:9]] + [middle] + [line(item) for item in entries[-3:]]
+
+
 def _отчёт_кодека(report, что, путь):
-    """Отчёт кодека по-английски: записано/прочитано и что пропущено (имена — как есть)."""
+    """Отчёт кодека по-английски с первыми и последними примерами длинных списков."""
     строки = ["%s %s" % (что, путь)]
     if report is None:
         return строки[0]
-    for предмет, количество in report.read:
-        строки.append("  %s ×%d" % (предмет, количество))
-    if report.skipped:
-        # С micro3d 11.11 отчёт кодека по-английски у самой либы.
-        for предмет, почему in report.skipped:
-            строка = "  skipped: %s" % предмет
-            строки.append("%s — %s" % (строка, почему) if почему else строка)
+    if report.warning:
+        строки.insert(0, report.warning)
+    строки.extend(_строки_кодека(report.read, "processed", lambda item, count: "  %s ×%d" % (item, count)))
+    строки.extend(_строки_кодека(report.skipped, "skipped",
+                                lambda item, why: "  skipped: %s%s" % (item, " — " + why if why else "")))
     return "\n".join(строки)
 
 

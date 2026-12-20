@@ -7,7 +7,7 @@
 `scene.cad_object.CADBody`, и она знает про этот модуль, а не наоборот.
 """
 from ..core.errors import MalformedError
-from ..core.ident import UniqueNames, stable_id
+from ..brep.convert import brep_face_identities
 from ..core.palette import color_name, id_color
 from ..mesh.faceid import face_color_id
 from ..brep.align import brep_align_geometry
@@ -121,41 +121,6 @@ class CadBody:
         return ("CadBody(faces=%d, points=%d, axes=%d, planes=%d, sketches=%d)"
                 % (sum(1 for _ in self.brep.faces()), len(self.points), len(self.axes),
                    len(self.planes), len(self.sketches)))
-
-
-def brep_face_identities(brep, tags=None):
-    """
-    Идентичность каждой грани тела (АРХ_РЕНДЕР_МАТЕРИАЛЫ.md §14.1) — ОДИН источник и для
-    меша (свойства граней), и для текста CAD-операций (`face_manifest`):
-    `{id(грань): {"name", "debug_id", "tags", "surface", "stable", "collision"}}`.
-
-    Имя — отсортированные теги происхождения через «|». Грань без тегов получает имя по виду
-    поверхности и порядковому номеру — оно стабильно, пока стабилен порядок граней, и помечено
-    `stable=False`. Совпадающие имена различаются суффиксом «#k» (в порядке граней).
-    Совпадение ХЕШЕЙ разных имён не склеивается: имя солится, `collision=True`.
-    """
-    tags = tags if tags is not None else {}
-    faces = list(brep.faces())
-    out = {}
-    names = UniqueNames()
-    seen_ids = {}
-    for k, f in enumerate(faces):
-        ftags = sorted(tags.get(id(f), ()))
-        kind = getattr(f.surface, "kind", "surface") if f.surface is not None else "none"
-        stable = bool(ftags)
-        base = "|".join(ftags) if ftags else "%s#%d" % (kind, k)
-        name, n = names.take(base)
-        did = stable_id(name)
-        collision = False
-        salt = 0
-        while did in seen_ids and seen_ids[did] != name:
-            salt += 1
-            collision = True
-            did = stable_id("%s\x00%d" % (name, salt))
-        seen_ids[did] = name
-        out[id(f)] = {"name": name, "debug_id": did, "tags": ftags, "surface": kind,
-                      "stable": stable and n == 0, "collision": collision}
-    return out
 
 
 def face_manifest(body, salt=0):

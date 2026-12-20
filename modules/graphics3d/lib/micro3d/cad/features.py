@@ -11,6 +11,7 @@
 from copy import copy
 
 from ..brep.align import brep_normalize, align_edge_curve, _reversed_curve
+from .datums import face_center as _face_center
 from ..core.constants import KIND_BODY, KIND_POLY, KIND_MESH, Payload, StackItem
 from ..core.limits import _builder_h
 from ..core.errors import (MalformedError, UnsupportedError, LimitExceededError, GeometryCoreError,
@@ -20,30 +21,30 @@ from ..core.errors import (MalformedError, UnsupportedError, LimitExceededError,
 from ..core.linalg import Vec3
 from ..geom.surface import PlaneSurface
 from .datums import WorkPoint, WorkAxis, WorkPlane
-from .sketch2d import Sketch
-from .contours import build_contours
-from .face_builder import imprint_contour_ring, build_face
-from .sweep import extrude_face
+from .sketch2d import Sketch, Circle2
+from .contours import build_contours, Contour
+from .prism import prism, sweep_region
+from .placement import placement, inside_face, through_depth
 from .chamfer import chamfer_closed_edge, chamfer_open_edge
 from ..ops.crossings import _cross_line_conic
 from ..geom.conic import _plane_quadric_conic, _plane_cylinder_conic
 from ..geom.curve import _conic_to_curve
 from ..geom.curve import Circle, Line
-from ..ops.imprint import _imprint_closed_curve_as_ring, merge_arcs_to_circle
-from .revolve import profile_points, revolve_360, revolve_sector
+from .revolve import revolve_regions, revolve_360
 from ..brep.euler import mvfs, lmev, lmef, lkef, lkev, brep_split_edge, sweep_face
 from ..brep.topology import BRep, brep_clone
 from ..geom.surface import PlaneSurface
 from ..brep.primitives import make_cylinder_brep, make_cone_brep
 from ..brep.convert import polymesh_to_brep
-from ..brep.tess import brep_tessellate
+from ..brep.validate import require_brep
+from .sampling import body_geometry
 from ..mesh.faceid import tags_of_name
 from ..mesh.geometry import Mesh, mesh_to_poly
 from .body import CadBody
-import array as _arr
 from ..brep.topology import brep_translate, brep_rotate
-from ..ops.boolean import brep_boolean, brep_relation
-from ..core.linalg import _seg_seg_closest
+from ..ops.boolean import brep_boolean
+from ..ops.solid_domain import shared_labels
+from ..core.errors import Diag
 from ..brep.query import _point_in_brep_solid, _face_normal_at, _point_in_trimmed_face
 from ..core.constants import _PMC_IN
 from ..geom.curve import Circle as _CircleCurve
@@ -287,7 +288,7 @@ class SketchFeature(Feature):
         else:
             pl = body.resolve_plane(self.plane if self.plane is not None else "XY")
         sk = Sketch(self.name, pl, self.entities,
-                    tol_sketch=self.tol_sketch if self.tol_sketch else 1e-4)
+                    tol_sketch=self.tol_sketch if self.tol_sketch is not None else 1e-4)
         body.sketches[self.name] = sk
         body.current_sketch = self.name
         return payload
@@ -323,6 +324,13 @@ class ALL:
         return list(contours)
 
 
+def _indices(selection,contours):
+    if any(type(i) is not int or not 0 <= i < len(contours) for i in selection):
+        raise UnsupportedError("profile selection expects indices from 0 to %d" % (len(contours)-1),
+                               code="SELECTOR_EMPTY")
+    return set(selection)
+
+
 class ONLY:
     """Только указанные: по индексам или по точке внутри (`ONLY(inside=(x, y))`)."""
     persist = ("idx", "inside")                # m3d: *idx — позиционные, сборка persist_build
@@ -340,8 +348,9 @@ class ONLY:
 
     def pick(self, contours):
         if self.inside is not None:
-            return [c for c in contours if c.contains_point(self.inside)]
-        return [contours[i] for i in self.idx if 0 <= i < len(contours)]
+            return [c for c in contours if c.contains_material(self.inside)]
+        selected = _indices(self.idx,contours)
+        return [c for i,c in enumerate(contours) if i in selected]
 
 
 class EXCEPT:
@@ -361,8 +370,9 @@ class EXCEPT:
 
     def pick(self, contours):
         if self.inside is not None:
-            return [c for c in contours if not c.contains_point(self.inside)]
-        return [c for i, c in enumerate(contours) if i not in self.idx]
+            return [c for c in contours if not c.contains_material(self.inside)]
+        excluded = _indices(self.idx,contours)
+        return [c for i,c in enumerate(contours) if i not in excluded]
 
 
 class Extrude(Feature):
@@ -396,19 +406,20 @@ class Extrude(Feature):
             raise UnsupportedError(
                 "Extrude: sketch %r not found" % name, code="SKETCH_NOT_FOUND",
                 hint="body sketches: %s" % (", ".join(sorted(body.sketches)) or "none"))
-        cs = self.contours.pick(build_contours(sk, h))
+        regions = build_contours(sk,h)
+        cs = self.contours.pick(regions)
         if not cs:
             raise UnsupportedError(
                 "Extrude: the contour selector selected nothing",
                 code="CONTOURS_EMPTY",
                 hint="the sketch has %d contours; indices 0..%d or ONLY(inside=(x,y))"
-                     % (len(build_contours(sk, h)), len(build_contours(sk, h)) - 1))
+                     % (len(regions), len(regions) - 1))
         if self.through and self.mode == MODE_CUT:
-            # СКВОЗНОЙ РЕЗ (S3, Fable) — по определению булеан: тело − призма контура.
-            # Призма: контур с плоскости эскиза, поднятый на ε над гранью, выдавленный вдоль
-            # −нормали на габарит тела + 2ε (ни одна грань призмы не совпадает с гранями тела).
+            u = sk.plane.normal*(-self.direction)
+            if self._place(h,body,sk,cs,u,None):
+                return payload
             return self._through_cut(body, sk, cs, payload, h)
-        if self.depth is None or float(self.depth) == 0.0:
+        if self.depth is None or not math.isfinite(float(self.depth)) or float(self.depth) == 0.0:
             raise UnsupportedError(
                 "Extrude: no depth given", code="EXTRUDE_ZERO_DEPTH",
                 hint="depth=... (a number) or through=True")
@@ -417,34 +428,14 @@ class Extrude(Feature):
             d = d * -1.0          # карман идёт ВНУТРЬ тела, от плоскости эскиза
 
         if self.mode == MODE_NEW:
-            first = None
-            for c in cs:
-                nb, face = build_face(c, sk.plane, h=h)
-                extrude_face(nb, face, d, tag_prefix=self.name or "extrude",
-                             tags=body.tags, h=h)   # start/end/side_i (§6)
-                if first is None:
-                    body.brep = nb
-                    first = nb
-                else:
-                    body.brep.solids[0].shells.extend(nb.solids[0].shells)
-            # ДЫРКИ КОНТУРА (S6, Fable): вложенный контур = сквозной вырез по определению —
-            # призма дырки вдоль d, на ε длиннее с обеих сторон, `тело − призма`
-            n = _copy_v(sk.plane.normal); n = n * (1.0 / n.length())
-            L = d.length()
-            sgn = 1.0 if d.dot(n) > 0 else -1.0
-            eps = body.eps_overlap
-            for c in cs:
-                for h_ in getattr(c, "holes", []) or []:
-                    pl_h = WorkPlane("hole_tool", sk.plane.origin - n * (sgn * eps), n, sk.plane.xdir)
-                    brep_t, face_t = build_face(h_, pl_h, h=h)
-                    extrude_face(brep_t, face_t, n * (sgn * (L + 2.0 * eps)), h=h)
-                    body.brep = brep_boolean(body.brep, brep_t, op="difference", h=h)
+            body.tags.clear()
+            body.brep = prism(h,cs,sk.plane,d,name=self.name or "extrude",tags=body.tags,
+                              depth=float(self.depth)*self.direction)
             return payload
 
         if self.mode in (MODE_ADD, MODE_CUT):
-            host = self._fast_host(body, sk, cs, d, h)
-            if host is not None:
-                return self._imprint_sweep(body, sk, cs, d, payload, host)
+            if self._place(h,body,sk,cs,d*(1/d.length()),d.length()):
+                return payload
             return self._boolean_sweep(body, sk, cs, d, payload, h)
 
         raise UnsupportedError(
@@ -452,66 +443,65 @@ class Extrude(Feature):
             code="EXTRUDE_MODE_UNSUPPORTED",
             hint="NEW, ADD, CUT are available; INTERSECT will come with the boolean branch")
 
+    def _place(self,h,body,sk,cs,u,length,*,join=None):
+        """Certify each independent branch on the unmodified host. An island
+        starts on the face retained inside the preceding void at this level."""
+        cut = self.mode == MODE_CUT
+        selected = set(cs)
+        spans = {}
+        for region in sorted(cs,key=lambda c:c.depth):
+            outer = region.parent
+            while outer is not None and outer not in selected:
+                outer = outer.parent
+            if outer is None:
+                span = placement(h,body.brep,sk.plane,region,u,length,cut)
+                if span is None:
+                    return False
+                if join is not None:
+                    # An independent solid must not snap across a small positive gap.
+                    surface = span[0].surface
+                    if ((surface.origin-sk.plane.origin).dot(surface.normal) != 0
+                            or surface.normal.cross(sk.plane.normal).length() != 0):
+                        return False
+                spans[region] = span
+            else:
+                # The outer branch proves clearance for the whole disk. Locate
+                # the retained cap containing the island after splicing it.
+                spans[region] = None
+        nm = self.name or "extrude"
+        if join is not None:
+            h.charge(128+4*(len(join)+len(nm)))
+            nm = join+"."+nm
+        retained = {}
+        for region,span in spans.items():
+            parent = region.parent
+            while span is None and parent is not None:
+                span = retained.get(parent)
+                parent = parent.parent
+            if span is None:
+                raise UnsupportedError("missing cap for nested profile",code="SWEEP_TOPOLOGY")
+            start,end,depth = span
+            sweep_region(h,body.brep,region,sk.plane,u*depth,host=start,exit_face=end,
+                         cut=cut,tags=body.tags,name=nm,side_tag=nm+(".pocket" if cut else ".boss"),
+                         retained=retained)
+        return True
+
     def _through_cut(self, body, sk, cs, payload, h):
         """Тело − призма контура(ов) насквозь вдоль −нормали эскиза."""
         pl = sk.plane
-        n = _copy_v(pl.normal); n = n * (1.0 / n.length())
+        n = _copy_v(pl.normal); n = n * (self.direction / n.length())
         eps = body.eps_overlap
         # габарит тела вдоль −n от плоскости эскиза
-        depth_max = 0.0
-        for v in body.brep.all_vertices():
-            depth_max = max(depth_max, (pl.origin - v.point).dot(n))
+        depth_max = through_depth(h,body.brep,pl,n*(-1))
         L = depth_max + 2.0 * eps
         if L <= 2.0 * eps + 1e-9:
             raise UnsupportedError("Extrude through: there is no body under the sketch", code="EXTRUDE_NOT_ON_FACE",
                                    hint="the sketch must lie on a face with material behind it")
-        tool = None
+        pl_up = WorkPlane("through_tool",pl.origin+n*eps,pl.normal,pl.xdir)
         for c in cs:
-            pl_up = WorkPlane("through_tool", pl.origin + n * eps, n, pl.xdir)
-            brep_t, face_t = build_face(c, pl_up, h=h)
-            extrude_face(brep_t, face_t, n * (-L), h=h)
-            tool = brep_t if tool is None else brep_boolean(tool, brep_t, op="union", h=h)
-        body.brep = brep_boolean(body.brep, tool, op="difference", h=h)
+            tool = prism(h,[c],pl_up,n*(-L),depth=-self.direction*L)
+            _require_change(body, tool, "difference", h, (self.name or "extrude")+".pocket")
         return payload
-
-    def _fast_host(self, body, sk, cs, d, h):
-        """Грань-хозяин быстрого пути, если все условия (а)–(г) АРХ_ВЫДАВЛИВАНИЕ_НА_ТЕЛЕ §2 выполнены;
-        иначе None — общий путь (булеан). Условия проверяются, а не предполагаются: без них
-        imprint + sweep молча строил вывернутые и слипшиеся тела (записка фасада 12.11)."""
-        sign = 1.0 if self.mode == MODE_ADD else -1.0
-        tol = _extrude_tol(body.brep, d)
-        for host in self._host_faces(body, sk):
-            n_out = _face_normal_at(host, _copy_v(host.surface.origin))
-            if d.dot(n_out) * sign <= 0.0:                                     # (в) сторона материала
-                continue
-            if not all(_contour_inside_face(c, host, sk.plane, tol) for c in cs):  # (б) строго внутри
-                continue
-            if all(self._clear(body, sk, c, d, tol, h) for c in cs):            # (г) простор
-                return host
-        return None
-
-    def _clear(self, body, sk, contour, d, tol, h):
-        """(г) Простор: призма без слоя у грани-хозяина (P′) против тела. ADD — границы не
-        пересекаются, P′ снаружи и не заключает в себе оболочек тела; CUT — P′ целиком в материале.
-        Вырождение (совпадающие грани) — не простор."""
-        L = d.length()
-        eps = max(1e-3 * L, 10.0 * tol)
-        if L <= 2.0 * eps:
-            return False
-        u = d * (1.0 / L)
-        pl = WorkPlane("clear_tool", sk.plane.origin + u * eps, sk.plane.normal, sk.plane.xdir)
-        with h.scope():
-            tool, face = build_face(contour, pl, h=h)
-            extrude_face(tool, face, u * (L - eps), h=h)
-            try:
-                rel = brep_relation(body.brep, tool, h=h)
-            except UnsupportedError:
-                return False
-        if rel["crossing"]:
-            return False
-        if self.mode == MODE_ADD:
-            return rel["shells_b_in_a"] == 0 and rel["shells_a_in_b"] == 0
-        return rel["b_in_a"]
 
     def _boolean_sweep(self, body, sk, cs, d, payload, h):
         """Общий путь ADD/CUT: тело ∪/− призма контура, по контуру за раз. У CUT, когда в плоскости
@@ -531,82 +521,35 @@ class Extrude(Feature):
         tag = "%s.%s" % (self.name or "extrude", "boss" if self.mode == MODE_ADD else "pocket")
         for c in cs:
             pl = WorkPlane("extrude_tool", sk.plane.origin - u * eps, n, sk.plane.xdir)
-            tool, face = build_face(c, pl, h=h)
-            extrude_face(tool, face, u * (L + eps), tag_prefix=self.name or "extrude", tags=body.tags, h=h)
-            before = set(id(x) for x in body.brep.faces())
+            tool = prism(h,[c],pl,u*(L+eps),depth=math.copysign(L+eps,u.dot(pl.normal)))
             try:
-                body.brep = brep_boolean(body.brep, tool, op=op, h=h)
+                _require_change(body, tool, op, h, tag)
             except UnsupportedError as ex:                     # CoreGapError — наследник
+                if ex.code == "NO_EFFECT":
+                    raise
                 raise UnsupportedError(
                     "Extrude %s: the boolean refused: %s" % (self.mode, ex),
-                    code="EXTRUDE_BOOLEAN_REFUSED", hint=self._refusal_hint(body, sk, d)) from ex
+                    code="EXTRUDE_BOOLEAN_REFUSED", hint=self._refusal_hint(body, sk, d, h)) from ex
             except GeometryCoreError as ex:
                 raise UnsupportedError(
                     "Extrude %s: %s" % (self.mode, ex), code="EXTRUDE_BOOLEAN_REFUSED",
-                    hint=self._refusal_hint(body, sk, d)) from ex
-            _tag_new_faces(body, before, tag)
+                    hint=self._refusal_hint(body, sk, d, h)) from ex
         return payload
 
-    def _refusal_hint(self, body, sk, d):
+    def _refusal_hint(self, body, sk, d, h):
         """Подсказка отказа: контур на грани, а призма ушла от неё не в ту сторону — поменять
-        `direction`; иначе — ограничение булеана v0 (совпадающие грани, полости)."""
+        `direction`; иначе — проверка границ и совпадающих граней."""
         tol = _extrude_tol(body.brep, d)
-        cs = self.contours.pick(build_contours(sk))
+        regions = build_contours(sk,h)
+        cs = self.contours.pick(regions)
         for host in self._host_faces(body, sk):
             s_ = d.dot(_face_normal_at(host, _copy_v(host.surface.origin)))
             wrong = (self.mode == MODE_ADD and s_ < 0.0) or (self.mode == MODE_CUT and s_ > 0.0)
-            if wrong and all(_contour_inside_face(c, host, sk.plane, tol) for c in cs):
+            if wrong and all(inside_face(host, c, sk.plane, tol, h) for c in cs):
                 return ("the prism goes %s from the face in the sketch plane — flip direction= (now %+d)"
                         % ("into the material" if self.mode == MODE_ADD else "out into the air", self.direction))
-        return ("boolean v0 does not handle coincident faces (a contour touching or sharing a face plane "
-                "with the body) or cavities — README §15, CAD v2")
-
-    def _imprint_sweep(self, body, sk, cs, d, payload, host):
-        """ADD/CUT на грани тела: imprint контура + sweep под-грани. БЕЗ булеана. Только при
-        условиях (а)–(г) — их проверяет `_fast_host`."""
-        made = []
-        for c in cs:
-            sub = self._imprint_one(body, host, c, sk)
-            if sub is None:
-                raise UnsupportedError(
-                    "Extrude %s: the contour was not sewn into the face" % self.mode,
-                    code="IMPRINT_FAILED",
-                    hint="the contour must lie entirely inside the face; one going beyond the face needs the boolean branch")
-            made.append(sub)
-        for sub in made:
-            before = set(id(x) for x in body.brep.faces())
-            extrude_face(body.brep, sub, d, tag_prefix=self.name or "extrude",
-                         tags=body.tags)
-            # добираем теги на грани, которые sweep не пометил (§6 provenance)
-            _tag_new_faces(body, before, "%s.%s" % (self.name or "extrude",
-                                                    "boss" if self.mode == MODE_ADD else "pocket"))
-        return payload
-
-    def _imprint_one(self, body, host, contour, sk):
-        """Вшить один замкнутый контур в грань, вернуть порождённую под-грань."""
-        ents = contour.entities
-        if not (len(ents) == 1 and hasattr(ents[0], "is_closed")):
-            # S3 (Fable): ЛЮБОЙ замкнутый контур из ≥2 сегментов (прямые/дуги) — одной
-            # конструкцией; окружность — частный случай ниже
-            return imprint_contour_ring(body.brep, host, contour, sk.plane)
-        import math as _math
-        cir = ents[0]
-        pl = sk.plane
-        ctr = pl.to_world(cir.c[0], cir.c[1])
-        curve = Circle(ctr, cir.r, pl.normal, pl.xdir, pl.ydir())
-        nf, arcs = _imprint_closed_curve_as_ring(
-            body.brep, host, curve, split_params=(0.0, _math.pi))
-        if not arcs:
-            return None
-        merge_arcs_to_circle(body.brep, arcs)         # канонически: одно замкнутое ребро (S4)
-        # ВАЖНО: выдавливать надо именно `nf` — по контракту lmef (фикс Fable #4) новая грань
-        # это ДИСК петли, а host остаётся МЯСОМ со своим кольцом-дыркой.
-        # И диску нужна СВОЯ КОПИЯ поверхности: sweep_face переносит поверхность выдавливаемой
-        # грани на новую высоту, а если она общая с host — вместе с ней уезжает и origin
-        # хозяина (верх плиты «оказывался» на z=5, rep-точки врали, CSG сыпался).
-        hs = host.surface
-        nf.surface = PlaneSurface(origin=_copy_v(hs.origin), normal=_copy_v(hs.normal))
-        return nf
+        return ("check whether the contour touches an existing boundary or shares a face plane "
+                "with the body; inspect the original sketch and extrusion direction")
 
     def _host_faces(self, body, sk):
         """Плоские грани тела, лежащие в плоскости эскиза (кандидаты в хозяева)."""
@@ -665,7 +608,7 @@ class Revolve(Feature):
             raise UnsupportedError(
                 "Revolve: sketch %r not found" % name, code="SKETCH_NOT_FOUND",
                 hint="body sketches: %s" % (", ".join(sorted(body.sketches)) or "none"))
-        if self.angle <= 0.0 or self.angle > 360.0 + 1e-9:
+        if not 0.0 < self.angle <= 360.0 + 1e-9:
             raise UnsupportedError(
                 "Revolve: angle %g out of range" % self.angle,
                 code="ANGLE_OUT_OF_RANGE",
@@ -673,33 +616,22 @@ class Revolve(Feature):
                      "coincident faces)")
         сектор = abs(self.angle - 360.0) > 1e-9
         o2, d2 = self._axis_2d(body, sk)
-        cs = self.contours.pick(build_contours(sk))
+        regions = build_contours(sk,h)
+        cs = self.contours.pick(regions)
         if not cs:
             raise UnsupportedError(
                 "Revolve: the contour selector selected nothing", code="CONTOURS_EMPTY",
-                hint="the sketch has %d contours" % len(build_contours(sk)))
+                hint="the sketch has %d contours" % len(regions))
         if self.mode != MODE_NEW:
             raise UnsupportedError(
                 "Revolve: mode %r is not supported yet" % self.mode,
                 code="REVOLVE_MODE_UNSUPPORTED",
-                hint="NEW is available; ADD/CUT/INTERSECT will go through a boolean with ε-overlap")
-        first = None
-        for c in cs:
-            chain = profile_points(c, sk.plane, o2, d2,
-                                   arcs=self.arcs, arc_seg=getattr(self, "arc_seg", None))
-            if сектор:
-                nb = revolve_sector(chain, sk.plane, o2, d2,
-                                    math.radians(self.angle))
-            else:
-                nb = revolve_360(chain, sk.plane, o2, d2)
-            nm = self.name or "revolve"
-            for i, f in enumerate(nb.faces()):
-                body.tags.setdefault(id(f), set()).add("%s.seg_%d" % (nm, i))
-            if first is None:
-                body.brep = nb
-                first = nb
-            else:
-                body.brep.solids[0].shells.extend(nb.solids[0].shells)
+                hint="revolve as a new part. Use an explicit Boolean for a separate solid")
+        tags = {}
+        angle = math.radians(self.angle) if сектор else math.tau
+        body.brep = revolve_regions(h,cs,sk.plane,o2,d2,angle,self.arcs,
+                                    self.arc_tol,self.name or "revolve",tags)
+        body.tags = tags
         return payload
 
     def _axis_2d(self, body, sk):
@@ -716,7 +648,7 @@ class Revolve(Feature):
         if isinstance(a, str) and a.startswith("construction:"):
             idx = int(a.split(":", 1)[1])
             lines = sk.construction_lines()
-            if idx >= len(lines):
+            if not 0 <= idx < len(lines) or not hasattr(lines[idx],"a"):
                 raise UnsupportedError(
                     "Revolve: there is no construction line #%d (there are %d)" % (idx, len(lines)),
                     code="SELECTOR_EMPTY", hint="add Seg2(..., construction=True)")
@@ -753,7 +685,7 @@ def _tool_cylinder(center, axis, radius, length, *, h=None):
 def _prism_from_triangle(P0, P1, P2, dv, origin):
     """Треугольная призма: треугольник (P0,P1,P2), выдавленный на вектор `dv`.
 
-    Строится теми же Эйлеровыми операторами, что `Extrude NEW`, — грань из трёх вершин и
+    Строится Эйлеровыми операторами — грань из трёх вершин и
     `sweep_face`. Никаких булеанов при ПОСТРОЕНИИ инструмента: он должен быть заведомо
     корректным телом, иначе разбираться придётся уже в результате вычитания.
     """
@@ -843,9 +775,8 @@ def _orient_tool(brep, axis):
 class Hole(Feature):
     """§4.3 — отверстия на грани: удобство поверх `Extrude(CUT)` + конус/цилиндр.
 
-    «Фланец с потаями» одной строкой. Потай (`countersink`) — конус с ε-перекрытием над гранью,
-    цековка (`counterbore`) — цилиндр. Идёт БУЛЕАНОМ с ε (§5): контуры выходят за грань и
-    пробивают тело насквозь, imprint+sweep здесь неприменим.
+    Цековка и осевое отверстие используют общую плоскость уступа.
+    Потай 90° строится фаской кромки отверстия.
     """
     persist = ("face", "points", "d", "depth", "through", "countersink", "counterbore", "name")  # m3d: аргументы конструктора (АРХ_IO §2)
     _normalizes_before_commit = True
@@ -889,8 +820,7 @@ class Hole(Feature):
         eps = body.eps_overlap
         # длина сверла: сквозное — габарит тела с запасом, глухое — заданная глубина
         if self.through or self.depth is None:
-            span = _body_span(body.brep, nv)
-            length = span + 4.0 * eps
+            length = None  # The clear path has an exact exit. Only a general cutter needs a bound.
         else:
             length = float(self.depth) + eps
         r = self.d / 2.0
@@ -910,8 +840,8 @@ class Hole(Feature):
                 hint="points are in face coordinates from its center; pick the face they lie on (faces(name=…) / "
                      "faces(normal=…, contains=…)), or move the points")
         if not self.points:
-            self._normalize_brep(body, h)
-            return payload
+            raise UnsupportedError("Hole: no drill locations", code="HOLE_EMPTY",
+                                   hint="give one or more points on the selected face")
         with h.scope():
             h.charge(512)
             face_map = {}
@@ -924,25 +854,62 @@ class Hole(Feature):
                     draft.tags[id(face_map[old_id])] = set(tags)
             self._drill(draft, pl, nv, length, r, eps, nm, h)
             self._normalize_brep(draft, h)
+            require_brep(draft.brep, h, "Hole " + nm)
+            h.stress()
             body._brep = draft.brep
             body.tags = draft.tags
         return payload
+
+    def _stepped_cut(self, body, pl, nv, center, r, nm, h):
+        """Use the same bounded sweep as a pocket. The first step's bottom
+        supplies the second step's face, without intersecting coaxial solids."""
+        step = self.counterbore or self.countersink
+        radius = float(step[0])/2 if step else r
+        depth = None if self.through or self.depth is None else float(self.depth)
+        if not (math.isfinite(r) and r > 0 and math.isfinite(radius) and
+                (not step or radius > r) and (depth is None or 0 < depth < math.inf)):
+            raise UnsupportedError("Hole requires positive dimensions and an enlarged entrance",
+                                   code="HOLE_DIMENSIONS")
+        if self.counterbore and self.countersink:
+            raise UnsupportedError("choose a counterbore or a countersink",code="HOLE_DIMENSIONS")
+        def disk(rad):
+            return Contour([Circle2(center,rad)],[False])
+        axis = nv*(-1)
+        span = placement(h,body.brep,pl,disk(radius),axis,depth,True)
+        if span is None:
+            return False
+        start,end,length = span
+        if step:
+            offset = float(step[1]) if self.counterbore else radius-r
+            if not 0 < offset < length:
+                raise UnsupportedError("the enlarged entrance must end before the bottom or exit",
+                                       code="HOLE_DIMENSIONS")
+        if self.counterbore:
+            start = sweep_region(h,body.brep,disk(radius),pl,axis*offset,host=start,
+                                 cut=True,tags=body.tags,side_tag=nm+".cbore")
+            body.tags.setdefault(id(start),set()).add(nm+".shoulder")
+            pl = WorkPlane("shoulder",pl.origin+axis*offset,nv,pl.xdir)
+            length -= offset
+        bottom = sweep_region(h,body.brep,disk(r),pl,axis*length,host=start,exit_face=end,
+                              cut=True,tags=body.tags,side_tag=nm+".wall")
+        if end is None:
+            body.tags.setdefault(id(bottom),set()).add(nm+".bottom")
+        return True
 
     def _drill(self, body, pl, nv, length, r, eps, nm, h):
         for (u, v) in self.points:
             h.stress()
             top = pl.to_world(u, v)
-            start = top + nv * eps                       # ε над гранью
-            tool = _tool_cylinder(start, nv * -1.0, r, length, h=h)
-            before = set(id(x) for x in body.brep.faces())
-            body.brep = brep_boolean(body.brep, tool, op="difference", h=h)
-            _tag_new_faces(body, before, "%s.wall" % nm)
-            if self.counterbore:
-                D, hh = self.counterbore
-                cb = _tool_cylinder(top + nv * eps, nv * -1.0, D / 2.0, float(hh) + eps, h=h)
-                before = set(id(x) for x in body.brep.faces())
-                body.brep = brep_boolean(body.brep, cb, op="difference", h=h)
-                _tag_new_faces(body, before, "%s.cbore" % nm)
+            if not self._stepped_cut(body,pl,nv,(u,v),r,nm,h):
+                if length is None:
+                    length = through_depth(h,body.brep,pl,nv*(-1)) + 4.0*eps
+                start = top + nv * eps                       # ε над гранью
+                tool = _tool_cylinder(start, nv * -1.0, r, length, h=h)
+                _require_change(body, tool, "difference", h, nm+".wall")
+                if self.counterbore:
+                    D, hh = self.counterbore
+                    cb = _tool_cylinder(top + nv * eps, nv * -1.0, D / 2.0, float(hh) + eps, h=h)
+                    _require_change(body, cb, "difference", h, nm+".cbore")
             if self.countersink:
                 # ПОТАЙ = ФАСКА КРОМКИ ОТВЕРСТИЯ (S4, Fable; методология II.3): одна операция,
                 # один механизм — без своего конуса с ε. Глубина фаски по грани: (D/2 − r).
@@ -964,75 +931,55 @@ class Hole(Feature):
                 _tag_new_faces(body, before, "%s.csk" % nm)
 
 
+def _boolean_body(body, tool, op, h, tag, tool_tags=None):
+    """Keep lineage separate from the transient identity of a working face."""
+    sources = {}
+    prior = body.brep.regions, tool.regions
+    result, changed = brep_boolean(body.brep, tool, op=op, h=h, with_effect=True,
+                                   face_sources=sources)
+    if not changed:
+        return False
+    tags = {}
+    inherited = {}
+    for patch,(side,origin) in sources.items():
+        h.stress()
+        known = tool_tags if side else body.tags
+        previous = known.get(origin, ()) if known else ()
+        if origin is None and prior[side] is not None and known:
+            # One physical support can have several auxiliary chart faces.
+            # Only labels shared by every candidate survive an ambiguous split.
+            if side not in inherited:
+                inherited[side] = shared_labels(h, prior[side], result.regions, known)
+            previous = inherited[side].get(patch, ())
+        if side:
+            size = sum(len(t) for t in previous) + (len(tag)+1)*(1+len(previous))
+            h.stress_amount(1+size/32)
+            h.charge(384+128*len(previous)+4*size)
+            labels = {tag+"."+t for t in previous} or {tag}
+        else:
+            labels = previous
+            if not labels:
+                continue
+            h.charge(384+128*len(labels))
+        tags[id(patch)] = set(labels)
+    # The kernel has already normalized, validated and committed to the
+    # very same B-rep. A second alignment would run outside this budget.
+    body.tags = tags
+    return True
+
+
+def _require_change(body, tool, op, h, tag):
+    """A cut or boss is a construction, not a set-theoretic query."""
+    if not _boolean_body(body,tool,op,h,tag):
+        raise UnsupportedError("the tool changes no material", code="NO_EFFECT",
+                               hint="check the profile, placement, direction and depth")
+
+
 def _extrude_tol(brep, d):
     """Допуск зазоров Extrude: доля габарита тела и вектора выдавливания."""
     vs = [v.point for v in brep.all_vertices()]
     span = max([abs(c) for p in vs for c in (p.x, p.y, p.z)] + [d.length(), 1e-9])
     return 1e-7 * span
-
-
-def _chord_sag(point, t0, t1, n):
-    """Полилиния кривой на [t0, t1] из n отрезков и её наибольший прогиб (расстояние середины дуги
-    отрезка от середины хорды): зазор полилиний честен только с этим запасом."""
-    pts = [point(t0 + (t1 - t0) * k / float(n)) for k in range(n + 1)]
-    sag = 0.0
-    for k in range(n):
-        mid = point(t0 + (t1 - t0) * (k + 0.5) / float(n))
-        a, b = pts[k], pts[k + 1]
-        sag = max(sag, (mid - (a + b) * 0.5).length())
-    return pts, sag
-
-
-def _face_loop_segments(face, n=64):
-    """Отрезки всех петель грани (дуги — полилинией) и наибольший прогиб."""
-    segs = []
-    sag = 0.0
-    for lp in face.loops:
-        for ce in lp.coedges:
-            e = ce.edge
-            if e is None or e.v_start is None:
-                continue
-            if isinstance(e.curve, Line) or e.curve is None:
-                segs.append((_copy_v(e.v_start.point), _copy_v(e.v_end.point)))
-                continue
-            pts, s_ = _chord_sag(e.curve.point, e.t0, e.t1, n)
-            sag = max(sag, s_)
-            segs += [(pts[k], pts[k + 1]) for k in range(len(pts) - 1)]
-    return segs, sag
-
-
-def _contour_segments(contour, plane, n=64):
-    """Отрезки контура эскиза в мире (дуги — полилинией) и наибольший прогиб."""
-    segs = []
-    sag = 0.0
-    for e, rev in zip(contour.entities, contour.reversed_flags):
-        def pt(t, e=e):
-            u, v = e.point(t)
-            return plane.to_world(u, v)
-        if hasattr(e, "r"):
-            pts, s_ = _chord_sag(pt, 0.0, 1.0, n)
-            sag = max(sag, s_)
-        else:
-            pts = [pt(0.0), pt(1.0)]
-        segs += [(pts[k], pts[k + 1]) for k in range(len(pts) - 1)]
-    return segs, sag
-
-
-def _contour_inside_face(contour, face, plane, tol):
-    """(б) Контур СТРОГО внутри плоской грани: полилиния контура отстоит от всех петель грани
-    больше чем на зазор (допуск + прогибы дуг обеих полилиний — касание и пересечение не
-    проскочат между точками дуги), и точка контура — внутри грани (`_point_in_trimmed_face`).
-    Касание края и выход за грань — не быстрый путь (I7, раздутая грань)."""
-    cseg, csag = _contour_segments(contour, plane)
-    fseg, fsag = _face_loop_segments(face)
-    gap = tol + csag + fsag
-    for a, b in cseg:
-        ta, tb = (a.x, a.y, a.z), (b.x, b.y, b.z)
-        for p, q in fseg:
-            x, y = _seg_seg_closest(ta, tb, (p.x, p.y, p.z), (q.x, q.y, q.z))
-            if (x[0] - y[0]) ** 2 + (x[1] - y[1]) ** 2 + (x[2] - y[2]) ** 2 <= gap * gap:
-                return False
-    return bool(cseg) and _point_in_trimmed_face(cseg[0][0], face, tol)
 
 
 def _tag_new_faces(body, before_ids, tag):
@@ -1055,32 +1002,6 @@ def _retag_chamfer(body, face, snap, tag):
         for f in body.brep.faces():
             if f is not face and f.surface is surf:
                 body.tags.setdefault(id(f), set()).update(tags)
-
-
-def _face_center(face):
-    """Центр грани — среднее её вершин. Опора для координат эскиза/точек на грани."""
-    # У КРУГЛОЙ грани вершина ОДНА (замкнутое ребро-окружность, v_start is v_end) и лежит на
-    # ободе — среднее по вершинам дало бы точку края, и сверло уезжало бы туда.
-    # Для таких граней центр берём из самой окружности.
-    lp = face.outer_loop()
-    if lp is not None and len(lp.coedges) == 1:
-        e = lp.coedges[0].edge
-        c = getattr(e, "curve", None)
-        ctr = getattr(c, "center", None)
-        if ctr is not None:
-            return _copy_v(ctr)
-    vs = [ce.start_vertex().point for lp2 in face.loops for ce in lp2.coedges]
-    if not vs:
-        return Vec3(0, 0, 0)
-    n = float(len(vs))
-    return Vec3(sum(v.x for v in vs) / n, sum(v.y for v in vs) / n,
-                sum(v.z for v in vs) / n)
-
-
-def _body_span(brep, direction):
-    """Габарит тела вдоль направления (для сквозного сверла)."""
-    hs = [(_copy_v(v.point)).dot(direction) for v in brep.all_vertices()]
-    return (max(hs) - min(hs)) if hs else 1.0
 
 
 class Chamfer(Feature):
@@ -1380,6 +1301,27 @@ class Chamfer(Feature):
         _tag_new_faces(body, set(), "%s.face" % (self.name or "chamfer"))
         return payload
 
+def _attach_prism(h, body, stack, tool, tag):
+    """Reuse the ADD certificate only for an unmodified native prism.
+
+    The sketch belongs to the evaluated tool, never to the host. A placement
+    miss is decided before any splice. Construction errors must propagate.
+    """
+    if not stack or type(stack[-1]) is not Extrude:
+        return False
+    feature = stack[-1]
+    if feature.mode != MODE_NEW or feature.through or type(feature.contours) is not ALL:
+        return False
+    h.stress_amount(1+len(stack)/16)
+    if any(type(stack[i]) not in (PlaneFeature, SketchFeature) for i in range(len(stack)-1)):
+        return False
+    key = feature.sketch if feature.sketch is not None else tool.current_sketch
+    sk = tool.sketches[key]
+    d = sk.plane.normal * (float(feature.depth) * feature.direction)
+    regions = build_contours(sk,h)
+    return feature._place(h,body,sk,regions,d*(1/d.length()),d.length(),join=tag)
+
+
 class Boolean(Feature):
     """§4.5 — union/difference/intersection с другим телом.
 
@@ -1395,24 +1337,36 @@ class Boolean(Feature):
 
     def apply(self, h, payload):
         body = self._body(payload)
+        source = None
         o = self.other() if callable(self.other) else self.other
-        scene_body = False
         if getattr(o, "brep", None) is None and callable(getattr(o, "body", None)) \
                 and callable(getattr(o, "invalidate", None)):
-            # The boolean consumes the second topology. Keep the scene body's cache intact.
-            scene_body = True
-            o = o._body_in(h) if callable(getattr(o, "_body_in", None)) else o.body()
+            # Rebuild dependencies with the same work budget.
+            source = o
+            o = source._body_in(h) if callable(getattr(source, "_body_in", None)) else source.body()
+            for diag in getattr(source, "_diags", ()):
+                if diag.status in ("skipped", "failed"):
+                    raise UnsupportedError("Boolean: second operand has an incomplete history: %s" % diag,
+                                           code="BOOLEAN_INCOMPLETE_INPUT", hint=diag.hint)
         br = getattr(o, "brep", o)
         if br is None or not callable(getattr(br, "faces", None)) or not any(True for _ in br.faces()):
             raise UnsupportedError(
                 "Boolean: the second body is empty or not given",
                 code=CODE_BOOLEAN_TARGET_EMPTY,
                 hint="pass a CadBody/BRep with built geometry or a function returning it")
-        if scene_body:
-            with h.scope():
-                body.brep = brep_boolean(body.brep, brep_clone(br, h), op=self.op, h=h)
-        else:
-            body.brep = brep_boolean(body.brep, br, op=self.op, h=h)
+        tag = self.name or "boolean"
+        with h.scope():
+            if (self.op == "union" and body.brep.regions is None and
+                    _attach_prism(h, body, getattr(source, "stack", None), o, tag)):
+                return payload
+            # The kernel owns detached working copies of both boundaries.
+            if not _boolean_body(body, br, self.op, h, tag,
+                                 getattr(o, "tags", None)):
+                reason = {"difference": "the tool removes no material",
+                          "union": "the tool adds no material",
+                          "intersection": "the tool contains all of the first body"}[self.op]
+                payload.notice = Diag(self, "ok", "NO_EFFECT", self.op + ": " + reason,
+                                      "check placement, overlap and operand order")
         return payload
 
     def sense_tool(self, h):
@@ -1424,11 +1378,7 @@ class Boolean(Feature):
         rm = getattr(o, "render_mesh", None)
         if rm is None or not callable(getattr(o, "invalidate", None)):
             return None
-        o.invalidate()
-        try:
-            return rm(h)
-        finally:
-            o.invalidate()
+        return rm(h)
 
 
 class ToPoly(StackItem):
@@ -1438,10 +1388,7 @@ class ToPoly(StackItem):
     persist = ("name",)  # m3d: аргументы конструктора (АРХ_IO §2)
 
     accepts = frozenset((KIND_BODY, KIND_POLY, KIND_MESH))
-    produces = None
-    #: в стеке сцены понижение делает конвертер стека BODY→POLY (тот же, что автоконвертер: имена
-    #: граней из тегов переходят в меш, ТЗ_ДИАГНОСТИКА Д3); `apply` ниже — для прямого вызова без
-    #: сцены (`cad` не знает `scene`), он идентичность не несёт
+    produces = KIND_POLY
     converts_to = KIND_POLY
 
     def __init__(self, name=None):
@@ -1450,22 +1397,13 @@ class ToPoly(StackItem):
         self._rev = 0
 
     def apply(self, h, payload):
-        if payload.kind != KIND_BODY:
-            return payload                      # уже ниже — no-op, но статус ok (§10.2)
-        # тесселяция делается ЗДЕСЬ, а не через CONVERTERS из scene.modifiers:
-        # `cad` не имеет права знать `scene` (главный инвариант, ARCHITECTURE.md §1)
-        br = payload.data
-        br = getattr(br, "brep", br)
-        tris = brep_tessellate(br)
-        pos = _arr.array("f")
-        idx = _arr.array("I")
-        n = 0
-        for t in tris:
-            for v in t:
-                pos.extend((v.x, v.y, v.z))
-                idx.append(n)
-                n += 1
-        return Payload(KIND_MESH, Mesh(pos, n, idx, len(tris)))
+        if payload.kind == KIND_POLY:
+            return payload
+        if payload.kind == KIND_BODY:
+            return Payload(KIND_POLY, body_geometry(payload.data, h, poly=True))
+        if payload.kind == KIND_MESH:
+            return Payload(KIND_POLY, mesh_to_poly(h, payload.data))
+        raise UnsupportedError("ToPoly expects a CAD body or a polygonal mesh")
 
 
 class ToBody(StackItem):
@@ -1490,12 +1428,12 @@ class ToBody(StackItem):
         if isinstance(src, Mesh):                   # после ToPoly/автоконвертера — треугольники: сначала
             src = mesh_to_poly(_builder_h(h), src)  # грани-многоугольники (копланарные + одна группа)
         try:
-            br = polymesh_to_brep(src)
-        except Exception as e:
+            br = polymesh_to_brep(src, h=h)
+        except (MalformedError, UnsupportedError) as e:
             raise UnsupportedError(
-                "ToBody: the mesh cannot be turned into a body (%s)" % type(e).__name__,
+                "ToBody: the mesh cannot be turned into a body (%s)" % e,
                 code=CODE_TOBODY_NOT_PLANAR,
-                hint="ToBody works only for FLAT-FACED meshes; keep a curved one in the Poly domain")
+                hint="ToBody needs planar faces. Triangulate nonplanar regions before conversion.") from e
         body = CadBody(br)
         # закон когерентности (ТЗ_ДИАГНОСТИКА Д3): грань тела = грань меша по порядку
         # (`polymesh_to_brep` — грань на полигон); теги из имени грани меша → то же имя и id

@@ -248,14 +248,18 @@ class CadToolsStand(RecognizerStandCase):
                 self.assertAlmostEqual(scene.measure(node).volume, expected, places=5)
         files, _ = await self.edit('cad_sketch', plate, part='cad', name='flush', face='base.end',
                                    entities='- type: rect\n  center: [0, 0]\n  width: 30\n  height: 20')
-        answer = await self.call('cad_extrude', scene=files['m3d'].visible_name, part='cad',
-                                 sketch='flush', depth='2', mode='ADD')
-        self.assertIn('coincident faces', self.text_of(answer))
-        self.assertFalse(any(isinstance(chunk, BinaryChunk) for chunk in answer.chunks))
+        for mode, expected in (('ADD', 4800), ('CUT', 2400)):
+            with self.subTest(flush=mode):
+                output, _ = await self.edit('cad_extrude', files['m3d'], part='cad', sketch='flush',
+                                            depth='2', mode=mode)
+                scene, node, body = await self.cad_body(output['m3d'])
+                self.assertEqual(self.m3d.brep_validate(body.brep), [])
+                self.assertAlmostEqual(scene.measure(node).volume, expected, places=5)
+        # CUT reverses the positive normal. Explicitly reversing it again
+        # places the cutter in the air with only a shared contact patch.
         answer = await self.call('cad_extrude', scene=files['m3d'].visible_name, part='cad',
                                  sketch='flush', depth='2', mode='CUT', direction='-1')
-        self.assertIn('coincident faces', self.text_of(answer))
-        self.assertIn('changing depth moves only the far end of the cutter', self.text_of(answer))
+        self.assertIn('NO_EFFECT', self.text_of(answer))
         self.assertFalse(any(isinstance(chunk, BinaryChunk) for chunk in answer.chunks))
         scene, node, _ = await self.cad_body(files['m3d'])
         self.assertAlmostEqual(scene.measure(node).volume, 3600, places=5)

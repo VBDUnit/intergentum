@@ -62,10 +62,10 @@ async def scene_new(name, unit):
 INFO_DESCRIPTION = {
     'ru': 'Сцена текстом: дерево объектов с типами, позами и материалами; с faces — поверхности и грани под каждым '
           'объектом теми же короткими именами и цветами, что в отчётах и на тестовом рендере; камеры, лампы, '
-          'окружение. У файла не .m3d — ещё и что пропущено при чтении. Только чтение.',
+          'окружение. Для материала видны константы и зависимости текстур. У файла не .m3d — ещё и что пропущено при чтении. Только чтение.',
     'en': 'The scene as text: the object tree with types, poses and materials; with faces, the surfaces and faces '
           'under each object with the same short names and colours as in reports and on the test render; cameras, '
-          'lights, environment. For a file that is not .m3d, also what was skipped on reading. Read only.',
+          'lights, environment. Reports material constants and texture inputs. For a file that is not .m3d, also what was skipped on reading. Read only.',
 }
 SCENE_HELP = {'ru': 'какая сцена: полный ID вложения или путь к файлу',
               'en': 'which scene: the full attachment ID or a file path'}

@@ -17,6 +17,7 @@ import struct
 import array as _array
 
 
+from ..mesh.topology import float_positions
 from ..core.constants import LITTLE_ENDIAN
 from ..core.colorspace import linear_to_srgb8, unit_to_byte
 from ..core.errors import DecodeError, MalformedError, UnsupportedError
@@ -24,6 +25,7 @@ from ..core.linalg import Mat4, Quat, Vec3, _mat3_to_quat, _mat4_inverse, _mat4_
 from ..image.decode import decode_image
 from ..image.model import Image
 from ..image.png import encode_png
+from .common import export_frames, import_scale, require_complete, require_faces
 from .common import (ExportResult, Format, ImportResult, Report, Resolver, as_bytes, file_frame, json_guarded, register,
                      reframe_trs, unchecked_groups)
 from ..materials.mapping import FieldMap, Mapping, UVMap
@@ -107,6 +109,9 @@ class _Out:
         h.stress()
         h.stress_amount(len(arr) / 4096.0)
         a = arr if isinstance(arr, _array.array) else _array.array("f", arr)
+        if ctype == _FLOAT and a.typecode != "f":
+            h.charge(4*len(a))
+            a = arr = _array.array("f",a)
         if a.itemsize > 1 and _BIG:
             a = _array.array(a.typecode, a)
             a.byteswap()
@@ -354,7 +359,9 @@ def _mesh(out, nd):
         return None
     if type(p).__name__ not in ("Mesh",):
         out.rep.note('into the mesh: %s "%s"' % (type(p).__name__, nd.name))
+    require_complete(p, nd.name, h)
     rm = p.render_mesh(h)
+    require_faces(rm.triangle_count, "glTF", nd)
     subs = mat.submaterials if isinstance(mat, MultiMaterial) else [mat]
     attrs = mesh_attributes(out, rm, subs, nd.name)
     idx = rm.indices
@@ -391,7 +398,11 @@ def mesh_attributes(out, rm, subs, name):
     под карту нормалей материалов `subs`, цвет вершин); прочие каналы — в отчёт. Одно место для
     `encode_gltf` и снимка просмотрщика (`io.view`)."""
     h = out.h
-    attrs = {"POSITION": out.accessor(rm.positions, 3, _FLOAT, "VEC3", _ARRAY_BUFFER, True)}
+    surface = None
+    if "cad_chord_estimate" in rm.faces and "normal" in rm.channels:
+        surface = rm.channels["normal"][1]
+    pos = float_positions(h, rm.positions, rm.indices, "glTF "+str(name), normals=surface, indexed=True)
+    attrs = {"POSITION": out.accessor(pos, 3, _FLOAT, "VEC3", _ARRAY_BUFFER, True)}
     ch = rm.channels
     if "normal" in ch:
         attrs["NORMAL"] = out.accessor(ch["normal"][1], 3, _FLOAT, "VEC3", _ARRAY_BUFFER)
@@ -466,7 +477,7 @@ def _light(out, lt, name):
     return len(out.lights) - 1
 
 
-def _node(out, nd):
+def _node(out, nd, *, frame_child=None):
     h = out.h
     h.stress()
     g = {"name": nd.name}
@@ -483,6 +494,10 @@ def _node(out, nd):
             g["rotation"] = [r.x, r.y, r.z, r.w]
         if (s.x, s.y, s.z) != (1.0, 1.0, 1.0):
             g["scale"] = [s.x, s.y, s.z]
+    if frame_child is not None:
+        g["children"] = [frame_child]
+        out.doc["nodes"].append(g)
+        return len(out.doc["nodes"]) - 1
     p = nd.payload
     if isinstance(p, Camera):
         k = _camera(out, p, nd.name)
@@ -518,7 +533,11 @@ def encode_gltf(scene, node=None, binary=False, name="scene", bake_size=1024, re
         out.files = {}
         out.names = scene.names
         start = node if node is not None else scene.root
+        parents = export_frames(scene, node)
         tops = [_node(out, c) for c in (start.children if start is scene.root else [start])]
+        # Nonuniform scales and rotations can produce shear. Retain the chain of frames.
+        for parent in parents:
+            tops[0] = _node(out, parent, frame_child=tops[0])
         f = file_frame(rep, "glTF", "Y", scene.axes, export=True)    # glTF — Y вверх по спецификации (АРХ_ОСИ §5)
         if not f.identity:
             for k in tops:
@@ -871,7 +890,7 @@ def decode_gltf(data, scene=None, name="gltf", limits=None, parent=None, resourc
     data = as_bytes(data, "decode_gltf")
     if scene is None:
         scene = Scene(limits)
-    with scene._process():
+    with scene.appending(parent if parent is not None else scene.root):
         h = scene.h
         rep = Report()
         h.stress()
@@ -912,7 +931,10 @@ def decode_gltf(data, scene=None, name="gltf", limits=None, parent=None, resourc
             _need(isinstance(roots, list), "scene.nodes — an array")
             if len(scenes) > 1:
                 rep.skip("glTF scenes other than #%d (%d)" % (si, len(scenes) - 1), "the default scene is read")
-        top = scene.add(Empty(name), parent, name) if len(roots) != 1 else None
+        factor = import_scale(rep, "glTF", 1.0, scene)
+        top = None
+        if len(roots) != 1 or factor != 1.0:
+            top = scene.add(Empty(name), parent, name, scale=(factor,) * 3)
         frame = file_frame(rep, "glTF", "Y", scene.axes)          # glTF — Y вверх; корни — в оси сцены
         seen = set()
         made = []

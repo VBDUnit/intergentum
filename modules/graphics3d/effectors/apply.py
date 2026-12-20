@@ -16,7 +16,9 @@
   шага; версия не пишется.
 - `analyzer_model_check` (`model/*` → структура): проверка сцены (находки), меры тел, все касания, пересечения и
   вложения — одним текстом и числами (тул `analyze_model`)."""
+import math
 import re
+from contextlib import contextmanager
 
 from kernel.entities.chunks import TextChunk
 from kernel.entities.meta import AREA_SEMILOCAL
@@ -137,8 +139,16 @@ def step_boolean(scene, cont, step):
     if tool is target:
         raise EffectorInputError('a boolean needs two different objects')
     mark_progress(f'boolean {operation}: {target.name!r} with {tool.name!r}')
-    scene.boolean(target, tool, BOOLEAN_OPS[operation])
+    as_mesh = step.get('as_mesh', False)
+    if type(as_mesh) is not bool:
+        raise EffectorInputError('as_mesh must be a boolean')
+    inputs = (type(target.payload).__name__, type(tool.payload).__name__)
+    scene.boolean(target, tool, BOOLEAN_OPS[operation], as_mesh=as_mesh)
     mark_progress(f'boolean {operation}: collecting the report for {target.name!r}')
+    kind = type(target.payload).__name__
+    history = ('CAD history retained' if kind == 'CADBody' else
+               'mesh result without CAD history. SAT export can only use planar facets')
+    return f'{operation} {inputs[0]} + {inputs[1]} → {kind}. {history}. Solid checks passed.'
 
 
 def step_delete(scene, cont, step):
@@ -496,27 +506,25 @@ def step_camera(scene, cont, step):
 
 
 def step_merge(scene, cont, step):
-    """Влить другую сцену `.m3d` (байты `data`) под контейнер масок этой (`micro3d_masks.import_file`, как импорт
+    """Влить другую сцену `.m3d` (байты `data`) под контейнер масок этой (`micro3d_masks.append_m3d`, как импорт
     файла): её объекты — под узлом `name`; поза узла — `location` / `rotation`."""
     data = step.get('data')
     if not isinstance(data, (bytes, bytearray)) or not data:
         raise EffectorInputError('data: the bytes of the .m3d scene to merge')
     pose = _pose(step)
     name = str(step.get('name') or '')
-    taken = {node.name for node in scene.iter_nodes(cont)}
-    root, _ = masks.import_file(scene, bytes(data), 'm3d', name=name, container=cont)
-    if root is None:
-        return 'merged: the other scene is empty'
-    # Имена влитых объектов, занятые здесь, — как у Blender при Append: «box» → «box.001».
-    with scene.edit():
-        for node in scene.iter_nodes(root):
-            requested = name if node is root and name else node.name
-            if requested != node.name or requested in taken:
-                node.name = masks.unique_name(scene, requested, cont, exclude=node)
-            taken.add(node.name)
-    if pose:
-        masks.blender.set_pose(scene, root, **pose)
-    return f'merged the other scene as {root.name}'
+    before = masks.scene_inventory(scene, cont)
+    with scene.appending(cont):
+        roots, renamed, report = masks.append_m3d(scene, cont, bytes(data), name=name, group=True)
+        if not roots:
+            return 'merged: the other scene is empty'
+        root, = roots
+        if pose:
+            masks.blender.set_pose(scene, root, **pose)
+        after = masks.scene_inventory(scene, cont)
+        return masks.assembly_text(f'merged the other scene as {root.name} (destination settings kept)',
+                                   before, after, renamed, report)
+
 
 
 #: Вид вершины сплайна (как у Blender / 3ds Max) → вид либы.
@@ -559,7 +567,7 @@ def step_curve(scene, cont, step):
            f'{len(outer.verts) if hasattr(outer, "verts") else len(step["points"])} points)'
 
 
-def _contours(node):
+def _contours(node, h):
     payload = node.payload
     if isinstance(payload, micro3d.Shape):
         splines = list(payload.splines)
@@ -567,7 +575,7 @@ def _contours(node):
         splines = [payload]
     else:
         raise EffectorInputError(f'{node.name!r} is not a curve (create one with create_curve)')
-    flat = [spline.flatten()[0] for spline in splines]
+    flat = [spline.flatten(h=h)[0] for spline in splines]
     return [[tuple(p) for p in points] for points in flat], splines[0]
 
 
@@ -583,7 +591,7 @@ def step_curve_to_mesh(scene, cont, step):
     operation = str(step.get('operation') or '').upper()
     if operation not in CURVE_OPERATIONS:
         raise EffectorInputError(f'operation is one of {", ".join(CURVE_OPERATIONS)}, got {step.get("operation")!r}')
-    contours, first = _contours(node)
+    contours, first = _contours(node, scene.h)
     outer, holes = contours[0], contours[1:]
     params = _params(step)
     caps = bool(params.get('caps', True))
@@ -591,32 +599,32 @@ def step_curve_to_mesh(scene, cont, step):
     if operation == 'EXTRUDE':
         mesh = builders.extrude(outer, height=float(params.get('height', 1.0)), segments=segments,
                                 top_scale=float(params.get('top_scale', 1.0)), cap_bottom=caps, cap_top=caps,
-                                holes=holes or None)
+                                holes=holes or None, h=scene.h)
     elif operation == 'REVOLVE':
         axis = str(params.get('axis', 'Z')).upper()
         if axis not in AXES:
             raise EffectorInputError(f'axis is X, Y or Z, got {params.get("axis")!r}')
         mesh = builders.revolve(outer, axis_dir=AXES[axis], segments=segments,
-                                sector_deg=float(params.get('sector', 360.0)), profile_closed=first.closed, cap=caps)
+                                sector_deg=float(params.get('sector', 360.0)), profile_closed=first.closed, cap=caps, h=scene.h)
     elif operation == 'SWEEP':
         path_node = find_node(scene, cont, step.get('path'))
-        path, path_first = _contours(path_node)
+        path, path_first = _contours(path_node, scene.h)
         # сечение протяжки — плоское: берётся в плоскости XY кривой (Z отбрасывается), путь — 3D
         mesh = builders.sweep(path[0], [(p[0], p[1]) for p in outer], path_closed=path_first.closed,
                               twist_deg=float(params.get('twist', 0.0)), scale=float(params.get('scale', 1.0)),
-                              cap=caps)
+                              cap=caps, h=scene.h)
     elif operation == 'LOFT':
-        second, _ = _contours(find_node(scene, cont, step.get('second')))
+        second, _ = _contours(find_node(scene, cont, step.get('second')), scene.h)
         if len(second[0]) != len(outer):
             raise EffectorInputError(f'loft needs rings with equal point counts: {len(outer)} and {len(second[0])}')
-        points, tris = builders.loft_strip(outer, second[0], closed=first.closed)
+        points, tris = builders.loft_strip(outer, second[0], closed=first.closed, h=scene.h)
         mesh = ([value for point in points for value in point], list(tris))
     else:
         apex = params.get('apex')
         if apex is None:
             centre = [sum(p[i] for p in outer) / len(outer) for i in range(3)]
             apex = (centre[0], centre[1], centre[2] + float(params.get('height', 1.0)))
-        positions, indices = micro3d.to_apex(outer, apex=tuple(float(v) for v in apex), cap=caps)[:2]
+        positions, indices = micro3d.to_apex(outer, apex=tuple(float(v) for v in apex), cap=caps, h=scene.h)[:2]
         mesh = (positions, indices)
     name = masks.unique_name(scene, str(step.get('name') or f'{node.name}_mesh'), cont)
     place = dict(parent=node.parent, name=name, translation=node.translation, rotation=node.rotation, scale=node.scale)
@@ -657,7 +665,7 @@ def step_texture(scene, cont, step):
         data = step.get('data')
         if not isinstance(data, (bytes, bytearray)) or not data:
             raise EffectorInputError('image: an attachment or a file with a png, jpeg, hdr or exr picture')
-        texture = micro3d.ImageTexture.from_bytes(bytes(data), mapping=getattr(micro3d, MAPPINGS[mapping_name])(),
+        texture = micro3d.ImageTexture.from_bytes(bytes(data), h=scene.h, mapping=getattr(micro3d, MAPPINGS[mapping_name])(),
                                                   **params)
     if target == 'normal':
         texture = micro3d.NormalMap(texture)
@@ -807,17 +815,10 @@ def _changed_names(reports):
     return out
 
 
-def contact_lines(scene, only=None):
-    """Касания, пересечения и вложения тел словами либы (тела — именем и цветом, как на картинке разметки);
-    `only` — оставить пары, где есть хоть одно из этих имён."""
+def contact_lines(scene, nodes=None):
+    """Filter by live node identity before exact geometry queries."""
     wording = Wording()
-    lines = []
-    for contact in scene.contacts():
-        names = {str(contact.a.get('node', '')), str(contact.b.get('node', ''))}
-        if only is not None and not names & only:
-            continue
-        lines.append(wording.contact_text(contact))
-    return lines
+    return [wording.contact_text(contact) for contact in scene.contacts(nodes=nodes)]
 
 
 #: Строка грани в отчёте масок: «+ 4L8 sky blue next to: …», «~ 3 olive …», «− 4B orange», «÷ 3 olive … → …»
@@ -874,11 +875,21 @@ def _volumes(scene, cont, names):
             if node is not cont and node.name in names and is_geometry(node.payload):
                 measure = scene.measure(node)
                 if measure.volume is not None:
-                    out[node.name] = f'{measure.volume:.6g}'
+                    out[node.name] = f'{measure.volume:.6g}', measure.method
                 else:
-                    out[node.name] = (f'unavailable ({measure.open_edges} open edges, '
-                                      f'{measure.nonmanifold_edges} non-manifold edges)')
+                    reason = (f'{measure.open_edges} open edges, {measure.nonmanifold_edges} non-manifold edges'
+                              if measure.construction_ok else 'incomplete construction')
+                    out[node.name] = f'unavailable ({reason})', None
     return out
+
+
+@contextmanager
+def _loaded(data, ceiling, h):
+    """Open a private scene on the request meter, including the root and the decoder."""
+    scene = micro3d.Scene(limits=ceiling, _h=h)
+    with scene._process(shared=h):
+        decode_m3d(data, limits=ceiling, scene_factory=lambda limits: scene)
+        yield scene
 
 
 class ApplySession(Micro3dSession):
@@ -890,10 +901,13 @@ class ApplySession(Micro3dSession):
             raise EffectorInputError('steps: a non-empty list of steps {op: …}')
         mark_progress('loading input scene')
         data = await body(input)
-        scene = decode_m3d(data, limits=limits(parameters)).scene
-        cont = masks.container(scene, create=False)
-        if cont is None:
-            raise EffectorInputError('the scene has no objects container: open or import it with the 3D tools first')
+        ceiling = limits(parameters)
+        h = micro3d.Homeostasis(ceiling)
+        with _loaded(data, ceiling, h) as scene:
+            return self._apply(scene, data, parameters, caught, steps)
+
+    def _apply(self, scene, data, parameters, caught, steps):
+        cont = masks.container(scene)
         reports, notes = [], []
         with masks.using(scene):
             for number, step in enumerate(steps, 1):
@@ -928,11 +942,19 @@ class ApplySession(Micro3dSession):
                 if note:
                     notes.append(note)
         mark_progress('formatting change report')
-        parts = [masks.ReportTextEN().format(rep).rstrip() for rep in reports]
+        with scene._process() as h:
+            parts = [masks.ReportTextEN().format(rep, h).rstrip() for rep in reports]
         changed = _changed_names(reports)
         if changed:
             mark_progress('checking contacts of changed objects')
-            contacts = contact_lines(scene, only=changed)
+            events = [e for report in reports for e in report.events]
+            ids = {e['node_id'] for e in events if e.get('node_id') is not None}
+            by_name = {e['node'] for e in events if e.get('node_id') is None and isinstance(e.get('node'), str)}
+            affected = [n for n in scene.iter_nodes(cont) if is_geometry(n.payload)
+                        and (n.id in ids or n.name in by_name)]
+            contacts = contact_lines(scene, nodes=affected) if affected else []
+            if len(contacts) > 8:
+                contacts = contacts[:8] + [f'+{len(contacts) - 8} pairs. Full list: analyze_model on this version.']
             parts.append('contacts of the changed objects:\n' + '\n'.join(f'  {line}' for line in contacts)
                          if contacts else NO_CONTACTS)
         text = '\n\n'.join(part for part in parts if part)
@@ -944,7 +966,7 @@ class ApplySession(Micro3dSession):
         mark_progress('encoding output scene')
         chunk = DetachedBinaryChunk(encode_m3d(scene), type_hint=formats.M3D.hint,
                                     extension=formats.M3D.extensions[0])
-        chunk.meta.set(AREA_SEMILOCAL, REPORT_KEY, {'text': text, 'warnings': caught.texts()})
+        chunk.meta.set(AREA_SEMILOCAL, REPORT_KEY, {'text': text, 'warnings': caught.texts(checks_reported=True)})
         chunk.meta.set(AREA_SEMILOCAL, SCENE_REVISION_KEY, True)
         return chunk
 
@@ -955,11 +977,18 @@ class ApplySession(Micro3dSession):
         lines = [f'the report is shortened: {faces} face lines became a summary per object; every face of an object '
                  f'— get_object_info']
         after = _volumes(scene, cont, changed)
-        before_scene = decode_m3d(data, limits=limits(parameters)).scene
-        before = _volumes(before_scene, masks.container(before_scene, create=False), changed)
+        with scene.h.scope(), _loaded(data, limits(parameters), scene.h) as before_scene:
+            before = _volumes(before_scene, masks.container(before_scene, create=False), changed)
         if before or after:
-            volumes = [f'{name} {before.get(name, "absent")} → {after.get(name, "absent")}'
-                       for name in sorted(before.keys() | after.keys())]
+            volumes = []
+            for name in sorted(before.keys() | after.keys()):
+                a,source = before.get(name, ("absent", None))
+                b,target = after.get(name, ("absent", None))
+                methods = [method for method in (source, target) if method]
+                label = " → ".join(dict.fromkeys(methods))
+                if "mesh" in methods:
+                    label = label.replace("mesh", "mesh approximation")
+                volumes.append(f'{name} {a} → {b}' + (f' ({label})' if label else ''))
             lines.append('volume, scene units\u00b3: ' + '; '.join(volumes))
         lines += body
         if end:
@@ -975,24 +1004,29 @@ class DiagnosticsSession(Micro3dSession):
         scene = scene_of(await body(input), input.type_hint, parameters)
         cont = masks.container(scene, create=False)
         name = str(parameters['object'] or '')
-        only = None
-        with masks.using(scene):
+        with masks.using(scene), scene._diagnostic_pass():
             if name:
                 node = find_node(scene, cont, name)
                 bodies = [node]
-                only = {name}
             else:
                 bodies = [node for node in scene.iter_nodes(cont) if node is not cont and is_geometry(node.payload)]
             measures = [str(scene.measure(node)) for node in bodies]
-            contacts = contact_lines(scene, only=only)
+            contacts = contact_lines(scene, nodes=bodies if name else None)
             found = [item for item in scene.check_scene() if getattr(item, 'severity', '') == 'warning']
             findings = [masks.finding_text(item) for item in found]
             kinds = sorted({str(item.code) for item in found})
-        lines = ['bodies:'] + [f'  {line}' for line in measures or ['none']]
+        scope = f'bodies and contact pairs for {name}. Checks cover the whole scene.' if name else 'Whole scene.'
+        lines = [scope, 'bodies:'] + [f'  {line}' for line in measures or ['none']]
         lines += ['contacts:'] + [f'  {line}' for line in contacts or ['none detected at the current tolerance']]
         check_title = 'check (scene defaults):' if parameters.get('camera') else 'check:'
-        lines += [check_title] + [f'  {line}' for line in findings or ['no problems found']]
-        lines += [f'warning: {line}' for line in caught.texts()]
+        skipped = scene.check.omissions()
+        lines.append(check_title)
+        if skipped:
+            lines.append('  Checks skipped: ' + ', '.join(skipped))
+        lines += [f'  {line}' for line in findings]
+        if not findings and scene.check.enabled:
+            lines.append('  no problems found in enabled checks')
+        lines += [f'warning: {line}' for line in caught.texts(checks_reported=True)]
         if parameters.get('camera'):
             with lib_axes(scene), scene._process() as budget, budget.scope():
                 lines.extend(camera_report(scene, parameters['camera'], name, parameters['width'], parameters['height']))
@@ -1002,7 +1036,9 @@ class DiagnosticsSession(Micro3dSession):
 
 #: Показатели сцены `analyzer_model_measure` (они же — имена показателей утверждения `scene.measure`, арх §11).
 MEASURES = ('nodes', 'bodies', 'triangles', 'vertices', 'faces', 'materials', 'textures', 'lights', 'cameras',
-            'width', 'height', 'depth', 'volume', 'area', 'closed', 'cad_bodies')
+            'width', 'height', 'depth', 'volume', 'area', 'closed', 'cad_bodies',
+            'volume_available', 'measured_by_formula', 'measured_by_boundary',
+            'measured_by_integration', 'measured_by_mesh')
 
 
 def _textures(material, seen):
@@ -1035,6 +1071,7 @@ class MeasureSession(Micro3dSession):
                     materials.add(id(node.material))
                     _textures(node.material, textures)
             boxes = [m.box for m in measures if m.box is not None]
+        available = bool(measures) and all(m.volume is not None for m in measures)
         low = [min(box[0][i] for box in boxes) for i in range(3)] if boxes else [0.0] * 3
         high = [max(box[1][i] for box in boxes) for i in range(3)] if boxes else [0.0] * 3
         return {'nodes': len(nodes), 'bodies': len(bodies), 'triangles': sum(m.triangles for m in measures),
@@ -1044,10 +1081,13 @@ class MeasureSession(Micro3dSession):
                 'cameras': sum(1 for node in nodes if isinstance(node.payload, micro3d.Camera)),
                 'width': round(high[0] - low[0], 9), 'depth': round(high[1] - low[1], 9),
                 'height': round(high[2] - low[2], 9),
-                'volume': round(sum(m.volume or 0.0 for m in measures), 9),
-                'area': round(sum(m.area for m in measures), 9),
+                'volume': math.fsum(m.volume for m in measures) if available else None,
+                'volume_available': available,
+                'area': math.fsum(m.area for m in measures),
                 'closed': bool(measures) and all(m.closed for m in measures),
-                'cad_bodies': sum(1 for m in measures if not m.by_mesh)}
+                'cad_bodies': sum(isinstance(node.payload, micro3d.CADBody) for node in bodies),
+                **{'measured_by_' + method: sum(m.method == method for m in measures)
+                   for method in ('formula', 'boundary', 'integration', 'mesh')}}
 
 
 def sharp_edges(scene, node, angle):
@@ -1063,7 +1103,9 @@ def sharp_edges(scene, node, angle):
     short = scene.names.node_names(node)
     ids = face_ids(pm)
     names = []
-    for he in sorted(micro3d.select_edges_by_angle(pm, angle).indices):
+    with scene._process() as h:
+        edges = micro3d.select_edges_by_angle(pm, angle, h=h)
+    for he in sorted(edges.indices):
         twin = pm.he_twin[he]
         first = short.get(ids[pm.he_face[he]], '?')
         second = short.get(ids[pm.he_face[twin]], '?') if twin >= 0 else 'open'
@@ -1101,8 +1143,9 @@ def effectors(settings):
                   cost=CODEC_COST, max_duration=CODEC_DURATION),
         Analyzer(name='analyzer_model_measure', session=MeasureSession, execution=EXECUTION_POOL_ONLY,
                  input_types=formats.MODEL_HINTS, parameters=(Field('object', 'str', default=''), multiplier),
-                 output_schema=Schema(tuple(Field(name, 'bool' if name == 'closed' else
-                                                  'float' if name in ('width', 'height', 'depth', 'volume', 'area')
+                 output_schema=Schema(tuple(Field(name, 'bool' if name in ('closed', 'volume_available') else
+                                                  'any' if name == 'volume' else
+                                                  'float' if name in ('width', 'height', 'depth', 'area')
                                                   else 'int') for name in MEASURES)),
                  routable=False, cost=CODEC_COST, max_duration=CODEC_DURATION),
         Analyzer(name='analyzer_model_edges', session=EdgesSession, execution=EXECUTION_POOL_ONLY,

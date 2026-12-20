@@ -26,8 +26,6 @@ from modules.graphics3d.tools.common import changed_text
 #: Ключ меты кодера: имя файла соседа (`effectors.codecs.FILE_NAME_KEY`) и имя прочитанного (`ROOT_KEY`).
 FILE_NAME_KEY = 'graphics3d.file_name'
 ROOT_KEY = 'graphics3d.root'
-#: Параметры кодеров, которые агент задаёт строками `ключ: значение` (арх §7.7).
-EXPORT_PARAMETERS = ('binary', 'bake_size', 'unit', 'smoothing')
 BY_LIB = {fmt.lib: fmt for fmt in formats.MODELS}
 IMPORT_DESCRIPTION = {
     'ru': 'Прочитать файл 3D-модели (m3d, glb, gltf, obj, stl, ply, 3mf, 3ds, dxf, sat) в сцену .m3d — новую или в '
@@ -71,10 +69,13 @@ FORMAT_HELP = {'ru': 'во что: m3d, glb, gltf, obj, stl, ply, 3mf, dxf, sat'
 OBJECT_HELP = {'ru': 'записать только этот объект (с потомками)', 'en': 'write only this object (with its children)'}
 FILE_HELP = {'ru': 'имя файла без расширения; деф. — имя сцены', 'en': 'file name without extension; default — the '
                                                                        'scene name'}
-PARAMETERS_HELP = {'ru': 'строки «ключ: значение»: binary (ply: true/false), bake_size (запекание текстур glTF/obj, '
-                         'px), unit (3mf: millimeter, meter, …), smoothing (obj)',
-                   'en': 'lines «key: value»: binary (ply: true/false), bake_size (texture baking for glTF/obj, px), '
-                         'unit (3mf: millimeter, meter, …), smoothing (obj)'}
+SMOOTHING_HELP = {'ru': 'только OBJ, number для номеров и имён (по умолчанию), mask для масок 32 бит',
+                  'en': 'OBJ only, number for group numbers or labels (default), mask for 32-bit masks'}
+PARAMETERS_HELP = {
+    'ru': 'по одной строке «ключ: значение». PLY binary (true), triangles (false сохраняет многоугольники). '
+          'glTF/OBJ bake_size в px. 3MF unit (millimeter, meter, …). OBJ smoothing (number или mask)',
+    'en': 'one key: value per line. PLY binary (true), triangles (false preserves polygons). '
+          'glTF/OBJ bake_size in px. 3MF unit (millimeter, meter, …). OBJ smoothing (number or mask)'}
 
 
 def _safe(reference):
@@ -120,8 +121,10 @@ async def neighbours(path, fmt, chunk):
 
 
 @editing
-async def import_model(filepath, scene=None, name=None, location=None, rotation=None):
+async def import_model(filepath, scene=None, name=None, location=None, rotation=None, smoothing=None):
     chunk, fmt = await scene_chunk(filepath, allow_exchange=True)
+    if smoothing is not None and (fmt is not formats.OBJ or smoothing not in ('number', 'mask')):
+        raise Refusal(texts.text('bad_argument', error='smoothing is for OBJ only (number or mask)'))
     place = {}
     if location:
         place['location'] = vector(location, 'location')
@@ -138,6 +141,8 @@ async def import_model(filepath, scene=None, name=None, location=None, rotation=
             raise Refusal(texts.text('m3d_import'))
         return await merge_into(target, scene, chunk, object_name, place)
     parameters = dict(place, name=object_name, resources=await neighbours(filepath, fmt, chunk))
+    if smoothing is not None:
+        parameters['smoothing'] = smoothing
     if target is not None:
         parameters['into'] = bytes(await target.read_all_async())
     made = await effector(f'decoder_model_{fmt.name}').invoke_async(chunk, parameters)
@@ -161,10 +166,12 @@ async def merge_into(target, scene, other, object_name, place):
 MERGE_DESCRIPTION = {
     'ru': 'Влить другую сцену в эту: объекты другой сцены встают под новый объект с именем name, '
           'его поза — location / rotation. Для SAT используйте import_model с аргументом scene. '
-          'Отвечает отчётом и новой версией этой сцены.',
+          'Сохраняет настройки сцены назначения и численные координаты без пересчёта единиц. '
+          'Отчёт показывает состав, активную камеру и переименования. Возвращает новую версию.',
     'en': 'Merge another scene into this one: the objects of the other scene go under a new object named name, '
           'posed by location / rotation. For SAT, use import_model with its scene argument. '
-          'Answers with the report and a new version of this scene.'}
+          'Keeps destination settings and numeric coordinates without unit conversion. Returns the new '
+          'scene version and a report of object counts, active camera and renames.'}
 
 
 @editing
@@ -181,14 +188,18 @@ async def merge_scenes(scene, other, name=None, location=None, rotation=None):
     return await merge_into(target, scene, source, (name or '').strip() or stem(source, other), place)
 
 
-def _export_options(text):
-    values = key_values(text, EXPORT_PARAMETERS, 'parameters')
+def _export_options(text, target):
+    allowed = masks.EXPORT_OPTIONS.get(target, ())
+    if not allowed and str(text or '').strip():
+        raise Refusal(texts.text('bad_argument', error=f'{target}: no export parameters. Got {text!r}'))
+    values = key_values(text, allowed, f'{target} parameters')
     options = {}
-    if 'binary' in values:
-        word = values['binary'].lower()
-        if word not in ('true', 'false'):
-            raise Refusal(texts.text('bad_argument', error=f'binary: true or false, got {values["binary"]!r}'))
-        options['binary'] = word == 'true'
+    for key in ('binary', 'triangles'):
+        if key in values:
+            word = values[key].lower()
+            if word not in ('true', 'false'):
+                raise Refusal(texts.text('bad_argument', error=f'{key}: true or false, got {word!r}'))
+            options[key] = word == 'true'
     if 'bake_size' in values:
         try:
             options['bake_size'] = int(values['bake_size'])
@@ -210,7 +221,7 @@ async def export_model(scene, format, object_name=None, name=None, parameters=No
     except masks.FormatError as error:
         raise Refusal(str(error)) from error
     target = BY_LIB[lib_format]
-    options = _export_options(parameters)
+    options = _export_options(parameters, lib_format)
     chunk, fmt = await scene_chunk(scene)
     source = await m3d_of(chunk, fmt)
     file_name = (name or '').strip() or stem(chunk, scene)
@@ -243,7 +254,8 @@ def tools(settings):
                      ToolArgument('scene', 'text', INTO_HELP, optional=True),
                      ToolArgument('name', 'text', NAME_HELP, optional=True),
                      ToolArgument('location', 'text', LOCATION_HELP, optional=True),
-                     ToolArgument('rotation', 'text', ROTATION_HELP, optional=True)],
+                     ToolArgument('rotation', 'text', ROTATION_HELP, optional=True),
+                     ToolArgument('smoothing', 'text', SMOOTHING_HELP, optional=True)],
                     group=GROUP_IO), import_model),
         (descriptor('export_model', EXPORT_DESCRIPTION,
                     [ToolArgument('scene', 'text', SCENE_HELP),

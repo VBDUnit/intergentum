@@ -189,6 +189,18 @@ def geometry_faces(obj):
     return faces, getattr(obj, "tri_face", None)
 
 
+def face_material(mat, faces, face, h, path=None):
+    """Match the face key at each level, optionally recording the actual assignment."""
+    if not isinstance(mat, MultiMaterial):
+        return mat
+    with h.descend():
+        value = _face_value(faces, face, mat.key)
+        k = int(value) if isinstance(value, (int, float)) else 0
+        if path is not None:
+            path.append("%s=%s" % (mat.key, k if 0 <= k < len(mat.submaterials) else "default"))
+        return face_material(mat.sub(k), faces, face, h, path)
+
+
 class Assigner:
     """
     Назначение материалов для ОДНОГО процесса рендера. `node_triangles(узел, объект, число
@@ -235,12 +247,7 @@ class Assigner:
 
     def _multi(self, mat, faces, face):
         """Мультиматериал — спуск по ключу грани; вложенный — тем же значением (как в Максе)."""
-        h = self.h
-        while isinstance(mat, MultiMaterial):
-            with h.descend():
-                v = _face_value(faces, face, mat.key)
-                mat = mat.sub(int(v) if isinstance(v, (int, float)) else 0)
-        return mat
+        return face_material(mat, faces, face, self.h)
 
     def node_triangles(self, node, obj, tcount):
         h = self.h

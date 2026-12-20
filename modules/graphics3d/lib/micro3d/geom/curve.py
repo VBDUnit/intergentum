@@ -139,6 +139,173 @@ def _conic_to_curve(conic):
     return None
 
 
+class CylinderSection(Curve):
+    """One regular spatial component of two non-parallel circular cylinders.
+
+    In common-perpendicular coordinates the equations reduce to
+        (x-d)^2 + y^2 = r^2,   x^2 + z^2 = R^2.
+    The two radial coordinates y,z are independent (dual, generally oblique,
+    basis). For a nested pair of projection intervals z has constant sign on
+    each component. For partially overlapping intervals a single circuit
+    changes signs at alternate ends. All phases have period 2*pi.
+    """
+    __slots__ = ("origin", "axis", "u_dir", "v_dir", "r", "R", "d", "branch")
+    kind = "cylinder_section"
+    lines = None
+
+    def __init__(self, origin, normal, u, v, r, outer, offset, branch):
+        self.origin, self.axis = origin, normal
+        self.u_dir, self.v_dir = u, v
+        self.r, self.R, self.d, self.branch = r, outer, offset, branch
+
+    def _coordinates(self, t, derivative):
+        r, R, d = self.r, self.R, self.d
+        st, ct = math.sin(t), math.cos(t)
+        if self.branch:
+            x = d + r*ct
+            z = self.branch*math.sqrt((R-x)*(R+x))
+            if derivative == 2:
+                dx, dz = -r*st, x*r*st/z
+                return -r*ct, -r*st, -(dx*dx-x*r*ct+dz*dz)/z
+            if derivative:
+                return -r*st, r*ct, x*r*st/z
+            return r*ct, r*st, z
+        width = R + r - d
+        x = d-r + width*st*st
+        # The square-root factors remain positive even at turning points.
+        a = math.sqrt(width*(d+r-x))
+        b = math.sqrt(width*(R+x))
+        if derivative:
+            dx = 2*width*st*ct
+            da, db = -.5*width*dx/a, .5*width*dx/b
+            if derivative == 2:
+                ddx = 2*width*(ct*ct-st*st)
+                dda = (-.5*width*ddx-da*da)/a
+                ddb = (.5*width*ddx-db*db)/b
+                return ddx, st*(dda-a)+2*ct*da, ct*(ddb-b)-2*st*db
+            return dx, ct*a+st*da, -st*b+ct*db
+        return x-d, st*a, ct*b
+
+    def _vector(self, t, derivative):
+        x, y, z = self._coordinates(t, derivative)
+        return self.axis*x + self.u_dir*y + self.v_dir*z
+
+    def point(self, t):
+        return self.origin + self._vector(t, False)
+
+    parametrize = point
+
+    def tangent(self, t):
+        return self._vector(t, True)
+
+    def acceleration(self, t):
+        """Second derivative in the regular phase used by tangent()."""
+        return self._vector(t, 2)
+
+    def is_closed(self):
+        return True
+
+    def sample_full(self, n=16):
+        return [self.point(math.tau*i/n) for i in range(n)]
+
+    def param_of_point(self, p):
+        delta = p-self.origin
+        x = delta.dot(self.axis)
+        dual = self.v_dir.cross(self.axis)
+        den = self.u_dir.dot(dual)
+        y = delta.dot(dual)/den
+        if self.branch:
+            return math.atan2(y,x)
+        z = delta.dot(self.axis.cross(self.u_dir))/den
+        return math.atan2(y/math.sqrt(self.r-x), z/math.sqrt(self.R+self.d+x))
+
+
+def _at_parameter(curve,t,point,tol):
+    """Confirm a supplied parameter, including after a change of chart."""
+    return math.isfinite(t) and (curve.point(t)-point).length()<=tol
+
+
+_ORIGIN = Vec3(0,0,0)
+_WORLD = (Vec3(1,0,0),Vec3(0,1,0),Vec3(0,0,1))
+
+
+def _curve_enclosure(curve, start=None, end=None, *, origin=_ORIGIN, axes=_WORLD, h=None, span=None):
+    """Outer projection intervals, never measurements of a trimmed arc.
+
+    Use the whole support unless supplied with a verified interval. Two
+    endpoints cannot certify the depth needed to clear a partial sweep.
+    Callers account for each edge in the enclosing operation.
+    """
+    if curve is None or isinstance(curve,Line):
+        if start is None or end is None:
+            return None
+        a, b = start-origin, end-origin
+        size = max(a.length(),b.length())
+        def project(axis):
+            x,y = a.dot(axis),b.dot(axis)
+            return (x,y) if x<=y else (y,x)
+    elif isinstance(curve,(Circle,Ellipse)):
+        delta = curve.center-origin
+        u,v = curve.u_dir,curve.v_dir
+        ru,rv = ((curve.radius,curve.radius) if isinstance(curve,Circle)
+                 else (curve.semi_u,curve.semi_v))
+        size = max(delta.length(),ru*u.length(),rv*v.length())
+        arc = None
+        if span is not None and start is not None and end is not None:
+            t0,t1 = span
+            half = abs(t1-t0)*.5
+            if 0 < half < math.pi and max(abs(t0),abs(t1)) <= 2*math.tau:
+                mid_angle = (t0+t1)*.5
+                arc = math.cos(mid_angle),math.sin(mid_angle),math.cos(half)
+                endpoints = ((math.cos(t0),math.sin(t0)),(math.cos(t1),math.sin(t1)))
+        def project(axis):
+            mid = delta.dot(axis)
+            x,y = ru*u.dot(axis),rv*v.dot(axis)
+            radius = math.hypot(x,y)
+            if arc is None:
+                return mid-radius,mid+radius
+            # The maximum on the unit circle is in direction (x,y).
+            # The arc is a spherical cap about its angular midpoint.
+            # Only discard a full extremum strictly outside the cap.
+            c,s,limit = arc
+            dot = x*c+y*s
+            bound = radius*limit-64*math.ulp(size*axis.length())
+            p,q = (start-origin).dot(axis),(end-origin).dot(axis)
+            # Enclose both the geometric limits and the topological vertices.
+            a,b = (mid+x*ct+y*st for ct,st in endpoints)
+            low,high = min(p,q,a,b),max(p,q,a,b)
+            if -dot>=bound:
+                low = min(low,mid-radius)
+            if dot>=bound:
+                high = max(high,mid+radius)
+            return low,high
+    elif isinstance(curve,CylinderSection):
+        # The first two coefficients in _vector lie on a circle of
+        # radius r. The third is bounded by R even for an oblique basis.
+        delta = curve.origin-origin
+        n,u,v = curve.axis,curve.u_dir,curve.v_dir
+        size = max(delta.length(),curve.r*n.length(),curve.r*u.length(),curve.R*v.length())
+        def project(axis):
+            mid = delta.dot(axis)
+            radius = curve.r*math.hypot(n.dot(axis),u.dot(axis))+curve.R*abs(v.dot(axis))
+            return mid-radius,mid+radius
+    elif isinstance(curve, Curve) and hasattr(curve, "_projection_bounds"):
+        # A finite procedural curve owns the proof for its entire range.
+        return curve._projection_bounds(origin, axes, h=h)
+    else:
+        return None
+    intervals = []
+    for axis in axes:
+        lo,hi = project(axis)
+        # Pad before pruning, including nearly cancelling dot products.
+        pad = 32*math.ulp(size*axis.length())
+        lo,hi = lo-pad,hi+pad
+        if not (math.isfinite(lo) and math.isfinite(hi) and lo<=hi):
+            return None
+        intervals.append((lo,hi))
+    return tuple(intervals)
+
+
 class IntersectionCurve(Curve):
     """
     Процедурная кривая пересечения двух поверхностей (B-2.2, ядро). Хранит surfA, surfB + сиды.
@@ -274,6 +441,15 @@ class IntersectionCurve(Curve):
 
 # --- B-2.4 p-curves на рёбрах (2D-образ в параметрах грани) ---
 
+def _surface_v_period(surf):
+    """Период UV-координаты v поверхности (0 = непериодическая). Cylinder/Sphere/Cone:
+    project() возвращает (u, v=угол вокруг оси) → период v = 2π. Plane — без периода."""
+    t = type(surf).__name__
+    if t in ("CylinderSurface", "SphereSurface", "ConeSurface"):
+        return 2.0 * math.pi
+    return 0.0
+
+
 def _build_pcurve(edge, face, samples=24):
     """
     Построить p-curve ребра на грани (B-2.4): 2D-образ 3D-кривой в параметрах поверхности грани.
@@ -283,29 +459,23 @@ def _build_pcurve(edge, face, samples=24):
     surf = face.surface
     curve = edge.curve
     pts2d = []
-    prev_u = None
+    prev_v = None
+    period = _surface_v_period(surf)
     seam = False
+    if not hasattr(curve, "point"):
+        return []
     for i in range(samples + 1):
-        t = i / samples
-        # параметр вдоль кривой: для аналитических t∈[0,2π], для линии t∈[t0,t1]
-        if isinstance(curve, (Circle, Ellipse)):
-            p3 = curve.point(2 * math.pi * t)
-        elif isinstance(curve, Line):
-            p3 = curve.point(edge.t0 + (edge.t1 - edge.t0) * t)
-        elif isinstance(curve, IntersectionCurve):
-            p3 = curve.point(t)
-        else:
-            p3 = curve.point(t) if hasattr(curve, "point") else None
-        if p3 is None:
-            continue
-        try:
-            u, v = surf.project(p3)
-        except Exception:
-            continue
-        # детекция скачка θ (seam) для замкнутых поверхностей
-        if prev_u is not None and abs(v - prev_u) > math.pi:
+        # The edge, including a subarc across the seam, owns the interval.
+        t = edge.t0 + (edge.t1 - edge.t0) * (i / samples)
+        point = curve.point(t)
+        if point is None:
+            raise ValueError("incomplete p-curve on edge interval")
+        u, v = surf.project(point)
+        if not math.isfinite(u) or not math.isfinite(v):
+            raise ValueError("non-finite p-curve coordinates")
+        if period and prev_v is not None and abs(v - prev_v) > period * .5:
             seam = True
-        prev_u = v
+        prev_v = v
         pts2d.append((u, v))
     if seam:
         edge.flags.add("seam")

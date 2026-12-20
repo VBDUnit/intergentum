@@ -19,24 +19,13 @@ import math
 from ..core.errors import MalformedError
 from ..core.linalg import _seg_seg_closest as _seg_seg
 from ..mesh.faceid import face_ids
+from ..mesh.topology import digest, _cross, _dot, _sub
 from .entity import is_geometry
 
 _INF = float("inf")
 
 
 # ——— векторы ————————————————————————————————————————————————————————————————————
-def _sub(a, b):
-    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
-
-
-def _dot(a, b):
-    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-
-
-def _cross(a, b):
-    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
-
-
 def _lerp(a, b, t):
     return (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t)
 
@@ -44,147 +33,6 @@ def _lerp(a, b, t):
 def _dist2(a, b):
     d = _sub(a, b)
     return _dot(d, d)
-
-
-# ——— один обход треугольников ——————————————————————————————————————————————————————
-class Digest:
-    """Итог обхода треугольников: рёбра по позициям, объём, площадь, габарит; по граням — Σ нормалей,
-    Σ центр·площадь, площадь (подписи граней реестра и грани нулевой площади)."""
-    __slots__ = ("tris", "edges", "boundary", "nonmanifold", "volume", "area", "box", "faces", "tjunctions")
-
-    @property
-    def closed(self):
-        return self.tris > 0 and self.boundary == 0 and self.nonmanifold == 0
-
-    @property
-    def diag(self):
-        b = self.box
-        return math.sqrt(sum((b[i + 3] - b[i]) ** 2 for i in range(3))) if b is not None else 0.0
-
-
-def digest(positions, indices, tri_face, nfaces, h, per_face=True):
-    """Обход треугольников (плоские массивы xyz и тройки индексов; `tri_face` — грань треугольника или
-    None — грань = треугольник). Рёбра — по ПОЗИЦИЯМ (вершины расщеплены по нормалям и швам: по
-    индексам замкнутый куб выглядел бы дырявым). Непарные швы сверяются на сетке 1e-7 габарита."""
-    h.stress()
-    n = len(indices) // 3
-    h.stress_amount(n / 32.0)
-    h.charge(n * 160 + (nfaces * 120 if per_face else 0))
-    d = Digest()
-    d.tris = n
-    P = positions
-    if n == 0:
-        d.edges = d.boundary = d.nonmanifold = d.tjunctions = 0
-        d.volume = d.area = 0.0
-        d.box = None
-        d.faces = [] if per_face else None
-        return d
-    xs = P[0::3]; ys = P[1::3]; zs = P[2::3]
-    d.box = (min(xs), min(ys), min(zs), max(xs), max(ys), max(zs))
-    q = 1e7 / (d.diag or 1.0)
-    cnt = {}
-    vol = 0.0
-    area = 0.0
-    acc = [[0.0] * 7 for _ in range(nfaces)] if per_face else None
-    for t in range(n):
-        ia = indices[3 * t] * 3; ib = indices[3 * t + 1] * 3; ic = indices[3 * t + 2] * 3
-        a = (P[ia], P[ia + 1], P[ia + 2]); b = (P[ib], P[ib + 1], P[ib + 2]); c = (P[ic], P[ic + 1], P[ic + 2])
-        for u, v in ((a, b), (b, c), (c, a)):
-            if u != v:
-                k = (u, v) if u < v else (v, u)
-                cnt[k] = cnt.get(k, 0) + 1
-        vol += (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
-                + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6.0
-        nrm = _cross(_sub(b, a), _sub(c, a))
-        ar = 0.5 * math.sqrt(_dot(nrm, nrm))
-        area += ar
-        if per_face:
-            f = tri_face[t] if tri_face is not None else t
-            s = acc[f]
-            s[0] += nrm[0]; s[1] += nrm[1]; s[2] += nrm[2]
-            s[3] += ar * (a[0] + b[0] + c[0]) / 3.0
-            s[4] += ar * (a[1] + b[1] + c[1]) / 3.0
-            s[5] += ar * (a[2] + b[2] + c[2]) / 3.0
-            s[6] += ar
-    # Exact position pairs already join UV/normal splits. Only fall back to
-    # the tolerance grid when the boundaries actually need seam matching.
-    if any(v & 1 for v in cnt.values()):
-        h.stress_amount(len(cnt) / 32.0)
-        temporary = h.charge(len(cnt) * 256)
-        try:
-            rounded = {}
-            for (u, v), count in cnt.items():
-                a = tuple(round(x * q) for x in u)
-                b = tuple(round(x * q) for x in v)
-                if a != b:
-                    edge = (a, b) if a < b else (b, a)
-                    rounded[edge] = rounded.get(edge, 0) + count
-            cnt = rounded
-        finally:
-            h.release(temporary)
-    d.edges = len(cnt)
-    # нечётное число треугольников у ребра — один «лишний» край (1 — свободное, 3 — два своих + край Т-стыка)
-    free = [k for k, v in cnt.items() if v & 1]
-    holes, covered = _uncovered(free, h)
-    d.boundary = holes
-    d.tjunctions = len(covered)
-    d.nonmanifold = sum(1 for k, v in cnt.items() if v > 2 and not (v == 3 and k in covered))
-    d.volume = vol
-    d.area = area
-    d.faces = acc
-    return d
-
-
-_TJ_MAX = 4096
-
-
-def _uncovered(free, h):
-    """→ (сколько свободных рёбер — настоящие дыры, множество покрытых). Свободное ребро, целиком
-    покрытое коллинеарными свободными рёбрами с другой стороны (Т-стык: длинное ребро одной грани против
-    двух коротких соседней — так режет булеан), — шов без щели: поверхность замкнута, объём верен.
-    Целые числа квантования; допуск — 2 кванта. Больше `_TJ_MAX` свободных — без разбора (как есть)."""
-    n = len(free)
-    covered = set()
-    if n == 0 or n > _TJ_MAX:
-        return n, covered
-    h.stress_amount(n * n / 4096.0)
-    holes = 0
-    for i, (u, v) in enumerate(free):
-        d = (v[0] - u[0], v[1] - u[1], v[2] - u[2])
-        L2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
-        if L2 == 0:
-            continue
-        tol2 = 4 * L2                                     # |d × w|² ≤ (2 кванта · |d|)²
-        spans = []
-        for j, (w, z) in enumerate(free):
-            if j == i:
-                continue
-            ok = True
-            ts = []
-            for p in (w, z):
-                r = (p[0] - u[0], p[1] - u[1], p[2] - u[2])
-                c = (d[1] * r[2] - d[2] * r[1], d[2] * r[0] - d[0] * r[2], d[0] * r[1] - d[1] * r[0])
-                if c[0] * c[0] + c[1] * c[1] + c[2] * c[2] > tol2:
-                    ok = False
-                    break
-                ts.append((d[0] * r[0] + d[1] * r[1] + d[2] * r[2]) / float(L2))
-            if ok:
-                spans.append((min(ts), max(ts)))
-        if not spans:
-            holes += 1
-            continue
-        spans.sort()
-        eps = 2.0 / math.sqrt(L2)
-        reach = 0.0
-        for a, b in spans:
-            if a > reach + eps:
-                break
-            reach = max(reach, b)
-        if reach < 1.0 - eps:
-            holes += 1
-        else:
-            covered.add((u, v))
-    return holes, covered
 
 
 def face_signature(s):
@@ -215,9 +63,12 @@ class Part:
     """Узел в мире: треугольники (тройки точек), грань каждого треугольника (номер строки таблицы граней
     рендер-меша), локальные id граней, габарит, сетка, погрешность поверхности начинки."""
     __slots__ = ("node", "name", "tris", "tri_face", "lids", "faces", "box", "diag", "closed", "error", "dg", "_grid",
-                 "_adj", "closed_ok", "boundary", "edges", "volume")
+                 "_adj", "closed_ok", "boundary", "edges", "volume", "cache", "revision", "_h")
 
-    def __init__(self, node, tris, tri_face, lids, closed, error, dg, faces=None):
+    def __init__(self, node, tris, tri_face, lids, closed, error, dg, faces, h):
+        self.cache = None
+        self.revision = None
+        self._h = h
         self.node = node
         self.faces = faces
         self.name = node.name
@@ -233,13 +84,13 @@ class Part:
         self.boundary = dg.boundary
         self.edges = dg.edges
         self.volume = dg.volume
-        self.closed_ok = dg.closed
+        self.closed_ok = dg.solid
         self._grid = None
         self._adj = None
 
     def grid(self):
         if self._grid is None:
-            self._grid = _Grid(self.tris, self.box)
+            self._grid = _Grid(self.tris, self.box, self._h)
         return self._grid
 
     def face_of(self, t):
@@ -307,16 +158,27 @@ def surface_error(payload):
     return e if e == e and 0.0 <= e < _INF else 0.0
 
 
-def world_part(node, h):
-    """Часть узла в мире (или None — нет геометрии или треугольников)."""
+def _source(node, h):
+    """Исходные данные для мировой геометрии узла. Для узлов без геометрии вернёт None."""
     pl = node.payload
     if pl is None or not is_geometry(pl):
         return None
-    return mesh_part(node, pl.render_mesh(h), node.world_matrix(), expected_closed(pl), surface_error(pl), h)
+    geometry = getattr(pl, "_diagnostic_mesh", None)
+    if geometry is None:
+        mesh, indexed_shells = pl.render_mesh(h), 0
+    else:
+        mesh, indexed_shells = geometry(h)
+    error = pl._render_error(h) if hasattr(pl, "_render_error") else surface_error(pl)
+    return node, mesh, node.world_matrix(), expected_closed(pl), error, indexed_shells
 
 
-def mesh_part(node, rm, W, closed, error, h):
-    """Часть по рендер-мешу `rm` в мире матрицей `W` (узел — для имени и ссылок; `closed` — ждём ли
+def world_part(node, h):
+    source = _source(node, h)
+    return mesh_part(*source, h=h) if source is not None else None
+
+
+def mesh_part(node, rm, W, closed, error, indexed_shells=0, *, h):
+    """Часть по треугольной сетке `rm` в мире матрицей `W` (узел — для имени и ссылок; `closed` — ждём ли
     замкнутую; `error` — погрешность поверхности в координатах меша). Её же строит `world_part`;
     отдельно — инструмент фичи (ТЗ С7: тело-операнд в координатах тела)."""
     P = rm.positions; I = rm.indices
@@ -326,26 +188,60 @@ def mesh_part(node, rm, W, closed, error, h):
     h.charge(n * 400)
     if not n:
         return None
+    if W.reflected:
+        # Keep the source topology and face IDs intact. Digest and proximity
+        # must agree on orientation even through nested negative scales.
+        order = h.alloc_array("I", len(I))
+        for i in range(0, len(I), 3):
+            order[i], order[i + 1], order[i + 2] = I[i], I[i + 2], I[i + 1]
+        I = order
     wp = [W.transform_point(P[3 * i], P[3 * i + 1], P[3 * i + 2]) for i in range(len(P) // 3)]
     tris = [(wp[I[3 * t]], wp[I[3 * t + 1]], wp[I[3 * t + 2]]) for t in range(n)]
     flat = [c for p in wp for c in p]
     tf = rm.tri_face
-    dg = digest(flat, I, tf, len(rm.faces) if tf is not None else n, h, per_face=True)
+    dg = digest(flat, I, tf, len(rm.faces) if tf is not None else n, h, per_face=True,
+                indexed_shells=indexed_shells)
     lids = list(face_ids(rm)) if tf is not None else list(range(n))
     # погрешность — в мировых единицах: масштаб узла растягивает и прогиб хорды
     sx = math.sqrt(sum(W.transform_dir(1.0, 0.0, 0.0)[i] ** 2 for i in range(3)))
     sy = math.sqrt(sum(W.transform_dir(0.0, 1.0, 0.0)[i] ** 2 for i in range(3)))
     sz = math.sqrt(sum(W.transform_dir(0.0, 0.0, 1.0)[i] ** 2 for i in range(3)))
-    return Part(node, tris, tf, lids, closed, error * max(sx, sy, sz), dg, rm.faces)
+    return Part(node, tris, tf, lids, closed, error * max(sx, sy, sz), dg, rm.faces, h)
+
+
+def world_sources(scene, h):
+    """Read the evaluated mesh and transform once per diagnostic pass."""
+    h.stress()
+    if scene._prepared is not None and "sources" in scene._prepared:
+        return scene._prepared["sources"]
+    h.stress_amount(scene.node_count / 16)
+    h.charge(320 * scene.node_count)
+    sources = []
+    for node in scene.iter_nodes():
+        source = _source(node, h)
+        if source is not None:
+            sources.append(source)
+    scene._pairs.refresh(scene, sources, h)
+    if scene._prepared is not None:
+        scene._prepared["sources"] = sources
+    return sources
 
 
 def world_parts(scene, h):
-    """Части всех узлов с геометрией (те же источники, что у пакета рендера)."""
+    """Materialize triangles only when a rule needs them."""
+    h.stress()
+    if scene._prepared is not None and "parts" in scene._prepared:
+        return scene._prepared["parts"]
     out = []
-    for nd in scene.iter_nodes():
-        p = world_part(nd, h)
-        if p is not None:
-            out.append(p)
+    for source in world_sources(scene, h):
+        part = mesh_part(*source, h=h)
+        if part is not None:
+            if part.node.id in scene._pairs.stamps:
+                part.cache = scene._pairs
+                part.revision = scene._pairs.revision
+            out.append(part)
+    if scene._prepared is not None:
+        scene._prepared["parts"] = out
     return out
 
 
@@ -361,17 +257,28 @@ def scene_size(parts):
 # ——— сетка ———————————————————————————————————————————————————————————————————————
 class _Grid:
     """Равномерная сетка треугольников части: запрос по габариту → номера кандидатов."""
-    __slots__ = ("lo", "cell", "cells", "kmin", "kmax")
+    __slots__ = ("lo", "cell", "cells", "kmin", "kmax", "h")
 
-    def __init__(self, tris, box):
+    def __init__(self, tris, box, h):
+        self.h = h
+        h.stress()
+        h.charge(192 * len(tris))  # peak workspace for a candidate set and sorting
         n = max(1, len(tris))
         ext = max(box[3] - box[0], box[4] - box[1], box[5] - box[2]) or 1.0
         self.lo = box[:3]
         self.cell = ext / max(1, int(round(n ** (1.0 / 3.0))))
         self.cells = {}
         for i, t in enumerate(tris):
-            for key in self._range(_tri_box(t)):
-                self.cells.setdefault(key, []).append(i)
+            box_t = _tri_box(t)
+            low, high = self._span(box_t)
+            span = math.prod(b - a + 1 for a, b in zip(low, high))
+            h.stress_amount(1 + span / 32)
+            h.charge(24 * span)
+            for key in self._range(box_t):
+                if key not in self.cells:
+                    h.charge(288)
+                    self.cells[key] = []
+                self.cells[key].append(i)
         ks = list(self.cells) or [(0, 0, 0)]
         self.kmin = [min(k[i] for k in ks) for i in range(3)]
         self.kmax = [max(k[i] for k in ks) for i in range(3)]
@@ -397,15 +304,20 @@ class _Grid:
         if any(i0[k] > i1[k] for k in range(3)):
             return out
         span = (i1[0] - i0[0] + 1) * (i1[1] - i0[1] + 1) * (i1[2] - i0[2] + 1)
+        self.h.stress_amount(1 + min(span, len(self.cells)) / 32)
         if span > len(self.cells):
             for key, lst in self.cells.items():
                 if all(i0[k] <= key[k] <= i1[k] for k in range(3)):
+                    self.h.stress_amount(len(lst) / 32)
                     out.update(lst)
             return out
         for x in range(i0[0], i1[0] + 1):
             for y in range(i0[1], i1[1] + 1):
                 for z in range(i0[2], i1[2] + 1):
-                    out.update(self.cells.get((x, y, z), ()))
+                    items = self.cells.get((x, y, z))
+                    if items:
+                        self.h.stress_amount(len(items) / 32)
+                        out.update(items)
         return out
 
 
@@ -423,6 +335,151 @@ def box_gap(a, b):
 
 
 # ——— примитивы расстояния ——————————————————————————————————————————————————————————
+class PairCache:
+    """Scene-local numeric answers only. No nodes, grids, budgets or renderer buffers survive a query."""
+    __slots__ = ("stamps", "values", "size", "revision")
+    MAX_BYTES = 8 << 20
+    ENTRY = 1536
+
+    def __init__(self):
+        self.stamps = {}
+        self.values = {}
+        self.size = 0
+        self.revision = 0
+
+    def refresh(self, scene, sources, h):
+        # Compare actual inputs including in-place edits, not identities or hashes.
+        h.stress()
+        h.stress_amount((len(sources) + len(self.values) + len(self.stamps)) / 32)
+        h.charge(192 * (len(sources) + len(self.stamps)))
+        stamps = {}
+        size = 0
+        changed = set(self.stamps)
+        for node, mesh, matrix, closed, error, indexed_shells in sources:
+            buffers = [mesh.positions, mesh.indices]
+            if mesh.tri_face is not None:
+                buffers.append(mesh.tri_face)
+            if not all(hasattr(b, 'tobytes') and hasattr(b, 'itemsize') for b in buffers):
+                continue
+            amount = 1024 + sum(len(b) * b.itemsize for b in buffers)
+            if size + amount > self.MAX_BYTES // 2:
+                continue
+            h.stress_amount(amount / 1024)
+            h.charge(amount)
+            key = node.id
+            stamp = (tuple(matrix.m), closed, error, indexed_shells, mesh.triangle_count,
+                     tuple((getattr(b, 'typecode', None), getattr(b, 'format', None), b.tobytes())
+                           for b in buffers))
+            if self.stamps.get(key) == stamp:
+                changed.discard(key)
+            else:
+                changed.add(key)
+            stamps[key] = stamp
+            size += amount
+        if changed or len(sources) != len(stamps):
+            self.revision += 1
+            h.charge(96 * len(self.values))
+            self.values = {k: v for k, v in self.values.items() if k[0] not in changed and k[1] not in changed}
+        size += self.ENTRY * len(self.values)
+        scene._live_bytes += size - self.size
+        self.size = size
+        self.stamps = stamps
+
+
+def pair_value(A, B, h, question, compute):
+    """Reuse only a completed answer with matching operands and query parameters."""
+    h.stress()
+    cache = A.cache
+    if cache is None or B.cache is not cache or A.revision != cache.revision or B.revision != cache.revision:
+        return compute()
+    key = (A.node.id, B.node.id, question)
+    if key in cache.values:
+        return cache.values[key]
+    result = compute()
+    # Reserve half for geometry stamps, including growth on later revisions.
+    if (len(cache.values) + 1) * cache.ENTRY <= cache.MAX_BYTES // 2:
+        h.charge(cache.ENTRY)
+        cache.values[key] = result
+        cache.size += cache.ENTRY
+        A.node._scene._live_bytes += cache.ENTRY
+    return result
+
+
+def candidates(parts, band, h, *, errors=False, only=None):
+    """Stream conservative candidates in original operand order. No quadratic pair table."""
+    n = len(parts)
+    h.stress()
+    h.bits_cost(n, 20)
+    h.stress_amount(n / 16)
+    h.charge(n * 288)
+    if n < 2:
+        return
+    if n <= 16:
+        for i, a in enumerate(parts):
+            h.stress_amount((n - i) / 16)
+            for j in range(i + 1, n):
+                b = parts[j]
+                if only is not None and a.node.id not in only and b.node.id not in only:
+                    continue
+                if box_gap(a.box, b.box) <= (band + a.error + b.error if errors else band):
+                    yield i, j
+        return
+    # Mean interval length vs. total span favours the axis with less overlap.
+    def spread(k):
+        width = max(p.box[k + 3] for p in parts) - min(p.box[k] for p in parts)
+        return width / (sum(p.box[k + 3] - p.box[k] for p in parts) or 1e-300)
+    axis = max(range(3), key=spread)
+    h.stress_amount(n * n.bit_length() / 32)
+    order = sorted(range(n), key=lambda i: parts[i].box[axis])
+    max_error = max(p.error for p in parts) if errors else 0.0
+    active = []
+    for i in order:
+        a = parts[i]
+        h.stress_amount(1 + len(active) / 16)
+        keep = []
+        for j in active:
+            b = parts[j]
+            lower = a.box[axis] - b.box[axis + 3]
+            if lower > band + max_error + max_error:
+                continue
+            keep.append(j)
+            if only is not None and a.node.id not in only and b.node.id not in only:
+                continue
+            lo, hi = (j, i) if j < i else (i, j)
+            limit = band + parts[lo].error + parts[hi].error if errors else band
+            if box_gap(a.box, b.box) <= limit:
+                yield lo, hi
+        keep.append(i)
+        active = keep
+
+
+def within_distance(A, B, limit, h):
+    """Predicate only. A single witness suffices, but a negative answer needs all candidates."""
+    h.stress()
+    if box_gap(A.box, B.box) > limit:
+        return False
+    if len(A.tris) > len(B.tris):
+        A, B = B, A
+    grid = B.grid()
+    for tri in A.tris:
+        h.stress()
+        box = _tri_box(tri)
+        if box_gap(box, B.box) > limit:
+            continue
+        for j in grid.query(_tri_box(tri, limit)):
+            other = B.tris[j]
+            lower = box_gap(box, _tri_box(other))
+            if lower > limit:
+                continue
+            if lower == 0:
+                for s, t in ((tri, other), (other, tri)):
+                    if any(seg_tri(s[k - 1], s[k], *t) is not None for k in range(3)):
+                        return True
+            if math.sqrt(_tri_tri(tri, other)[0]) <= limit:
+                return True
+    return False
+
+
 def closest_on_tri(p, a, b, c):
     """Ближайшая к p точка треугольника, в том числе вырожденного в отрезок или точку."""
     ab = _sub(b, a); ac = _sub(c, a); ap = _sub(p, a)
@@ -572,6 +629,7 @@ def distance(A, B, h, representative=True):
         nr = Nearest(0.0, p, p, i, j)
         return _representative(A, B, nr, h) if representative else nr
     # верхняя оценка: от вершины A, ближайшей к центру габарита B, — до ближайшей вершины B
+    h.stress_amount((len(A.tris) + len(B.tris)) / 16)
     cb = tuple(0.5 * (B.box[i] + B.box[i + 3]) for i in range(3))
     va = min((v for t in A.tris for v in t), key=lambda v: _dist2(v, cb))
     vb = min((v for t in B.tris for v in t), key=lambda v: _dist2(v, va))
@@ -842,7 +900,21 @@ def overlap_volume(A, B, h, n=10):
     return hit / float(n * n * n) * ext[0] * ext[1] * ext[2]
 
 
-def relate(A, B, band, h, volume="sample", exact_volume=None):
+def relate(A, B, band, h, volume="sample", exact_volume=None, *, sites=True):
+    """Classify first. Only consumers requesting contact coordinates pay for localization."""
+    def classify():
+        return _relation(A, B, band, h, volume, exact_volume)
+    r = classify() if volume == "exact" else pair_value(A, B, h, ("relation", band, volume), classify)
+    if not sites or (sites == "contact" and r.kind == "separate"):
+        return r
+    located = Relation()
+    for field in Relation.__slots__:
+        setattr(located, field, getattr(r, field))
+    located.near = pair_value(A, B, h, "sites", lambda: representative_pair(A, B, r.near, h))
+    return located
+
+
+def _relation(A, B, band, h, volume, exact_volume):
     """Отношение частей при полосе касания `band` (ширина в единицах сцены, к ней прибавляются погрешности
     поверхностей пары): separate — зазор > полосы; touching — зазор ≤ полосы или проникновение ≤ полосы
     (с размерностью касания); intersecting — глубже (глубина, объём выборкой или `exact_volume(A, B)`);
@@ -853,7 +925,7 @@ def relate(A, B, band, h, volume="sample", exact_volume=None):
     r = Relation()
     w = band + A.error + B.error
     r.band = w
-    near = distance(A, B, h)
+    near = pair_value(A, B, h, "distance", lambda: distance(A, B, h, representative=False))
     r.near = near
     if near.distance > 0.0:
         if near.distance > w:

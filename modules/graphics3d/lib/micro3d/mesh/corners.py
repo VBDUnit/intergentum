@@ -107,7 +107,9 @@ def _bary(p, a, b, c):
 class _Source:
     """Треугольники всех источников: вершины, значения углов по ключам, грань, нормаль грани."""
 
-    def __init__(self, h, sources, keys):
+    def __init__(self, h, sources, keys, indexed=False):
+        self.face_base = []
+        self.tri_base = []
         self.tris = []            # (a, b, c, грань)
         self.vals = []            # [на треугольник: {ключ: (vа, vb, vc)}]
         self.face_n = []          # нормаль грани (сумма площадных нормалей её треугольников)
@@ -121,6 +123,9 @@ class _Source:
             h.stress_amount(tc / 64.0)
             tf = src.tri_face
             fbase = len(self.face_n)
+            self.face_base.append(fbase)
+            self.tri_base.append(len(self.tris))
+            h.charge(tc*(800+sum(160+96*c for c,_ in keys.values())))
             nf = (max(tf) + 1 if len(tf) else 0) if tf is not None else tc
             for lf in range(nf):
                 self.face_n.append([0.0, 0.0, 0.0])
@@ -152,7 +157,8 @@ class _Source:
                     else:
                         row[k] = tuple(tuple(d[(3 * t + j) * comp:(3 * t + j + 1) * comp]) for j in range(3))
                 self.vals.append(row)
-        self._grid(h)
+        if not indexed:
+            self._grid(h)
 
     def _grid(self, h):
         n = len(self.tris)
@@ -235,9 +241,22 @@ class _Source:
             out.add(a); out.add(b); out.add(c)
         return out
 
-    def value(self, f, p, key):
+    def edge_flag(self, f, a, b, triangle):
+        """A discrete crease belongs to an edge, never to the interior of a patch."""
+        candidates = self.face_tris[f] if triangle is None else (triangle,)
+        for ti in candidates:
+            pts = self.tris[ti]
+            for j, value in enumerate(self.vals[ti]["sharp_edge"]):
+                if not value[0]:
+                    continue
+                start, end = pts[j], pts[(j+1)%3]
+                if _on_segment(a,start,end) and _on_segment(b,start,end):
+                    return value
+        return (0,)
+
+    def value(self, f, p, key, triangle=None):
         """Значение ключа поля грани f в точке p (АРХ §22.7а)."""
-        tris = self.face_tris[f]
+        tris = self.face_tris[f] if triangle is None else [triangle]
         for ti in tris:                            # совпадение с вершиной грани — значение как есть
             a, b, c, _f = self.tris[ti]
             for j, q in enumerate((a, b, c)):
@@ -255,48 +274,105 @@ class _Source:
         return tuple(x * wa + y * wb + z * wc for x, y, z in zip(va, vb, vc))
 
 
-def _corner_keys(sources):
-    """Ключи углов к переносу: углы хотя бы одного источника → {ключ: (компоненты, код хранения)}
-    (код — у первого источника с этим ключом: перенос «как есть» не теряет разрядов)."""
+def _on_segment(point, start, end):
+    direction = _sub(end,start)
+    axis = max(range(3),key=lambda j: abs(direction[j]))
+    if direction[axis] == 0:
+        return False
+    t = (point[axis]-start[axis])/direction[axis]
+    if not 0 <= t <= 1:
+        return False
+    # Each clipped endpoint has passed through one float32 rounding.
+    delta = abs(point[axis]/direction[axis])*2**-23
+    return all(abs(point[j]-start[j]-t*direction[j]) <=
+               abs(direction[j])*delta + abs(point[j])*2**-23 for j in range(3))
+
+
+def _merge_column(keys, key, width, code):
+    """Choose one lossless storage type for all source columns of a property."""
+    other_width, other = keys.setdefault(key,(width,code))
+    if width != other_width:
+        raise MalformedError("attribute %r: sources have different component counts" % key)
+    if other == code:
+        return
+    if "list" in (other,code) or (other in "fd") != (code in "fd"):
+        raise MalformedError("attribute %r: incompatible types %s and %s" % (key,other,code))
+    if code in "fd":
+        common = "d"
+    else:
+        common = "Q" if other.isupper() and code.isupper() else "q"
+    keys[key] = (width,common)
+
+
+def _corner_keys(sources, include_vertices=False):
+    """Collect all fields, preserving the wider storage across source meshes."""
     keys = {}
     for src in sources:
-        for k, (comp, d) in src.tri_corners.columns().items():
+        cols = dict(src.channels) if include_vertices else {}
+        cols.update(src.corners.columns())
+        for k, (comp, d) in cols.items():
+            if include_vertices and k == "tangent":
+                continue
             code = d.typecode if isinstance(d, _array.array) else "d"
-            if keys.setdefault(k, (comp, code))[0] != comp:
-                raise MalformedError("corner key %r: sources have different component counts" % k)
+            _merge_column(keys,k,comp,code)
     return keys
 
 
-def transfer_corners(h, sources, dst):
+def transfer_corners(h, sources, dst, *, parents=None, reverse=False):
     """Перенести ключи углов источников (Mesh/PolyMesh) на пересобранный `dst` (PolyMesh или
     Mesh) по геометрии (АРХ §22.7а). Ключи, уже имеющиеся у `dst`, не трогаются. → dst (таблица
     углов дополнена на месте)."""
     h = _builder_h(h)
     h.stress()
-    keys = {k: c for k, c in _corner_keys(sources).items() if k not in dst.corners.keys()}
+    keys = {k: c for k, c in _corner_keys(sources, parents is not None).items() if k not in dst.corners.keys()}
     if not keys:
         return dst
     clash = set(keys) & set(dst.channels)
     if clash:
         raise MalformedError("transfer_corners: the result has vertex keys %s" % sorted(clash))
-    src = _Source(h, sources, keys)
+    src = _Source(h, sources, keys, parents is not None)
     pos = dst.positions
     faces = _dst_faces(dst)                        # [(строки углов, вершины)]
     rows = len(dst.corners)
-    out = {k: _array.array(tc, [0.0]) * (rows * c) for k, (c, tc) in keys.items()}
+    out = {k: h.alloc_array(tc, rows*c, 0) for k, (c, tc) in keys.items()}
     h.stress_amount(rows * len(keys) / 64.0)
-    for crow, verts in faces:
+    for row, (crow, verts) in enumerate(faces):
         h.stress()
-        pts = [(pos[3 * v], pos[3 * v + 1], pos[3 * v + 2]) for v in verts]
-        cen = tuple(sum(p[i] for p in pts) / len(pts) for i in range(3))
-        nv = _newell_normal([Vec3(*q) for q in pts])
-        f = src.nearest_face(cen, (nv.x, nv.y, nv.z))
-        for r, p in zip(crow, pts):
-            for k, (comp, _tc) in keys.items():
-                val = src.value(f, p, k)
+        pts = [(pos[3*v], pos[3*v+1], pos[3*v+2]) for v in verts]
+        triangle, flip = None, False
+        if parents is not None:
+            side, face, tri, _ = parents[row]
+            f = src.face_base[side] + face
+            triangle = None if tri is None else src.tri_base[side] + tri
+            flip = reverse and side == 1
+        else:
+            cen = tuple(sum(p[i] for p in pts) / len(pts) for i in range(3))
+            nv = _newell_normal([Vec3(*q) for q in pts])
+            f = src.nearest_face(cen, (nv.x, nv.y, nv.z))
+        steps = len(src.face_tris[f]) if triangle is None else 1
+        h.stress_amount(steps*len(pts)*len(keys)/16)
+        for j, (r, p) in enumerate(zip(crow, pts)):
+            for k, (comp, tc) in keys.items():
+                if k == "sharp_edge":
+                    if comp != 1:
+                        raise MalformedError("sharp_edge needs one flag per edge")
+                    val = src.edge_flag(f,p,pts[(j+1)%len(pts)],triangle)
+                else:
+                    val = src.value(f, p, k, triangle)
+                if k == "normal":
+                    length = math.hypot(*val) or 1.0
+                    val = tuple((-x if flip else x)/length for x in val)
                 d = out[k]
                 for i in range(comp):
-                    d[r * comp + i] = val[i]
+                    x = val[i]
+                    if tc not in "fd":
+                        if not math.isclose(x, round(x), abs_tol=1e-7):
+                            raise MalformedError("cannot interpolate discrete corner attribute %r" % k)
+                        x = round(x)
+                    try:
+                        d[r*comp+i] = x
+                    except OverflowError as exc:
+                        raise MalformedError("corner attribute %r cannot be stored losslessly" % k) from exc
     for k, (c, _tc) in keys.items():
         dst.corners.add(k, out[k], c)
     return dst
@@ -313,7 +389,7 @@ def _area(pts):
     return 0.5 * math.sqrt(nx * nx + ny * ny + nz * nz)
 
 
-def transfer_faces(h, sources, dst):
+def transfer_faces(h, sources, dst, *, parents=None):
     """Перенести идентичность и колонки граней источников (Mesh/PolyMesh) на пересобранный
     PolyMesh `dst` по геометрии (АРХ §23.2): родитель грани — ближайшая грань источников.
     `debug_id`: совпавшая бит-в-бит грань — id родителя; иначе у родителя наследует бо́льший по
@@ -324,7 +400,7 @@ def transfer_faces(h, sources, dst):
     h.stress()
     if not isinstance(dst, PolyMesh):
         raise MalformedError("transfer_faces: the result is a PolyMesh")
-    src = _Source(h, sources, {})
+    src = _Source(h, sources, {}, parents is not None)
     tabs = [s.faces for s in sources]
     sids = []
     for si, s in enumerate(sources):
@@ -336,8 +412,7 @@ def transfer_faces(h, sources, dst):
             if k in ("material_id", "debug_id", BORN_FROM):
                 continue
             kind = "list" if isinstance(data, list) else data.typecode
-            if keys.setdefault(k, (comp, kind))[0] != comp:
-                raise MalformedError("face column %r: sources have different component counts" % k)
+            _merge_column(keys,k,comp,kind)
     pos = dst.positions
     nf = dst.face_count
     h.stress_amount(nf / 16.0)
@@ -347,9 +422,15 @@ def transfer_faces(h, sources, dst):
         h.stress()
         vs = dst.face_vertices(f)
         pts = [(pos[3 * v], pos[3 * v + 1], pos[3 * v + 2]) for v in vs]
-        cen = tuple(sum(p[i] for p in pts) / len(pts) for i in range(3))
-        nv = _newell_normal([Vec3(*q) for q in pts])
-        g = src.nearest_face(cen, (nv.x, nv.y, nv.z))
+        if parents is None:
+            cen = tuple(sum(p[i] for p in pts) / len(pts) for i in range(3))
+            nv = _newell_normal([Vec3(*q) for q in pts])
+            g = src.nearest_face(cen, (nv.x, nv.y, nv.z))
+        else:
+            side, face, _, _ = parents[f]
+            g = src.face_base[side] + face
+            material = tabs[side].column("material_id")
+            dst.f_material[f] = material[1][face] if material else 0
         parent.append(g)
         ident.append(set(pts) == src.face_points(g))
         area.append(_area(pts))
@@ -395,7 +476,11 @@ def transfer_faces(h, sources, dst):
             if kind == "list":
                 data.append(c[1][lf] if c is not None else None)
             elif c is not None:
-                data.extend(c[1][lf * comp:(lf + 1) * comp])
+                values = c[1][lf * comp:(lf + 1) * comp]
+                try:
+                    data.extend(values if values.typecode == kind else tuple(values))
+                except OverflowError as exc:
+                    raise MalformedError("face attribute %r cannot be stored losslessly" % k) from exc
             else:
                 data.extend((0,) * comp)
         cols[k] = (comp, data)

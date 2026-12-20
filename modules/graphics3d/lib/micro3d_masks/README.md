@@ -119,13 +119,20 @@ Z → Y), `file_rotation()` / `file_fix()`; glb отсюда открывает�
 | `MISSING_FORMATS` | чего нет — текст с рецептом (step, fbx, usd, blend…) | `dict` |
 | `FormatError` | нет формата / не пишется (наследник `ValueError`, текст — для агента) | — |
 | `format_of`, `check_format` | 'a.GLB' → 'glb'; проверка с рецептом | `check_format(fmt, write=False) -> str` |
-| `import_file` | байты → узлы под контейнером; Y-вверх — под обёрткой `<name>_import` с `file_fix()` | `import_file(scene, data, fmt, resources=None, name=None, up=None, container=None) -> (root, report)` |
+| `import_file` | байты → узлы под контейнером; Y-вверх — под обёрткой `<name>_import` с `file_fix()` | `import_file(scene, data, fmt, resources=None, name=None, up=None, container=None, *, smoothing=None) -> (root, report)` |
 | `export_file` | сцена/узел → формат; glb/gltf/3mf — с контейнером в осях файла | `export_file(scene, fmt, node=None, name="scene", report=None, container=None, **options) -> bytes \| результат кодера` |
 
 `resources` — {имя: bytes} или функция `(отн. путь) → bytes` (.bin, .mtl, текстуры). Для gltf, obj и sat
-`export_file` возвращает результат кодера (`.files`, `.main`, `.report`). У SAT один выходной файл, а отчёт
+`export_file` возвращает результат кодера (`.files`, `.main`, `.report`). DXF записывает контуры в миллиметрах с отчётом об аппроксимации. У SAT один выходной файл, а отчёт
 указывает пропущенные тела. Остальные форматы возвращают байты. Параметры включают `binary` и `triangles`
 для ply, `smoothing` для obj, `bake_size` для запекания и `unit` для 3mf. Файлы читает и пишет вызывающий.
+
+`EXPORT_OPTIONS` перечисляет параметры обмена по форматам для модуля и фасада. У OBJ при чтении
+и записи выбирайте одинаковый режим `smoothing`. В режиме `number` задаётся одна группа,
+в `mask` используется 32-битное множество. Для PLY по умолчанию `binary=True` и `triangles=False`.
+При загрузке glTF и 3MF в существующую сцену масштаб на корне пересчитывает физические единицы.
+Имена импортируемых узлов при коллизии уточняются в отчёте. `select_named(scene, cont, name)`
+отклоняет неоднозначный выбор.
 
 ### scene — контейнер, единицы, файл
 

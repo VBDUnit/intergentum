@@ -6,9 +6,14 @@ import math
 import array as _array
 import struct as _struct
 
-from ..core.errors import (MalformedError)
+from ..core.errors import MalformedError, UnsupportedError
+from ..mesh.topology import float_positions
+from ..core.linalg import normal_matrix
+from ..cad.sampling import sample_for_export
+from ..scene.cad_object import CADBody
+from .common import mesh_export_nodes, require_faces
 from .common import Format, ImportResult, Report, as_bytes, file_frame, register
-from ..scene.entity import (_geom_nodes, _proc_fn)
+from ..scene.entity import (_proc_fn)
 from ..scene.scene import (Scene)
 
 
@@ -40,7 +45,7 @@ def _decode_stl_binary(data, scene, name, parent):
     if n <= 0:
         raise MalformedError("STL binary: zero facets")
     pos = h.alloc_array("f", 9 * n, 0.0)          # под кортизолом
-    nrm = h.alloc_array("f", 9 * n, 0.0)
+    nrm = h.alloc_array("f", 3 * n, 0.0)
     h.bits_cost(3 * n, 30); h.charge(3 * n * 4)   # индексы STL; норма до ~1млрд
     idx = _array.array("I", range(3 * n))         # генератор → без промежуточного списка
     unpack = _struct.unpack_from
@@ -51,16 +56,14 @@ def _decode_stl_binary(data, scene, name, parent):
         pos[pi] = v[3]; pos[pi + 1] = v[4]; pos[pi + 2] = v[5]
         pos[pi + 3] = v[6]; pos[pi + 4] = v[7]; pos[pi + 5] = v[8]
         pos[pi + 6] = v[9]; pos[pi + 7] = v[10]; pos[pi + 8] = v[11]
-        nrm[pi] = nx; nrm[pi + 1] = ny; nrm[pi + 2] = nz
-        nrm[pi + 3] = nx; nrm[pi + 4] = ny; nrm[pi + 5] = nz
-        nrm[pi + 6] = nx; nrm[pi + 7] = ny; nrm[pi + 8] = nz
+        nrm[3*i], nrm[3*i+1], nrm[3*i+2] = nx, ny, nz
         pi += 9
         if (i & 0x3fff) == 0:
             h.stress()
             h.stress_amount(63)   # периодический серотонин (батч, §22)
-    return scene.add_mesh_buffers(pos, 3 * n, idx, n,
-                                  channels={"normal": (3, nrm)},
-                                  parent=parent, name=name)
+    node = scene.add_mesh_buffers(pos, 3*n, idx, n, parent=parent, name=name)
+    node.payload.faces.add("facet_normal", nrm, 3)
+    return node
 
 
 def _decode_stl_ascii(text, scene, name, parent):
@@ -81,7 +84,8 @@ def _decode_stl_ascii(text, scene, name, parent):
                 h.stress()
             elif t == "vertex":
                 pos.extend((float(toks[i + 1]), float(toks[i + 2]), float(toks[i + 3])))
-                nrm.extend(cur)
+                if len(pos) % 9 == 0:
+                    nrm.extend(cur)
                 i += 4
             else:
                 i += 1
@@ -90,7 +94,10 @@ def _decode_stl_ascii(text, scene, name, parent):
     vcount = len(pos) // 3
     if vcount < 3 or vcount % 3 != 0:
         raise MalformedError("STL ascii: vertex count is not a multiple of 3")
-    return scene.add_mesh(pos, list(range(vcount)), parent=parent, name=name, normals=nrm)
+    node = scene.add_mesh(pos, list(range(vcount)), parent=parent, name=name)
+    h.charge(4*vcount)
+    node.payload.faces.add("facet_normal", _array.array("f", nrm), 3)
+    return node
 
 
 def decode_stl(data, scene=None, name="stl", limits=None, parent=None):
@@ -98,9 +105,10 @@ def decode_stl(data, scene=None, name="stl", limits=None, parent=None):
     data = as_bytes(data, "decode_stl")
     if scene is None:
         scene = Scene(limits)
-    with scene._process():
+    with scene.appending(parent if parent is not None else scene.root):
         rep = Report()
-        file_frame(rep, 'STL', None, scene.axes)               # осей формат не несёт (АРХ_ОСИ §5)
+        file_frame(rep, 'STL', None, scene.axes)
+        rep.note("STL: no unit metadata — coordinates in scene units")               # осей формат не несёт (АРХ_ОСИ §5)
         h = scene.h
         h.stress()
         h.stress_amount(len(data) / 4096.0)          # §3 величина: разбор ~ линейно от байт
@@ -116,11 +124,25 @@ def decode_stl(data, scene=None, name="stl", limits=None, parent=None):
 
 
 @_proc_fn
-def encode_stl(scene, node=None):
+def encode_stl(scene, node=None, *, tolerance=None, angular_tolerance=None, report=None):
     """Записать все меши поддерева в binary STL (bytes), в МИРОВЫХ координатах."""
     h = scene.h
-    meshes = _geom_nodes(scene, node)           # TD-4: любой объект с треугольниками
-    _gc = {id(nd): nd.payload.provide(["triangles", "positions"]) for nd in meshes}
+    meshes = mesh_export_nodes(scene, node, "STL", report)           # TD-4: любой объект с треугольниками
+    _gc = {}
+    for nd in meshes:
+        payload = nd.payload
+        if tolerance is not None or angular_tolerance is not None:
+            if not isinstance(payload, CADBody):
+                raise UnsupportedError("STL tolerance requires CAD surfaces. Omit it when exporting a mesh.",
+                                       code="TESSELLATION_TOLERANCE")
+            payload = sample_for_export(payload.body(h=h), h, nd.world_matrix(), tolerance, angular_tolerance)
+        if isinstance(payload, CADBody):
+            payload = payload._mesh_in(h)
+        data = payload.provide(["triangles", "positions"], h)
+        if "cad_chord_estimate" in getattr(payload,"faces",()) and "normal" in payload.tri_corners:
+            data["surface"] = payload.tri_corners.column("normal")[1]
+        require_faces(len(data["triangles"]) // 3, "STL", nd)
+        _gc[id(nd)] = data
     total = 0
     for nd in meshes:
         total += len(_gc[id(nd)]["triangles"]) // 3
@@ -135,19 +157,38 @@ def encode_stl(scene, node=None):
         W = nd.world_matrix()
         _g = _gc[id(nd)]
         pos = _g["positions"]; idx = _g["triangles"]
-        ii = 0
-        for _t in range(len(idx) // 3):
-            i0 = idx[ii]; i1 = idx[ii + 1]; i2 = idx[ii + 2]; ii += 3
-            ax, ay, az = W.transform_point(pos[i0 * 3], pos[i0 * 3 + 1], pos[i0 * 3 + 2])
-            bx, by, bz = W.transform_point(pos[i1 * 3], pos[i1 * 3 + 1], pos[i1 * 3 + 2])
-            cx, cy, cz = W.transform_point(pos[i2 * 3], pos[i2 * 3 + 1], pos[i2 * 3 + 2])
-            ux = bx - ax; uy = by - ay; uz = bz - az
-            vx = cx - ax; vy = cy - ay; vz = cz - az
-            nx = uy * vz - uz * vy; ny = uz * vx - ux * vz; nz = ux * vy - uy * vx
-            nlm = math.sqrt(nx * nx + ny * ny + nz * nz)
-            if nlm > 0.0:
-                nx /= nlm; ny /= nlm; nz /= nlm
-            out.extend(pack("<12fH", nx, ny, nz, ax, ay, az, bx, by, bz, cx, cy, cz, 0))
+        with h.scope():
+            h.stress_amount(1+len(pos)/16)
+            world = h.alloc_array("d",len(pos))
+            for i in range(0,len(pos),3):
+                world[i],world[i+1],world[i+2] = W.transform_point(pos[i],pos[i+1],pos[i+2])
+            transform = normal_matrix(W.m)
+            sense = -1 if W.reflected else 1
+
+            def direction(v):
+                # Test in the original index order. Mirrored winding is
+                # corrected once when writing the transformed triangles.
+                return tuple(sense*(transform[i]*v[0]+transform[i+1]*v[1]+transform[i+2]*v[2])
+                             for i in (0,3,6))
+
+            packed = float_positions(h, world, idx, "STL "+str(nd.name),
+                                     normals=_g.get("surface"),normal_map=direction)
+            del world
+            for ii in range(0,len(idx),3):
+                i,j,k = 3*idx[ii],3*idx[ii+1],3*idx[ii+2]
+                if sense < 0:
+                    j,k = k,j
+                ax,ay,az = packed[i],packed[i+1],packed[i+2]
+                bx,by,bz = packed[j],packed[j+1],packed[j+2]
+                cx,cy,cz = packed[k],packed[k+1],packed[k+2]
+                ux = bx - ax; uy = by - ay; uz = bz - az
+                vx = cx - ax; vy = cy - ay; vz = cz - az
+                nx = uy * vz - uz * vy; ny = uz * vx - ux * vz; nz = ux * vy - uy * vx
+                nlm = math.sqrt(nx * nx + ny * ny + nz * nz)
+                if nlm > 0.0:
+                    nx /= nlm; ny /= nlm; nz /= nlm
+                out.extend(pack("<12fH", nx, ny, nz, ax, ay, az, bx, by, bz, cx, cy, cz, 0))
+            del packed
     return bytes(out)
 
 

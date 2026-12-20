@@ -16,17 +16,20 @@ Poly-операции — не модификаторы (так в 3ds Max: Edit
 перечнем имён узла. Дельта, предупреждения, находки — как у любого действия (`Scene.track`).
 """
 import array as _array
+import math
 
 from ..cad.features import Boolean
 from ..core.errors import MalformedError, UnsupportedError
-from ..core.linalg import Mat4
+from ..core.linalg import Mat4, normal_matrix
 from ..mesh.faceid import face_ids
+from ..mesh.shading import current_surface, record_surface
 from ..mesh.geometry import Mesh, PolyMesh, mesh_to_poly
 from ..mesh.selection import Selection
 from .entity import is_geometry
-from .factory import boolean_difference, boolean_intersection, boolean_union
+from .cad_object import CADBody
+from .factory import _contains_cad, _corner_source, _op_replace, boolean_difference, boolean_intersection, boolean_union
 from .modifiers import ModifiedObject
-from .sense import before as _sense_before
+from .sense import operation as _operation
 
 _OPS = ("union", "difference", "intersection")
 
@@ -116,11 +119,11 @@ def modify(scene, node, op, faces=None, edges=None, vertices=None):
                     raise MalformedError("modify: faces %r have %d common vertices (one is needed)" % (tuple(v), len(vs)))
                 idx.append(vs[0])
             sel = Selection.vertices(pm, idx)
-        _sense_before(scene, "scene.scene.Scene.modify", node, None, h, op=type(op).__name__)
-        new, _sel = op.apply(h, pm, sel)
+        with _operation(scene, "scene.scene.Scene.modify", node, None, h, op=type(op).__name__):
+            new, _sel = op.apply(h, pm, sel)
+            node.payload = new
         if was is not None:
             scene._names.note({"kind": "collapsed", "node": node.name, "node_id": node.id, "source": was})
-        node.payload = new
     return node
 
 
@@ -142,44 +145,100 @@ def _inverse_affine(W):
                  0.0, 0.0, 0.0, 1.0))
 
 
+def _affine_surface(geometry, transform, moved, h):
+    """Transform directions by the inverse transpose. Generic deformation discards them."""
+    result = geometry.with_positions(moved, h)
+    inv = normal_matrix(transform.m)
+    for corners, col in ((False, geometry.channels.get("normal")), (True, geometry.corners.column("normal"))):
+        if not col:
+            continue
+        _, data = col
+        h.stress_amount(len(data)/32)
+        normals = h.alloc_array("f", len(data))
+        for i in range(0, len(data), 3):
+            values = [sum(inv[3*k+j]*data[i+j] for j in range(3)) for k in range(3)]
+            size = math.hypot(*values) or 1.0
+            for k in range(3):
+                normals[i+k] = values[k]/size
+        if corners:
+            result.corners.add("normal", normals, 3)
+        else:
+            result.channels["normal"] = (3, normals)
+    cad = geometry.faces.column("cad_smoothing")
+    if cad:
+        result.faces.add("cad_smoothing", cad[1][:])
+        if current_surface(h,geometry):
+            record_surface(h,result)
+    return result
+
+
+def mesh_boolean_result(nodes, op, h, *, relative_to=None):
+    """Build and check a mesh candidate without changing any input node."""
+    h.stress()
+    fn = {"union": boolean_union, "difference": boolean_difference, "intersection": boolean_intersection}[op]
+    inverse = _inverse_affine(relative_to.world_matrix()) if relative_to is not None else None
+    result = None
+    for node in nodes:
+        h.stress()
+        # Reconstruction through mesh_to_poly can lose the inner loops of a face.
+        geometry = _corner_source(node.payload, h)
+        if node is not relative_to:
+            transform = node.world_matrix()
+            if inverse is not None:
+                transform = inverse @ transform
+            pos = geometry.positions
+            h.stress_amount(len(pos) / 96.0)
+            h.charge(len(pos) * 8)
+            moved = _array.array("f", (c for i in range(0, len(pos), 3)
+                                       for c in transform.transform_point(pos[i], pos[i + 1], pos[i + 2])))
+            geometry = _affine_surface(geometry, transform, moved, h)
+        result = geometry if result is None else fn(result, geometry, h)
+        if isinstance(result, PolyMesh) and not result.face_count:
+            raise UnsupportedError("Boolean %s: empty result, operands retained" % op,
+                                   code="BOOLEAN_EMPTY", hint="check overlap and operand order")
+    return result
+
+
 def boolean(scene, a, b, op="union", *, as_mesh=False):
     """Булеан узлов в МИРЕ: результат — в узел `a` (в его локальных координатах), узел `b` убран.
-    Оба CAD-тела — фича `Boolean` в стек `a`; иначе — точный булеан мешей. → a."""
+    CAD-тела сохраняют историю. Для явного перехода к сетке передать as_mesh=True."""
     with scene._process() as h:
         h.stress()
         if op not in _OPS:
             raise MalformedError("boolean: op — %s" % "|".join(_OPS))
+        if type(as_mesh) is not bool:
+            raise MalformedError("boolean: as_mesh must be True or False")
         if a is b:
             raise MalformedError("boolean: a second node is needed")
         for nd in (a, b):
+            if nd._scene is not scene or nd.parent is None:
+                raise MalformedError("boolean: both operands must belong to this scene")
             if isinstance(nd.payload, ModifiedObject):
                 nd.payload._mesh_in(h)
+                for diag in nd.payload._diags:
+                    if diag.status in ("skipped", "failed"):
+                        raise UnsupportedError("boolean: %s has an incomplete history: %s" % (nd.name, diag),
+                                               code="BOOLEAN_INCOMPLETE_INPUT", hint=diag.hint)
             if nd.payload is None or not is_geometry(nd.payload):
                 raise MalformedError("boolean: node %r has no geometry" % nd.name)
-        _sense_before(scene, "scene.scene.Scene.boolean", a, b, h, op=op)   # зазор операндов — ДО операции
+        cad_pair = isinstance(a.payload, CADBody) and isinstance(b.payload, CADBody)
+        if not as_mesh and not cad_pair and (_contains_cad(a.payload, h) or _contains_cad(b.payload, h)):
+            raise UnsupportedError("Boolean %s: %s and %s require an explicit conversion" %
+                                   (op, type(a.payload).__name__, type(b.payload).__name__),
+                                   code="BOOLEAN_MIXED", hint="use as_mesh=True to discard CAD history and get a PolyMesh")
         with scene._prepare_node_removal(b) as removed:
-            if not as_mesh and type(a.payload).__name__ == "CADBody" and type(b.payload).__name__ == "CADBody":
-                if a.world_matrix().m != b.world_matrix().m:
-                    raise UnsupportedError("boolean: CAD bodies in different poses", code="BOOLEAN_POSE",
-                                           hint="put the nodes in one pose (a CAD boolean works in body coordinates)")
-                a.payload.apply_feature(Boolean(b.payload, op=op, name="%s_%s" % (op, b.name)), h=h)
-            else:
-                fn = {"union": boolean_union, "difference": boolean_difference, "intersection": boolean_intersection}[op]
-                rel = _inverse_affine(a.world_matrix()) @ b.world_matrix()       # b в координатах a
-                ga, gb = a.payload, b.payload
-                if as_mesh:
-                    # Facade fallback: convert operands without replacing scene nodes.
-                    if not isinstance(ga, PolyMesh):
-                        ga = mesh_to_poly(h, ga.to_mesh(h))
-                    if not isinstance(gb, PolyMesh):
-                        gb = mesh_to_poly(h, gb.to_mesh(h))
-                elif not isinstance(gb, (Mesh, PolyMesh)):
-                    gb = gb.mesh
-                P = gb.positions
-                h.stress_amount(len(P) / 96.0)
-                h.charge(len(P) * 4)
-                moved = _array.array("f", (c for i in range(len(P) // 3)
-                                           for c in rel.transform_point(P[3 * i], P[3 * i + 1], P[3 * i + 2])))
-                a.payload = fn(ga, gb.with_positions(moved, h), h)
-            scene._remove_prepared_nodes(removed)
+            if a in removed or a.payload is b.payload:
+                raise UnsupportedError("boolean needs independent operands outside the tool subtree",
+                                       code="BOOLEAN_DEPENDENCY", hint="detach the part or copy the shared body")
+            if not as_mesh and cad_pair and a.world_matrix().m != b.world_matrix().m:
+                raise UnsupportedError("boolean: CAD bodies in different poses", code="BOOLEAN_POSE",
+                                       hint="use a common pose or as_mesh=True to discard CAD history")
+            with _operation(scene, "scene.scene.Scene.boolean", a, b, h, op=op):
+                if not as_mesh and cad_pair:
+                    a.payload.apply_feature(Boolean(b.payload, op=op, name="%s_%s" % (op, b.name)), h=h)
+                else:
+                    result = mesh_boolean_result((a, b), op, h, relative_to=a)
+                    h.stress()
+                    _op_replace(scene, a, result)
+                scene._remove_prepared_nodes(removed)
     return a

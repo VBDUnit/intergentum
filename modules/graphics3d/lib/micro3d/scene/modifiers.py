@@ -13,16 +13,15 @@ import zlib as _zlib
 import struct as _struct
 import base64 as _b64
 import lzma as _lzma
+import weakref
 
-from ..brep.tess import (brep_tessellate, brep_tessellate_faces, brep_tessellate_with_normals)
-from ..cad.body import (brep_face_identities)
+from ..cad.sampling import _brep_to_mesh, body_geometry
 from ..core.constants import (KIND_BODY, KIND_MESH, KIND_POLY, KIND_SPLINE, Payload, StackItem)
 from ..core.errors import (Micro3DError, CODE_CONVERTED_DOWN, CODE_DISABLED, CODE_FEATURE_AFTER_DOWNGRADE, CODE_KIND_MISMATCH, CODE_NOT_IMPLEMENTED, Diag, MalformedError, StackError, StackWarning, UnsupportedError)
-from ..core.ident import (stable_id)
-from ..core.limits import (Homeostasis, _builder_h)
+from ..core.limits import (Homeostasis, _Block, _builder_h)
 from ..core.linalg import (_rotate_about_axis)
-from ..mesh.geometry import (Mesh, PolyMesh, auto_smooth, compute_normals, mesh_to_poly)
-from ..mesh.table import (PropertyTable)
+from ..mesh.geometry import (Mesh, PolyMesh, auto_smooth, mesh_to_poly)
+from ..mesh.shading import shading_key
 from ..mesh.polyops import (BevelEdges, select_edges_by_angle)
 from .entity import (MeshFacade, SceneObject, _op_replace_payload, is_geometry)
 from .primitives.base import (GeneratedObject)
@@ -40,103 +39,16 @@ def _payload_kind_of(obj):
     return KIND_MESH
 
 
-def _brep_to_mesh(brep, ang_step=0.2, h=None, identities=None):
-    """B-rep → Mesh: тесселяция + сборка буферов. Нормали — аналитические (их доставляет
-    тесселяция по граням, ТЗ §2). Каждый треугольник помнит свою грань (`tri_face`); у граней —
-    свойства `debug_id`, `name`, `surface`; у вершин — `normal`, `uv.natural`, `uv.metric`
-    (АРХ_РЕНДЕР_МАТЕРИАЛЫ.md §3.2–§3.5).
-
-    `identities` — идентичность граней от тела (`CadBody.face_identities()`, теги
-    происхождения); без неё — по `brep_face_identities` без тегов (имена по виду и номеру,
-    помечены нестабильными). `h` — существо процесса (§8).
-    """
-    import array as _arr
-    h = _builder_h(h)
-    if identities is None:
-        identities = brep_face_identities(brep)
-    # НОРМАЛИ ИЗ АНАЛИТИКИ, а не по треугольникам: иначе цилиндр выглядит гранёным, а
-    # edges="hard" рисует ложные рёбра между сегментами аппроксимации (доклад Дмитрия по
-    # рендеру уголка: касательные линии у цековки и лишняя вертикаль на бобышке).
-    trips = brep_tessellate_faces(brep, ang_step, h=h)
-    # §16 КОРТИЗОЛ ДО сборки буферов: pos+nrm по 12 байт, две UV по 8, idx 4, плюс словарь
-    # сварки (~128 байт на запись в Python, вверх). Вершин не больше 3·треуг — грубо, в сторону
-    # опасности.
-    nt = len(trips)
-    h.stress()
-    h.charge(nt * 3 * (12 + 12 + 16 + 4 + 128))
-    # §22: сварка и UV — предсказуемый цикл известного размера → оплатить целиком заранее
-    # (UV дороже сварки: базис поверхности на каждую вершину — вдвое против прежнего)
-    h.stress_amount(nt * 3 / 128.0)
-    pos = _arr.array("f")
-    nrm = _arr.array("f")
-    uvn = _arr.array("f")
-    uvm = _arr.array("f")
-    idx = _arr.array("I")
-    tri_face = _arr.array("I")
-    # грани в порядке первого появления; их свойства — строки таблицы граней
-    face_row = {}
-    f_ids = _arr.array("q")
-    f_names = []
-    f_surf = []
-    # СВАРКА ВЕРШИН обязательна: без неё каждый треугольник несёт свои вершины, у каждого ребра
-    # ровно ОДИН смежный треугольник, и детектор рёбер (edges="hard" = crease ∪ BOUNDARY)
-    # считает открытым краем ВСЮ триангуляцию. Ключ включает нормаль (острые кромки остаются
-    # острыми) и natural-UV (шов периодической поверхности остаётся швом: вершина расщеплена).
-    карта = {}
-    n = 0
-    q = 1e6                                  # квант сварки, ~1e-6 единицы
-    for f, tri, ns in trips:
-        row = face_row.get(id(f))
-        if row is None:
-            row = len(f_names)
-            face_row[id(f)] = row
-            info = identities.get(id(f))
-            if info is None:                 # грань вне идентичностей тела — честно без тегов
-                info = {"name": "%s#%d" % (getattr(f.surface, "kind", "surface"), row),
-                        "debug_id": None, "surface": getattr(f.surface, "kind", "surface")}
-            did = info["debug_id"]
-            f_ids.append(did if did is not None else stable_id(info["name"]))
-            f_names.append(info["name"])
-            f_surf.append(info["surface"])
-        tri_face.append(row)
-        surf = f.surface
-        a, b, c = tri
-        near, _m = surf.uv_at((a + b + c) * (1.0 / 3.0))
-        for v, nv in zip(tri, ns):
-            (nu, nvv), (mu, mv) = surf.uv_at(v, near)
-            k = (int(round(v.x * q)), int(round(v.y * q)), int(round(v.z * q)),
-                 int(round(nv.x * 1e4)), int(round(nv.y * 1e4)), int(round(nv.z * 1e4)),
-                 int(round(nu * q)), int(round(nvv * q)))
-            j = карта.get(k)
-            if j is None:
-                j = n
-                карта[k] = j
-                pos.extend((v.x, v.y, v.z))
-                nrm.extend((nv.x, nv.y, nv.z))
-                uvn.extend((nu, nvv))
-                uvm.extend((mu, mv))
-                n += 1
-            idx.append(j)
-    faces = PropertyTable(len(f_names))
-    faces.add("debug_id", f_ids)
-    faces.add("name", f_names)
-    faces.add("surface", f_surf)
-    return Mesh(pos, n, idx, nt,
-                # `uv` — канал текстур по умолчанию (АРХ §3.3): у CAD это метрическая развёртка —
-                # ТОТ ЖЕ массив, что `uv.metric` (ссылка, не копия)
-                channels={"normal": (3, nrm), "uv.natural": (2, uvn), "uv.metric": (2, uvm),
-                          "uv": (2, uvm)},
-                faces=faces, tri_face=tri_face)
-
-
 def _convert_body_to_poly(payload, h=None):
-    """BODY → POLY: тесселяция B-rep. Необратимо: все Feature выше по стеку пропускаются.
-    Промежуточного PolyMesh у тесселяции нет (она даёт треугольники), поэтому уходим сразу
-    в MESH-представление — в дальнейшем, когда появится brep→PolyMesh, поменяется здесь."""
-    body = payload.data
-    if hasattr(body, "face_identities"):
-        return Payload(KIND_MESH, _brep_to_mesh(body.brep, h=h, identities=body.face_identities()))
-    return Payload(KIND_MESH, _brep_to_mesh(body.brep if hasattr(body, "brep") else body, h=h))
+    return Payload(KIND_POLY, body_geometry(payload.data, h, poly=True))
+
+
+def _convert_body_to_mesh(payload, h=None):
+    return Payload(KIND_MESH, body_geometry(payload.data, h))
+
+
+def _convert_mesh_to_poly(payload, h=None):
+    return Payload(KIND_POLY, mesh_to_poly(_builder_h(h), payload.data))
 
 
 def _convert_poly_to_mesh(payload, h=None):
@@ -148,6 +60,8 @@ def _convert_poly_to_mesh(payload, h=None):
 # Таблица конвертеров, зашитая в стек (ТЗ §1.3). Только «вниз»; «вверх» — НИКОГДА
 # автоматически (MESH/POLY → BODY только явным ToBody).
 CONVERTERS = {
+    (KIND_BODY, KIND_MESH): _convert_body_to_mesh,
+    (KIND_MESH, KIND_POLY): _convert_mesh_to_poly,
     (KIND_BODY, KIND_POLY): _convert_body_to_poly,
     (KIND_POLY, KIND_MESH): _convert_poly_to_mesh,
 }
@@ -173,7 +87,7 @@ def _downgrade_path(from_kind, accepts):
         path.append(key)
         cur = nxt
         if cur in accepts:
-            return path
+            return [(from_kind, cur)] if (from_kind, cur) in CONVERTERS else path
     return None
 
 
@@ -368,6 +282,186 @@ class Taper(_Deformer):
         return a, d * s, w * s
 
 
+def _dependency_key(root, h, dependencies=None):
+    """Snapshot the declared construction inputs, including nested scene stacks.
+
+    A callback or unversioned external body can change between two reads.
+    In that case the result must be recomputed. Never compare live containers
+    retained by reference with their current (already mutated) contents.
+    """
+    active = set()
+    cacheable = True
+
+    def field(value, name):
+        # A feature may certify an immutable constructor argument by a
+        # lifetime token. Mutable fields always get a structural snapshot.
+        frozen = getattr(type(value), "_frozen_dependency", None)
+        if frozen is not None and isinstance(value, StackItem):
+            token = frozen(value, name, h)
+            if token is not None:
+                return token
+        return snapshot(getattr(value, name))
+
+    def snapshot(value):
+        nonlocal cacheable
+        if value is None or type(value) in (str, int, float, bool, bytes):
+            return value
+        key = id(value)
+        if key in active:
+            raise UnsupportedError("cyclic construction dependency", code="STACK_CYCLE",
+                                   hint="use an independent source body for the operation")
+        with h.descend():
+            h.charge(192)
+            active.add(key)
+            try:
+                if dependencies is not None and value is not root and hasattr(value, "_residency"):
+                    dependencies[value._residency] = None
+                if isinstance(value, ModifiedObject):
+                    return (id(value.base), snapshot(value.base), snapshot(value.stack),
+                            value.strict, value.auto_normals, value._axes)
+                if isinstance(value, (tuple, list, dict)):
+                    h.stress_amount(len(value) / 32)
+                    h.charge(len(value) * (96 if isinstance(value, dict) else 16))
+                    if isinstance(value, dict):
+                        return tuple((snapshot(k), snapshot(v)) for k, v in value.items())
+                    return tuple(snapshot(item) for item in value)
+                if getattr(value, "type_name", None) == "multi" and hasattr(value, "bodies"):
+                    return key, snapshot(value.bodies)
+                if isinstance(value, GeneratedObject):
+                    return key, value._rev, value._axes
+                if isinstance(value, (Mesh, PolyMesh)):
+                    # Kernel geometry uses replacement for edits (with_positions etc.).
+                    return key, shading_key(h, value)
+                if isinstance(value, (Modifier, StackItem)) and not value.enabled:
+                    return key, False
+                fields = getattr(value, "persist", None)
+                if isinstance(fields, tuple):
+                    h.charge(len(fields) * 16)
+                    return (type(value), key if isinstance(value, StackItem) else None,
+                            getattr(value, "_rev", None),
+                            tuple(field(value, name) for name in fields))
+                if isinstance(value, Modifier):
+                    return key, value._rev
+                # Selectors persist a dictionary and a chain of other selectors.
+                if hasattr(value, "crit") and hasattr(value, "_ops"):
+                    return type(value), snapshot(value.crit), snapshot(value._ops)
+                cacheable = False
+                return None
+            finally:
+                active.remove(key)
+
+    with h.scope():
+        h.stress()
+        start = h.live_bytes
+        state = snapshot(root)
+        size = h.live_bytes - start
+    return (state if cacheable else None), size
+
+
+class _Residency:
+    """One evaluated stack, possibly shared by nodes and Boolean histories.
+
+    Scene membership is independent of the lifetime of a particular process.
+    A scene counts a cache once, including when a removed tool is still a
+    dependency. Only size identities and weak links survive the process.
+    """
+    __slots__ = ("scenes", "blocks", "dependencies")
+
+    def __init__(self):
+        self.scenes = weakref.WeakKeyDictionary()
+        self.blocks = ()
+        self.dependencies = ()
+
+    @property
+    def size(self):
+        return sum(b.size for blocks in self.blocks for b in blocks)
+
+    def _paid(self, h):
+        # The process inherited these bytes from its scene at entry.
+        for blocks in self.blocks:
+            h._retain(blocks, prepaid=sum(b.size for b in blocks), cache=True)
+
+    def link(self, scene, h, step):
+        old = self.scenes.get(scene, 0)
+        new = old + step
+        assert new >= 0
+        delta = (bool(new) - bool(old)) * self.size
+
+        def assign(n, change):
+            if n:
+                self.scenes[scene] = n
+            else:
+                self.scenes.pop(scene, None)
+            scene._live_bytes += change
+
+        if old == 0:
+            for blocks in self.blocks:
+                h._retain(blocks, cache=True)
+        elif new == 0:
+            self._paid(h)
+            for blocks in self.blocks:
+                h._retain((), blocks, cache=True)
+        h._on_rollback(lambda: assign(old, -delta))
+        assign(new, delta)
+        if bool(old) != bool(new):
+            for dependency in self.dependencies:
+                dependency.link(scene, h, step)
+
+    def rebuild(self, h, owner, root, evaluate, fields):
+        dependencies = {}
+        key, size = _dependency_key(root, h, dependencies)
+        if key is not None and owner._key == key and owner._mesh is not None:
+            return owner._mesh
+        previous = tuple(getattr(owner, name) for name in fields)
+
+        def restore():
+            for field, value in zip(fields, previous):
+                object.__setattr__(owner, field, value)
+
+        with h.transaction():
+            h._on_rollback(restore)
+            with h._evaluation():
+                mesh = evaluate(h, key, size)
+                body = getattr(owner, "_cad_body", None)
+                brep = body.brep if body is not None else None
+                if brep is not None and not brep._storage:
+                    brep._storage = brep._boundary_storage()
+                buffers = sum(len(a) * a.itemsize for a in mesh._kernel_buffers())
+                cache = _Block(buffers + (size if key is not None else 0) +
+                               512 + 256 * len(getattr(owner, "_diags", ())))
+            self.replace(h, cache, brep, dependencies)
+            return mesh
+
+    def replace(self, h, cache, brep, dependencies):
+        old, before = self.blocks, self.dependencies
+        current = ((cache,),) + ((brep._storage,) if brep is not None else ())
+        deps = tuple(dependencies)
+        scenes = tuple(self.scenes)
+        if any(s._active_h is h for s in scenes):
+            self._paid(h)
+        for blocks in current:
+            h._retain(blocks, cache=True)
+        for blocks in old:
+            h._retain((), blocks, cache=True)
+        for scene in scenes:
+            previous = set(before)
+            for d in deps:
+                if d not in previous:
+                    d.link(scene, h, 1)
+            for d in before:
+                if d not in dependencies:
+                    d.link(scene, h, -1)
+        change = sum(b.size for group in current for b in group) - self.size
+
+        def assign(blocks, links, delta):
+            self.blocks, self.dependencies = blocks, links
+            for scene in scenes:
+                scene._live_bytes += delta
+
+        h._on_rollback(lambda: assign(old, before, -change))
+        assign(current, deps, change)
+
+
 class ModifiedObject(MeshFacade, SceneObject):
     """
     Объект со СТЕКОМ модификаторов (3ds Max Modifier Stack).
@@ -376,7 +470,7 @@ class ModifiedObject(MeshFacade, SceneObject):
     Кэш протухает, если сменился меш базы или параметр любого модификатора.
     """
     persist = ("base", "stack")  # m3d: аргументы конструктора (АРХ_IO §2)
-    __slots__ = ("base", "stack", "_mesh", "_key", "_diags", "strict", "_cad_body", "_axes")
+    __slots__ = ("base", "stack", "_mesh", "_key", "_diags", "strict", "_cad_body", "_axes", "_evaluating")
     type_name = "modified"
     auto_normals = True
 
@@ -386,6 +480,7 @@ class ModifiedObject(MeshFacade, SceneObject):
             raise MalformedError("ModifiedObject: the base does not provide triangles")
         object.__setattr__(self, "base", base)
         object.__setattr__(self, "stack", list(stack) if stack else [])
+        object.__setattr__(self, "_evaluating", False)
         object.__setattr__(self, "_mesh", None)
         object.__setattr__(self, "_key", None)
         object.__setattr__(self, "_diags", [])
@@ -457,18 +552,32 @@ class ModifiedObject(MeshFacade, SceneObject):
         """Меш стека (кэш по состоянию базы и элементов). Вне процесса — своё существо (§8)."""
         return self._mesh_in(None)
 
+    def _check_output(self, body, mesh, diags, h):
+        """Return the candidate or a diagnostic preview for an incomplete history."""
+        return mesh
+
     def _mesh_in(self, h):
         """Меш стека существом вызывающего процесса `h` (запас сцены; письмо канона К10)."""
-        if h is None:
-            h = Homeostasis()                          # стек — ПРОЦЕСС (§8)
-        # ключ кэша по СОСТОЯНИЮ исходной базы — считаем ДО _base_geometry (она зовёт
-        # base.mesh, что СБРАСЫВАЕТ _geom_dirty→False; ловить надо ДО сброса). НЕ по id(bm):
-        # производный меш пересоздаётся, id нестабилен и переиспользуется аллокатором.
-        _b = self.base
-        base_key = (id(_b), getattr(_b, "_rev", None), getattr(_b, "_geom_dirty", None))
-        key = (base_key, tuple((id(m), m._rev, m.enabled) for m in self.stack), self._axes)
-        if self._key == key and self._mesh is not None:
+        h = _builder_h(h)
+        if self._evaluating:
+            raise UnsupportedError("recursive stack evaluation", code="STACK_CYCLE",
+                                   hint="check the source of the computed operand")
+        key, size = _dependency_key(self, h)
+        return self._mesh_for_key(h, key, size)
+
+    def _mesh_for_key(self, h, key, size):
+        if key is not None and self._key == key and self._mesh is not None:
             return self._mesh
+        if key is not None:
+            h.charge(size)
+        with h.descend():
+            object.__setattr__(self, "_evaluating", True)
+            try:
+                return self._evaluate(h, key)
+            finally:
+                object.__setattr__(self, "_evaluating", False)
+
+    def _evaluate(self, h, key):
         bm = self._base_geometry(h)
         payload = bm if isinstance(bm, Payload) else Payload(_payload_kind_of(bm), bm)
         diags = []
@@ -512,8 +621,8 @@ class ModifiedObject(MeshFacade, SceneObject):
                         raise StackError(msg, code=CODE_KIND_MISMATCH, hint=hint)
                     continue
                 src = payload.kind
-                for key in path:
-                    payload = CONVERTERS[key](payload, h)
+                for conversion in path:
+                    payload = CONVERTERS[conversion](payload, h)
                 downgraded = True
                 msg = "%s: input converted %s→%s" % (type(mod).__name__, src, payload.kind)
                 hint = ("down-conversion is irreversible: CAD operations higher in the stack will be skipped; use ToPoly to "
@@ -525,7 +634,9 @@ class ModifiedObject(MeshFacade, SceneObject):
                 if conv is not None and (payload.kind, conv) in CONVERTERS:
                     # явное понижение (ToPoly) — ТЕМ ЖЕ конвертером, что автоконвертер: идентичность
                     # граней B-rep (имена из тегов) переходит в меш (закон когерентности, ТЗ_ДИАГНОСТИКА Д3)
-                    payload = CONVERTERS[(payload.kind, conv)](payload, h)
+                    source_kind = payload.kind
+                    payload = CONVERTERS[(source_kind, conv)](payload, h)
+                    downgraded = downgraded or source_kind == KIND_BODY
                 elif hasattr(mod, "accepts"):
                     payload = mod.apply(h, payload)   # новый контракт: Payload → Payload
                 else:
@@ -538,7 +649,7 @@ class ModifiedObject(MeshFacade, SceneObject):
                 if getattr(e, "code", None) == CODE_NOT_IMPLEMENTED:
                     raise                              # недоделанный класс — баг, не отказ
                 msg = str(e) or "%s: the operation is not supported" % type(mod).__name__
-                code = getattr(e, "code", None) or CODE_KIND_MISMATCH
+                code = getattr(e, "code", None) or "UNSUPPORTED_GEOMETRY"
                 hint = getattr(e, "hint", None)
                 diags.append(Diag(mod, "skipped", code, msg, hint))
                 _warn(mod, code, msg, hint)
@@ -555,19 +666,15 @@ class ModifiedObject(MeshFacade, SceneObject):
                 object.__setattr__(self, "_diags", diags)
                 raise StackError(msg, code="INTERNAL",
                                  hint="a library error, not an input error: report the text") from e
-            diags.append(Diag(mod, "ok", None, ""))
+            diags.append(payload.notice or Diag(mod, "ok"))
+            payload.notice = None
         msh = payload.data
         if payload.kind == KIND_BODY:                 # наружу стек отдаёт геометрию
             if hasattr(msh, "face_identities"):        # тело CAD: имена граней из тегов
                 msh = _brep_to_mesh(msh.brep, h=h, identities=msh.face_identities())
             else:
                 msh = _brep_to_mesh(msh.brep if hasattr(msh, "brep") else msh, h=h)
-        # Материализация нормалей в конце стека. PolyMesh отдаёт нормали по запросу
-        # (provide('normals'), расщепление по группам) — канал ему не нужен. Mesh хранит
-        # нормали в КАНАЛЕ; если канала нет — досчитываем compute_normals. Это различие
-        # УСТРОЙСТВА хранения (poly=по запросу, mesh=канал), а не диспетч ради типа.
-        if self.auto_normals and isinstance(msh, Mesh) and msh.channel("normal") is None:
-            msh = compute_normals(h, msh)
+            msh = self._check_output(payload.data, msh, diags, h)
         object.__setattr__(self, "_diags", diags)
         object.__setattr__(self, "_cad_body", payload.data if payload.kind == KIND_BODY else None)
         object.__setattr__(self, "_mesh", msh)

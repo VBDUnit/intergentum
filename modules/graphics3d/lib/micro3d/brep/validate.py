@@ -3,7 +3,9 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """brep.validate — модуль пакета micro3d (см. ARCHITECTURE.md)."""
 from ..core.limits import armed
+from ..core.errors import UnsupportedError
 from .align import check_I8, check_I9
+from .query import _on_loop_boundary
 import math
 import array as _array
 import contextlib as _contextlib
@@ -38,14 +40,21 @@ def _enforce_tol_hierarchy(brep):
 
 # --- validate() с инвариантами I1-I5 (звать после каждого оператора в debug) ---
 
-@armed(size_of=lambda b, *a, **k: sum(len(l.coedges) for f in b.faces() for l in f.loops))
-def brep_validate(brep, check_euler=True):
+# Membership scans and inner/outer loop comparisons can be quadratic.
+@armed(size_of=lambda b, *a, **k: sum(len(l.coedges) for f in b.faces() for l in f.loops),
+       quad=1 / 4096, bytes_per=192, pass_h=True)
+def brep_validate(brep, check_euler=True, *, h=None):
     """
     Проверить инварианты B-rep топологии (B-2.5): I0 манифолдность (ровно два коэджа на
     ребро), I1 замкнутость циклов петли, I2 mate-
     согласованность, I3 использование ребра, I4 принадлежность, I5 Эйлер. Возвращает список
     нарушений (пустой = валидно). Односторонний тест: пусто ≠ гарантия геом. валидности.
     """
+    if brep.regions is not None:
+        try:
+            brep.regions.check(brep, h)
+        except UnsupportedError as exc:
+            return [str(exc)]
     errs = []
     # I0: МАНИФОЛДНОСТЬ — у каждого ребра ровно ДВА коэджа.
     # Ставим ПЕРВЫМ: это самый дешёвый и самый громкий детектор распада топологии.
@@ -71,17 +80,9 @@ def brep_validate(brep, check_euler=True):
     # внешней петли прошло через внутренность дырки. Тело при этом проходило validate с
     # ПУСТЫМ списком, а дефект всплывал через тесселяцию — 174 разрыва меша, из них десяток
     # длиной до 8.0 (это сам шов). Проверка дешёвая: O(вершин кольца × рёбер внешней петли).
-    for f in brep.faces():
+    for f in (() if brep.regions is not None else brep.faces()):
         внеш = f.outer_loop() if hasattr(f, "outer_loop") else None
         if внеш is None or len(f.loops) < 2:
-            continue
-        отрезки = []
-        for ce in внеш.coedges:
-            e = ce.edge
-            if e is None or e.v_start is None or e.v_end is None:
-                continue
-            отрезки.append((e.v_start.point, e.v_end.point))
-        if not отрезки:
             continue
         for lp in f.loops:
             if lp is внеш:
@@ -89,18 +90,8 @@ def brep_validate(brep, check_euler=True):
             плохо = 0
             for ce in lp.coedges:
                 v = ce.start_vertex()
-                if v is None:
-                    continue
-                P = v.point
-                for (A, B) in отрезки:
-                    d = B - A
-                    L2 = d.dot(d)
-                    if L2 < 1e-24:
-                        continue
-                    t = max(0.0, min(1.0, (P - A).dot(d) / L2))
-                    if (P - (A + d * t)).length() < 1e-6:
-                        плохо += 1
-                        break
+                if v is not None and _on_loop_boundary(внеш, v.point, 1e-6):
+                    плохо += 1
             if плохо:
                 errs.append("I7: %d inner-loop vertices lie on OUTER-loop edges of the same face — a seam/border runs through "
                             "the hole" % плохо)
@@ -146,10 +137,24 @@ def brep_validate(brep, check_euler=True):
                     if ce.next.vertex is not None and v_to is not None and ce.next.vertex is not v_to:
                         errs.append("I6: loop break (edge end != start of the next coedge)")
                         break
+    if brep.regions is not None:
+        # Assembly has verified the lifted arcs and their material sides.
+        return errs
     # I8/I9 (S1, Fable): геометрия рёбер согласована с топологией; материал слева у каждого коэджа.
     try:
         errs.extend(check_I8(brep))
-        errs.extend(check_I9(brep))
-    except Exception as ex:
+        errs.extend(check_I9(brep,h))
+    except h.interruption_errors:
+        raise
+    except (ArithmeticError, ValueError) as ex:
         errs.append("I8/I9: check failed: %s" % ex)
     return errs
+
+
+def require_brep(brep, h, operation):
+    """Check the analytical boundary before handing it to the next operation."""
+    with h.scope():
+        errors = brep_validate(brep, h=h)
+        if errors:
+            raise UnsupportedError("%s: B-rep validation failed: %s" % (operation, errors[0]),
+                                   code="INVALID_BREP", hint="check the last feature and its boundaries")

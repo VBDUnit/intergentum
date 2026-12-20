@@ -15,7 +15,8 @@ profile = [(20, 0), (40, 0), (40, 8), (20, 8)]
 part = cq.Workplane("XZ").polyline(profile).close().revolve(120, (0, 0), (0, 1))
 # Project the rotation axis onto the upper face to keep a stable polar datum.
 top = part.faces(">Z").workplane(origin=(0, 0, 0))
-centres = [(30 * math.cos(math.radians(a)), 30 * math.sin(math.radians(a))) for a in (-150, -90)]
+# Positive rotation about +Z starts at +X. Keep both seats inside the 0–120° sweep.
+centres = [(30 * math.cos(math.radians(a)), 30 * math.sin(math.radians(a))) for a in (30, 90)]
 # Ø8 over Ø4 with a 90° cone cuts 2 mm axially; 6 mm of cylindrical wall remains.
 part = top.pushPoints(centres).cskHole(4, 8, 90)
 # Count the conical seats in the solid before assigning the next feature to a face.

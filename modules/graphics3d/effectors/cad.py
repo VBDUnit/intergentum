@@ -253,7 +253,8 @@ def _sketch_text(part, sketch, report):
         distance = f', nearest open end {gap["gap"]:.6g} units away' if gap['gap'] is not None else ''
         lines.append(f'open {gap["end"]} of entity {gap["entity"]} at {gap["point"]}{distance}')
     for index, contour in enumerate(item for item in report['contours'] if not item['is_hole']):
-        lines.append(f'contour {index}: area {contour["area"]:.6g}, holes {contour["holes"]}')
+        lines.append(f'contour {index}: area {contour["area"]:.6g}, holes {contour["holes"]}, '
+                     f'material area {contour["material_area"]:.6g}, nesting depth {contour["depth"]}')
     lines.extend(item['message'] for item in report['diagnostics'])
     return '\n'.join(lines)
 

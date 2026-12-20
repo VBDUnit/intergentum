@@ -29,7 +29,7 @@ def _norm(v):
 
 
 def face_center(face):
-    """Центр грани: у круглой (одно замкнутое ребро) — центр окружности, иначе среднее вершин.
+    """Центр грани: у круглой (одно замкнутое ребро) — центр окружности, иначе среднее вершин внешней петли.
     Общая опора для эскизов, отверстий и инструментов — чтобы (0,0) эскиза был в центре."""
     lp = face.outer_loop() if hasattr(face, "outer_loop") else None
     if lp is not None and len(lp.coedges) == 1:
@@ -37,7 +37,7 @@ def face_center(face):
         c = getattr(getattr(e, "curve", None), "center", None)
         if c is not None:
             return _v(c)
-    vs = [ce.start_vertex().point for l in getattr(face, "loops", ()) for ce in l.coedges]
+    vs = [ce.start_vertex().point for ce in lp.coedges] if lp else []
     if not vs:
         return Vec3(0, 0, 0)
     n = float(len(vs))

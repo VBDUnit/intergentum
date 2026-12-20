@@ -15,23 +15,115 @@ import base64 as _b64
 import lzma as _lzma
 
 from ..core.fmt import (_fmt, _vec3)
-from ..materials.material import (DEFAULT_MATERIAL, Material)
+from ..core.errors import MalformedError
+from ..materials.graph import Const, Node, Tex
+from ..materials.mapping import Mapping
+from ..materials.material import MultiMaterial
+from ..materials.texture import Texture
+from ..render.assign import face_material, _node_material, geometry_faces
 from ..scene.entity import (Empty, _proc_fn, is_geometry)
 
 
-def _swatch(mat):
-    """Плоский цвет материала для строки сцены: пресет с плоским видом (`resolve`) — его base_color;
-    произвольный граф (`Material`, найдено в приёмке S4: падал) — константа base_color, если задана,
-    иначе None («граф»)."""
-    if type(mat).resolve is not Material.resolve:
-        return mat.resolve()["base_color"]
-    c = mat.effective_params().get("base_color")
-    if isinstance(c, (tuple, list)) and len(c) >= 3 and all(isinstance(x, (int, float)) for x in c[:3]):
-        return c
-    return None
+class _MaterialText:
+    """Describe the bindings. No shading point, evaluation or graph compilation is involved."""
+    def __init__(self, h):
+        self.h = h
+        self.memo = {}
+
+    def dependencies(self, node):
+        h = self.h
+        h.stress()
+        if node in self.memo:
+            return self.memo[node]
+        h.charge(1024)
+        names = {}
+        if isinstance(node, Texture):
+            names[type(node).__name__] = None
+            children = (node.coords_node(), *node.inputs().values())
+        elif isinstance(node, Node):
+            if isinstance(node, Tex):
+                names[type(node.texture).__name__] = None
+            if isinstance(node, Mapping):
+                needs = list(node.requirements())
+                if "screen" in needs or "view_dir_d" in needs:
+                    needs.append("camera")
+                names["%s(%s)" % (type(node).__name__, ", ".join(needs))] = None
+            else:
+                for read in node.own_reads():
+                    names["%s.%s" % read] = None
+            children = node.inputs.values()
+        else:
+            raise MalformedError("material graph: expected a node")
+        h.stress_amount(len(children) / 16)
+        with h.descend():
+            for child in children:
+                if isinstance(child, (Node, Texture)):
+                    # Bound the summary of each shared branch, still validate every edge.
+                    for name in self.dependencies(child):
+                        if len(names) >= 12:
+                            names["…"] = None
+                            break
+                        names[name] = None
+                elif not isinstance(node, Texture):
+                    raise MalformedError("material graph: invalid input of %s" % type(node).__name__)
+        self.memo[node] = tuple(names)
+        return self.memo[node]
+
+    def material(self, mat):
+        h = self.h
+        h.stress()
+        if mat in self.memo:
+            return self.memo[mat]
+        h.charge(512 + 128 * len(mat.params))
+        fields = []
+        for key, value in mat.effective_params(h).items():
+            if isinstance(value, Const):
+                value = value.value
+            if isinstance(value, (Texture, Node)):
+                deps = self.dependencies(value)
+                kind = type(value).__name__
+                if kind in deps or isinstance(value, Tex):
+                    kind = ""
+                fields.append("%s=%s" % (key, " ".join(x for x in (kind, *deps) if x)))
+            elif key in ("base_color", "color", "emissive") and isinstance(value, (list, tuple)):
+                if key != "emissive" or any(value):
+                    fields.append("%s=linear rgb(%s)" % (key, ",".join(_fmt(v) for v in value[:3])))
+            elif key in ("roughness", "metallic") and isinstance(value, (float, int)):
+                fields.append("%s=%s" % (key, _fmt(value)))
+        line = "%s %s" % (type(mat).__name__, " ".join(fields) or "graph")
+        h.charge(4 * len(line))
+        self.memo[mat] = line
+        return line
+
+    def describe(self, node, count):
+        mat = _node_material(node)
+        if not isinstance(mat, MultiMaterial):
+            return mat, self.material(mat)
+        h = self.h
+        faces, tri_face = geometry_faces(node.payload)
+        if faces is not None and tri_face is None and len(faces) != count:
+            faces = None
+        h.stress_amount(count / 16)
+        slots = {}
+        for t in range(count):
+            face = tri_face[t] if tri_face is not None else t
+            path = []
+            sub = face_material(mat, faces, face, h, path)
+            key = (tuple(path), sub)
+            if key not in slots:
+                h.charge(512 + 128 * len(path))
+            slots[key] = slots.get(key, 0) + 1
+        lines = []
+        for (path, sub), n in slots.items():
+            text = self.material(sub)
+            if len(lines) < 16:
+                lines.append("%s %d triangles: %s %s" % ("/".join(path), n, sub.name, text))
+        if len(slots) > len(lines):
+            lines.append("+%d slots" % (len(slots) - len(lines)))
+        return mat, "MultiMaterial[%s]" % ("; ".join(lines) or "no triangles")
 
 
-def _node_line(scene, nd, d):
+def _node_line(scene, nd, d, materials, count):
     ind = "  " * d
     p = nd.payload
     wp = nd.world_matrix().transform_point(0.0, 0.0, 0.0)
@@ -48,16 +140,14 @@ def _node_line(scene, nd, d):
     head, _, tail = desc.partition(" ")
     named = "%s%s \"%s\"%s" % (ind, head, nd.name, (" " + tail) if tail else "")
     if is_geometry(p):
-        mat = nd.material or DEFAULT_MATERIAL
-        c = _swatch(mat)
+        mat, description = materials.describe(nd, count)
         bb = scene.world_aabb(nd, include_children=False)
         size = ""
         if bb is not None:
             size = " size %sx%sx%s" % (_fmt(bb[1][0] - bb[0][0]),
                                        _fmt(bb[1][1] - bb[0][1]),
                                        _fmt(bb[1][2] - bb[0][2]))
-        rgb = "rgb(%s,%s,%s)" % (_fmt(c[0]), _fmt(c[1]), _fmt(c[2])) if c is not None else "graph"
-        return "%s mat=%s %s%s%s" % (named, mat.name, rgb, at, size)
+        return "%s mat=%s %s%s%s" % (named, mat.name, description, at, size)
     return "%s%s" % (named, at)
 
 
@@ -88,10 +178,14 @@ def scene_text(scene, node=None, faces=False):
     root = node if node is not None else scene.root
     total_nodes = 0
     total_tris = 0
+    materials = _MaterialText(h)
+    counts = {}
     for nd in scene.iter_nodes(root):
         total_nodes += 1
         if is_geometry(nd.payload):
-            total_tris += len(nd.payload.provide(["triangles"])["triangles"]) // 3
+            h.charge(96)
+            counts[nd.id] = len(nd.payload.provide(["triangles"], h)["triangles"]) // 3
+            total_tris += counts[nd.id]
     lines = ["scene: %d nodes, %d triangles" % (total_nodes, total_tris)]
     bb = scene.world_aabb(root)
     if bb is not None:
@@ -105,7 +199,7 @@ def scene_text(scene, node=None, faces=False):
     while stack:
         nd, d = stack.pop()
         h.stress()
-        lines.append(_node_line(scene, nd, d))
+        lines.append(_node_line(scene, nd, d, materials, counts.get(nd.id, 0)))
         if faces and nd is not scene.root and is_geometry(nd.payload):
             lines.extend(_surface_lines(scene, nd, d, h))
         for c in reversed(nd.children):

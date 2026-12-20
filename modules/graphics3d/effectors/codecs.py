@@ -40,10 +40,6 @@ ROOT_KEY = 'graphics3d.root'
 #: Имя файла соседа многофайлового формата, как его назвал кодер (`scene.bin`): главный файл ссылается на него этим
 #: именем, тул даёт чанку тот же хвост.
 FILE_NAME_KEY = 'graphics3d.file_name'
-#: Параметры кодеров по формату (имена — как у кодеров либы; прочие форматы параметров не берут).
-ENCODER_OPTIONS = {'gltf_binary': ('bake_size',), 'gltf_json': ('bake_size',), 'obj': ('bake_size', 'smoothing'),
-                   'ply': ('binary',), '3mf': ('unit',)}
-
 
 def report_value(report, caught, action='', path=''):
     """Отчёт кодека либы и предупреждения — значением меты (набор 078); `text` — он же по-английски словами масок
@@ -73,7 +69,8 @@ class DecodeSession(Micro3dSession):
         cont = masks.container(scene)
         name = str(parameters.get('name') or '') or stem_of(input) or fmt.name
         root, report = masks.import_file(scene, await body(input), fmt.lib,
-                                         resources=dict(parameters.get('resources') or {}), name=name, container=cont)
+                                         resources=dict(parameters.get('resources') or {}), name=name, container=cont,
+                                         smoothing=parameters.get('smoothing'))
         if root is not None and (parameters.get('location') or parameters.get('rotation')):
             place(scene, root, parameters.get('location'), parameters.get('rotation'))
         chunk = m3d_chunk(scene, report, caught, 'read', str(getattr(input, 'visible_name', '') or fmt.title))
@@ -106,10 +103,12 @@ def stem_of(chunk):
 class EncodeSession(Micro3dSession):
     """`.m3d` → файл формата `format` (многофайловый — главный первым, соседи следом)."""
 
+    action = 'Export'
+
     async def run(self, input, parameters, caught):
         fmt = formats.BY_NAME[parameters['format']]
         scene = decode_m3d(await body(input), limits=limits(parameters)).scene
-        options = {name: parameters[name] for name in ENCODER_OPTIONS.get(fmt.name, ())}
+        options = {name: parameters[name] for name in masks.EXPORT_OPTIONS.get(fmt.lib, ())}
         if options.get('unit') == '':
             options['unit'] = None
         cont = masks.container(scene, create=False)
@@ -119,7 +118,7 @@ class EncodeSession(Micro3dSession):
             return m3d_chunk(scene, None, caught)
         file_name = str(parameters.get('name') or '') or 'scene'
         report = None
-        if fmt is formats.GLB:
+        if fmt.lib in ('glb', 'stl', '3mf', 'ply'):
             report = options['report'] = io_common.Report()
         if cont is not None:
             written = masks.export_file(scene, fmt.lib, node=node, name=file_name, container=cont, **options)
@@ -189,21 +188,30 @@ def effectors(settings):
     for fmt in formats.MODELS:
         if fmt is formats.M3D or not fmt.readable:
             continue
+        fields = decoder_fields
+        if fmt is formats.OBJ:
+            fields += (Field('smoothing', 'str', default='number'),)
         made.append(Decoder(name=f'decoder_model_{fmt.name}', session=DecodeSession, input_types=(fmt.hint,),
                             output_types=(formats.M3D.hint,), execution=EXECUTION_POOL_ONLY,
-                            parameters=(Field('format', 'str', default=fmt.name), multiplier) + decoder_fields,
+                            parameters=(Field('format', 'str', default=fmt.name), multiplier) + fields,
                             routable=not fmt.exchange_only, lossy=fmt.lossy_read, cost=CODEC_COST,
                             max_duration=CODEC_DURATION))
-    encoder_fields = (Field('bake_size', 'int', default=1024), Field('smoothing', 'str', default='number'),
-                      Field('binary', 'bool', default=True), Field('unit', 'str', default=''),
-                      Field('node', 'str', default=''), Field('name', 'str', default=''))
+    encoder_fields = (Field('node', 'str', default=''), Field('name', 'str', default=''))
+    options = {
+        'bake_size': Field('bake_size', 'int', default=1024),
+        'smoothing': Field('smoothing', 'str', default='number'),
+        'binary': Field('binary', 'bool', default=True),
+        'triangles': Field('triangles', 'bool', default=False),
+        'unit': Field('unit', 'str', default=''),
+    }
     for fmt in formats.MODELS:
         if fmt is formats.M3D or not fmt.writable:
             continue
+        fields = encoder_fields + tuple(options[key] for key in masks.EXPORT_OPTIONS.get(fmt.lib, ()))
         neighbours = tuple(sorted(set(formats.NEIGHBOUR_HINTS.values()))) if fmt.files else ()
         made.append(Encoder(name=f'encoder_model_{fmt.name}', session=EncodeSession, input_types=(formats.M3D.hint,),
                             output_types=(fmt.hint,) + neighbours, execution=EXECUTION_POOL_ONLY,
-                            parameters=(Field('format', 'str', default=fmt.name), multiplier) + encoder_fields,
+                            parameters=(Field('format', 'str', default=fmt.name), multiplier) + fields,
                             routable=not (fmt.files or fmt.exchange_only), lossy=True, cost=CODEC_COST,
                             max_duration=CODEC_DURATION,
                             lossless_compression=False, lossy_compression=False))

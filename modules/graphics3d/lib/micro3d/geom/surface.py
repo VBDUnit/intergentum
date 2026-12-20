@@ -38,6 +38,12 @@ class Surface(_abc.ABC):
     """
     __slots__ = ()
 
+    def _normalized(self, vector, length):
+        # Keep the direction as supplied. Independently rounding all three
+        # unit components can change ratios even for integer directions.
+        self._source, self._length = Vec3(*vector), length
+        return vector * (1.0 / length)
+
     def axes_rotated(self, axes):
         """Копия, повёрнутая знаковой перестановкой осей сцены (АРХ_ОСИ §3): каждое Vec3-поле (точка или
         направление — поворот без сдвига одинаков) → `axes.vector`. Точно во float; прочие поля — как есть."""
@@ -73,6 +79,9 @@ class Surface(_abc.ABC):
 
     #: имя вида поверхности для свойств грани (`surface`, АРХ_РЕНДЕР_МАТЕРИАЛЫ.md §3.3)
     kind = "surface"
+    # Optional coordinates for the bounded interval partition. Other charts
+    # are handled by lifting the complete arrangement of implicit forms.
+    section_chart = None
 
     def uv_at(self, p3d, near=None):
         """
@@ -86,8 +95,12 @@ class Surface(_abc.ABC):
         return (u, v), (u, v)
 
     def intersect(self, other, *, h=None):
-        """Кривая(и) пересечения с другой поверхностью (C-4). Двойной диспетч по паре типов.
-        Возвращает список Conic (плоскость∩квадрика = коники). Квадрика∩квадрика → C-4.4."""
+        """Пересечение продолжающих поверхностей без обрезки по граням.
+
+        Элементы результата зависят от геометрии пары. Возможны коники
+        (включая пустое сечение), аналитические ветви CylinderSection и
+        процедурные IntersectionCurve. У аналитических ветвей нет ломаной.
+        """
         from .ssi import _surface_intersect  # поздний импорт (разрыв цикла)
         return _surface_intersect(self, other, h=h)
 
@@ -110,7 +123,8 @@ class PlaneSurface(Surface):
     P-rep для булеана (§8) — отдельным представлением (Fraction) позже, здесь float-версия
     для эскиза/проекции/рендера.
     """
-    __slots__ = ("origin", "normal", "u_axis", "v_axis")
+    __slots__ = ("origin", "normal", "u_axis", "v_axis", "_source", "_length",
+                 "_point_a", "_point_b", "_point_c")
 
     def __init__(self, origin, normal, u_axis=None):
         """origin, normal — Vec3 (или тройки). u_axis — опорная ось в плоскости (если None,
@@ -120,7 +134,7 @@ class PlaneSurface(Surface):
         nl = n.length()
         if nl < 1e-12:
             raise MalformedError("Plane: degenerate normal (zero length)")
-        self.normal = n * (1.0 / nl)
+        self.normal = self._normalized(n, nl)
         # базис в плоскости: u ⊥ normal, v = normal × u
         if u_axis is not None:
             u = u_axis if isinstance(u_axis, Vec3) else Vec3(*u_axis)
@@ -146,7 +160,9 @@ class PlaneSurface(Surface):
         n = (b - a).cross(c - a)
         if n.length() < 1e-12:
             raise MalformedError("Plane.from_points: points are collinear")
-        return cls(a, n, u_axis=(b - a))
+        surface = cls(a, n, u_axis=(b - a))
+        surface._point_a, surface._point_b, surface._point_c = Vec3(*a), Vec3(*b), Vec3(*c)
+        return surface
 
     def project(self, p3d):
         p = p3d if isinstance(p3d, Vec3) else Vec3(*p3d)
@@ -160,6 +176,7 @@ class PlaneSurface(Surface):
         return self.normal                          # плоскость: нормаль всюду одна
 
     kind = "plane"
+    section_chart = "affine"
 
     def uv_at(self, p3d, near=None):
         """Координаты в плоскости (её осях u, v) — они же метрические."""
@@ -216,12 +233,12 @@ class CylinderSurface(Quadric):
     радиус r. Точное аналитическое пересечение — C-4; здесь параметры + project/normal (для
     проекции/опознания). Уравнение: расстояние от оси = r.
     """
-    __slots__ = ("origin", "axis", "radius")
+    __slots__ = ("origin", "axis", "radius", "_source", "_length")
 
     def __init__(self, origin, axis, radius):
         self.origin = origin if isinstance(origin, Vec3) else Vec3(*origin)
         a = axis if isinstance(axis, Vec3) else Vec3(*axis)
-        self.axis = a * (1.0 / a.length())
+        self.axis = self._normalized(a, a.length())
         self.radius = float(radius)
 
     def frame(self):
@@ -263,6 +280,7 @@ class CylinderSurface(Quadric):
             + e1 * (self.radius * math.cos(v)) + e2 * (self.radius * math.sin(v))
 
     kind = "cylinder"
+    section_chart = "axial"
 
     def uv_at(self, p3d, near=None):
         """natural = (θ, h); metric = (R·θ, h) — изометрическая развёртка цилиндра."""
@@ -346,12 +364,12 @@ class ConeSurface(Quadric):
     радиусы r1 (при основании) и r2 (на высоте height). Полный конус: r2=0. Точное
     пересечение — C-4; здесь параметры.
     """
-    __slots__ = ("origin", "axis", "radius1", "radius2", "height")
+    __slots__ = ("origin", "axis", "radius1", "radius2", "height", "_source", "_length")
 
     def __init__(self, origin, axis, radius1, radius2, height):
         self.origin = origin if isinstance(origin, Vec3) else Vec3(*origin)
         a = axis if isinstance(axis, Vec3) else Vec3(*axis)
-        self.axis = a * (1.0 / a.length())
+        self.axis = self._normalized(a, a.length())
         self.radius1 = float(radius1); self.radius2 = float(radius2)
         self.height = float(height)
 
@@ -498,10 +516,25 @@ def _surface_key(s):
     return (t, id(s))
 
 
+def _surface_residual(surface, p):
+    """Residual in model length units, even for an implicit quadratic."""
+    if isinstance(surface, CylinderSurface):
+        return abs(surface._radial(p).length() - surface.radius)
+    if isinstance(surface, SphereSurface):
+        return abs((p - surface.center).length() - surface.radius)
+    if isinstance(surface, ConeSurface):
+        d = p - surface.origin
+        t = d.dot(surface.axis)
+        return abs((d - surface.axis*t).length() - abs(surface._radius_at_axial(t)))
+    return abs(surface.implicit(p))
+
+
 def _same_surface(s1, s2, tol=1e-6):
-    """Совпадают ли ПОВЕРХНОСТИ (не грани): плоскости с равным уравнением, соосные цилиндры
-    равного радиуса, сферы с общим центром и радиусом. Заход-3 п.4: такие пары дают ON-область,
-    для которой нужен 2D-булеан перекрытий — вне скоупа, честный отказ."""
+    """Compare carriers at the supplied tolerance, independently of the trim.
+
+    The caller must distinguish an unresolved small clearance from a
+    common support before overlaying the bounded regions.
+    """
     t1, t2 = type(s1).__name__, type(s2).__name__
     if t1 != t2:
         return None
@@ -511,10 +544,10 @@ def _same_surface(s1, s2, tol=1e-6):
         if l1 < 1e-12 or l2 < 1e-12:
             return None
         n1 = n1 * (1.0 / l1); n2 = n2 * (1.0 / l2)
-        if abs(abs(n1.dot(n2)) - 1.0) > tol:
+        if n1.cross(n2).length() > 32*math.ulp(1.):
             return None
         d = _vec3c(s2.origin) - _vec3c(s1.origin)
-        if abs(d.dot(n1)) > max(tol, 1e-7):
+        if abs(d.dot(n1)) > tol:
             return None
         o = _vec3c(s1.origin)
         return "plane through (%.4g,%.4g,%.4g)" % (o.x, o.y, o.z)
@@ -524,12 +557,12 @@ def _same_surface(s1, s2, tol=1e-6):
         if l1 < 1e-12 or l2 < 1e-12:
             return None
         a1 = a1 * (1.0 / l1); a2 = a2 * (1.0 / l2)
-        if abs(abs(a1.dot(a2)) - 1.0) > tol:
+        if a1.cross(a2).length() > 32*math.ulp(1.):
             return None
         if abs(s1.radius - s2.radius) > tol:
             return None
         d = _vec3c(s2.origin) - _vec3c(s1.origin)
-        if (d - a1 * d.dot(a1)).length() > max(tol, 1e-7):
+        if (d - a1 * d.dot(a1)).length() > tol:
             return None
         return "coaxial cylinders R=%.4g" % (s1.radius,)
     if t1 == "SphereSurface":
@@ -542,8 +575,11 @@ def _same_surface(s1, s2, tol=1e-6):
 
 
 def _surfaces_tangent_at(s1, s2, p, tol=1e-6):
-    """Касаются ли поверхности в точке p (нормали коллинеарны). Заход-3 п.3: у кривой
-    пересечения там особая точка, манифолдного результата нет даже при бесконечной точности."""
+    """Heuristic normal agreement at a sampled point on a numerical branch.
+
+    Collinear normals alone do not decide whether a solid can be assembled.
+    Analytic double points are resolved by the common intersection graph.
+    """
     try:
         n1 = _surface_normal_at(s1, p)
         n2 = _surface_normal_at(s2, p)

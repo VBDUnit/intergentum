@@ -97,9 +97,10 @@ from micro3d.render.scene_post import (
     scene_post_spec as _настройки_эффекта,
 )
 from micro3d.core import host as _дверь_либы
+from micro3d.scene.factory import _op_replace as _заменить_меш
+from micro3d.scene.modify import mesh_boolean_result as _результат_мешей
 from micro3d.core.linalg import _mat4_inverse
 from micro3d.core.persist import persist_args_of as _сохраняемые_аргументы
-from micro3d.scene.modify import boolean as _булеан_узлов
 from micro3d.image import png as _png_либы
 from micro3d.image import exr as _exr_либы
 from micro3d.image import hdr as _hdr_либы
@@ -107,6 +108,7 @@ from micro3d.image import hdr as _hdr_либы
 # Общая либа масок (оси, позы, виды, английский отчёт) — та же, что у тулов модуля.
 import micro3d_masks as _маски
 from micro3d_masks import report as _отчёт_масок
+from micro3d_masks import files as _файлы_масок
 from micro3d_masks import blender as _блендер
 from micro3d_masks import visibility as _охват
 
@@ -208,16 +210,26 @@ class _Учёт:
     """Связь существ micro3d с организмом прогона.
 
     Серотонин: каждая капля существа уходит организму как есть. Кортизол: заряд и отпуск
-    существ — насквозь, а после вызова фасада у организма остаётся ровно живая память
-    сцены (`Scene._live_bytes`, честный размер геометрии). Без этой сверки буферы рендера
+    существ — насквозь, а после вызова фасада у организма остаётся память снимков и сцены
+    (`Scene._live_bytes`, честный размер геометрии). Без этой сверки буферы рендера
     висели бы вечно: существо процесса умирает, не отпустив их (замер этапа 0)."""
 
-    __slots__ = ("организм", "держим", "глубина")
+    __slots__ = ("организм", "держим", "глубина", "архив", "снимки")
 
     def __init__(self):
         self.организм = None
         self.держим = 0
         self.глубина = 0
+        self.архив = 0
+        self.снимки = {}
+
+    def сохранить(self, владелец, размер):
+        """Старые версии доступны до исчезновения последнего указателя."""
+        def забыть(ключ):
+            self.архив -= self.снимки.pop(ключ, 0)
+        ключ = weakref.ref(владелец, забыть)
+        self.снимки[ключ] = self.снимки.get(ключ, 0) + размер
+        self.архив += размер
 
     def стресс(self, капля):
         о = self.организм
@@ -241,7 +253,8 @@ class _Учёт:
             self.держим -= отпустить
 
     def свести(self, живая):
-        """После вызова: у организма — ровно живая память сцены."""
+        """Удержать память сцены и доступных версий между вызовами."""
+        живая += self.архив
         if self.держим > живая:
             лишнее = self.держим - живая
             self.отпуск(лишнее)
@@ -329,6 +342,7 @@ class _Мир:
         # контейнер масок — общей либой: в нём таблица осей сцены (умолчание процесса)
         self.контейнер = _маски.container(self.сцена)
         self.оси = _маски.prepare(self.сцена)
+        self.важное = {}
         self.журнал = []              # тексты отчётов с прошлого m3d.report()
         self.единицы = None           # кто первым открыл сцену: "cq" → мм, "bpy" → м
         self.объекты = {}             # id узла → _Поза (трансформ маски, поправка осей)
@@ -441,10 +455,51 @@ def _выйти(мир):
         мир.учёт.организм = None
 
 
+@contextmanager
+def _процесс(milieu):
+    """Подключить организм и для работы вне действия, например для копии аргумента."""
+    мир = _войти(milieu)
+    try:
+        with мир.сцена._process() as h:
+            yield h
+    finally:
+        _выйти(мир)
+
+
+def _копия(milieu, объект):
+    with _процесс(milieu):
+        return _без_чужих_слов(_файлы_масок.copy_object, _мир(milieu).сцена, объект)
+
+
 def _меры(milieu, узел):
     """Меры тела узла в мире (micro3d `Scene.measure`, 11.11): замкнутость, объём, площадь."""
     мир = _мир(milieu)
     return _делать(milieu, lambda: мир.сцена.measure(узел), менять=False)
+
+
+def _меры_объекта(milieu, узел):
+    if узел is None:
+        _отказ("provide one object or its name")
+    if isinstance(узел.payload, _m.MultiObject) and len(узел.payload.bodies)>1:
+        return _меры_слитого(milieu, узел)
+    return _меры(milieu, узел)
+
+
+def _значения_мер(м):
+    """Единицы сцены. Дельты квадратуры не являются границами погрешности."""
+    if м.box is None:
+        _отказ("measurements need a geometry object with faces")
+    return {"volume": м.volume, "area": float(м.area), "closed": bool(м.closed),
+            "construction_ok": bool(м.construction_ok), "method": м.method,
+            "by_mesh": bool(м.by_mesh), "unit": float(м.unit),
+            "integration_delta": list(м.integration_delta) if м.integration_delta is not None else None}
+
+
+_СПРАВКА_МЕР = (
+    "One measurement in scene units. Returns volume (None if unavailable), area, closed, "
+    "construction_ok, unit (metres per scene unit), by_mesh and method: formula (profile), "
+    "boundary (B-rep integrals), integration (adaptive quadrature) or mesh (triangle approximation). "
+    "integration_delta is [volume, area] convergence change or None, not an error bound.")
 
 
 def _масса_треугольников(вершины, треугольники):
@@ -481,8 +536,20 @@ def _делать(milieu, работа, *арг, менять=True, **кв):
                         итог = _без_чужих_слов(работа, *арг, **кв)
                         _осадить_фиксы(мир)
                 finally:
-                    if rep is not None and (rep.events or rep.warnings or rep.findings):
-                        мир.журнал.append(_ОтчётТекстом().format(rep))
+                    if rep is not None and rep.error is not None:
+                        мир.важное["error"] = "Action failed: %s" % str(rep.error)[:384]
+                        мир.журнал.append(мир.важное["error"])
+                    elif rep is not None and (rep.events or rep.warnings or rep.findings or rep.skipped
+                                              or rep.cleared or rep.removed):
+                        with мир.сцена._process() as h:
+                            мир.журнал.append(_ОтчётТекстом().format(rep, h))
+                        if rep.skipped:
+                            мир.важное["check"] = "Checks skipped: " + ", ".join(rep.skipped)
+                        for event in rep.events:
+                            if event.get("kind") == "collapsed":
+                                мир.важное["type"] = "%s → PolyMesh (generator parameters lost)" % event.get("node")
+                            if event.get("code") == "RELATIONS_SKIPPED":
+                                мир.важное["check"] = "RELATIONS_SKIPPED: batch size exceeds the per-object limit"
             else:
                 итог = _без_чужих_слов(работа, *арг, **кв)
                 свои = [w for w in пойманные if issubclass(w.category, _m.Micro3DWarning)
@@ -499,8 +566,6 @@ def _делать(milieu, работа, *арг, менять=True, **кв):
 # ═════════════════════════ перевод — из общей либы масок ═════════════════════════
 
 ЦВЕТА = _отчёт_масок.ЦВЕТА
-СТЕК = _отчёт_масок.СТЕК
-_ИМЯ_ЭЛЕМЕНТА = _отчёт_масок._ИМЯ_ЭЛЕМЕНТА
 _цвет = _отчёт_масок._цвет
 _стек_строка = _отчёт_масок._стек_строка
 _в_кавычках = _отчёт_масок._в_кавычках
@@ -527,6 +592,8 @@ def _без_чужих_слов(функция, *арг, **кв):
     except _m.Micro3DError as e:
         # те же слова, что у тулов модуля (micro3d_masks.blender.refusal_text)
         текст = _блендер.refusal_text(e)
+        if isinstance(e, _m.StackError) and текст is None:
+            raise
         if текст is not None and текст.startswith("a face, edge or vertex name"):
             текст = ("a face, edge or vertex name was not found on this object; read the "
                      "names from m3d.report() or the markup picture")
@@ -592,41 +659,44 @@ def _ресурсы(milieu, главный):
 
 # ═════════════════════════ картинки ═════════════════════════
 
-def _png(кадр):
+def _png(milieu, кадр):
     """Кадр (Framebuffer, ElementBuffer или коллаж) → PNG байтами."""
     rgba = кадр.to_rgba8()
-    return bytes(_png_либы.encode_png(кадр.width, кадр.height, 4, rgba, _m.Homeostasis()))
+    with _процесс(milieu) as запас:
+        return bytes(_png_либы.encode_png(кадр.width, кадр.height, 4, rgba, запас))
 
 
-def _exr(кадр):
+def _exr(milieu, кадр):
     """Линейный кадр → .exr (half, zip)."""
     w, h = кадр.width, кадр.height
     цвет = кадр.color if hasattr(кадр, "color") else None
     if цвет is None:
         _отказ("this picture has no linear colour to save as EXR; save it as PNG")
     каналы = {"R": цвет[0::4], "G": цвет[1::4], "B": цвет[2::4], "A": цвет[3::4]}
-    return bytes(_exr_либы.encode_exr(w, h, каналы, _m.Homeostasis()))
+    with _процесс(milieu) as запас:
+        return bytes(_exr_либы.encode_exr(w, h, каналы, запас))
 
 
-def _hdr(кадр):
+def _hdr(milieu, кадр):
     w, h = кадр.width, кадр.height
     цвет = кадр.color if hasattr(кадр, "color") else None
     if цвет is None:
         _отказ("this picture has no linear colour to save as HDR; save it as PNG")
-    return bytes(_hdr_либы.encode_hdr(w, h, 4, цвет, _m.Homeostasis()))
+    with _процесс(milieu) as запас:
+        return bytes(_hdr_либы.encode_hdr(w, h, 4, цвет, запас))
 
 
 def _сохранить_кадр(milieu, кадр, путь, формат=None):
     """Кадр в файл по расширению: .png, .exr, .hdr. Без пути — PNG байтами."""
     if путь is None:
-        return _png(кадр)
+        return _png(milieu, кадр)
     расш = (формат or _расширение(путь)).lower().lstrip(".")
     if расш in ("png", ""):
-        данные = _png(кадр)
+        данные = _png(milieu, кадр)
     elif расш in ("exr", "open_exr"):
-        данные = _exr(кадр)
+        данные = _exr(milieu, кадр)
     elif расш in ("hdr", "radiance_hdr"):
-        данные = _hdr(кадр)
+        данные = _hdr(milieu, кадр)
     else:
         _отказ("pictures are saved as .png, .exr or .hdr here")
     _записать_файл(milieu, путь, данные)
@@ -677,9 +747,12 @@ def _узел(мир, obj, что="object"):
     if obj is None:
         return None
     if isinstance(obj, str):
-        for nd in мир.узлы():
-            if nd.name == obj:
-                return nd
+        try:
+            nd = _маски.select_named(мир.сцена, мир.контейнер, obj)
+        except _m.MalformedError as error:
+            _отказ(str(error))
+        if nd is not None:
+            return nd
         _отказ('no object named "%s"; objects: %s' % (
             obj, ", ".join('"%s"' % n.name for n in мир.узлы()[:20]) or "none yet"))
     узел_маски = getattr(obj, "_m3d_узел", None)
@@ -865,7 +938,7 @@ class _СтопРендера(Exception):
     """Хозяин остановил рендер из наблюдателя."""
 
 
-def _наблюдатель(вызов, рендерер, w, h):
+def _наблюдатель(milieu, вызов, рендерер, w, h):
     дверь = _дверь_либы
     if not дверь.host_has("render_progress"):
         return None, None
@@ -880,7 +953,7 @@ def _наблюдатель(вызов, рендерер, w, h):
             if кадр is not None:
                 главный = getattr(кадр, "main", None) or "color"
                 эл = кадр[главный] if главный in кадр else кадр["color"]
-                png = _png(эл)
+                png = _png(milieu, эл)
         событие = {
             "call": вызов, "renderer": рендерер, "width": w, "height": h,
             "fraction": доля, "done": ход.done, "total": ход.total, "unit": ход.unit,
@@ -951,7 +1024,7 @@ def _кадр_сцены(milieu, мир, renderer="projection", view=None, camer
         кв["mode"] = mode
     if elements:
         кв["elements"] = list(elements)
-    наблюдатель, каждые = _наблюдатель(вызов_рендера(), renderer, w, h)
+    наблюдатель, каждые = _наблюдатель(milieu, вызов_рендера(), renderer, w, h)
     if наблюдатель is not None:
         кв["on_progress"] = наблюдатель
         if каждые is not None:
@@ -1025,7 +1098,7 @@ def _fxaa(кадр):
 
 # ═════════════════════════ вход m3d ═════════════════════════
 
-def _сводка_журнала(записи, предел):
+def _сводка_журнала(записи, предел, важное=None):
     """Последние записи отчёта в пределах UTF-8, без сборки полного журнала."""
     if предел == 0:
         return "\n\n".join(записи)
@@ -1036,9 +1109,13 @@ def _сводка_журнала(записи, предел):
         цена = len(хвост) + (2 if куски else 0)
         if len(запись) > предел or цена > осталось:
             метка = b"[Earlier report text omitted]\n"
+            if важное:
+                for ключ in ("error", "type", "check"):
+                    if ключ in важное:
+                        метка += (важное[ключ][:384] + "\n").encode("utf-8", "replace")
             ширина = предел - len(метка)
             if ширина <= 0:
-                return метка[:предел].decode("ascii")
+                return метка[:предел].decode("utf-8", "ignore")
             куски.append(хвост)
             текст = b"\n\n".join(reversed(куски))[-ширина:]
             return (метка + текст).decode("utf-8", "ignore")
@@ -1055,7 +1132,8 @@ class M3dModule:
 
     TYPHON_DESCRIPTION = (
         "m3d — the agent loop for 3D work, beside cadquery, bpy and trimesh (no import "
-        "needed). Build with any of them, then: "
+        "needed). Use m3d.measure(obj) for volume, area and measurement method. "
+        "Build with any of them, then: "
         "m3d.report() — a summary of recent changes to faces (born, gone, changed, with names and "
         "colours), materials, lights and stack; m3d.check() — mechanical problems (floating, "
         "intersecting, inside out, open, off frame, tiny); m3d.views() — one picture from 9 "
@@ -1086,8 +1164,9 @@ class M3dModule:
         предел = _целое(max_bytes, "max_bytes")
         if предел < 0:
             _отказ("max_bytes must be non-negative (0 for the full log)")
-        текст = _сводка_журнала(мир.журнал or ("no changes",), предел)
+        текст = _сводка_журнала(мир.журнал or ("no changes",), предел, мир.важное)
         if reset:
+            мир.важное.clear()
             мир.журнал = []
         return текст
 
@@ -1100,9 +1179,11 @@ class M3dModule:
         self.milieu.organism.stress(1)
         находки = self._находки()
         важные = [f for f in находки if f.severity == "warning"]
-        if not важные:
-            return "no problems found"
-        return "\n".join(_находка(f) for f in важные)
+        строки = [_находка(f) for f in важные]
+        пропущены = self._мир().сцена.check.omissions()
+        if пропущены:
+            строки.insert(0, "Checks skipped: " + ", ".join(пропущены))
+        return "\n".join(строки) or "no problems found"
 
     def _находки(self):
         мир = self._мир()
@@ -1231,8 +1312,8 @@ class M3dModule:
             итог["views"] = list(res.order)
             if layout == "frames":
                 ключ = "materials_frames" if k > 0 else "frames"
-                итог[ключ] = {вид: _png(res.frames[вид][res.main]) for вид in res.order}
-            png = _png(res.collage)
+                итог[ключ] = {вид: _png(self.milieu, res.frames[вид][res.main]) for вид in res.order}
+            png = _png(self.milieu, res.collage)
             путь_файла = path
             if path is not None and k > 0:
                 точка = path.rfind(".")
@@ -1248,6 +1329,16 @@ class M3dModule:
                 итог["path"] = путь_файла
                 итог["manifest"] = _манифест(res.manifest)
         return итог
+
+    @typhon_visible("Pass a 3D object or its name. " + _СПРАВКА_МЕР)
+    def measure(self, obj: object) -> dict:
+        self.milieu.organism.stress(1)
+        if isinstance(obj, Shape):
+            return obj.measurements()
+        if isinstance(obj, Trimesh):
+            return _значения_мер(obj._меры())
+        узел = _узел(self._мир(), obj)
+        return _значения_мер(_меры_объекта(self.milieu, узел))
 
     @typhon_visible(
         "The scene as compact text: objects with type, material, position and size; with "
@@ -1433,10 +1524,13 @@ class M3dModule:
     @typhon_visible(
         "Load a .m3d file. Use replace=True to resume a saved scene with its units, environment, "
         "camera and face names. The default (replace=False) adds objects to the current scene "
-        "and uses its settings and face-name registry.")
+        "and uses its settings and face-name registry. Check m3d.report() for counts, scale and renames.")
     def load(self, path: str, replace: bool = False) -> list:
         self.milieu.organism.stress(1)
-        return self.restore(_прочитать_файл(self.milieu, path), replace=replace)
+        replace = _флаг(replace, "replace")
+        имена = self.restore(_прочитать_файл(self.milieu, path), replace=replace)
+        self._мир().журнал.append("source: %s" % path)
+        return имена
 
     @typhon_visible(
         "The whole scene as .m3d bytes — keep it to undo later with m3d.restore(bytes).")
@@ -1456,7 +1550,8 @@ class M3dModule:
     @typhon_visible(
         "Undo to a snapshot: replace=True (default) puts the whole scene back as it was, "
         "with the same face names; objects you hold from before the snapshot are replaced — "
-        "get them again by name. Returns the names of the restored objects.")
+        "get them again by name. replace=False appends, retaining destination units without rescaling. "
+        "Returns root names. Read m3d.report() for changes to cameras, lights and object names.")
     def restore(self, data: bytes, replace: bool = True) -> list:
         self.milieu.organism.stress(1)
         мир = self._мир()
@@ -1465,78 +1560,73 @@ class M3dModule:
             _не_тот_тип("data is the bytes from m3d.snapshot() or a .m3d file")
 
         def заменить():
+            было = _маски.scene_inventory(мир.сцена, мир.контейнер)
             новая = _m.decode_m3d(bytes(data),
                                   scene_factory=lambda limits: _Сцена(мир.учёт, limits=limits)).scene
-            контейнер = _маски.container(новая, create=False)
-            if контейнер is None:
-                корни = tuple(новая.root.children)
-                контейнер = _маски.container(новая)
-                with новая.edit():
-                    for nd in корни:
-                        новая.set_parent(nd, контейнер)
+            контейнер = _маски.container(новая)
             оси = _маски.prepare(новая)
             камера = новая.active_camera()
             состояние_bpy = _СостояниеBpy()
             состояние_bpy.стартовая = True
             состояние_bpy.камера_сцены = камера.id if камера is not None else None
+            позы = {nd.id: _Поза.read(nd) for nd in _маски.mask_nodes(новая, контейнер)}
+            сводка = _маски.assembly_text("replace (source settings restored)", было,
+                                         _маски.scene_inventory(новая, контейнер))
             мир.сцена = новая
             мир.контейнер = контейнер
             мир.оси = оси
             мир.единицы = "m3d"     # значение scene.unit взято из файла
             мир.bpy = состояние_bpy
-            мир.объекты.clear()
+            мир.объекты = позы
             мир.знаки.clear()
+            мир.имена.clear()
+            мир.журнал.append(сводка)
             _маски.activate(оси)
             return [nd.name for nd in контейнер.children]
 
         def добавить():
-            были = {nd.id for nd in мир.контейнер.children}
-            _m.decode_m3d(bytes(data), scene=мир.сцена, parent=мир.контейнер)
-            новые = [nd for nd in мир.контейнер.children if nd.id not in были]
-            итог = []
-            чужие = [nd for nd in новые if isinstance(nd.payload, _m.Empty) and
-                     nd.name.split(".")[0] == _маски.CONTAINER_NAME and
-                     _маски.container_axes(nd) != _маски.get_axes()]
-            if чужие:
-                for nd in новые:
-                    мир.сцена.remove_node(nd)
-                _отказ("this file was saved with another axes table (%s); load it into a "
-                       "scene of its own with m3d.restore(data) instead of adding it here"
-                       % _маски.container_axes(чужие[0]))
-            for nd in новые:
-                if isinstance(nd.payload, _m.Empty) and nd.name.split(".")[0] == _маски.CONTAINER_NAME:
-                    дети = list(nd.children)
-                    for ребёнок in дети:
-                        мир.сцена.set_parent(ребёнок, мир.контейнер)
-                    мир.сцена.remove_node(nd)
-                    итог += дети
-                else:
-                    итог.append(nd)
-            return [nd.name for nd in итог]
-        имена = _делать(self.milieu, заменить if replace else добавить, менять=not replace)
-        _после_загрузки(мир)
+            было = _маски.scene_inventory(мир.сцена, мир.контейнер)
+            узлы, имена, отчёт = _маски.append_m3d(мир.сцена, мир.контейнер, bytes(data))
+            сводка = _маски.assembly_text("append (destination settings kept)", было,
+                                         _маски.scene_inventory(мир.сцена, мир.контейнер), имена, отчёт)
+            позы = {nd.id: _Поза.read(nd) for корень in узлы for nd in мир.сцена.iter_nodes(корень)}
+            return [nd.name for nd in узлы], сводка, позы
+
+        if replace:
+            return _делать(self.milieu, заменить, менять=False)
+        with мир.сцена.appending(мир.контейнер):
+            имена, сводка, позы = _делать(self.milieu, добавить)
+        мир.объекты.update(позы)
+        мир.журнал.append(сводка)
         return имена
 
     @typhon_visible(
         "files::Save objects in any supported format by the extension: .glb, .gltf, .obj (+ "
         ".mtl and maps), .stl, .ply, .3mf, .dxf (outlines), .sat (SAT 7.0 solids in millimetres), "
-        ".m3d (editable scene). obj limits it to one object. Returns the codec report with skipped bodies and reasons.")
-    def export(self, path: str, obj: object = None) -> str:
+        ".m3d (editable scene). obj limits it to one object. Returns a report including skipped bodies. "
+        "OBJ smoothing='number' or 'mask' (32-bit). PLY binary=True, triangles=False preserves polygons. "
+        "3MF unit e.g. 'millimeter'. OBJ and glTF bake_size in pixels.")
+    def export(self, path: str, obj: object = None, *, smoothing: str = None, binary: bool = None,
+               triangles: bool = None, unit: str = None, bake_size: int = None) -> str:
         self.milieu.organism.stress(1)
         мир = self._мир()
         узел = _узел(мир, obj) if obj is not None else None
         if мир.bpy is not None:
             _освежить_материалы(self.milieu)
-        return _экспорт(self.milieu, мир, _строка(path, "path"), узел)
+        путь = _строка(path, "path")
+        options = dict(smoothing=smoothing, binary=binary, triangles=triangles, unit=unit, bake_size=bake_size)
+        return _экспорт(self.milieu, мир, путь, узел, **_опции_файла(
+            путь, {k: v for k, v in options.items() if v is not None}))
 
     @typhon_visible(
         "files::Load a file into the scene by its extension: .glb, .gltf, .obj (with .mtl and "
         "maps next to it), .stl, .ply, .3mf, .3ds, .dxf, .sat, .m3d. SAT 7.0 imports supported solids "
-        "as editable CAD bases. Returns the names of the new objects. m3d.report() includes the codec report.")
-    def import_file(self, path: str, up: str = None) -> list:
+        "as editable CAD bases. For OBJ use smoothing='number' (default, numbers or labels) or 'mask' "
+        "(32-bit masks). Returns new object names. See m3d.report() for the codec report.")
+    def import_file(self, path: str, up: str = None, *, smoothing: str = None) -> list:
         self.milieu.organism.stress(1)
         мир = self._мир()
-        узлы = _импорт(self.milieu, мир, _строка(path, "path"), up=up)
+        узлы = _импорт(self.milieu, мир, _строка(path, "path"), up=up, smoothing=smoothing)
         return [nd.name for nd in узлы]
 
     @typhon_visible(
@@ -1605,6 +1695,8 @@ _отчёт_кодека = _отчёт_масок._отчёт_кодека
 
 def _проверить_формат(путь, набор, *, mesh_only=False):
     расш = _расширение(путь)
+    if mesh_only and расш == ".dxf":
+        _отказ("DXF needs 2D outlines. Use m3d.export with an outline or choose a mesh format.")
     if mesh_only and расш == ".sat":
         _отказ("Use m3d.import_file(path) or m3d.export(path) for SAT solids and the codec report.")
     if расш in _НЕТ_ФОРМАТА:
@@ -1621,17 +1713,50 @@ def _имя_без_расширения(путь):
     return имя[:i] if i > 0 else имя
 
 
+def _опции_файла(путь, опции):
+    fmt = _расширение(путь)[1:]
+    allowed = _маски.EXPORT_OPTIONS.get(fmt, ())
+    options = {}
+    for key, value in опции.items():
+        if key not in allowed:
+            _отказ("%s: unsupported export option %r. Available: %s" %
+                   (fmt, key, ", ".join(allowed) or "none"))
+        if key in ("binary", "triangles"):
+            options[key] = _флаг(value, key)
+        elif key == "bake_size":
+            options[key] = _целое(value, key)
+            if not 16 <= options[key] <= 8192:
+                _отказ("bake_size: from 16 to 8192 pixels")
+        else:
+            options[key] = _строка(value, key)
+    return options
+
+
+@contextmanager
+def _область_экспорта(мир, выбор):
+    """Массив — точный выбор, один узел — поддерево, None — весь мир.
+    Рабочая сцена остаётся неизменной даже при прерывании кодера."""
+    if not isinstance(выбор, list):
+        yield мир.сцена, мир.контейнер, выбор
+        return
+    with мир.сцена._process() as h, h.scope():
+        данные = _m.encode_m3d(мир.сцена, selection=выбор)
+        копия = _m.Scene(_h=h)
+        with копия._process(shared=h):
+            _m.decode_m3d(данные, scene_factory=lambda limits: копия)
+            yield копия, _маски.container(копия), None
+
+
 def _экспорт(milieu, мир, путь, узел=None, *, mesh_only=False, **параметры):
     """Сцена (или объект) → файл по расширению. → текст отчёта кодека."""
     расш = _проверить_формат(путь, ЗАПИСЬ, mesh_only=mesh_only)
-    корень = узел if узел is not None else мир.контейнер
-    сцена = мир.сцена
     имя = _имя_без_расширения(путь)
 
     def записать():
         отчёт = _m.Report()
-        out = _маски.export_file(сцена, расш, node=узел, name=имя, report=отчёт,
-                                 container=мир.контейнер, **параметры)
+        with _область_экспорта(мир, узел) as (сцена, контейнер, ветка):
+            out = _маски.export_file(сцена, расш, node=ветка, name=имя, report=отчёт,
+                                     container=контейнер, **параметры)
         if isinstance(out, (bytes, bytearray)):
             return {путь: bytes(out)}, отчёт
         return {(путь if n == out.main else _папка(путь) + n): d
@@ -1644,17 +1769,20 @@ def _экспорт(milieu, мир, путь, узел=None, *, mesh_only=False,
 
 def _данные_экспорта(milieu, мир, расш, узел=None, **параметры):
     """Формат в байты, без файла (trimesh `export(file_type=)`)."""
-    корень = узел if узел is not None else мир.контейнер
-    сцена = мир.сцена
-
     def записать():
         _проверить_формат(расш, ЗАПИСЬ, mesh_only=True)
         if расш == ".gltf":
             _отказ("glTF as text needs its .bin next to it; use file_type='glb' for bytes")
-        if расш == ".obj":
-            return _m.encode_obj(сцена, node=корень)
-        параметры.setdefault("triangles", True)
-        return _маски.export_file(сцена, расш, node=узел, container=мир.контейнер, **параметры)
+        options = _опции_файла(расш, параметры)
+        отчёт = _m.Report()
+        with _область_экспорта(мир, узел) as (сцена, контейнер, ветка):
+            if расш == ".obj":
+                data = _m.encode_obj(сцена, node=ветка or контейнер, report=отчёт, **options)
+            else:
+                data = _маски.export_file(сцена, расш, node=ветка, container=контейнер, report=отчёт, **options)
+        if отчёт.skipped:
+            мир.журнал.append(_отчёт_кодека(отчёт, "written", расш))
+        return data
     return bytes(_делать(milieu, записать, менять=False))
 
 
@@ -1685,9 +1813,11 @@ def _прочитать_файл_скрипта(milieu, f):
     return b"".join(куски)
 
 
-def _импорт(milieu, мир, путь, данные=None, up=None, имя_узла=None):
+def _импорт(milieu, мир, путь, данные=None, up=None, имя_узла=None, smoothing=None):
     """Файл (или байты с расширением) → новые узлы под контейнером. → список узлов."""
     расш = _проверить_формат(путь, ЧТЕНИЕ)
+    if smoothing is not None and (расш != ".obj" or smoothing not in ("number", "mask")):
+        _отказ("smoothing applies only to OBJ: number (default) or mask")
     if данные is None:
         данные = _прочитать_файл(milieu, путь)
     if up is None:
@@ -1700,7 +1830,7 @@ def _импорт(milieu, мир, путь, данные=None, up=None, имя_�
     def прочитать():
         корень, отчёт = _маски.import_file(
             мир.сцена, данные, расш, resources=_ресурсы(milieu, путь) if многофайл else None,
-            name=имя, up=up.lower(), container=мир.контейнер)
+            name=имя, up=up.lower(), container=мир.контейнер, smoothing=smoothing)
         return ([] if корень is None else [корень]), отчёт
     узлы, отчёт = _делать(milieu, прочитать)
     if отчёт is not None and (отчёт.read or отчёт.skipped):
@@ -2217,106 +2347,27 @@ def _поза_из_плоскости(мир, узел, пл, точка, фик
 
 
 def _в_одной_позе(мир, а, б):
-    for т in (а, б):
-        if т.узел is not None:
-            п = мир.объекты.get(т.узел.id)
-            if п is not None and (any(abs(c) > 1e-12 for c in п.loc) or п.quat is not None or
-                                  any(abs(c) > 1e-12 for c in п.rot) or
-                                  any(abs(c - 1) > 1e-12 for c in п.scale)):
-                return False
-    return True
+    def поза(т):
+        return (т.узел or мир.контейнер).world_matrix().m
+    return поза(а) == поза(б)
 
 
-def _кольцо_вне_оси(контуры, a, b):
-    """Прямоугольный профиль, не касающийся оси: либа такое кольцо полным оборотом не
-    строит (PROFILE_CLOSED_OFF_AXIS) — его собирают двумя телами: диск до внешнего края и
-    расточка до внутреннего. Только для одного прямоугольника, стоящего вдоль оси."""
-    if len(контуры) != 1 or len(контуры[0]) != 4 or any(s[0] != "seg" for s in контуры[0]):
-        return None
-    ось = _норм((b[0] - a[0], b[1] - a[1], 0.0))[:2]
-    перп = (-ось[1], ось[0])
-
-    def вдоль(p):
-        return (p[0] - a[0]) * ось[0] + (p[1] - a[1]) * ось[1]
-
-    def поперёк(p):
-        return (p[0] - a[0]) * перп[0] + (p[1] - a[1]) * перп[1]
-    точки = [s[1] for s in контуры[0]]
-    рр = sorted({round(поперёк(p), 12) for p in точки})
-    вв = sorted({round(вдоль(p), 12) for p in точки})
-    if len(рр) != 2 or len(вв) != 2:
-        return None
-    r1, r2 = рр
-    if r1 <= 1e-12 and r2 >= -1e-12:
-        return None                                # касается оси — либа строит сама
-    if r2 < 0:
-        r1, r2 = -r2, -r1
-        перп = (-перп[0], -перп[1])
-    z1, z2 = вв
-
-    def точка(r, z):
-        return (a[0] + ось[0] * z + перп[0] * r, a[1] + ось[1] * z + перп[1] * r)
-
-    def прям(r_a, r_b):
-        p = [точка(r_a, z1), точка(r_b, z1), точка(r_b, z2), точка(r_a, z2)]
-        return [("seg", p[i], p[(i + 1) % 4]) for i in range(4)]
-    # точка на торце диска (z2) между осью и внутренним радиусом — по ней находится торец
-    return прям(0.0, r2), r1, точка(r1 * 0.5 if r1 > 0 else r2 * 0.25, z2)
-
-
-
-
-def _аддитивно(тело):
-    """Стек только из построений и выдавливаний/вращений «новое»/«добавить»."""
-    for ф in тело.stack:
-        имя = type(ф).__name__
-        if имя in ("PlaneFeature", "SketchFeature"):
-            continue
-        if имя in ("Extrude", "Revolve") and ф.mode in (_m.MODE_NEW, _m.MODE_ADD):
-            continue
-        return False
-    return bool(тело.stack)
-
-
-def _переименованные(т, фичи):
-    """Фичи операнда для переигрыша в чужом стеке: имена уникальны в этом теле (box → box2,
-    box.plane → box2.plane), ссылки эскизов — по новым именам, «новое» → «добавить»."""
-    карта = {}
-    for ф in фичи:
-        старое = getattr(ф, "name", None)
-        if not старое:
-            continue
-        голова = старое.split(".")[0]
-        if голова not in карта:
-            карта[голова] = т.имя_фичи(голова.rstrip("0123456789") or "part")
-        ф.name = карта[голова] + старое[len(голова):]
-
-    def новое(имя):
-        if not isinstance(имя, str):
-            return имя
-        голова = имя.split(".")[0]
-        return карта[голова] + имя[len(голова):] if голова in карта else имя
-    for ф in фичи:
-        if type(ф).__name__ == "SketchFeature":
-            ф.plane = новое(ф.plane)
-        if type(ф).__name__ in ("Extrude", "Revolve"):
-            ф.sketch = новое(ф.sketch)
-            if ф.mode == _m.MODE_NEW:
-                ф.mode = _m.MODE_ADD
-    return list(фичи)
-
-
-def _поли_из_тела(w, т):
-    """CAD-тело (резец) → полигональное тело в своём узле, для полигонального булеана."""
-    мир = w._мир()
-
-    def создать():
-        т.узел = мир.сцена.add_body(т.тело, parent=мир.контейнер, name=мир.имя("cutter"))
-        мир.сцена.to_poly(т.узел)
-        т.poly = True
-        т.тело = None
-    _делать(w.milieu, создать)
-    return т
+def _подготовить_операнды(мир, подготовка, узлы, основа=None):
+    """Проверить непересечение поддеревьев до изменения любого операнда."""
+    h = мир.сцена.h
+    h.stress()
+    h.charge(96 * len(узлы))
+    корни = set(узлы)
+    снятие = []
+    for узел in узлы:
+        if узел._scene is not мир.сцена or узел.parent is None:
+            _отказ("Boolean operands must still be in the scene")
+        ветка = подготовка.enter_context(мир.сцена._prepare_node_removal(узел))
+        h.stress_amount(len(ветка) / 16)
+        if any(у is основа or (у is not узел and у in корни) for у in ветка):
+            _отказ("a Boolean needs independent operands outside the tool subtrees")
+        снятие.append(ветка)
+    return снятие
 
 
 def _меш_в_мире(мир, узел, цель):
@@ -2340,58 +2391,22 @@ def _меш_в_мире(мир, узел, цель):
     return pm.with_positions(новые)
 
 
-_ТЕКСТ_СОВПАДАЮЩИХ = ("Extrude failed: the new solid would share a face plane with the part "
-                      "(an outline running past the edge of the face, or flush with a side); "
-                      "keep the outline inside the face or shift it by 0.01")
-
-
-class _СовпадающиеГрани(FacadeRefusal):
-    """Выдавливание с грани отказано ядром из-за совпадающих плоскостей (контур за краем
-    грани, вровень с боком тела). `_твёрдое` ловит и строит призму отдельной частью;
-    остальные (переигрыш union) видят обычный отказ и идут следующим путём."""
-
-    def __init__(self):
-        super().__init__("value", _ТЕКСТ_СОВПАДАЮЩИХ)
-
-
-def _текст_отказа_стека(d):
-    """Отказ элемента стека → текст в словах CadQuery. У EXTRUDE_BOOLEAN_REFUSED (micro3d
-    12.11) по подсказке либы три случая: призма в материал, вырез в воздух, совпадающие
-    грани."""
-    if d.code == "EXTRUDE_BOOLEAN_REFUSED":
-        подсказка = str(getattr(d, "hint", "") or "")
-        if "into the material" in подсказка:
-            return ("Extrude failed: from this face a negative distance goes into the part, "
-                    "where joining adds nothing. Build outward with a positive distance, or "
-                    "cut a pocket with cutBlind(-depth)")
-        if "out into the air" in подсказка:
-            return ("cutBlind failed: from this face a positive depth goes out into the air "
-                    "and removes nothing. A pocket goes into the material: cutBlind(-depth)")
-        raise _СовпадающиеГрани()
-    return "%s failed: %s" % (_ИМЯ_ЭЛЕМЕНТА.get(type(d.item).__name__, "operation"),
-                              d.message or СТЕК.get(d.code, "the operation could not be done"))
-
-
 def _меры_слитого(milieu, узел):
-    """Меры детали, к которой части присоединены без слияния (union, когда ядро CAD не
-    смогло: совпадающие грани, другая поза). Части могут перекрываться — сумма их объёмов
-    тогда больше настоящего, как и площадь (внутренние стенки). CadQuery меряет слитое
-    тело, поэтому меряем точное полигональное объединение частей во временном узле; сама
-    деталь остаётся CAD."""
+    """Ранее сохранённая составная деталь может содержать перекрывающиеся части.
+    Объём их объединения измеряется без создания узлов в сцене пользователя."""
     мир = _мир(milieu)
 
     def мерить():
-        h = _m.Homeostasis()
-        части = [b.to_mesh(h) for b in узел.payload.bodies]
-        слитое = части[0]
-        for ч in части[1:]:
-            слитое = _m.boolean_union(слитое, ч, h)
-        # узлы деталей CadQuery стоят без позы (см. _меш_в_мире) — временный узел рядом
-        врем = мир.сцена.add(слитое, parent=узел.parent, name="__measure__")
-        try:
-            return мир.сцена.measure(врем)
-        finally:
-            мир.сцена.remove_node(врем)
+        with мир.сцена._process() as h, h.scope():
+            h.stress()
+            части = iter(узел.payload.bodies)
+            слитое = next(части).to_mesh(h)
+            for часть in части:
+                h.stress()
+                слитое = _m.boolean_union(слитое, часть.to_mesh(h), h)
+            врем = _m.Scene(unit=мир.сцена.unit, _h=h)
+            with врем._process(shared=h):
+                return врем.measure(врем.add(слитое))
     return _делать(milieu, мерить, менять=False)
 
 
@@ -2400,16 +2415,6 @@ def _найти_узел_по_id(мир, nid):
         if nd.id == nid:
             return nd
     return None
-
-
-def _открытых_рёбер(мир, узел):
-    """Открытые рёбра узла по механической проверке либы (OPEN); 0 — замкнут или нет узла."""
-    if узел is None:
-        return 0
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        находки = мир.сцена.check_scene()
-    return sum(int(f.value or 0) for f in находки if f.code == "OPEN" and узел.name in f.nodes)
 
 
 def _фича(т, step):
@@ -2547,7 +2552,7 @@ class _ТелоCQ:
     от СТАРОГО — ветка: тело восстанавливается из снимка той версии (`dump_object`) в новый
     узел, и ветки не делят объекты фич (проба этапа 0: префикс стека их делил)."""
 
-    __slots__ = ("тело", "узел", "версия", "снимки", "poly", "счёт", "имя_узла")
+    __slots__ = ("тело", "узел", "версия", "снимки", "poly", "счёт", "имя_узла", "__weakref__")
 
     def __init__(self):
         self.тело = None          # CADBody
@@ -2563,14 +2568,14 @@ class _ТелоCQ:
         self.счёт[основа] = k
         return основа if k == 1 else "%s%d" % (основа, k)
 
-    def снимок(self):
+    def снимок(self, h):
         """(вид, байты): «начинка» — узел целиком (меш, контейнер), «тело» — стек фич."""
         if self.poly:
-            return ("начинка", _m.dump_object(self.узел.payload)) if self.узел is not None \
+            return ("начинка", _m.dump_object(self.узел.payload, h=h)) if self.узел is not None \
                 else None
         if self.узел is not None and isinstance(self.узел.payload, _m.MultiObject):
-            return ("начинка", _m.dump_object(self.узел.payload))
-        return ("тело", _m.dump_object(self.тело)) if self.тело is not None else None
+            return ("начинка", _m.dump_object(self.узел.payload, h=h))
+        return ("тело", _m.dump_object(self.тело, h=h)) if self.тело is not None else None
 
 
 def _сущность_в_либу(спец, перевод):
@@ -2804,6 +2809,7 @@ class Workplane:
         self._пл = _ПлCQ((0, 0, 0), (1, 0, 0), (0, 0, 1))
         self._грань = None            # (запрос грани, смещение по нормали) — плоскость на грани
         self._точки = None            # стек точек в координатах плоскости
+        self._допуск_эскиза = None
         self._эскиз = []              # ожидающие контуры: списки спецификаций сущностей
         self._цепь = None             # открытая ломаная: {"start", "cur", "items"}
         self._построение = []         # вершины вспомогательных фигур (forConstruction)
@@ -2826,6 +2832,7 @@ class Workplane:
         w._грань = self._грань
         w._точки = self._точки
         w._эскиз = list(self._эскиз)
+        w._допуск_эскиза = self._допуск_эскиза if поля.get("эскиз", w._эскиз) else None
         w._цепь = None if self._цепь is None else dict(self._цепь, items=list(self._цепь["items"]))
         w._построение = list(self._построение)
         w._выбор = self._выбор
@@ -2860,13 +2867,14 @@ class Workplane:
         мир = self._мир()
         нов = _ТелоCQ()
         нов.счёт = dict(т.счёт)
-        нов.poly = т.poly
+        нов.poly = снимок[0] == "начинка" and т.poly
         старое_имя = т.узел.name if т.узел is not None else "part"
 
         def ветка():
             вид, байты = снимок
+            with мир.сцена._process() as h:
+                начинка = _m.load_object(байты, h=h)
             if вид == "начинка":
-                начинка = _m.load_object(байты)
                 нов.узел = мир.сцена.add(начинка, parent=мир.контейнер,
                                          name=мир.имя(старое_имя.split(".")[0]))
                 if isinstance(начинка, _m.MultiObject):
@@ -2875,7 +2883,7 @@ class Workplane:
                             нов.тело = тело
                             break
             else:
-                нов.тело = _m.load_object(байты)
+                нов.тело = начинка
                 нов.узел = мир.сцена.add_body(нов.тело, parent=мир.контейнер,
                                               name=мир.имя(старое_имя.split(".")[0]))
         _делать(self.milieu, ветка)
@@ -2894,16 +2902,23 @@ class Workplane:
         т = self._свежее_тело()
         if т is None:
             т = _ТелоCQ()
-        снимок = т.снимок()
 
         def сделать():
             работа(т)
             if т.узел is None and (т.тело is not None):
                 т.узел = мир.сцена.add_body(т.тело, parent=мир.контейнер,
                                             name=мир.имя(т.имя_узла or имя_узла))
-        _делать(self.milieu, сделать)
-        if снимок is not None:
-            т.снимки[т.версия] = снимок
+        with _процесс(self.milieu) as h:
+            снимок = _без_чужих_слов(т.снимок, h)
+            счёт = dict(т.счёт)
+            try:
+                _делать(self.milieu, сделать)
+            except BaseException:
+                т.счёт = счёт
+                raise
+            if снимок is not None:
+                т.снимки[т.версия] = снимок
+                мир.учёт.сохранить(т, len(снимок[1]))
         т.версия += 1
         w = self._новый(т=т, версия=т.версия, эскиз=[], цепь=None, построение=[],
                         выбор=None, точки=None)
@@ -2913,30 +2928,28 @@ class Workplane:
         """Положить фичи наверх стека; если хоть одна не сработала — снять их и отказать,
         как падает операция CadQuery (тело остаётся прежним)."""
         if т.poly:
-            _отказ("this part is a mesh now (after a sphere, torus, text or a boolean of turned "
+            _отказ("this part is a mesh now (after a sphere, torus, text or an explicit mesh Boolean of "
                    "parts): CAD operations on it are not possible; build the CAD part first "
                    "and add the mesh shapes last")
-        прежнее = т.тело
-        тело = прежнее if прежнее is not None else _m.CADBody()
-        было = len(тело.stack)
-        готово = False
-        try:
-            for ф in фичи:
-                тело.add(ф)
-            with self._мир().сцена._process() as h:
-                отчёт = тело.stack_report(h=h)
-            добавленные = тело.stack[было:]
-            for d in отчёт:
-                if d.item in добавленные and d.status not in ("ok", "converted"):
-                    _отказ(_текст_отказа_стека(d))
-            т.тело = тело
-            готово = True
-        finally:
-            if not готово:
-                del тело.stack[было:]
-                тело.invalidate()
-            if т.узел is not None and isinstance(т.узел.payload, _m.MultiObject):
-                т.узел.payload.invalidate()
+        тело = т.тело if т.тело is not None else _m.CADBody()
+        with self._мир().сцена._process() as h:
+            try:
+                тело.apply_features(фичи, h=h)
+            except _m.UnsupportedError as ошибка:
+                подсказка = ошибка.hint or ""
+                if ошибка.code == "EXTRUDE_BOOLEAN_REFUSED":
+                    if "into the material" in подсказка:
+                        подсказка = "build outward or use cutBlind(-depth) for a pocket"
+                    elif "out into the air" in подсказка:
+                        подсказка = "use cutBlind(-depth) to cut into the material"
+                код = (ошибка.code or "CAD") + ": "
+                сообщение = str(ошибка)
+                if not сообщение.startswith(код):
+                    сообщение = код + сообщение
+                _отказ(сообщение + (". " + подсказка if подсказка else ""))
+        т.тело = тело
+        if т.узел is not None and isinstance(т.узел.payload, _m.MultiObject):
+            т.узел.payload.invalidate()
 
     def _ядро(self):
         т = self._свежее_тело()
@@ -2975,9 +2988,10 @@ class Workplane:
             for s in спец:
                 сущности.append(_сущность_в_либу(s, перевод))
         if вид == "face":
-            return [_m.SketchFeature(имя + ".sketch", face=опора, entities=сущности)], перевод
+            return [_m.SketchFeature(имя + ".sketch", face=опора, entities=сущности,
+                                     tol_sketch=self._допуск_эскиза)], перевод
         return [опора, _m.SketchFeature(имя + ".sketch", plane=опора.name,
-                                        entities=сущности)], перевод
+                                        entities=сущности, tol_sketch=self._допуск_эскиза)], перевод
 
     def _ожидающие(self, что="extrude"):
         контуры = list(self._эскиз)
@@ -3648,7 +3662,6 @@ class Workplane:
 
         def работа(т):
             режим = _режим(т, combine)
-            работа.режим = режим
             # ⚠ У либы призма CUT идёт в −direction (карман — внутрь от грани), у ADD и
             # NEW — в +direction. CadQuery же даёт знак как есть: cutBlind(-4) — в материал,
             # то есть против нормали грани. Значит, для CUT знак переворачиваем.
@@ -3656,52 +3669,27 @@ class Workplane:
             фичи = _выдавить(w, т, контуры, глубина, режим, т.имя_фичи(имя), сдвиг,
                              знак, насквозь)
             w._добавить(т, фичи)
-        try:
-            return w._изменить(работа)
-        except _СовпадающиеГрани:
-            pass
-        if getattr(работа, "режим", None) == _m.MODE_ADD:
-            # Контур за краем грани или вровень с боком: ядро (булеан v0) не берёт
-            # совпадающие плоскости. Призма — отдельной частью и union(), как у
-            # CadQuery-записи box.union(...): деталь остаётся CAD, меры — по слитому.
-            резец = _ТелоCQ()
-            фичи = _выдавить(w._новый(грань=None), резец, контуры, глубина, _m.MODE_NEW,
-                             "extrude", сдвиг, направление)
-            резец.тело = _m.CADBody()
-            for ф in фичи:
-                резец.тело.add(ф)
-            return w._слить(резец, "union")
-        _отказ(_ТЕКСТ_СОВПАДАЮЩИХ)
+        return w._изменить(работа)
 
     def _вырез_резцом(self, контуры, глубина, имя, сдвиг, направление, насквозь):
-        """Вырез не с грани: либа режет выдавливанием только с грани тела, поэтому —
-        булеан с призмой-резцом (а у совпадающих граней — резец на 0.01 длиннее наружу)."""
+        """Вырез от свободной плоскости использует призму заданной глубины."""
         т0 = self._свежее_тело()
         if т0 is None or (т0.тело is None and not т0.poly):
             _отказ("there is no solid to cut")
         if глубина is None or насквозь:
             lo, hi = self._габарит()
             глубина = 2.0 * _длина(_разн(hi, lo)) + 1.0
-        for запас in (0.0, 0.01):
-            резец = _ТелоCQ()
-            источник = self._новый(пл=self._пл.сдвиг(сдвиг - направление * запас), грань=None)
-            фичи = _выдавить(источник, резец, контуры, глубина + запас, _m.MODE_NEW,
-                             "cutter", 0.0, направление)
-            резец.тело = _m.CADBody()
-            for ф in фичи:
-                резец.тело.add(ф)
-            if т0.poly:
-                return self._слить(_поли_из_тела(self, резец), "difference")
+        резец = _ТелоCQ()
+        источник = self._новый(пл=self._пл.сдвиг(сдвиг), грань=None)
+        фичи = _выдавить(источник, резец, контуры, глубина, _m.MODE_NEW,
+                         "cutter", 0.0, направление)
+        резец.тело = _m.CADBody(stack=фичи)
+        if т0.poly:
+            return self._слить(резец, "difference")
 
-            def работа(т, резец=резец):
-                self._добавить(т, [_m.Boolean(резец.тело, op="difference",
-                                              name=т.имя_фичи(имя))])
-            try:
-                return self._изменить(работа)
-            except FacadeRefusal:
-                if запас:
-                    raise
-        return self
+        def работа(т):
+            self._добавить(т, [_m.Boolean(резец.тело, op="difference", name=т.имя_фичи(имя))])
+        return self._изменить(работа)
 
     @typhon_visible(
         "Cylinder of height and radius on each point, along the workplane normal, centred "
@@ -3747,18 +3735,20 @@ class Workplane:
                 o = w._пл.в_мир(x, y)
                 пл = _ПлCQ(o, w._пл.x, _вект(w._пл.x, w._пл.n))      # локальная y — ось конуса
                 имя = т.имя_фичи("cone")
+                профиль = [(0, z0)]
+                if r1 > 0:
+                    профиль.append((r1, z0))
                 if r2 > 0:
-                    профиль = [(0, z0), (r1, z0), (r2, z0 + H), (0, z0 + H)]
-                else:
-                    профиль = [(0, z0), (r1, z0), (0, z0 + H)]
+                    профиль.append((r2, z0 + H))
+                профиль.append((0, z0 + H))
                 отрезки = [_m.Seg2(профиль[i], профиль[(i + 1) % len(профиль)])
                            for i in range(len(профиль))]
                 фичи.append(_m.PlaneFeature(имя + ".plane", three_points=пл.три_точки()))
                 фичи.append(_m.SketchFeature(имя + ".sketch", plane=имя + ".plane",
                                              entities=отрезки))
                 фичи.append(_m.Revolve(axis=((0, 0), (0, 1)), angle=360.0,
-                                       mode=_режим(т, combine) if not фичи[:-2] or True
-                                       else _m.MODE_ADD, name=имя))
+                                       mode=_режим(т, combine) if len(фичи) == 2 else _m.MODE_ADD,
+                                       name=имя))
             w._добавить(т, фичи)
         return w._изменить(работа)
 
@@ -3865,9 +3855,11 @@ class Workplane:
     @typhon_visible(
         "Revolve the pending outlines by angleDegrees about the axis from axisStart to "
         "axisEnd (workplane coordinates; default — the workplane's Y axis), as CadQuery's "
-        "revolve.")
+        "revolve. Use a new part or combine=False. Straight meridians are exact. "
+        "For arcs or circles, pass a positive arcTolerance in workplane units to allow chords.")
     def revolve(self, angleDegrees: float = 360.0, axisStart: tuple = None,
-                axisEnd: tuple = None, combine: object = True, clean: bool = True) -> "Workplane":
+                axisEnd: tuple = None, combine: object = True, clean: bool = True,
+                arcTolerance: float = None) -> "Workplane":
         self.milieu.organism.stress(1)
         угол = _число(angleDegrees, "angleDegrees")
         if not 0 < угол <= 360:
@@ -3875,32 +3867,27 @@ class Workplane:
         a = _точки_cq([axisStart if axisStart is not None else (0, 0)], "axisStart")[0]
         b = _точки_cq([axisEnd if axisEnd is not None else (0, 1)], "axisEnd")[0]
         контуры = self._ожидающие("revolve")
-        кольцо = _кольцо_вне_оси(контуры, a, b) if угол >= 360 - 1e-9 else None
+        допуск = _число(arcTolerance, "arcTolerance") if arcTolerance is not None else None
+        if допуск is not None and допуск <= 0:
+            _отказ("arcTolerance must be positive")
+        if допуск is None:
+            for контур in контуры:
+                self.milieu.organism.stress(1 + len(контур) // 16)
+                if any(сущность[0] != "seg" for сущность in контур):
+                    _отказ("ARCS_REFUSED: curved meridian. Use revolve(arcTolerance=...) with "
+                           "a positive chord tolerance in workplane units or use straight segments.")
         if combine is False and self._т is not None and self._т.тело is not None:
             w = self._новый(т=None, версия=0)
         else:
             w = self
 
         def работа(т):
-            if кольцо is not None:
-                # кольцо: диск вращением до внешнего края, затем расточка — сквозное
-                # отверстие по оси с торца диска (вращение «вырезать» либа не делает)
-                внешний, r1, торец = кольцо
-                имя = т.имя_фичи("revolve")
-                фичи, перевод = w._эскиз_фичи(т, имя, [внешний])
-                фичи.append(_m.Revolve(axis=(перевод(*a), перевод(*b)), angle=360.0,
-                                       mode=_режим(т, combine), name=имя))
-                w._добавить(т, фичи)
-                точка_торца = w._пл.в_мир(*торец)
-                ось_мира = _норм(_разн(w._пл.в_мир(*b), w._пл.в_мир(*a)))
-                self_грань = _m.faces(contains=точка_торца) & _m.faces(normal=ось_мира)
-                w._добавить(т, [_m.Hole(face=self_грань, points=[(0.0, 0.0)], d=2.0 * r1,
-                                        through=True, name=т.имя_фичи("bore"))])
-                return
             имя = т.имя_фичи("revolve")
             фичи, перевод = w._эскиз_фичи(т, имя, контуры)
             фичи.append(_m.Revolve(axis=(перевод(*a), перевод(*b)), angle=угол,
-                                   mode=_режим(т, combine), name=имя, arcs="chords"))
+                                   mode=_режим(т, combine), name=имя,
+                                   arcs="refuse" if допуск is None else "approximate",
+                                   arc_tol=0.05 if допуск is None else допуск))
             w._добавить(т, фичи)
         return w._изменить(работа)
 
@@ -4022,11 +4009,10 @@ class Workplane:
             return other
         _не_тот_тип("%s takes another CadQuery object (a Workplane)" % что)
 
-    def _слить_указатель(self, другой, op):
-        """Булеан с другим указателем CadQuery. Порядок попыток, чтобы тело оставалось CAD:
-        union простого (только выдавливания) операнда — переигрыш его фич в стек режимом
-        «добавить» (стыки встык либа так берёт); иначе фича Boolean.
-        Полигональный булеан применяется в смешанном режиме и как резерв разности/пересечения."""
+    def _слить_указатель(self, другой, op, as_mesh=False):
+        """Выбор представления предшествует операции. Отказ CAD сохраняет историю."""
+        if type(as_mesh) is not bool:
+            _не_тот_тип("as_mesh must be True or False")
         т_оп = другой._свежее_тело()
         if т_оп is None or (т_оп.тело is None and not т_оп.poly):
             _отказ("the other object has no solid yet")
@@ -4036,52 +4022,73 @@ class Workplane:
                 _отказ("there is no solid to %s from" % op)
             return другой
         мир = self._мир()
-        if not т_сам.poly and not т_оп.poly and _в_одной_позе(мир, т_сам, т_оп):
+        if т_сам is т_оп or (т_сам.узел is not None and т_сам.узел is т_оп.узел):
+            _отказ("a Boolean needs two independent operands")
+        if as_mesh or (т_сам.poly and т_оп.poly):
+            return self._слить(т_оп, op)
+        if т_сам.poly or т_оп.poly:
+            _отказ("mixed CAD and mesh operands: use as_mesh=True only if losing CAD history is acceptable")
+        if _в_одной_позе(мир, т_сам, т_оп):
             @contextmanager
             def поглотить(т):
                 if т_оп.узел is None or т_оп is т:
                     yield
                     return
-                with мир.сцена._process(), мир.сцена._prepare_node_removal(т_оп.узел) as узлы:
+                with мир.сцена._process(), ExitStack() as подготовка:
+                    узлы, = _подготовить_операнды(мир, подготовка, [т_оп.узел], т.узел)
                     yield
                     мир.сцена._remove_prepared_nodes(узлы)
                     т_оп.узел = None
-            if op == "union" and _аддитивно(т_оп.тело):
-                копия = _m.load_object(_m.dump_object(т_оп.тело))
-
-                def переиграть(т):
-                    # ⚠ Переигрыш встык иногда даёт тело с дырой (стык боковыми гранями:
-                    # грань «вывернута», OPEN у проверки). Тогда — откат и следующий путь.
-                    до = _открытых_рёбер(мир, т.узел)
-                    было = len(т.тело.stack) if т.тело is not None else 0
-                    with поглотить(т):
-                        self._добавить(т, _переименованные(т, копия.stack))
-                        try:
-                            if т.узел is not None and _открытых_рёбер(мир, т.узел) > до:
-                                _отказ("the joined part left an open seam")
-                        except BaseException:
-                            del т.тело.stack[было:]
-                            т.тело.invalidate()
-                            if т.узел is not None and isinstance(т.узел.payload, _m.MultiObject):
-                                т.узел.payload.invalidate()
-                            raise
-                try:
-                    return self._изменить(переиграть)
-                except FacadeRefusal:
-                    pass
-            копия = _m.load_object(_m.dump_object(т_оп.тело))
+            копия = _копия(self.milieu, т_оп.тело)
 
             def булеан(т):
                 with поглотить(т):
                     self._добавить(т, [_m.Boolean(копия, op=op, name=т.имя_фичи(op))])
-            try:
-                return self._изменить(булеан)
-            except FacadeRefusal:
-                if op == "union":
-                    raise
-        elif op == "union" and not т_сам.poly and not т_оп.poly:
-            _отказ("union failed: the CAD bodies are in different poses")
-        return self._слить(т_оп, op)
+            return self._изменить(булеан)
+        _отказ("%s: CAD bodies are in different poses. Use a common pose or explicitly "
+               "request as_mesh=True to discard CAD history" % op)
+
+    def _булеан(self, значение, op, as_mesh):
+        """Один операнд и группа из одного элемента проходят одним путём."""
+        if type(as_mesh) is not bool:
+            _не_тот_тип("as_mesh must be True or False")
+        значения = значение if isinstance(значение, (list, tuple)) else (значение,)
+        if not значения:
+            _отказ("a Boolean needs at least one tool")
+        метод = {"difference": "cut", "intersection": "intersect", "union": "union"}[op]
+        if len(значения) == 1:
+            return self._слить_указатель(self._указатель(значения[0], метод), op, as_mesh)
+        мир = self._мир()
+        основа = self._т
+        if основа is None or основа.узел is None:
+            _отказ("a group needs an existing base solid")
+        резцы = [self._указатель(x, метод)._свежее_тело() for x in значения]
+        if any(т is None or т.узел is None for т in резцы):
+            _отказ("each Boolean tool must have its own solid")
+        if len({т.узел for т in [основа, *резцы]}) != len(резцы) + 1:
+            _отказ("a Boolean group needs distinct operands")
+        сетка = as_mesh or all(т.poly for т in [основа, *резцы])
+        if not сетка and any(т.poly or not _в_одной_позе(мир, основа, т) for т in [основа, *резцы]):
+            _отказ("use CAD solids in one pose or explicitly set as_mesh=True to discard CAD history")
+
+        def работа(т):
+            with мир.сцена._process() as h, ExitStack() as подготовка:
+                снятие = _подготовить_операнды(мир, подготовка, [x.узел for x in резцы], т.узел)
+                if сетка:
+                    узлы = [т.узел] + [x.узел for x in резцы]
+                    итог = _результат_мешей(узлы, op, h, relative_to=т.узел)
+                    h.stress()
+                    _заменить_меш(мир.сцена, т.узел, итог)
+                    т.poly, т.тело = True, None
+                    мир.важное["type"] = op + " → PolyMesh. No CAD history."
+                    мир.журнал.append(op + " → PolyMesh. Solid checks passed. No CAD history. SAT export can only use planar facets.")
+                else:
+                    self._добавить(т, [_m.Boolean(_копия(self.milieu, x.тело), op=op,
+                                                   name=т.имя_фичи(op)) for x in резцы])
+                for x, узлы in zip(резцы, снятие):
+                    мир.сцена._remove_prepared_nodes(узлы)
+                    x.узел = None
+        return self._изменить(работа)
 
     def _слить(self, т_оп, op):
         """Точный полигональный булеан сцены."""
@@ -4095,10 +4102,11 @@ class Workplane:
             if временный:
                 if т_оп.poly:
                     _отказ("the other part is not in the scene any more")
-                другой = мир.сцена.add_body(_m.load_object(_m.dump_object(т_оп.тело)),
+                другой = мир.сцена.add_body(_копия(self.milieu, т_оп.тело),
                                             parent=мир.контейнер, name=мир.имя("operand"))
             try:
-                _булеан_узлов(мир.сцена, т.узел, другой, op, as_mesh=True)
+                входы = type(т.узел.payload).__name__, type(другой.payload).__name__
+                мир.сцена.boolean(т.узел, другой, op, as_mesh=True)
             except BaseException:
                 if временный:
                     мир.сцена.remove_node(другой)
@@ -4106,8 +4114,9 @@ class Workplane:
             т_оп.узел = None
             т.poly = True
             т.тело = None
-            мир.журнал.append('"%s" is a mesh from now on: a boolean with a mesh part (sphere, '
-                              'torus, text) or with a turned part' % т.узел.name)
+            мир.важное["type"] = op + " → PolyMesh. No CAD history."
+            мир.журнал.append("%s: %s + %s → PolyMesh. Solid checks passed. "
+                              "No CAD history. SAT export can only use planar facets." % (op, *входы))
         return self._изменить(работа)
 
     @staticmethod
@@ -4116,39 +4125,30 @@ class Workplane:
             _отказ("the built-in CAD Boolean uses its own cleanup and tolerance; "
                    "omit clean=False, glue=True and tol")
 
-    @typhon_visible("Join another part to this one with the built-in CAD Boolean.")
+    @typhon_visible("Join one Workplane or a list of parts in order. A group commits together. "
+                    "as_mesh=True discards CAD history.")
     def union(self, toUnion: object = None, clean: bool = True, glue: bool = False,
-              tol: float = None) -> "Workplane":
+              tol: float = None, as_mesh: bool = False) -> "Workplane":
         self.milieu.organism.stress(1)
         self._параметры_булеана(clean, tol, glue)
         if toUnion is None:
             return self
-        if isinstance(toUnion, (list, tuple)):
-            w = self
-            for x in toUnion:
-                w = w._слить_указатель(self._указатель(x, "union"), "union")
-            return w
-        return self._слить_указатель(self._указатель(toUnion, "union"), "union")
+        return self._булеан(toUnion, "union", as_mesh)
 
-    @typhon_visible("Cut another part out of this one, as CadQuery's cut.")
-    def cut(self, toCut: object, clean: bool = True, tol: float = None) -> "Workplane":
+    @typhon_visible("Subtract one Workplane or a list of parts in order. A group commits together. "
+                    "as_mesh=True discards CAD history.")
+    def cut(self, toCut: object, clean: bool = True, tol: float = None, as_mesh: bool = False) -> "Workplane":
         self.milieu.organism.stress(1)
         self._параметры_булеана(clean, tol)
-        if isinstance(toCut, (list, tuple)):
-            w = self
-            for x in toCut:
-                w = w._слить_указатель(self._указатель(x, "cut"), "difference")
-            return w
-        return self._слить_указатель(self._указатель(toCut, "cut"), "difference")
+        return self._булеан(toCut, "difference", as_mesh)
 
-    @typhon_visible("Keep only the common volume with another part, as CadQuery's "
-                    "intersect.")
+    @typhon_visible("Keep the volume common to this part and one Workplane or every part in a list. "
+                    "A group commits together. as_mesh=True discards CAD history.")
     def intersect(self, toIntersect: object, clean: bool = True,
-                  tol: float = None) -> "Workplane":
+                  tol: float = None, as_mesh: bool = False) -> "Workplane":
         self.milieu.organism.stress(1)
         self._параметры_булеана(clean, tol)
-        return self._слить_указатель(self._указатель(toIntersect, "intersect"),
-                                     "intersection")
+        return self._булеан(toIntersect, "intersection", as_mesh)
 
     # ── движение ──
 
@@ -4387,17 +4387,8 @@ class Workplane:
 
         def работа(т2):
             ф2 = _фича(т2, step)
-            старые = {k: getattr(ф2, k) for k in правки}
-            for k, v in правки.items():
-                setattr(ф2, k, v)
-            т2.тело.invalidate()
-            отчёт = list(т2.тело.stack_report())
-            плохие = [d for d in отчёт if d.item is ф2 and d.status not in ("ok", "converted")]
-            if плохие:
-                for k, v in старые.items():
-                    setattr(ф2, k, v)
-                т2.тело.invalidate()
-                _отказ("the edit failed: %s" % СТЕК.get(плохие[0].code, "invalid value"))
+            with self._мир().сцена._process() as h:
+                т2.тело.edit_feature(ф2, правки, h=h)
         return self._изменить(работа)
 
     @typhon_visible("+::switch a step off (kept in the history), as "
@@ -4416,8 +4407,8 @@ class Workplane:
 
         def работа(т):
             ф = _фича(т, step)
-            ф.enabled = вкл
-            т.тело.invalidate()
+            with self._мир().сцена._process() as h:
+                т.тело.edit_feature(ф, {"enabled": вкл}, h=h)
         return self._изменить(работа)
 
     @typhon_visible(
@@ -4435,8 +4426,7 @@ class Workplane:
                 мир = self._мир()
                 мир.сцена.add_modifier(т.узел, мод)
                 return
-            т.тело.add(мод)
-            т.тело.invalidate()
+            self._добавить(т, [мод])
         return self._изменить(работа)
 
     @typhon_visible("+::the face names of this part, as m3d.faces().")
@@ -4532,7 +4522,8 @@ class Shape:
 
     TYPHON_QUALNAME = "cadquery.occ_impl.shapes.Shape"
     TYPHON_DESCRIPTION = (
-        "A CadQuery shape (from .val()): BoundingBox(), Volume(), Area(), Center(), "
+        "A CadQuery shape (from .val()): BoundingBox(), Volume(), Area(), measurements() "
+        "for both values and their method, Center(), "
         "exportStl(path), isValid().")
 
     def __init__(self, milieu):
@@ -4555,17 +4546,30 @@ class Shape:
         б._lo, б._hi = tuple(lo), tuple(hi)
         return б
 
-    @typhon_visible("Whether the shape is valid — True for parts made here.")
+    @typhon_visible("Check construction history and closed, consistently oriented solid geometry.")
     def isValid(self) -> bool:
         self.milieu.organism.stress(1)
-        return True
+        if self._т is None or self._т.узел is None:
+            return False
+        мир = _мир(self.milieu)
 
-    @typhon_visible("Save the shape as STL, as CadQuery's exportStl.")
-    def exportStl(self, fileName: str, tolerance: float = 0.001,
-                  angularTolerance: float = 0.1, ascii: bool = False) -> bool:
+        def проверить():
+            try:
+                return мир.сцена.is_solid(self._т.узел)
+            except (_m.UnsupportedError, _m.MalformedError, _m.StackError):
+                return False
+        return _делать(self.milieu, проверить, менять=False)
+
+    @typhon_visible("Binary STL. Optional tolerance in world units and angularTolerance in radians "
+                    "for planar and cylindrical CAD with line and circle trims. Omit both for meshes.")
+    def exportStl(self, fileName: str, tolerance: float = None,
+                  angularTolerance: float = None, ascii: bool = False) -> bool:
         self.milieu.organism.stress(1)
         мир = _мир(self.milieu)
-        _экспорт(self.milieu, мир, _строка(fileName, "fileName"), self._т.узел)
+        путь = _строка(fileName, "fileName")
+        if ascii or _расширение(путь) != ".stl":
+            _отказ("exportStl writes binary .stl only")
+        _экспорт(self.milieu, мир, путь, self._т.узел, tolerance=tolerance, angular_tolerance=angularTolerance)
         return True
 
     @typhon_visible("rare::STEP export is not available here; use exportStl or .glb.")
@@ -4576,24 +4580,37 @@ class Shape:
     def _меры(self):
         if self._т is None or self._т.узел is None:
             _отказ("this shape has no solid yet")
-        узел = self._т.узел
-        if isinstance(узел.payload, _m.MultiObject) and len(узел.payload.bodies) > 1:
-            return _меры_слитого(self.milieu, узел)
-        return _меры(self.milieu, узел)
+        м = _меры_объекта(self.milieu, self._т.узел)
+        if м.by_mesh:
+            мир = _мир(self.milieu)
+            запись = "Mesh approximation for %s. Use measurements() for the method and values." % self._т.узел.name
+            if not мир.журнал or мир.журнал[-1] != запись:
+                мир.журнал.append(запись)
+        return м
 
-    @typhon_visible("Volume of the solid.")
+    @typhon_visible(_СПРАВКА_МЕР)
+    def measurements(self) -> dict:
+        self.milieu.organism.stress(1)
+        return _значения_мер(self._меры())
+
+    @typhon_visible("Volume in scene units cubed. May use triangles. Call measurements() for the method.")
     def Volume(self, tolerance: float = None) -> float:
         self.milieu.organism.stress(1)
         м = self._меры()
+        if not м.construction_ok:
+            _отказ("incomplete construction: fix the failed or skipped feature before measuring volume")
         if м.volume is None:
-            _отказ("the shape is not a closed solid (%d open edges): it has no volume"
-                   % int(м.open_edges or 0))
+            _отказ("volume needs a closed, consistently oriented solid (%d open edges, %d non-manifold)"
+                   % (int(м.open_edges or 0), int(м.nonmanifold_edges or 0)))
         return float(м.volume)
 
-    @typhon_visible("Surface area of the shape.")
+    @typhon_visible("Surface area in scene units squared. Call measurements() for the method.")
     def Area(self) -> float:
         self.milieu.organism.stress(1)
-        return float(self._меры().area)
+        м = self._меры()
+        if not м.construction_ok:
+            _отказ("incomplete construction: fix the failed or skipped feature before measuring area")
+        return float(м.area)
 
     @typhon_visible("Centre of the bounding box as a Vector (the centre of mass is not "
                     "measured here).")
@@ -4890,10 +4907,11 @@ class CqExporters:
 
     @typhon_visible(
         "Save a part (a Workplane, a shape or an Assembly) to a file by its extension, as "
-        "CadQuery's exporters.export. exportType ('STL', 'SVG', 'GLTF', '3MF', 'OBJ') "
-        "overrides the extension. For SAT 7.0, give the file a .sat extension and read the returned report.")
-    def export(self, w: object, fname: str, exportType: str = None, tolerance: float = 0.1,
-               angularTolerance: float = 0.1, opt: dict = None) -> str:
+        "CadQuery's exporters.export. Binary CAD STL supports tolerance (world units) "
+        "and angularTolerance (radians) for planar and cylindrical faces. exportType ('STL', 'SVG', 'GLTF', '3MF', 'OBJ') "
+        "must match the extension (GLTF accepts .glb or .gltf). For SAT 7.0 use .sat and read the report.")
+    def export(self, w: object, fname: str, exportType: str = None, tolerance: float = None,
+               angularTolerance: float = None, opt: dict = None) -> str:
         self.milieu.organism.stress(1)
         _строка(fname, "fname")
         мир = _мир(self.milieu)
@@ -4903,12 +4921,9 @@ class CqExporters:
             узел = w._узел_сборки()
         else:
             узел = _узел(мир, w, "part")
-        расш = _расширение(fname)
-        if exportType is not None:
-            расш = "." + {"STL": "stl", "SVG": "svg", "GLTF": "glb", "3MF": "3mf", "OBJ": "obj",
-                          "PLY": "ply", "STEP": "step", "AMF": "amf", "TJS": "tjs",
-                          "VRML": "wrl", "VTP": "vtp", "DXF": "dxf"}.get(
-                str(exportType).upper(), str(exportType).lower())
+        расш = _тип_экспорта(fname, exportType)
+        if расш != ".stl" and (tolerance is not None or angularTolerance is not None):
+            _отказ("tolerance and angularTolerance are supported for CAD to binary STL only")
         if расш == ".svg":
             return _cq_svg(self.milieu, мир, узел, fname, opt or {})
         if расш == ".dxf":
@@ -4918,8 +4933,20 @@ class CqExporters:
             _отказ("TJS is not available here; use .glb")
         if расш in _НЕТ_ФОРМАТА:
             _отказ(_НЕТ_ФОРМАТА[расш])
-        путь = fname if _расширение(fname) == расш else fname
-        return _экспорт(self.milieu, мир, путь, узел)
+        if расш == ".stl" and opt:
+            _отказ("binary STL accepts tolerance and angularTolerance directly, without opt")
+        if расш == ".stl":
+            return _экспорт(self.milieu, мир, fname, узел, tolerance=tolerance, angular_tolerance=angularTolerance)
+        return _экспорт(self.milieu, мир, fname, узел, **_опции_файла(fname, opt or {}))
+
+
+def _тип_экспорта(путь, формат):
+    расш = _расширение(путь)
+    if формат is not None:
+        вид = _строка(формат, "exportType").lower().lstrip(".")
+        if расш != "." + вид and (вид, расш) not in (("gltf", ".glb"), ("vrml", ".wrl")):
+            _отказ("exportType must match the file extension")
+    return расш
 
 
 def _cq_svg(milieu, мир, узел, путь, opt):
@@ -4932,7 +4959,7 @@ def _cq_svg(milieu, мир, узел, путь, opt):
                      "strokeWidth")
     скрытые = bool(opt.get("showHidden", True))
     временная = _Сцена(мир.учёт)
-    копия = _m.load_object(_m.dump_object(узел.payload))
+    копия = _копия(milieu, узел.payload)
 
     def снять():
         with временная.edit():
@@ -4960,36 +4987,43 @@ class CqImporters:
         self.milieu = milieu
         self._typhon_handle = None
 
-    @typhon_visible("Read 2D outlines from a DXF file onto an XY workplane, ready for "
-                    "extrude(), as CadQuery's importers.importDXF.")
+    @typhon_visible("Read closed XY profiles from text DXF. Lines, circles and circular arcs including "
+                    "polyline bulges stay analytic. tol joins endpoints in workplane units. "
+                    "Specify include or exclude layer names. Import other curves with m3d.import_file().")
     def importDXF(self, filename: str, tol: float = 1e-6, exclude: list = None,
                   include: list = None) -> "Workplane":
         self.milieu.organism.stress(1)
         данные = _прочитать_файл(self.milieu, _строка(filename, "filename"))
         мир = _мир(self.milieu)
-        временная = _Сцена(мир.учёт)
+        допуск = _число(tol, "tol")
 
         def прочитать():
-            res = _m.decode_dxf(данные, scene=временная, as_shape=False)
-            контуры = []
-            for nd in временная.iter_nodes():
-                p = nd.payload
-                if isinstance(p, (_m.Spline, _m.Shape)):
-                    сплайны = p.splines if isinstance(p, _m.Shape) else [p]
-                    for сп in сплайны:
-                        точки, _гладк = сп.flatten(временная.h)
-                        тт = [(float(q[0]), float(q[1])) for q in точки]
-                        if len(тт) >= 3:
-                            контуры.append([("seg", тт[i], тт[(i + 1) % len(тт)])
-                                            for i in range(len(тт))
-                                            if math.dist(тт[i], тт[(i + 1) % len(тт)]) > 1e-12])
-            _ = res
-            return контуры
-        контуры = _делать(self.milieu, прочитать, менять=False)
-        if not контуры:
-            _отказ("no closed outlines were found in the DXF")
+            # A drawing before the first part uses the CQ default. If another
+            # mask already set the scene units, preserve that choice.
+            единица = мир.сцена.unit if мир.единицы is not None else .001
+            with мир.сцена._process() as h:
+                области = _m.decode_dxf_profiles(данные, unit=единица, tol=допуск,
+                                                include=include, exclude=exclude, h=h)
+                контуры = []
+                for область in области:
+                    for к in [область, *область.holes]:
+                        h.stress_amount(1 + len(к.entities))
+                        h.charge(384 * len(к.entities))
+                        элементы = []
+                        for e, назад in zip(к.entities, к.reversed_flags):
+                            if isinstance(e, _m.Circle2):
+                                элементы.append(("circle", e.c, e.r))
+                            else:
+                                a, b = e.ends()
+                                if назад:
+                                    a, b = b, a
+                                элементы.append(("seg", a, b) if isinstance(e, _m.Seg2)
+                                                 else ("arc3", a, e.point(.5), b))
+                        контуры.append(элементы)
+                return контуры
         w = Workplane(self.milieu)
-        w._эскиз = контуры
+        w._эскиз = _делать(self.milieu, прочитать, менять=False)
+        w._допуск_эскиза = допуск
         return w
 
     @typhon_visible("rare::STEP import is unavailable. For SAT 7.0 solids use m3d.import_file(path).")
@@ -5048,7 +5082,7 @@ class Assembly:
         def добавить():
             n = узел
             if n.parent is группа:
-                n = мир.сцена.add(_m.load_object(_m.dump_object(n.payload)), parent=группа,
+                n = мир.сцена.add(_копия(self.milieu, n.payload), parent=группа,
                                   name=мир.имя(n.name.split(".")[0]))
             else:
                 мир.сцена.set_parent(n, группа)
@@ -5072,8 +5106,8 @@ class Assembly:
                     "Read the returned report for skipped bodies.")
     def save(self, path: str, exportType: str = None) -> str:
         self.milieu.organism.stress(1)
-        return _экспорт(self.milieu, _мир(self.milieu), _строка(path, "path"),
-                        self._узел_сборки())
+        _тип_экспорта(_строка(path, "path"), exportType)
+        return _экспорт(self.milieu, _мир(self.milieu), path, self._узел_сборки())
 
     @typhon_visible("The assembly name.")
     @property
@@ -6376,7 +6410,8 @@ class Mesh:
                 else:
                     узел.payload = _m.PointSet(_array.array("f", позиции), n)
             else:
-                pm = _m.PolyMesh.from_faces(мир.сцена.h, позиции, n, грани)
+                маски = мир.сцена.h.alloc_array("I", len(грани), 0 if _флаг(shade_flat, "shade_flat") else 1)
+                pm = _m.PolyMesh.from_faces(мир.сцена.h, позиции, n, грани, smoothing=маски)
                 узел.payload = pm
             п = _поза(мир, узел)
             п.фикс = False
@@ -6537,17 +6572,33 @@ class MeshPolygon:
             выбор.discard(self._индекс)
         с.грани[self._узел.id] = выбор
 
-    @typhon_visible("Smooth shading of this polygon (read here; use shade_smooth()).")
+    @typhon_visible("Read smoothing or set it on this editable polygon. Custom normals remain until reset.")
     @property
     def use_smooth(self) -> bool:
         self.milieu.organism.stress(1)
-        return False
+        pm = _полимеш(self._узел)
+        if pm is None or self._индекс >= pm.face_count:
+            _отказ("polygon changed. Read the current polygons again")
+        return bool(pm.f_smoothing[self._индекс])
 
     @use_smooth.setter
     def use_smooth(self, v):
         self.milieu.organism.stress(1)
-        if _флаг(v, "use_smooth"):
-            _сгладить(self.milieu, self._узел, 180.0)
+        enabled = _флаг(v, "use_smooth")
+        world = _мир(self.milieu)
+        node = self._узел
+        if not isinstance(node.payload, _m.PolyMesh):
+            _отказ("per-face shading needs editable polygons. Convert to PolyMesh first or shade the whole object")
+
+        def assign():
+            pm = node.payload
+            if self._индекс >= pm.face_count:
+                _отказ("polygon changed. Read the current polygons again")
+            mask = (pm.f_smoothing[self._индекс] or 1) if enabled else 0
+            pm.set_face_smoothing(self._индекс, mask, world.сцена.h)
+            world.сцена.set_transform(node)
+        with world.сцена.edit():
+            _делать(self.milieu, assign)
 
 
 def _в_редактируемый(мир, узел):
@@ -8425,12 +8476,13 @@ def _выход_ноды(дерево, выход, milieu, ожидание):
         if к is None:
             return (1.0, 0.0, 1.0)              # как Blender без картинки — пурпур
         отобр = _m.DirectionMap("latlong") if т == "ShaderNodeTexEnvironment" else _проекция(дерево, у)
-        return _m.ImageTexture(к.картинка(milieu), wrap="clamp" if у.свойства["extension"] in
-                               ("EXTEND", "CLIP") else "repeat",
-                               filter="nearest" if у.свойства["interpolation"] == "Closest"
-                               else "trilinear",
-                               colorspace="linear" if к.colorspace == "Non-Color" else None,
-                               mapping=отобр)
+        with _процесс(milieu) as h:
+            return _m.ImageTexture(к.картинка(milieu), wrap="clamp" if у.свойства["extension"] in
+                                   ("EXTEND", "CLIP") else "repeat",
+                                   filter="nearest" if у.свойства["interpolation"] == "Closest"
+                                   else "trilinear",
+                                   colorspace="linear" if к.colorspace == "Non-Color" else None,
+                                   mapping=отобр, h=h)
     if т == "ShaderNodeTexChecker":
         a = _лин_цвет(_значение(дерево, у.входы["Color1"], milieu))
         b = _лин_цвет(_значение(дерево, у.входы["Color2"], milieu))
@@ -9356,7 +9408,8 @@ class _КартинкаBpy:
         if self._картинка is None:
             if self.данные is None:
                 self.данные = _прочитать_файл(milieu, self.путь)
-            self._картинка = _без_чужих_слов(_m.decode_image, self.данные)
+            with _процесс(milieu) as h:
+                self._картинка = _без_чужих_слов(_m.decode_image, self.данные, h=h)
         return self._картинка
 
 
@@ -10076,7 +10129,7 @@ class BpyOpsMesh:
         self.milieu.organism.stress(1)
         мир = _войти_bpy(self.milieu)
         узел = _активный(мир)
-        if узел is not None and isinstance(узел.payload, (_m.Mesh,)):
+        if узел is not None and isinstance(узел.payload, (_m.Mesh, _m.PolyMesh)):
             _делать(self.milieu, lambda: мир.сцена.compute_normals(узел))
         return _ГОТОВО
 
@@ -10570,7 +10623,7 @@ def _применить_доп(milieu, узел, д):
     op = {"DIFFERENCE": "difference", "UNION": "union", "INTERSECT": "intersection"}[д["operation"]]
 
     def булеан():
-        копия = мир.сцена.add(_m.load_object(_m.dump_object(другой.payload)),
+        копия = мир.сцена.add(_копия(milieu, другой.payload),
                               parent=другой.parent, name=мир.имя("cutter"))
         мир.объекты[копия.id] = _Поза(копия, _поза(мир, другой).фикс)
         п = _поза(мир, другой)
@@ -11389,45 +11442,40 @@ def _выбранные_для_экспорта(мир, use_selection):
     return узлы
 
 
-def _экспорт_bpy(milieu, путь, use_selection=False, up="Z", расширение=None):
+def _оси_файла(forward, up, scale=1.0):
+    if (forward, up) not in (("Y", "Z"), ("NEGATIVE_Z", "Y"), ("-Z", "Y")):
+        _отказ("supported forward/up pairs: Y/Z, NEGATIVE_Z/Y")
+    if _число(scale, "global_scale") != 1.0:
+        _отказ("global_scale must be 1. Apply the desired scale to the objects before export.")
+    return up
+
+
+def _без_опций(options):
+    if options:
+        _отказ("unsupported file options: %s" % ", ".join(sorted(options)[:32]))
+
+
+def _экспорт_bpy(milieu, путь, use_selection=False, up="Z", расширение=None, **options):
+    if расширение is not None:
+        if not _расширение(путь):
+            путь += расширение
+        elif _расширение(путь) != расширение:
+            _отказ("use the %s extension with this exporter" % расширение)
     мир = _войти_bpy(milieu)
     _освежить_материалы(milieu)
-    узлы = _выбранные_для_экспорта(мир, use_selection)
-    if расширение is not None and _расширение(путь) != расширение:
-        путь = путь + расширение if not _расширение(путь) else путь
-    if узлы is None:
-        if up == "Y" and _расширение(путь) in (".obj", ".stl", ".ply"):
-            with _в_осях_micro3d(мир):
-                _экспорт(milieu, мир, путь)
-            return _ГОТОВО
-        _экспорт(milieu, мир, путь)
-        return _ГОТОВО
-    группа_ref = []
-    родители = [(nd, nd.parent) for nd in узлы]
-
-    def собрать():
-        г = мир.сцена.add_empty(name="export", parent=мир.контейнер)
-        for nd in узлы:
-            _блендер.set_parent(мир.сцена, nd, г, keep_world=True)
-        группа_ref.append(г)
-    _делать(milieu, собрать, менять=False)
-    try:
-        if up == "Y" and _расширение(путь) in (".obj", ".stl", ".ply"):
-            with _в_осях_micro3d(мир):
-                _экспорт(milieu, мир, путь, группа_ref[0])
-        else:
-            _экспорт(milieu, мир, путь, группа_ref[0])
-    finally:
-        def вернуть():
-            for nd, родитель in родители:
-                _блендер.set_parent(мир.сцена, nd, None if родитель is мир.контейнер
-                                    else родитель, keep_world=True)
-            мир.сцена.remove_node(группа_ref[0])
-        _делать(milieu, вернуть, менять=False)
+    узлы = _выбранные_для_экспорта(мир, _флаг(use_selection, "use_selection"))
+    if up == "Y" and _расширение(путь) in (".obj", ".stl", ".ply"):
+        with _маски.in_lib_axes(мир.сцена, мир.контейнер, axes="file"):
+            отчёт = _экспорт(milieu, мир, путь, узлы, **options)
+    else:
+        отчёт = _экспорт(milieu, мир, путь, узлы, **options)
+    мир.журнал.append(отчёт)
     return _ГОТОВО
 
 
-def _импорт_bpy(milieu, путь, up=None):
+def _импорт_bpy(milieu, путь, расширения, up=None):
+    if _расширение(путь) not in расширения:
+        _отказ("this importer reads %s" % ", ".join(расширения))
     мир = _войти_bpy(milieu)
     узлы = _импорт(milieu, мир, путь, up=up)
     с = _bpy(мир)
@@ -11461,19 +11509,22 @@ class BpyOpsIO:
         _отказ(что)
 
     # wm — новые имена
-    @typhon_visible("Export STL (Blender 4.1+ name).")
+    @typhon_visible("Binary STL with evaluated modifiers. Scale 1. Forward/up Y/Z or NEGATIVE_Z/Y.")
     def stl_export(self, filepath: str = "", export_selected_objects: bool = False,
                    ascii_format: bool = False, global_scale: float = 1.0,
                    forward_axis: str = "Y", up_axis: str = "Z", apply_modifiers: bool = True) -> set:
         self.milieu.organism.stress(1)
+        if ascii_format or not apply_modifiers:
+            _отказ("STL is binary with modifiers applied. Use ascii_format=False and apply_modifiers=True.")
         return _экспорт_bpy(self.milieu, _строка(filepath, "filepath"), export_selected_objects,
-                            "Y" if up_axis == "Y" else "Z", ".stl")
+                            _оси_файла(forward_axis, up_axis, global_scale), ".stl")
 
     @typhon_visible("Import STL (Blender 4.1+ name).")
     def stl_import(self, filepath: str = "", global_scale: float = 1.0,
                    forward_axis: str = "Y", up_axis: str = "Z") -> set:
         self.milieu.organism.stress(1)
-        return _импорт_bpy(self.milieu, _строка(filepath, "filepath"), "z")
+        return _импорт_bpy(self.milieu, _строка(filepath, "filepath"), (".stl",),
+                           _оси_файла(forward_axis, up_axis, global_scale).lower())
 
     @typhon_visible("Export OBJ with MTL (Blender 4 name; Y up by default, as Blender).")
     def obj_export(self, filepath: str = "", export_selected_objects: bool = False,
@@ -11481,28 +11532,31 @@ class BpyOpsIO:
                    export_materials: bool = True, apply_modifiers: bool = True,
                    global_scale: float = 1.0) -> set:
         self.milieu.organism.stress(1)
+        if not export_materials or not apply_modifiers:
+            _отказ("OBJ requires export_materials=True and apply_modifiers=True.")
         return _экспорт_bpy(self.milieu, _строка(filepath, "filepath"), export_selected_objects,
-                            "Y" if up_axis == "Y" else "Z", ".obj")
+                            _оси_файла(forward_axis, up_axis, global_scale), ".obj")
 
     @typhon_visible("Import OBJ (Blender 4 name; Y up by default, as Blender).")
     def obj_import(self, filepath: str = "", forward_axis: str = "NEGATIVE_Z",
                    up_axis: str = "Y", global_scale: float = 1.0) -> set:
         self.milieu.organism.stress(1)
-        return _импорт_bpy(self.milieu, _строка(filepath, "filepath"),
-                           "y" if up_axis == "Y" else "z")
+        return _импорт_bpy(self.milieu, _строка(filepath, "filepath"), (".obj",),
+                           _оси_файла(forward_axis, up_axis, global_scale).lower())
 
-    @typhon_visible("Export PLY (Blender 4 name).")
+    @typhon_visible("PLY with polygons. ascii_format=True writes text. Forward/up Y/Z or NEGATIVE_Z/Y.")
     def ply_export(self, filepath: str = "", export_selected_objects: bool = False,
                    ascii_format: bool = False, forward_axis: str = "Y",
                    up_axis: str = "Z") -> set:
         self.milieu.organism.stress(1)
         return _экспорт_bpy(self.milieu, _строка(filepath, "filepath"), export_selected_objects,
-                            "Y" if up_axis == "Y" else "Z", ".ply")
+                            _оси_файла(forward_axis, up_axis), ".ply", binary=not _флаг(ascii_format, "ascii_format"))
 
     @typhon_visible("Import PLY (Blender 4 name).")
     def ply_import(self, filepath: str = "", forward_axis: str = "Y", up_axis: str = "Z") -> set:
         self.milieu.organism.stress(1)
-        return _импорт_bpy(self.milieu, _строка(filepath, "filepath"), "z")
+        return _импорт_bpy(self.milieu, _строка(filepath, "filepath"), (".ply",),
+                           _оси_файла(forward_axis, up_axis).lower())
 
     @typhon_visible("rare::.blend files are not available here; the lossless file is .m3d "
                     "(m3d.save).")
@@ -11526,84 +11580,100 @@ class BpyOpsIO:
                     "camera and light.")
     def read_homefile(self, use_empty: bool = False, app_template: str = "") -> set:
         self.milieu.organism.stress(1)
-        return _сброс_сцены(self.milieu, use_empty)
+        return _сброс_сцены(self.milieu, _флаг(use_empty, "use_empty"))
 
     @typhon_visible("Start from an empty scene (use_empty=True) or from the factory scene.")
     def read_factory_settings(self, use_empty: bool = False) -> set:
         self.milieu.organism.stress(1)
-        return _сброс_сцены(self.milieu, use_empty)
+        return _сброс_сцены(self.milieu, _флаг(use_empty, "use_empty"))
 
     # старые имена (export_scene / import_scene / export_mesh / import_mesh)
     @typhon_visible("Export glTF: export_format 'GLB' (one file) or 'GLTF_SEPARATE' (.gltf + "
-                    ".bin + pictures); Y up as the glTF standard.")
+                    ".bin + pictures). Y up. Geometry includes evaluated modifiers, materials, lights and cameras.")
     def gltf(self, filepath: str = "", export_format: str = "GLB", use_selection: bool = False,
              export_yup: bool = True, export_apply: bool = False, export_materials: str = "EXPORT",
              export_cameras: bool = True, export_lights: bool = True, **kw) -> set:
         self.milieu.organism.stress(1)
+        _без_опций(kw)
         путь = _строка(filepath, "filepath")
         if self._пространство == "import_scene":
-            return _импорт_bpy(self.milieu, путь)
-        if export_format == "GLB" and _расширение(путь) != ".glb":
-            путь = (путь.rsplit(".", 1)[0] if _расширение(путь) else путь) + ".glb"
-        if export_format in ("GLTF_SEPARATE", "GLTF_EMBEDDED") and _расширение(путь) != ".gltf":
-            путь = (путь.rsplit(".", 1)[0] if _расширение(путь) else путь) + ".gltf"
-        return _экспорт_bpy(self.milieu, путь, use_selection)
+            return _импорт_bpy(self.milieu, путь, (".glb", ".gltf"))
+        if export_format not in ("GLB", "GLTF_SEPARATE"):
+            _отказ("export_format is GLB or GLTF_SEPARATE (.gltf plus resources)")
+        if not export_yup or not export_cameras or not export_lights or export_materials != "EXPORT":
+            _отказ("glTF uses Y up and exports materials, lights and cameras. Limit objects with use_selection.")
+        return _экспорт_bpy(self.milieu, путь, use_selection,
+                            расширение=".glb" if export_format == "GLB" else ".gltf")
 
     @typhon_visible("Export / import OBJ (old name export_scene.obj / import_scene.obj).")
     def obj(self, filepath: str = "", use_selection: bool = False, axis_forward: str = "-Z",
             axis_up: str = "Y", use_materials: bool = True, **kw) -> set:
         self.milieu.organism.stress(1)
+        _без_опций(kw)
         путь = _строка(filepath, "filepath")
+        if not use_materials:
+            _отказ("OBJ requires use_materials=True")
+        up = _оси_файла(axis_forward, axis_up)
         if self._пространство.startswith("import"):
-            return _импорт_bpy(self.milieu, путь, "y" if axis_up == "Y" else "z")
-        return _экспорт_bpy(self.milieu, путь, use_selection, "Y" if axis_up == "Y" else "Z",
-                            ".obj")
+            return _импорт_bpy(self.milieu, путь, (".obj",), up.lower())
+        return _экспорт_bpy(self.milieu, путь, use_selection, up, ".obj")
 
     @typhon_visible("Export / import STL (old name export_mesh.stl / import_mesh.stl).")
     def stl(self, filepath: str = "", use_selection: bool = False, ascii: bool = False,
             global_scale: float = 1.0, axis_forward: str = "Y", axis_up: str = "Z", **kw) -> set:
         self.milieu.organism.stress(1)
+        _без_опций(kw)
         путь = _строка(filepath, "filepath")
+        if ascii:
+            _отказ("binary STL only. Use ascii=False.")
+        up = _оси_файла(axis_forward, axis_up, global_scale)
         if self._пространство.startswith("import"):
-            return _импорт_bpy(self.milieu, путь, "z")
-        return _экспорт_bpy(self.milieu, путь, use_selection, "Z", ".stl")
+            return _импорт_bpy(self.milieu, путь, (".stl",), up.lower())
+        return _экспорт_bpy(self.milieu, путь, use_selection, up, ".stl")
 
     @typhon_visible("Export / import PLY (old name export_mesh.ply / import_mesh.ply).")
     def ply(self, filepath: str = "", use_selection: bool = False, **kw) -> set:
         self.milieu.organism.stress(1)
+        _без_опций(kw)
         путь = _строка(filepath, "filepath")
+        up = "Z"
         if self._пространство.startswith("import"):
-            return _импорт_bpy(self.milieu, путь, "z")
-        return _экспорт_bpy(self.milieu, путь, use_selection, "Z", ".ply")
+            return _импорт_bpy(self.milieu, путь, (".ply",), up.lower())
+        return _экспорт_bpy(self.milieu, путь, use_selection, up, ".ply")
 
     @typhon_visible("Export / import 3MF (3MF add-on names export_mesh.threemf / "
                     "import_mesh.threemf).")
     def threemf(self, filepath: str = "", use_selection: bool = False, **kw) -> set:
         self.milieu.organism.stress(1)
+        _без_опций(kw)
         путь = _строка(filepath, "filepath")
+        up = "Z"
         if self._пространство.startswith("import"):
-            return _импорт_bpy(self.milieu, путь)
-        return _экспорт_bpy(self.milieu, путь, use_selection, "Z", ".3mf")
+            return _импорт_bpy(self.milieu, путь, (".3mf",), None)
+        return _экспорт_bpy(self.milieu, путь, use_selection, up, ".3mf")
 
     @typhon_visible("Import 3DS (import_scene.autodesk_3ds / import_scene.max3ds).")
     def autodesk_3ds(self, filepath: str = "", **kw) -> set:
         self.milieu.organism.stress(1)
         if not self._пространство.startswith("import"):
             _отказ("3DS can be read here but not written; export .obj or .glb")
-        return _импорт_bpy(self.milieu, _строка(filepath, "filepath"), "z")
+        _без_опций(kw)
+        return _импорт_bpy(self.milieu, _строка(filepath, "filepath"), (".3ds",), "z")
 
     @typhon_visible("Import 3DS (newer add-on name).")
     def max3ds(self, filepath: str = "", **kw) -> set:
         self.milieu.organism.stress(1)
-        return self.autodesk_3ds(filepath)
+        return self.autodesk_3ds(filepath, **kw)
 
     @typhon_visible("Import DXF outlines (import_scene.dxf).")
     def dxf(self, filepath: str = "", **kw) -> set:
         self.milieu.organism.stress(1)
+        _без_опций(kw)
         путь = _строка(filepath, "filepath")
+        up = "Z"
         if self._пространство.startswith("import"):
-            return _импорт_bpy(self.milieu, путь, "z")
-        return _экспорт_bpy(self.milieu, путь, False, "Z", ".dxf")
+            return _импорт_bpy(self.milieu, путь, (".dxf",), up.lower())
+        return _экспорт_bpy(self.milieu, путь, False, up, ".dxf")
 
     @typhon_visible("rare::FBX is not available here; export glTF: export_scene.gltf.")
     def fbx(self, filepath: str = "", **kw) -> set:
@@ -11629,18 +11699,29 @@ def _пространство_io(milieu, имя):
 
 def _сброс_сцены(milieu, пустая):
     мир = _мир(milieu)
-    с = _bpy(мир)
-
     def сбросить():
-        for nd in list(мир.контейнер.children):
-            мир.сцена.remove_node(nd)
-    _делать(milieu, сбросить)
-    мир.bpy = None
-    с = _bpy(мир)
+        было = _маски.scene_inventory(мир.сцена, мир.контейнер)
+        новая = _Сцена(мир.учёт)
+        новая.check.on_render = False
+        контейнер = _маски.container(новая)
+        оси = _маски.prepare(новая)
+        мир.сцена = новая
+        мир.контейнер = контейнер
+        мир.оси = оси
+        мир.единицы = None
+        мир.bpy = None
+        мир.объекты.clear()
+        мир.имена.clear()
+        мир.знаки.clear()
+        return было
+
+    было = _делать(milieu, сбросить, менять=False)
     if пустая:
-        с.стартовая = True
+        _bpy(мир).стартовая = True
     else:
         _стартовая_сцена(milieu, мир)
+    стало = _делать(milieu, _маски.scene_inventory, мир.сцена, мир.контейнер, менять=False)
+    мир.журнал.append(_маски.assembly_text("empty scene" if пустая else "factory scene", было, стало))
     return _ГОТОВО
 
 
@@ -11953,7 +12034,7 @@ def _объекты(milieu):
                     узел.name = мир.имя(имя)
                     мир.сцена.set_parent(узел, мир.контейнер)
                 else:
-                    узел = мир.сцена.add(_m.load_object(_m.dump_object(исходный.payload)),
+                    узел = мир.сцена.add(_копия(milieu, исходный.payload),
                                          parent=мир.контейнер, name=мир.имя(имя))
                     мир.объекты[узел.id] = _Поза(узел, _поза(мир, исходный).фикс)
             else:
@@ -12894,7 +12975,7 @@ def _тм_узел_живой(тм):
     начинка, поза = тм._запас
 
     def вернуть():
-        нов = мир.сцена.add(_m.load_object(_m.dump_object(начинка)), parent=мир.контейнер,
+        нов = мир.сцена.add(_копия(тм.milieu, начинка), parent=мир.контейнер,
                             name=мир.имя(тм._имя or "mesh"))
         п = _Поза(нов, поза[0])
         п.loc, п.quat, п.scale = поза[1], поза[2], поза[3]
@@ -12912,7 +12993,7 @@ def _тм_увести(тм):
     if узел is None or узел not in мир.узлы():
         return
     п = _поза(мир, узел)
-    тм._запас = (_m.load_object(_m.dump_object(узел.payload)),
+    тм._запас = (_копия(тм.milieu, узел.payload),
                  (п.фикс, п.loc, п.поворот_маски(), п.scale))
     if тм._cq is None:
         мир.сцена.remove_node(узел)
@@ -13095,53 +13176,28 @@ def _тм_булеан(milieu, meshes, op, engine=None, check_volume=True, **opt
     if len(сп) < 2:
         _отказ("a boolean needs two meshes or more")
     мир = _мир(milieu)
-    for m in сп:
-        _тм_узел_живой(m)
-    if all(m._cq is not None for m in сп):
-        # Все операнды — CAD-детали (box, cylinder со сдвигами и поворотами): булеан CadQuery
-        # точный и быстрый. Операнды остаются годными копиями, как в trimesh.
-        детали = [m._cq for m in сп]
-        for m in сп:                       # снимок до булеана: деталь меняется на месте
-            _делать(milieu, lambda m=m: _тм_увести(m), менять=False)
-        w = детали[0]
-        for д in детали[1:]:
-            w = {"union": w.union, "difference": w.cut, "intersection": w.intersect}[op](д)
-        return _тм_из_cq(milieu, w, op)
-    if op == "union":
-        # ⚠ Точный булеан либы на кривых операндах — минуты (сварка Т-стыков квадратична,
-        # замер: коробка + цилиндр на 48 граней — 385 с). Объединение — присоединение, как
-        # Attach в 3ds Max: вид, габарит и печать те же, внутренние стенки остаются.
-        итог = _тм_склеить(milieu, сп)
-        мир.журнал.append('"%s": the meshes were joined without merging surfaces (as Attach '
-                          'in 3ds Max); the inner walls stay inside' % итог._узел.name)
-        return итог
-    первый = сп[0]
-    узел0 = _тм_узел_живой(первый)
-    итог = _тм_новый(milieu, _m.load_object(_m.dump_object(узел0.payload)),
-                     "boolean")
-    п0 = _поза(мир, узел0)
-    пи = _поза(мир, итог._узел)
-    пи.фикс, пи.loc, пи.quat, пи.scale = п0.фикс, п0.loc, п0.quat or п0.поворот_маски(), \
-        п0.scale
-    _делать(milieu, lambda: пи.применить(мир.сцена), менять=False)
-    for другой in сп[1:]:
-        у = _тм_узел_живой(другой)
-        копия = _тм_новый(milieu, _m.load_object(_m.dump_object(у.payload)), "operand")
-        пу, пк = _поза(мир, у), _поза(мир, копия._узел)
-        пк.фикс, пк.loc, пк.quat, пк.scale = пу.фикс, пу.loc, пу.поворот_маски(), пу.scale
-        узел_и, узел_к = итог._узел, копия._узел
+    узлы = [_тм_узел_живой(m) for m in сп]
+    if len(set(узлы)) != len(узлы):
+        _отказ("a Boolean needs distinct operands")
 
-        def слить():
-            пк.применить(мир.сцена)
-            if not isinstance(узел_и.payload, _m.PolyMesh):
-                мир.сцена.to_poly(узел_и)
-            if not isinstance(узел_к.payload, _m.PolyMesh):
-                мир.сцена.to_poly(узел_к)
-            мир.сцена.boolean(узел_и, узел_к, op)
-        _делать(milieu, слить)
-    for m in сп:
-        _делать(milieu, lambda m=m: _тм_увести(m), менять=False)
-    return итог
+    def построить():
+        with мир.сцена._process() as h, ExitStack() as подготовка:
+            h.stress()
+            h.charge(256 * len(узлы))
+            снятие = _подготовить_операнды(мир, подготовка, узлы)
+            запасы = []
+            for меш, у in zip(сп, узлы):
+                меш._объёмное()
+                п = _поза(мир, у)
+                запасы.append((у.payload, (п.фикс, п.loc, п.поворот_маски(), п.scale)))
+            результат = _результат_мешей(узлы, op, h)
+            h.stress()
+            итог = _тм_новый(milieu, результат, op)
+            for меш, запас, группа in zip(сп, запасы, снятие):
+                мир.сцена._remove_prepared_nodes(группа)
+                меш._запас, меш._узел, меш._cq = запас, None, None
+            return итог
+    return _делать(milieu, построить)
 
 
 def _тм_склеить(milieu, meshes):
@@ -13354,12 +13410,8 @@ class Trimesh:
     @property
     def euler_number(self) -> int:
         self.milieu.organism.stress(1)
-        в, г = self._геом()
-        рёбра = set()
-        for a, b, c in г:
-            for p, q in ((a, b), (b, c), (c, a)):
-                рёбра.add((min(p, q), max(p, q)))
-        return len(в) - len(рёбра) + len(г)
+        факты = self._меры().topology
+        return факты.euler if факты else 0
 
     @typhon_visible("Name of the mesh in the scene (writable).")
     @property
@@ -13372,15 +13424,20 @@ class Trimesh:
     def _меры(self):
         return _меры(self.milieu, _тм_узел_живой(self))
 
-    @typhon_visible("Volume of the mesh (meaningful when it is watertight).")
+    def _объёмное(self):
+        м = self._меры()
+        if not м.construction_ok:
+            _отказ("incomplete construction: fix the failed or skipped feature before computing mass")
+        if м.volume is None:
+            _отказ("mass properties need a watertight solid with consistent outward winding. "
+                   "Inspect is_watertight, is_winding_consistent and is_volume first")
+        return м
+
+    @typhon_visible("Volume of a closed mesh with outward winding.")
     @property
     def volume(self) -> float:
         self.milieu.organism.stress(1)
-        м = self._меры()
-        if м.volume is not None:
-            return float(м.volume)
-        в, г = self._геом()
-        return float(_масса_треугольников(в, г)[0])
+        return float(self._объёмное().volume)
 
     @typhon_visible("Surface area of the mesh.")
     @property
@@ -13392,32 +13449,42 @@ class Trimesh:
     @property
     def is_watertight(self) -> bool:
         self.milieu.organism.stress(1)
-        return bool(self._меры().closed)
+        факты = self._меры().topology
+        return bool(факты and факты.watertight)
+
+    @typhon_visible("Whether paired edges run in opposite directions.")
+    @property
+    def is_winding_consistent(self) -> bool:
+        self.milieu.organism.stress(1)
+        факты = self._меры().topology
+        return bool(факты and not (факты.misoriented or факты.multiple or факты.degenerate))
 
     @typhon_visible("True when the mesh is watertight and its normals point outwards.")
     @property
     def is_volume(self) -> bool:
         self.milieu.organism.stress(1)
-        м = self._меры()
-        return bool(м.closed and not м.inside_out)
+        return self._меры().volume is not None
 
     @typhon_visible("Centre of mass (uniform density) as [x, y, z].")
     @property
     def center_mass(self) -> list:
         self.milieu.organism.stress(1)
+        self._объёмное()
         в, г = self._геом()
         return _масса_треугольников(в, г)[1]
 
     @typhon_visible("Mass properties at density 1: volume, mass, center_mass, surface_area, "
-                    "is_watertight.")
+                    "is_watertight, method, by_mesh and center_mass_method (mesh).")
     @property
     def mass_properties(self) -> dict:
         self.milieu.organism.stress(1)
-        м = self._меры()
+        м = self._объёмное()
         в, г = self._геом()
-        V, c = _масса_треугольников(в, г)
+        _, c = _масса_треугольников(в, г)
+        V = float(м.volume)
         return {"volume": V, "mass": V, "density": 1.0, "center_mass": c,
-                "surface_area": float(м.area), "is_watertight": bool(м.closed)}
+                "surface_area": float(м.area), "is_watertight": bool(м.closed),
+                "method": м.method, "by_mesh": bool(м.by_mesh), "center_mass_method": "mesh"}
 
     # ── перемещение ──
 
@@ -13459,7 +13526,7 @@ class Trimesh:
         мир = _мир(self.milieu)
         узел = _тм_узел_живой(self)
         п = _поза(мир, узел)
-        return _тм_новый(self.milieu, _m.load_object(_m.dump_object(узел.payload)),
+        return _тм_новый(self.milieu, _копия(self.milieu, узел.payload),
                          узел.name, п.фикс, п.loc, п.поворот_маски()) \
             ._с_масштабом(п.scale)
 
@@ -13601,8 +13668,8 @@ class Trimesh:
 
     # ── файлы ──
 
-    @typhon_visible("Write a file by extension (stl, obj, ply, glb, gltf, 3mf, dxf, m3d); "
-                    "without file_obj, with file_type= — the file as bytes.")
+    @typhon_visible("Write a file by extension (stl, obj, ply, glb, gltf, 3mf, m3d). "
+                    "For bytes supply file_type without file_obj (.gltf needs a path). Options as in m3d.export.")
     def export(self, file_obj: object = None, file_type: str = None, **kw) -> bytes:
         self.milieu.organism.stress(1)
         мир = _мир(self.milieu)
@@ -13611,15 +13678,15 @@ class Trimesh:
             if file_type is None:
                 _отказ("give a path, mesh.export('part.stl'), or file_type='stl' for bytes")
             return _данные_экспорта(self.milieu, мир, "." + _строка(file_type, "file_type")
-                                    .lower().lstrip("."), узел)
+                                    .lower().lstrip("."), узел, **kw)
         if is_script_file(file_obj):
             расш = "." + _путь_файла_скрипта(file_obj, file_type).rsplit(".", 1)[-1]
-            script_file_write(file_obj, _данные_экспорта(self.milieu, мир, расш, узел))
+            script_file_write(file_obj, _данные_экспорта(self.milieu, мир, расш, узел, **kw))
             return None
         путь = _строка(file_obj, "file_obj")
         if file_type is not None and not путь.lower().endswith("." + file_type.lower()):
             путь = путь + "." + file_type.lower()
-        _экспорт(self.milieu, мир, путь, узел, mesh_only=True)
+        мир.журнал.append(_экспорт(self.milieu, мир, путь, узел, mesh_only=True, **_опции_файла(путь, kw)))
         return None
 
     # ── вид ──
@@ -14056,17 +14123,21 @@ class TrimeshScene:
     def export(self, file_obj: object = None, file_type: str = None, **kw) -> bytes:
         self.milieu.organism.stress(1)
         мир = _мир(self.milieu)
-        for m in self._меши.values():
-            _тм_узел_живой(m)
+        выбор = [_тм_узел_живой(m) for m in self._меши.values()]
+        if not выбор:
+            _отказ("no meshes in this trimesh.Scene. Use add_geometry before export.")
         if file_obj is None:
             if file_type is None:
                 _отказ("give a path, scene.export('scene.glb'), or file_type='glb' for bytes")
-            return _данные_экспорта(self.milieu, мир, "." + file_type.lower().lstrip("."))
+            return _данные_экспорта(self.milieu, мир, "." + file_type.lower().lstrip("."), выбор, **kw)
         if is_script_file(file_obj):
             расш = "." + _путь_файла_скрипта(file_obj, file_type).rsplit(".", 1)[-1]
-            script_file_write(file_obj, _данные_экспорта(self.milieu, мир, расш))
+            script_file_write(file_obj, _данные_экспорта(self.milieu, мир, расш, выбор, **kw))
             return None
-        _экспорт(self.milieu, мир, _строка(file_obj, "file_obj"), mesh_only=True)
+        путь = _строка(file_obj, "file_obj")
+        if file_type is not None and not путь.lower().endswith("." + file_type.lower()):
+            путь += "." + file_type.lower()
+        мир.журнал.append(_экспорт(self.milieu, мир, путь, выбор, mesh_only=True, **_опции_файла(путь, kw)))
         return None
 
     @typhon_visible("Render the scene to PNG bytes, resolution=(w, h) — no screen needed. "
@@ -14465,7 +14536,9 @@ class TrimeshModule:
                 _отказ("give the file with its extension, e.g. 'part.%s'" % file_type.lower())
             _проверить_формат(путь, ЧТЕНИЕ, mesh_only=True)
         было = set(nd.id for nd in мир.узлы())
-        _импорт(self.milieu, мир, путь, данные)
+        smoothing = kw.pop("smoothing", None)
+        _без_опций(kw)
+        _импорт(self.milieu, мир, путь, данные, smoothing=smoothing)
         новые = [nd for nd in мир.узлы() if nd.id not in было and nd.payload is not None
                  and _m.is_geometry(nd.payload)]
         меши = [_тм_из_узла(self.milieu, nd) for nd in новые]

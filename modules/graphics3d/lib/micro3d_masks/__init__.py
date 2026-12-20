@@ -30,10 +30,11 @@ from .views import (VIEWS, SIX, NINE, CORNERS, PRESETS, in_lib_axes, view_direct
 from .report import (ReportTextEN, ChangesTextEN, finding_text, warning_text, stack_line,
                      codec_report, colour_name, COLOURS, STACK_CODES, ELEMENT_NAMES,
                      scene_text, scene_text_en, TEXT_WORDS)
-from .scene import (CONTAINER_NAME, UNITS, container, mask_nodes, set_units, unique_name,
+from .scene import (CONTAINER_NAME, UNITS, container, mask_nodes, select_named, set_units, unique_name,
                     scene_axes, set_scene_axes, container_axes)
 from . import blender
-from .files import (READ_FORMATS, WRITE_FORMATS, Y_UP_FORMATS, MISSING_FORMATS, FormatError,
-                    format_of, check_format, import_file, export_file)
+from .files import (EXPORT_OPTIONS, READ_FORMATS, WRITE_FORMATS, Y_UP_FORMATS, MISSING_FORMATS, FormatError,
+                    format_of, check_format, import_file, export_file, append_m3d,
+                    scene_inventory, assembly_text)
 
 __version__ = "1.2.0"
