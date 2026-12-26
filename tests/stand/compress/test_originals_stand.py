@@ -5,7 +5,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from kernel.acts.names import FS_FILE_READ_ACT_NAME
-from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from kernel.multimodal import Processor, SingleShotSession
@@ -48,7 +47,7 @@ class OriginalAttachmentsTest(_SnapshotsMixin, CompressStandCase):
         with as_module('tester'):
             original = self.acts.kernel_create_binary_chunk_from_bytes_atomic(
                 b'original body', extension='bin', type_hint='application/octet-stream',
-                identifier=new_identifier_with_custom_tail(ChunkId, 'asset'))
+                id_tail='asset')
             source = Message((original,))
             if draft:
                 source.meta.set(AREA_GLOBAL, 'files.draft', 'draft.bin')
@@ -95,7 +94,10 @@ class OriginalAttachmentsTest(_SnapshotsMixin, CompressStandCase):
         self.assertEqual(derivative.id, source.id)
         self.assertIs(archive.chunks_non_atomic()[0], original)
         self.assertIs(self.attachment('asset.bin'), original)
-        self.assertNotEqual(derivative.chunks_non_atomic()[0].visible_name, 'asset.bin')
+        derived = derivative.chunks_non_atomic()[0]
+        self.assertEqual(derived.visible_name, 'asset.bin')
+        self.assertNotEqual(derived.id, original.id)
+        self.assertIs(self.attachment('asset (2).bin'), derived)
         self.assertIs(archive.meta.get(AREA_GLOBAL, 'inference.hidden'), True)
         self.assertIs(archive.meta.get(AREA_GLOBAL, 'no_forward'), True)
         self.assertTrue(any(key.area == AREA_SEMILOCAL and key.owner == 'compress'
@@ -117,13 +119,15 @@ class OriginalAttachmentsTest(_SnapshotsMixin, CompressStandCase):
         with as_module('tester'):
             originals = [self.acts.kernel_create_binary_chunk_from_bytes_atomic(
                 body, type_hint='application/octet-stream', extension='bin',
-                identifier=new_identifier_with_custom_tail(ChunkId, name))
+                id_tail=name)
                 for name, body in (('first', b'first original'), ('second', b'second original'))]
             source = Message(tuple(originals))
             self.acts.kernel_add_message_atomic(self.agent, source)
             self.kernel.multimodal.kernel_register_effector_atomic(Processor(
                 name='processor_test_shorten', session=Shorten, types=('application/octet-stream',), max_duration=5))
             Shorten.result = {chunk.id: self.acts.kernel_copy_chunk_atomic(chunk, content=b'new') for chunk in originals}
+        for original in originals:
+            self.assertIs(self.attachment(original.visible_name), original)
         await self.compress(target=6, caption='One attachment')
         interim = self.messages()[-1].chunks_non_atomic()
         with as_module('tester'):

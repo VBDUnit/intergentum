@@ -166,15 +166,18 @@ class ConcurrentDict(MutableObject):
 
     # --- многоключевые мутации одним захватом ---
 
-    def update_or_remove_many(self, keys, fn):
+    def update_or_remove_many(self, keys, fn, *, include_existing=False):
         """`fn(ключ, найдено, прежнее) → (оставить, новое)` для каждого ключа под одним захватом: решения считаются по
         состоянию до мутации и применяются разом; исключение `fn` — ничего не применено (всё или ничего). Вернуть
-        кортеж `(найдено, прежнее)` по ключам. `fn` — быстрая, без чужих замков и ожиданий."""
+        кортеж `(найдено, прежнее)` по ключам. `fn` — быстрая, без чужих замков и ожиданий.
+        При include_existing также обработать остальные ключи, существующие на момент захвата."""
         keys = tuple(keys)
-        if not keys:
+        if not keys and not include_existing:
             return ()
         with self._held():
             items = self._items
+            if include_existing:
+                keys = tuple(dict.fromkeys((*keys, *items)))
             seen = tuple((key, key in items, items.get(key)) for key in keys)
             decisions = tuple(fn(key, found, previous) for key, found, previous in seen)
             changed = False

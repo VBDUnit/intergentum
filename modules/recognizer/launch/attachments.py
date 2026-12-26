@@ -2,15 +2,15 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Разрешение аргументов-вложений перед созданием активности тула.
 
-Полный ID выбирает бинарный чанк. Видимые имена сохраняются для текстовых чанков.
+Полный ID выбирает текстовый или бинарный чанк. Короткое имя даёт только подсказки.
 Явные пути готовит read_binary_file при включённой настройке совместимости.
 """
 import dataclasses
 import functools
 import re
 
-from kernel.entities.chunks import BinaryChunk, Chunk, TextChunk, binary_attachment_reference_value
-from kernel.entities.predicates import ID_STARTS_WITH, MessagePredicate, SearchOptions
+from kernel.entities.chunks import Chunk, TextChunk, attachment_reference_value
+from kernel.entities.predicates import MessagePredicate, SearchOptions
 from modules.recognizer import state, texts
 from modules.recognizer.detector import loose_json
 from modules.recognizer.detector.model import FAIL_BUDGET, FAIL_NESTING, ParseFailure, StepBudget
@@ -130,28 +130,18 @@ def _text(value):
     return value if isinstance(value, str) else loose_json.dump(value)
 
 
-def find_by_name(ctx, activity_id, name, identifier=None):
-    """Ближайший чанк с видимым именем `name` вверх по родословной в пределах комнаты — восходящим поиском ядра
-    (`kernel_find_message_ascending_atomic`: своя лента, затем предки; свежие сообщения раньше старых) или `None`."""
-    predicate = MessagePredicate(chunk_name=name, chunk_id_condition=ID_STARTS_WITH, chunk_id_value=identifier)
+def find_by_name(ctx, activity_id, name):
+    """Только проверка упоминания в тексте права, без подстановки объекта в вызов."""
+    predicate = MessagePredicate(chunk_name=name)
     found = ctx.kernel_find_message_ascending_atomic(activity_id, predicate, SearchOptions())
     return predicate.matching_chunk(found[1]) if found is not None else None
 
 
 def find_reference(ctx, activity_id, name, reference):
-    result = ctx.kernel_resolve_binary_chunk_atomic(activity_id, reference)
+    result = ctx.kernel_resolve_chunk_atomic(activity_id, reference)
     if result.ambiguous:
         raise AmbiguousAttachmentId(reference)
-    if result.chunk is not None:
-        return result.chunk
-    # Ядро пока печатает и настоящие TextChunk по visible_name. Для безымянного текста
-    # оно совпадает с полной строкой ID. Только точное старое обращение к тому же тексту.
-    if name == reference:
-        identifier = reference.partition('.')[0]
-        chunk = find_by_name(ctx, activity_id, name, identifier)
-        if isinstance(chunk, TextChunk) and chunk.id.value == identifier:
-            return chunk
-    return None
+    return result.chunk
 
 
 def _is_path(name):
@@ -212,25 +202,28 @@ def _prose(line):
 def prepare(ctx, activity_id, value, *, selected=None):
     """До любых чтений определить все элементы одного аргумента."""
     items, scalar = _items(value)
+    if scalar and len(items) == 1 and items[0].strip().startswith('[') and items[0].strip().endswith(']'):
+        parts = [part.strip() for part in items[0].strip()[1:-1].split(',')]
+        if all(attachment_reference_value(part) is not None for part in parts):
+            items, scalar = parts, False
 
     @functools.cache
     def lookup(name, identifier=None):
-        reference = binary_attachment_reference_value(name)
+        reference = attachment_reference_value(name)
         if reference is not None:
             return find_reference(ctx, activity_id, name, reference)
-        chunk = find_by_name(ctx, activity_id, name, identifier) if '.' in name and not _is_path(name) else None
-        if isinstance(chunk, BinaryChunk):
+        if '.' in name and not _is_path(name) and ctx.kernel_suggest_attachments_atomic(activity_id, name):
             raise MissingAttachmentId(name)
-        return chunk
+        return None
 
     def element(raw, explicit):
         name = raw.strip()
         if not name:
             raise AmbiguousAttachment(raw)
-        if explicit and ('\n' in raw or '\r' in raw) and binary_attachment_reference_value(name) is None:
+        if explicit and ('\n' in raw or '\r' in raw) and attachment_reference_value(name) is None:
             return Element(raw, TextChunk(raw), True)
         chunk = lookup(name)
-        if chunk is None and binary_attachment_reference_value(name) is not None:
+        if chunk is None and attachment_reference_value(name) is not None:
             raise MissingAttachmentId(name)
         if chunk is not None or _path_form(name):
             return Element(name, chunk)
@@ -251,7 +244,7 @@ def prepare(ctx, activity_id, value, *, selected=None):
                 try:
                     chunk = lookup(source, identifier)
                     if chunk is None or chunk.id.value != identifier:
-                        if binary_attachment_reference_value(source) is not None:
+                        if attachment_reference_value(source) is not None:
                             raise MissingAttachmentId(source)
                         raise AttachmentNotFound(source)
                 except AttachmentRefused as error:

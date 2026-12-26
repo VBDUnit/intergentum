@@ -84,12 +84,12 @@ def _member_chunk(archive, name, source, identifier=None):
 
 
 def _chunk_from_member(name, source, data, identifier=None):
-    from kernel.entities.identifiers import ChunkId
+    from kernel.entities.identifiers import custom_tail, ChunkId
     from modules.archives import engine
 
     extension = engine.split_name(name)[1] or 'bin'
     chunk = DetachedBinaryChunk(data, type_hint=formats.MEMBER_HINT, extension=extension,
-                                identifier=ChunkId.parse(identifier) if identifier is not None else None)
+                                id_tail=custom_tail(ChunkId.parse(identifier)) if identifier is not None else None)
     chunk.meta.set(AREA_SEMILOCAL, EXTRACTED_FROM, {'archive': source, 'member': name})
     return chunk
 
@@ -128,14 +128,14 @@ class CreateSession(ArchiveSession):
         items = [(name, None, None) for name in parameters['dirs']]
         items += [(name, chunk, mtimes[index] if index < len(mtimes) else None)
                   for index, (name, chunk) in enumerate(zip(names, chunks))]
-        from kernel.entities.identifiers import ChunkId
+        from kernel.entities.identifiers import custom_tail, ChunkId
         try:
             data = engine.create(items, parameters['format'], parameters['method'], parameters['level'])
         except engine.Refusal as refusal:
             raise input_refusal(refusal) from refusal
-        identifier = ChunkId.parse(parameters['identifier']) if parameters['identifier'] else None
+        tail = parameters['id_tail'] or (custom_tail(ChunkId.parse(parameters['identifier'])) if parameters['identifier'] else None)
         return DetachedBinaryChunk(data, type_hint=parameters['hint'], extension=parameters['extension'],
-                                   identifier=identifier)
+                                   id_tail=tail)
 
 
 def effectors(settings, normalize):
@@ -166,7 +166,7 @@ def effectors(settings, normalize):
                               parameters=(Field('format', 'str', default=fmt), Field('hint', 'str', default=hint),
                                           Field('extension', 'str', default=extension),
                                           Field('names', 'list', default=[]), Field('mtimes', 'list', default=[]),
-                                          Field('dirs', 'list', default=[]), Field('identifier', 'str', default=''),
+                                          Field('dirs', 'list', default=[]), Field('id_tail', 'str', default=''), Field('identifier', 'str', default=''),
                                           Field('method', 'str', default=create.default_method),
                                           Field('level', 'int', default=create.default_level))))
     return made

@@ -7,7 +7,6 @@ import asyncio
 from kernel.action_context import current_frame
 from kernel.entities.activity import ToolLaunchParams
 from kernel.entities.chunks import TextChunk
-from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.message import Message
 from kernel.lib import strict_yaml
 from kernel.tools import (NotInToolBodyError, SECRET_PLACEHOLDER, ToolArgumentsError, ToolDisabledError,
@@ -256,7 +255,7 @@ class FirstMessageTest(ToolsAsyncContractCase):
     def test_attachments_follow_their_name_line_as_chunks(self):
         image = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
             b'\x89PNG\r\n', type_hint='image/png', extension='png',
-            identifier=new_identifier_with_custom_tail(ChunkId, 'cat'))
+            id_tail='cat')
         self.register(self.kernel, 'brightness', arguments=(A('image', 'chunks'), A('percent')))
         activity_id = self.launch(self.kernel, self.root, 'brightness', (('image', (image,)), ('percent', '110%')))
         message = self.first(activity_id)

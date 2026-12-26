@@ -76,6 +76,10 @@ class EventPayload:
 
     SUBSTITUTABLE = frozenset()
 
+    def for_handler(self):
+        """Нагрузки с изменяемыми значениями переопределяют выдачу обработчику."""
+        return self
+
 
 class HandlerResult:
     """Возврат синхронного обработчика: стоп / вето(причина) / подмена(поля) — по отдельности или вместе."""

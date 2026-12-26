@@ -13,7 +13,8 @@
 (сообщение, чанки, мета)."""
 import os
 
-from kernel.entities.identifiers import Identifier, custom_tail
+from kernel.entities.chunks import attachment_reference
+from kernel.entities.identifiers import ChunkId, Identifier, custom_tail
 from kernel.serialization import kernel_deserialize_non_atomic
 from kernel.serialization.format import EMPTY_MAGIC
 from kernel.serialization.record import Record
@@ -30,6 +31,7 @@ RECORD_KINDS = {
     'activity_removed': fr.LABEL_ACTIVITY_REMOVED, 'message_added': fr.LABEL_MESSAGE_ADDED,
     'message_inserted': fr.LABEL_MESSAGE_INSERTED, 'message_changed': fr.LABEL_MESSAGE_CHANGED,
     'message_removed': fr.LABEL_MESSAGE_REMOVED, 'message_appended': fr.LABEL_MESSAGE_APPENDED,
+    'message_text_extended': fr.LABEL_MESSAGE_TEXT_EXTENDED,
     'meta_set': fr.LABEL_META_SET, 'meta_deleted': fr.LABEL_META_DELETED, 'global_set': fr.LABEL_GLOBAL_SET,
     'global_deleted': fr.LABEL_GLOBAL_DELETED,
 }
@@ -133,8 +135,15 @@ def _visible(identifier, extension):
 _POSITION_META = frozenset(('type', 'extended_tool', 'import', 'export'))
 
 
+def _chunk_info(identifier, hint, extension, meta):
+    text = _text(identifier)
+    ok, parsed = ChunkId.try_parse(text) if text else (False, None)
+    return {'id': text, 'reference': attachment_reference(parsed, extension) if ok else None,
+            'type_hint': hint, 'extension': extension, 'meta': meta}
+
+
 class _Message:
-    __slots__ = ('id', 'author', 'texts', 'attachments', 'meta', 'facts_meta', 'activity_author', 'generation')
+    __slots__ = ('id', 'author', 'texts', 'chunks', 'attachments', 'meta', 'facts_meta', 'activity_author', 'generation')
 
     def __init__(self, record, keys, *, for_position=False):
         fields = record.fields
@@ -145,13 +154,15 @@ class _Message:
                            if name in _POSITION_META} if for_position else None
         self.activity_author = self.author if fields[2] == kinds.AUTHOR_ACTIVITY else None
         self.generation = fields[5]
-        self.texts, self.attachments = [], []
+        self.texts, self.attachments, self.chunks = [], [], []
         self.add(fields[7], keys)
 
     def add(self, chunks, keys):
         for chunk in chunks:
             if not isinstance(chunk, Record):
                 continue
+            if self.facts_meta is None:
+                self.chunks.append(_chunk_info(*chunk.fields[1:4], _meta(chunk.fields[-1], keys)))
             if chunk.label == kinds.LABEL_TEXT_CHUNK:
                 self.texts.append(str(chunk.fields[4]))
             else:
@@ -177,7 +188,7 @@ class _Message:
 
     def value(self):
         return {'id': self.id, 'author': self.author, 'text': self.text(),
-                'attachments': list(self.attachments), 'meta': dict(self.meta)}
+                'attachments': list(self.attachments), 'chunks': self.chunks, 'meta': dict(self.meta)}
 
 
 class _Activity:
@@ -323,10 +334,11 @@ class _World:
                 position = f[3]
                 if position < len(message.texts) and message.texts[position] is not None:
                     message.texts[position] += str(f[5])
-                elif self.for_position:
-                    raise TraceReadError('text continuation has no matching chunk in the position')
+                    if not self.for_position:
+                        old = message.chunks[position]
+                        message.chunks[position] = _chunk_info(f[4], old['type_hint'], old['extension'], dict(old['meta']))
                 else:
-                    message.texts.append(str(f[5]))
+                    raise TraceReadError('text continuation has no matching chunk in the position')
                 message.add(f[7], self.keys)
         elif label in (fr.LABEL_META_SET, fr.LABEL_META_DELETED):
             self._meta(label, f)
@@ -345,6 +357,17 @@ class _World:
             activity = self.activities.get(_text(carrier_id))
             if activity is not None:
                 activity.role = _plain(f[6]) if label == fr.LABEL_META_SET else None
+        if carrier_kind == 'chunk' and not self.for_position and (name in self.keys or full in self.keys):
+            identifier = _text(carrier_id)
+            for activity in self.activities.values():
+                for message in activity.feed:
+                    for chunk in message.chunks:
+                        if chunk['id'] == identifier:
+                            if label == fr.LABEL_META_SET:
+                                chunk['meta'][full] = _plain(f[6])
+                            else:
+                                chunk['meta'].pop(full, None)
+            return
         if carrier_kind == 'message' and (name in self.keys or full in self.keys or
                                           (self.for_position and name in _POSITION_META)):
             identifier = _text(carrier_id)
@@ -491,12 +514,16 @@ def _record_value(record):
                     meta=_all_meta(f[3].fields[6]))
     if label == fr.LABEL_MESSAGE_REMOVED:
         return {'kind': kind, 'activity': _text(f[1]), 'id': _text(f[2])}
-    if label == fr.LABEL_MESSAGE_APPENDED:
+    if label in (fr.LABEL_MESSAGE_APPENDED, fr.LABEL_MESSAGE_TEXT_EXTENDED):
+        extended = label == fr.LABEL_MESSAGE_TEXT_EXTENDED
         holder = _Message.__new__(_Message)
-        holder.texts, holder.attachments = [], []
-        holder.add(f[3], ())
-        return {'kind': kind, 'activity': _text(f[1]), 'id': _text(f[2]), 'text': ''.join(holder.texts),
-                'attachments': list(holder.attachments)}
+        holder.texts, holder.attachments, holder.chunks, holder.facts_meta = [], [], [], None
+        holder.add(f[7] if extended else f[3], ())
+        result = {'kind': kind, 'activity': _text(f[1]), 'id': _text(f[2]), 'text': holder.text(),
+                  'attachments': holder.attachments, 'chunks': holder.chunks}
+        if extended:
+            result.update(position=f[3], chunk_id=_text(f[4]), addition=f[5])
+        return result
     if label in (fr.LABEL_META_SET, fr.LABEL_META_DELETED):
         out = {'kind': kind, 'carrier': f[1], 'carrier_id': _text(f[2]), 'area': _text(f[3]),
                'name': _text(f[4]), 'owner': _text(f[5])}

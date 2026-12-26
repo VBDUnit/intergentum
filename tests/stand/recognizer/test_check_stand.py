@@ -420,7 +420,6 @@ class TextNamesAttachedTest(CheckCase):
 
     async def test_full_reference_in_answer_requires_the_identified_binary(self):
         from kernel.entities.activity import AgentActivityParams
-        from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
         from kernel.entities.message import Message
         parent = self.agent_id
         with as_activity(TESTER, parent, self.room_id):
@@ -428,7 +427,7 @@ class TextNamesAttachedTest(CheckCase):
         self.grant(self.agent_id, 'deliver', argument('answer', self.ANSWER), argument('attachments', self.FILES))
         with as_module(TESTER):
             first, second = [self.acts.kernel_create_binary_chunk_from_bytes_atomic(
-                data, extension='jpg', identifier=new_identifier_with_custom_tail(ChunkId, 'photo'))
+                data, extension='jpg', id_tail='photo')
                 for data in (b'first', b'second')]
             self.acts.kernel_add_message_atomic(parent, Message((first,), author=self.root))
             self.acts.kernel_add_message_atomic(self.agent_id, Message((second,), author=self.root))

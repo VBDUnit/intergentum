@@ -44,8 +44,16 @@ class MergeRulesTest(_MergeMixin, SnapshotsAsyncContractCase):
         self.assertTrue(kernel.activities.kernel_activity_exists_atomic(agent_id), 'добавленная — добавлена')
         self.assertEqual(self.texts_of(kernel, agent_id), ['агент'])
         self.assertFalse(kernel.activities.kernel_activity_exists_atomic(room2), 'удалённая — удалена')
-        self.assertEqual(world_view(self.snapshot_i(kernel)), world_view(frame))
-        self.assertEqual(outcome.renames, {})
+        expected = world_view(frame)
+        first = expected[root_id.value][11][0][5][0][0]
+        self.assertEqual(set(outcome.renames), {first})
+        self.assertNotEqual(outcome.renames[first].value, first)
+
+        def remap(value):
+            if isinstance(value, tuple):
+                return tuple(map(remap, value))
+            return outcome.renames[first].value if value == first else value
+        self.assertEqual(world_view(self.snapshot_i(kernel)), {k: remap(v) for k, v in expected.items()})
         self.assertTrue(self.notifications(kernel, 'snapshots.combinatorial_load', SEVERITY_WARNING))
 
     async def test_changed_old_added_skip_removed_keep(self):

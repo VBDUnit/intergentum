@@ -2,12 +2,10 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Веер по источникам (арх, справблок §1–§3; ТЗ §3.2–§3.5): классификация → добыча дочерними тулами → извлечение.
 
-Шаги пачки:
-1. **Форма строки** (`classify.by_form`): камера — честный отказ (модуля периферии нет); схема `…://` — адрес; полный ID или короткое
-   видимое имя чанка беседы — вложение (тело — сам чанк из области родословной вызывающего).
-2. **Существует ли путь** — модуль файлов дочерними тулами `get_file_info` / `get_directory_info` (`format=yaml`:
-   ответ данными, отказ — `{refused: …}`): файл, папка; нет — последнее имя пути как вложение; нет — «похоже на
-   домен» → `https://…`; иначе — поиск.
+1. Полная ссылка выбирает доступный чанк. Совпадение короткого имени в своей ленте даёт подсказки.
+   Явная схема задаёт адрес. Камера возвращает отказ.
+2. Для остальных источников тулы файлов проверяют файл или папку. Несуществующий явный путь получает отказ.
+   Строка домена без схемы получает https. Для обычной фразы остаётся поиск.
 3. **Добыча** (`[limits].max_parallel_sources` разом, сверх — очередь): адрес → `download_inline` с `compress=false`
    (сырые байты для извлечения, ТЗ §3.5); файл → `read_binary_file`; папка → `list_dir`;
    поиск → тул `web_search` (решение владельца 03.11). Нет тула-поставщика или модуля ролей — плашка по источнику и
@@ -116,19 +114,17 @@ def _by_form(activity, job):
         job.fail(texts.text('camera'))
     elif job.kind == classify.KIND_INLINE:
         reference = binary_attachment_reference_value(job.text)
-        result = state.CTX.kernel_resolve_binary_chunk_atomic(activity.emitter_id or activity.id, reference)
+        result = state.CTX.kernel_resolve_chunk_atomic(activity.emitter_id or activity.id, reference)
         if result.ambiguous:
             job.fail(texts.text('ambiguous_id', name=reference))
             return
         job.chunk = result.chunk
-        if job.chunk is None and reference == job.text:
-            job.chunk = classify.find_inline(state.CTX, activity, job.text, text_id=reference.partition('.')[0])
         if job.chunk is None:
             job.fail(texts.text('missing_id', name=reference))
     elif job.kind == classify.KIND_PATH and not classify.has_path_separator(job.text):
-        chunk = classify.find_inline(state.CTX, activity, job.text)
-        if chunk is not None:
-            job.kind, job.chunk = classify.KIND_INLINE, chunk
+        choices = state.CTX.kernel_suggest_attachments_atomic(activity.emitter_id or activity.id, job.text)
+        if choices:
+            job.fail(texts.text('missing_id', name=job.text) + '\n' + '\n'.join(choices))
 
 
 def _data(answer):
@@ -153,10 +149,7 @@ async def _probe(activity, job, probing):
                 return
         except calls.ChildRefusal:
             pass                       # проверить путь нельзя — дальше по канону: вложение, домен, поиск
-    chunk = classify.find_inline(state.CTX, activity, classify.basename(job.text))
-    if chunk is not None:
-        job.kind, job.chunk = classify.KIND_INLINE, chunk
-    elif classify.looks_like_path(job.text):
+    if classify.looks_like_path(job.text):
         # Путь, которого нет, — не запрос в сеть (решение владельца 03.11): локальное имя в поиск не утекает.
         job.kind = classify.KIND_FILE
         job.fail(texts.text('no_such_path', path=job.text))

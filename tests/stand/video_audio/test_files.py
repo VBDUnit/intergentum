@@ -14,7 +14,6 @@ import tempfile
 
 from kernel.entities.activity import AgentActivityParams
 from kernel.entities.chunks import BinaryChunk
-from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.message import Message
 from kernel.launch_config import LaunchConfiguration
 from tests._support.frames import as_module
@@ -95,7 +94,7 @@ class FilesStand(ToolsAsyncContractCase):
             data = stream.read()
         with as_module('tester'):
             chunk = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
-                data, extension='flac', identifier=new_identifier_with_custom_tail(ChunkId, 'voice'))
+                data, extension='flac', id_tail='voice')
             self.kernel.activities.kernel_add_message_atomic(agent, Message((chunk,), author=agent))
         done = await self.tool(agent, 'audio_info', (('path', f'/mnt/attachments_in_feed_as_files/{agent.value}/voice.flac'),))
         self.assertIn('flac', done.text, done.text)

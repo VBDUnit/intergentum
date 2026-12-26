@@ -3,6 +3,7 @@
 """Тулы и публичные функции инференса на стенде (арх инференса §7, §8, §7.4, §7.5): пять тулов в реестре с группами и
 таймаутами, ответы диагностических тулов, `open_attachment` по видимой форме чанка (своя лента, родословная, префикс
 полный адрес ленты), прерывание генерации снаружи без ретрая, сведения о бюджете провайдера, запечатление уровня экономии."""
+from tests._support.chunk_records import recorded_chunk
 import asyncio
 from pathlib import Path
 import shutil
@@ -103,9 +104,9 @@ class DiagnosticToolsTest(ToolsStandCase):
         self.assertTrue(lines[0].startswith('total: '), text)
         self.assertIn('(not counted: 1 attachment(s))', lines[0])
         self.assertIn(f'text: {expected} tokens', lines)
-        self.assertTrue(any(line.startswith(note.visible_name + ': ') and line.endswith(' tokens') for line in lines),
-                        text)
-        self.assertIn(f'attachment id={blob.attachment_reference}\nnot counted', text)
+        self.assertEqual(lines[2], note.attachment_reference)
+        self.assertTrue(lines[3].endswith(' tokens'), text)
+        self.assertIn(f'{blob.attachment_reference}\nnot counted', text)
 
     async def test_get_generation_stats_after_a_generation(self):
         agent = self.agent()
@@ -133,7 +134,7 @@ class OpenAttachmentTest(ToolsStandCase):
         load_modules(self.kernel, str(folder), {name: {'critical': True} for name in (MODULE, 'files')})
 
     async def test_absolute_address_reads_the_requested_binary_chunk(self):
-        from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
+        from kernel.entities.identifiers import ChunkId
         from kernel.multimodal import AsyncSingleShotSession, Converter
 
         class AsText(AsyncSingleShotSession):
@@ -150,45 +151,48 @@ class OpenAttachmentTest(ToolsStandCase):
             for owner, data in ((agent, b'own attachment'), (other, b'other attachment')):
                 chunk = self.acts.kernel_create_binary_chunk_from_bytes_atomic(
                     data, type_hint='application/x-test', extension='bin',
-                    identifier=new_identifier_with_custom_tail(ChunkId, 'note'))
+                    id_tail='note')
                 self.acts.kernel_add_message_atomic(owner, Message((chunk,), author=self.root))
                 references[owner] = chunk.attachment_reference
         await self.settle(agent)
         await self.settle(other)
-        for name in (references[agent], 'ATTACHMENT ID=' + references[agent].swapcase()):
-            self.assertEqual(await self.run_tool(agent, 'open_attachment', (('file_id', name),)), 'own attachment')
-        self.assertIn('not found', await self.run_tool(agent, 'open_attachment', (('file_id', references[other]),)))
+        for name in (references[agent], references[agent].swapcase()):
+            selected = self.acts.kernel_resolve_chunk_atomic(agent, name).chunk
+            self.assertIsNotNone(selected)
+            self.assertEqual(await self.run_tool(agent, 'open_attachment', (('file_id', (selected,)),)), 'own attachment')
+        self.assertIsNone(self.acts.kernel_resolve_chunk_atomic(agent, references[other]).chunk)
         path = '/mnt/attachments_in_feed_as_files'
-        self.assertEqual(await self.run_tool(agent, 'open_attachment', (('file_id', f'{path}/{agent.value}/note.bin'),)),
+        self.assertEqual(await self.run_tool(agent, 'open_attachment', (('feed_path', f'{path}/{agent.value}/note.bin'),)),
                          'own attachment')
         self.assertIn('not found', await self.run_tool(
-            agent, 'open_attachment', (('file_id', f'{path}/{other.value}/note.bin'),)))
+            agent, 'open_attachment', (('feed_path', f'{path}/{other.value}/note.bin'),)))
 
     async def test_case_colliding_binary_ids_report_ambiguity(self):
         from kernel.entities.identifiers import ChunkId
         agent = self.agent()
         head = ChunkId.generate().value
         with as_module(TESTER):
-            chunks = tuple(self.acts.kernel_create_binary_chunk_from_bytes_atomic(
-                data, extension='bin', identifier=ChunkId(head + '__' + suffix))
+            chunks = tuple(recorded_chunk(self.acts.kernel_create_binary_chunk_from_bytes_atomic(
+                data, extension='bin'), ChunkId(head + '__' + suffix))
                 for suffix, data in (('QUFB', b'first'), ('QUFb', b'second')))
             self.acts.kernel_add_message_atomic(agent, Message(chunks, author=self.root))
         await self.settle(agent)
-        result = await self.run_tool(agent, 'open_attachment', (('file_id', chunks[0].attachment_reference),))
-        self.assertIn('matches multiple attachments', result)
+        self.assertTrue(self.acts.kernel_resolve_chunk_atomic(agent, chunks[0].id.value + '.bin').ambiguous)
+        for chunk in chunks:
+            self.assertIs(self.acts.kernel_resolve_chunk_atomic(agent, chunk.attachment_reference).chunk, chunk)
 
     def attach(self, activity_id, text, *, author=None):
         chunk = TextChunk(text)
         message = Message((chunk,), author=author)
         with as_module(TESTER):
             self.acts.kernel_add_message_atomic(activity_id, message)
-        return chunk.visible_name
+        return chunk.attachment_reference
 
     async def test_a_chunk_of_the_own_feed_opens_by_its_visible_form(self):
         agent = self.agent()
         name = self.attach(agent, 'the content of the attachment')
         await self.settle(agent)
-        text = await self.run_tool(agent, 'open_attachment', (('file_id', name),))
+        text = await self.run_tool(agent, 'open_attachment', (('file_id', (self.acts.kernel_resolve_chunk_atomic(agent, name).chunk,)),))
         self.assertEqual(text, 'the content of the attachment')
 
     async def test_the_nearest_by_lineage_is_found_upwards(self):
@@ -198,14 +202,15 @@ class OpenAttachmentTest(ToolsStandCase):
             agent = self.acts.kernel_create_agent_activity_atomic(self.room_id, AgentActivityParams())
             child = self.acts.kernel_get_activity_atomic(agent)
         self.assertEqual(child.emitter_id, self.root, 'агент, рождённый корневым, — его потомок')
-        text = await self.run_tool(agent, 'open_attachment', (('file_id', name),))
+        text = await self.run_tool(agent, 'open_attachment', (('file_id', (self.acts.kernel_resolve_chunk_atomic(agent, name).chunk,)),))
         self.assertEqual(text, 'from the emitter')
 
     async def test_an_unknown_name_is_an_honest_error(self):
         agent = self.agent()
-        text = await self.run_tool(agent, 'open_attachment', (('file_id', 'nothing_here.png'),))
-        self.assertIn('nothing_here.png', text)
-        self.assertIn('not found', text)
+        self.assertIsNone(self.acts.kernel_resolve_chunk_atomic(agent, 'attach_missing.png').chunk)
+        for items in ((), (TextChunk('one'), TextChunk('two'))):
+            text = await self.run_tool(agent, 'open_attachment', (('file_id', items),))
+            self.assertIn('exactly one', text)
 
 
 class AbortTest(ToolsStandCase):

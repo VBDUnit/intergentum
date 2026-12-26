@@ -29,8 +29,7 @@ import dataclasses
 import re
 
 from kernel.activities.errors import ActivityNotFoundError
-from kernel.entities.chunks import ATTACHMENT_ID_MARKER, BinaryChunk, TextChunk
-from kernel.entities.message import ChunkStub
+from kernel.entities.chunks import BinaryChunk, TextChunk, attachment_reference
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.entities.predicates import ID_STARTS_WITH, MessagePredicate, SearchOptions
 from kernel.multimodal import MultimodalError
@@ -422,10 +421,8 @@ def _compress_meta(pairs, name):
 
 
 def attachment_label(chunk):
-    """Copyable reference to the binary object placed in the conversation."""
-    if isinstance(chunk, ChunkStub):
-        return f'{ATTACHMENT_ID_MARKER}{chunk.id.value}.{chunk.extension}'
-    return ATTACHMENT_ID_MARKER + chunk.attachment_reference
+    """Copyable reference to the original object placed in the conversation."""
+    return attachment_reference(chunk.id, chunk.extension)
 
 
 def _saved_source_note(ctx, activity_id, pairs):

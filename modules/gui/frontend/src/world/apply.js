@@ -198,13 +198,14 @@ function applyRecord(cx) {
         K.skip(st);
       } else {
         const was = s >= 0 ? extendChunkText(w, c, st.u8, st.sOff[s], st.sLen[s]) : w.C.textLen[c];
+        const renamed = w.C.id[c] !== chunkId;
         rekeyChunk(w, c, chunkId);
         const n = K.seq(st);
         const from = list.length;
         for (let i = 0; i < n; i++) list.push(readChunk(cx, m));
         if (n >= 0) K.leave(st);
         // хвост — с дописанного места; если текст не дописан, а только чанки — с первого нового
-        if (s >= 0 && st.sLen[s] > 0) markTail(w, m, k, was);
+        if (renamed || (s >= 0 && st.sLen[s] > 0)) markTail(w, m, k, was);
         else if (n > 0) markTail(w, m, from, 0);
       }
       K.leave(st);

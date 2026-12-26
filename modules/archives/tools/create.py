@@ -13,7 +13,7 @@ tar.xz и одиночные gz, bz2, xz.
 (петли ссылок не ходят по кругу) — остальное называется в ответе. Имена членов проверяются до сборки (`scan_name`
 либы, повторы): опасное или повторное имя — отказ текстом. Пусто `dest` — архив вложением к ответу; `dest` — файлом
 на диске (публичная функция модуля файлов: временный файл и переименование). Снапшот: в ленту — рестарт, на диск — обрыв."""
-from kernel.entities.identifiers import ChunkId, check_custom_tail, new_identifier_with_custom_tail
+from kernel.entities.identifiers import check_custom_tail
 from kernel.tools import ToolArgument
 from modules.archives import engine, state, texts
 from modules.archives.effectors.pack import BY_FORMAT
@@ -151,14 +151,14 @@ async def archive_create(files=None, paths='', names='', format=None, dest='', o
     try:
         check_custom_tail(name)                 # имя, негодное в хвост (арх 005), — архив без своего имени
     except ValueError:
-        identifier = ''
+        id_tail = ''
     else:
-        identifier = new_identifier_with_custom_tail(ChunkId, name).value
+        id_tail = name
     chunks = [chunk for _name, chunk, _mtime_value in items]
     progress.show('create_pack', stage=True, count=len(items))
     made = await run_effector(chunks[0], effector(f'converter_pack_{part}'), chunks, {
         'names': [name for name, _chunk, _time in items], 'mtimes': [mtime for _n, _c, mtime in items],
-        'dirs': dirs, 'identifier': identifier})
+        'dirs': dirs, 'id_tail': id_tail})
     skipped = ('\n' + texts.text('skipped_links', names=', '.join(walk.skipped))) if walk.skipped else ''
     if target is None:
         return texts.text('created_feed', format=fmt, count=len(items), size=made.size) + skipped, made

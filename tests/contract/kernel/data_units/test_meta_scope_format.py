@@ -14,13 +14,14 @@ from kernel.entities.meta import (AREA_GLOBAL, DOOR_DETACHED, SCOPE_MARK, Meta, 
                                   split_value)
 from tests._support.frames import as_module
 from tests._support.messages import text as text_message
+from tests.contract.kernel.data_units._support import stored_pairs
 from tests.contract.kernel.data_units._support import UnitsContractCase
 
 KEY = 'compress.disable'
 
 
 def _records(meta, name=KEY):
-    for key, value in meta.all_pairs_raw():
+    for key, value in stored_pairs(meta):
         if key.name == name:
             return split_value(value)[2]
     return ()
@@ -45,7 +46,7 @@ class ReadsSeeTheValueOnlyTest(UnitsContractCase):
                 self.assertEqual(meta.values(), (2,))
                 self.assertEqual(len(_records(meta)), 1, 'запись скоупа на месте — её видит только ядро')
             self.assertEqual(meta.get(AREA_GLOBAL, KEY), 2, 'выход из скоупа оставляет число')
-            self.assertEqual(meta.all_pairs_raw()[0][1], 2, 'без записей — само значение, без списка')
+            self.assertEqual(stored_pairs(meta)[0][1], 2, 'без записей — само значение, без списка')
 
     def test_add_returns_the_previous_number_and_keeps_scope_records(self):
         self.make_units_kernel()
@@ -114,7 +115,7 @@ class ScopeRecordIsMarkedTest(UnitsContractCase):
         with as_module('guard'), meta.scope(AREA_GLOBAL, KEY, legit_across_epochs=True):
             with as_module('roles'):
                 meta.increment(AREA_GLOBAL, KEY)
-            raw = tuple((key.area, key.name, key.owner, value) for key, value in meta.all_pairs_raw())
+            raw = tuple((key.area, key.name, key.owner, value) for key, value in stored_pairs(meta))
         copy = Meta(DOOR_DETACHED)
         copy.restore_pairs_raw(raw)                         # снимок: ядро ввозит хранилище как есть
         self.assertEqual(len(_records(copy)), 1)

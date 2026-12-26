@@ -41,7 +41,7 @@ Write your script once with `write_file` in the temporary folder your role permi
   searches files by name or content. Use these on original files or an exported attachment in the feed.
 - Document tools take an attachment ID in `file_path`. For a workspace document, first call
   `read_file(path="reports/summary.docx", mode="attachment")`, then copy the returned full ID into `file_path`.
-  For an exported text attachment, use `open_attachment` with its ID or read it through its virtual file path.
+  For an exported text attachment, if granted, use `open_attachment` with its full attach_ reference or read it through its virtual file path.
 - `extract_tables` — table data; `extract_images` — the pictures inside. For PDF, `pages` selects the source pages.
   For Excel, select a sheet by name. Each result names the sheet and its cell range. For PowerPoint,
   select slides with `pages`. Each result names the slide and the table number on it. Use `format: csv`

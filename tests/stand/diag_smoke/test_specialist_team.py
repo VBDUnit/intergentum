@@ -44,7 +44,7 @@ class SpecialistTeamTest(SmokeStandCase):
     if "DOMAIN.CREATE" not in request:
         return {make!r}
     for line in request.splitlines():
-        if "attachment id=chunk_" in line and "{extension}" in line:
+        if "attach_" in line and "{extension}" in line:
             return "DOMAIN DONE"
     return "Missing the expected work product."
 

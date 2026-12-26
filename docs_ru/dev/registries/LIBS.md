@@ -39,7 +39,7 @@
 | fontgate | safe_shell | 0.4.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | patchlib | safe_shell | 0.2.1 | поставка patchlib 0.2.1 (23.10.2026) | ready | да |  |
 | path_access | safe_shell | 0.4.0 | оригинал — modules/files/lib/path_access | in_progress | да |  |
-| safeshell | safe_shell | 0.7.2 | поставка SafeShell 0.7.2 (13.11.2026): контекст прогона; снятие процесса при выгрузке | ready | да |  |
+| safeshell | safe_shell | 0.8.0 | https://github.com/VBDUnit/microshell | ready | да |  |
 | fontgate | typhon_heavy | 0.4.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | milieu_fs | typhon_heavy | 0.13.0 | https://github.com/VBDUnit/TyphonHeavy | ready | да | ДА |
 | path_access | typhon_heavy | 0.4.0 | оригинал — modules/files/lib/path_access | in_progress | да |  |

@@ -6,6 +6,7 @@
 
 Эталоны — данные канона: правка строителя меняет байты и требует вердикта архитектора.
 """
+from tests._support.chunk_records import recorded_chunk
 from kernel.entities.chunks import TextChunk
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from kernel.entities.identifiers import ChunkId, MessageId
@@ -20,11 +21,11 @@ BODY = bytes(range(64))
 
 
 def _text(text, identifier=CHUNK_ID):
-    return TextChunk(text, identifier=ChunkId(identifier))
+    return recorded_chunk(TextChunk(text), ChunkId(identifier))
 
 
 def _binary(body=BODY, hint='image/png', extension='png', identifier=CHUNK_ID_2):
-    return DetachedBinaryChunk(body, type_hint=hint, extension=extension, identifier=ChunkId(identifier))
+    return recorded_chunk(DetachedBinaryChunk(body, type_hint=hint, extension=extension), ChunkId(identifier))
 
 
 def _message(chunks, meta=False):

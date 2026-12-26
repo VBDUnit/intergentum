@@ -134,7 +134,7 @@ class KernelMultimodalManager(KernelSubsystem):
             raise TypeError(f'ожидается чанк стороны без ядра, получено {type(detached).__name__}')
         data = bytes(detached.try_read(0, detached.size))
         chunk = self._kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
-            data, type_hint=detached.type_hint, extension=detached.extension)
+            data, type_hint=detached.type_hint, extension=detached.extension, id_tail=detached.custom_tail)
         pairs = self._owned_pairs(detached, owner)
         if pairs:
             self._initialize(chunk, pairs)
@@ -151,9 +151,9 @@ class KernelMultimodalManager(KernelSubsystem):
         if pairs is None:
             return chunk
         if isinstance(chunk, TextChunk):
-            fresh = TextChunk(chunk.text, type_hint=chunk.type_hint, extension=chunk.extension)
+            fresh = TextChunk(chunk.text, type_hint=chunk.type_hint, extension=chunk.extension, id_tail=chunk.custom_tail)
         else:
-            fresh = BinaryChunk(chunk._block, chunk._blocks, type_hint=chunk.type_hint, extension=chunk.extension)
+            fresh = BinaryChunk(chunk._block, chunk._blocks, type_hint=chunk.type_hint, extension=chunk.extension, id_tail=chunk.custom_tail)
         self._initialize(fresh, pairs)
         return fresh
 
@@ -163,9 +163,12 @@ class KernelMultimodalManager(KernelSubsystem):
         `owner` у ключей, записанных телом эффектора (под ядром или под вызывающим); `None` — таких ключей нет."""
         writers = (KERNEL_IDENTITY, current_identity())
         pairs, changed = [], False
-        for key, value in source.meta.all_value_pairs_raw():
+        with acting_as_kernel_scope('multimodal.result_values'):
+            entries = source.meta._value_entries_raw()
+        for key, value, inherited in entries:
             key_owner = key.owner
-            if owner is not None and key.area != AREA_GLOBAL and key_owner in writers and key_owner != owner:
+            if (not inherited and owner is not None and key.area != AREA_GLOBAL
+                    and key_owner in writers and key_owner != owner):
                 key_owner, changed = owner, True
             pairs.append((key.area, key.name, key_owner, value))
         return tuple(pairs) if changed or isinstance(source, DetachedBinaryChunk) else None

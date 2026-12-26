@@ -257,7 +257,7 @@ class Transceiver:
                 before()
             await self._write(data)
         except BaseException:
-            for hold in holds:
+            for hold in holds or ():
                 hold.release()
             raise
 

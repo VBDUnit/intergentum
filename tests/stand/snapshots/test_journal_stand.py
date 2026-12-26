@@ -8,6 +8,11 @@
 Круги считаются мутациями, а не секундами: прогон — секунды, и не зависит от нагрузки машины."""
 import asyncio
 
+from kernel.entities.chunks import TextChunk
+from kernel.entities.message import Message
+from kernel.entities.meta import AREA_GLOBAL
+from tests.contract.kernel.snapshots._support import as_module
+
 from kernel.snapshots import BODIES_EMBED, BODIES_SKIP, FRAME_I, FRAME_P
 from tests.contract.kernel.snapshots._capture_world import CaptureWorldCase
 from tests.contract.kernel.snapshots._support import module_state
@@ -56,3 +61,40 @@ class JournalStandTest(CaptureWorldCase):
             frame.release()
             self.assertEqual((journal().entries, journal().weight), (0, 0), f'круг {tick}: оба забрали — журнал пуст')
         self.assert_no_warnings(kernel)
+
+    async def test_only_the_slow_reader_loses_a_stream_of_extensions(self):
+        kernel = self.make_snapshot_kernel(snapshot_journal_max_bytes=16384)
+        _, root = self.room(kernel)
+        ops = kernel.activities
+        with as_module('tester'):
+            original = TextChunk('start')
+            original.meta.set_many(AREA_GLOBAL, [('service_' + str(i), i) for i in range(100)])
+            mid = ops.kernel_add_message_atomic(root, Message((original,)))
+        fast, slow = [self.context(kernel, notifications=False) for _ in range(2)]
+        base = fast.capture_frame()
+        slow.capture_frame().release()
+        frames = []
+        for batch in range(24):
+            with as_module('tester'):
+                for index in range(16):
+                    ops.kernel_append_chunk_atomic(root, mid, TextChunk('x' * 16), concatenate=True)
+                    if batch % 6 == 0 and index == 7:
+                        chunk = ops.kernel_get_message_atomic(root, mid).chunks_non_atomic()[0]
+                        chunk.meta.set(AREA_GLOBAL, 'marker', batch)
+            frame = await fast.try_capture_p_frame_async() if batch % 2 else fast.try_capture_p_frame()
+            self.assertEqual(frame.kind, FRAME_P)
+            self.assertNotIn(b'service_', frame.bytes)
+            frames.append(frame)
+        self.assertIsNone(slow.try_capture_p_frame())
+        full = slow.capture_frame()
+        self.assertEqual(full.kind, FRAME_I)
+        for reader in (fast, slow):
+            self.release(kernel, reader)
+        for initial, tails in ((base, frames), (full, ())):
+            await self.load_world(kernel, initial, tails)
+            chunk = ops.kernel_get_message_atomic(root, mid).chunks_non_atomic()[0]
+            self.assertEqual(chunk.text, 'start' + 'x' * (16 * 16 * 24))
+            self.assertEqual(chunk.meta.get(AREA_GLOBAL, 'marker'), 18)
+            self.assertEqual(chunk.meta.size(), 101)
+        for frame in (base, *frames, full):
+            frame.release()

@@ -37,7 +37,8 @@ class MetaPublicApiTest(UnitsContractCase):
             names = sorted(key.name for key in meta.keys())
             self.assertEqual(names, ['g', 'n', 'state'])
             self.assertEqual(meta.find_visible('state'), (True, 'busy'))
-            self.assertEqual(sorted(key.name for key, _ in meta.all_pairs_raw()), ['g', 'n', 'state'])
+            with self.assertRaises(MetaAccessError):
+                meta.all_pairs_raw()
             self.assertEqual(meta.size(), 3)
         with as_module('b'):
             self.assertEqual(meta.get(AREA_SEMILOCAL, 'state'), 'busy')

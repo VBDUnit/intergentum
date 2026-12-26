@@ -12,7 +12,6 @@ import errno
 import unittest
 
 from kernel.acts import names as act_names
-from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.message import Message
 from sync.threads import run_blocking
 from tests._support import world
@@ -65,7 +64,7 @@ class FeedLoadTest(FilesStandCase):
         world.write_bytes(source, pattern)
         with as_module('tester'):          # тело под файлом — всегда холодное: синхронно не читается по построению
             chunk = await self.kernel.activities.kernel_create_binary_chunk_from_file_async(
-                source, extension='bin', identifier=new_identifier_with_custom_tail(ChunkId, 'big'))
+                source, extension='bin', id_tail='big')
             self.kernel.activities.kernel_add_message_atomic(self.root, Message((chunk,), author=self.root))
         self.assertIsNone(chunk.try_read(BIG // 2, 16))
 

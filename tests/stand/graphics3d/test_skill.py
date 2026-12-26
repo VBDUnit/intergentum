@@ -141,7 +141,7 @@ print("retained", round(piece.val().Volume()))
                               countersink='8 90', name='fasteners')),
         )
         for tool, arguments in steps:
-            answer = await self.call_from_feed(worker, tool, scene=scene.visible_name, **arguments)
+            answer = await self.call_from_feed(worker, tool, scene=scene.attachment_reference, **arguments)
             files = [chunk for chunk in answer.chunks if isinstance(chunk, BinaryChunk)]
             self.assertEqual(len(files), 2 if tool == 'cad_sketch' else 1, answer.chunks)
             if tool == 'cad_sketch':
@@ -158,28 +158,28 @@ print("retained", round(piece.val().Volume()))
         self.assertTrue(measure.closed)
         self.assertAlmostEqual(measure.volume, 3600 - 2 * (24 + 32 / 3) * math.pi, delta=2)
 
-        preview = await self.call_from_feed(worker, 'get_viewport_screenshot', scene=scene.visible_name,
+        preview = await self.call_from_feed(worker, 'get_viewport_screenshot', scene=scene.attachment_reference,
                                             views='sides', level='SURFACE', markup='true', max_size='320')
         frame, = [chunk for chunk in preview.chunks if isinstance(chunk, BinaryChunk)]
         self.assertEqual(frame.type_hint, 'image/bgra8')
         self.assertTrue(frame.meta.find_visible('images.raw')[0])
         self.assertTrue(frame.meta.find_visible('graphics3d.manifest')[1])
 
-        exported = await self.call_from_feed(worker, 'export_model', scene=scene.visible_name,
+        exported = await self.call_from_feed(worker, 'export_model', scene=scene.attachment_reference,
                                              object_name='plate', format='stl')
         self.assertTrue(any(isinstance(chunk, BinaryChunk) and chunk.visible_name.endswith('.stl')
                             for chunk in exported.chunks), exported.chunks)
 
-        exported = await self.call_from_feed(worker, 'export_model', scene=scene.visible_name,
+        exported = await self.call_from_feed(worker, 'export_model', scene=scene.attachment_reference,
                                              object_name='plate', format='sat', name='exchange')
         sat, = [chunk for chunk in exported.chunks if isinstance(chunk, BinaryChunk)]
         self.assertEqual(sat.visible_name, 'exchange.sat')
         self.assertEqual(sat.type_hint, 'model/x-sat')
-        self.assertFalse(self.allowed(worker, 'import_model', {'filepath': sat.visible_name}))
+        self.assertFalse(self.allowed(worker, 'import_model', {'filepath': sat.attachment_reference}))
 
         await self.wait_skill('threed-modeling')
         await self.call_from_feed(worker, 'load_skill', skill_name='threed-modeling')
-        imported = await self.call_from_feed(worker, 'import_model', filepath=sat.visible_name)
+        imported = await self.call_from_feed(worker, 'import_model', filepath=sat.attachment_reference)
         m3d, = [chunk for chunk in imported.chunks if isinstance(chunk, BinaryChunk)]
         reloaded = micro3d.decode_m3d(bytes(await m3d.read_all_async())).scene
         body, = [node for node in reloaded.iter_nodes() if isinstance(node.payload, micro3d.CADBody)]
@@ -209,7 +209,7 @@ print("retained", round(piece.val().Volume()))
             chunk = self.acts.kernel_create_binary_chunk_from_bytes_atomic(micro3d.encode_m3d(scene),
                                                                             type_hint='model/x-m3d', extension='m3d')
             self.acts.kernel_add_message_atomic(worker, Message((chunk,), author=worker))
-        answer = await self.call_from_feed(worker, 'render_scene', scene=chunk.visible_name, engine='WORKBENCH',
+        answer = await self.call_from_feed(worker, 'render_scene', scene=chunk.attachment_reference, engine='WORKBENCH',
                                           camera='"Detail, close", Cam', views='quad',
                                           resolution_x='64', resolution_y='40')
         frames = [chunk for chunk in answer.chunks if isinstance(chunk, BinaryChunk)]
@@ -222,7 +222,7 @@ print("retained", round(piece.val().Volume()))
             self.assertEqual(struct.unpack_from('>II', await frame.read_all_async(), 16), (64, 40))
 
         async def seeded_frame(seed):
-            rendered = await self.call_from_feed(worker, 'render_scene', scene=chunk.visible_name,
+            rendered = await self.call_from_feed(worker, 'render_scene', scene=chunk.attachment_reference,
                                                  engine='CYCLES', samples='1', camera='Cam',
                                                  resolution_x='32', resolution_y='24', seed=str(seed))
             image, = [part for part in rendered.chunks if isinstance(part, BinaryChunk)]

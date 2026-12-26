@@ -20,9 +20,9 @@
 from kernel.blocks.block import ByteBlock
 from kernel.blocks.model import (COLD, HOT, PLACEMENT_FOREIGN_FILE, PLACEMENT_IN_MEMORY, PLACEMENT_OWN_FILE,
                                  BodyLocation)
-from kernel.entities.identifiers import ChunkId, custom_tail
+from kernel.entities.identifiers import ChunkId, custom_tail, check_custom_tail, new_identifier_with_custom_tail
 from kernel.entities.lazy_id import lazy_identifier
-from kernel.entities.meta import DOOR_CHUNK, Meta
+from kernel.entities.meta import DOOR_CHUNK, MERGE_STRICT, Meta, _require_kernel_frame
 from sync.base import LEVEL_META
 from sync.collections_concurrent import ConcurrentDict
 from sync.mutable import MutableObject
@@ -50,10 +50,27 @@ class ChunkFrozenError(AttributeError):
     """Попытка изменить содержимое чанка: нужен новый чанк."""
 
 
-def binary_attachment_reference_value(name):
+def _reference_part(text):
+    """Буквы и цифры Unicode читаемы. Разделители списков, пробел и сам % кодируются байтами UTF-8."""
+    return ''.join(ch if ch.isalnum() or ch in '-._' else ''.join(f'%{byte:02X}' for byte in ch.encode('utf-8'))
+                   for ch in text)
+
+
+def attachment_reference(identifier, extension):
+    """Обратимое представление для текста вызова и заглушки снимка. Внутренний ID не меняется."""
+    head = identifier.value.partition('__')[0].removeprefix('chunk_')
+    tail = custom_tail(identifier)
+    suffix = '' if tail is None else '__' + _reference_part(tail)
+    return f'attach_{head}{suffix}.{_reference_part(extension)}'
+
+
+def attachment_reference_value(name):
     """Явная подпись или полная форма якорного ID. Кодированный хвост сохраняет исходный регистр."""
     if name.casefold().startswith(ATTACHMENT_ID_MARKER):
         return name[len(ATTACHMENT_ID_MARKER):].strip()
+    # Даже повреждённую явную ссылку нельзя интерпретировать как путь или буквальный текст.
+    if name.casefold().startswith('attach_'):
+        return name
     if not name.lower().startswith('chunk_') or '/' in name or '\\' in name:
         return None
     stem = name.partition('.')[0]
@@ -61,6 +78,10 @@ def binary_attachment_reference_value(name):
     if ChunkId.try_parse(head)[0]:
         return name
     return None
+
+
+# Старые читатели принимают и новую форму.
+binary_attachment_reference_value = attachment_reference_value
 
 
 def _check_extension(extension):
@@ -72,17 +93,18 @@ def _check_extension(extension):
 class Chunk(MutableObject):
     """Общие поля: ленивый идентификатор, подсказка типа, мета (единственная мутабельная часть), расширение."""
 
-    __slots__ = ('_id', '_type_hint', '_extension', '_meta', '_frozen', '__weakref__')
+    __slots__ = ('_id', '_id_tail', '_type_hint', '_extension', '_meta', '_frozen', '__weakref__')
 
-    def __init__(self, *, type_hint, extension, identifier):
+    def __init__(self, *, type_hint, extension, id_tail):
         if type(self) is Chunk:
             raise TypeError('Chunk абстрактен: создавай TextChunk или (функцией ядра) BinaryChunk')
         if type_hint is not None and not isinstance(type_hint, str):
             raise TypeError(f'подсказка типа — строка или None, получено {type(type_hint).__name__}')
-        if identifier is not None and not isinstance(identifier, ChunkId):
-            raise TypeError(f'идентификатор чанка — ChunkId, получено {type(identifier).__name__}')
+        if id_tail is not None:
+            check_custom_tail(id_tail)
         MutableObject.__init__(self)
-        object.__setattr__(self, '_id', identifier)
+        object.__setattr__(self, '_id', None)
+        object.__setattr__(self, '_id_tail', id_tail)
         object.__setattr__(self, '_type_hint', type_hint)
         object.__setattr__(self, '_extension', _check_extension(extension))
         object.__setattr__(self, '_meta', Meta(DOOR_CHUNK))
@@ -101,7 +123,27 @@ class Chunk(MutableObject):
 
     @property
     def id(self):
-        return lazy_identifier(self, ChunkId.generate)
+        return lazy_identifier(self, self._generate_id)
+
+    def _generate_id(self):
+        if self._id_tail is None:
+            return ChunkId.generate()
+        return new_identifier_with_custom_tail(ChunkId, self._id_tail)
+
+    def _restore_chunk_id(self, identifier, *, id_tail=None):
+        """Только для новой, ещё не опубликованной сущности при чтении структурной записи."""
+        _require_kernel_frame('_restore_chunk_id')
+        if self._id is not None or self._id_tail is not None:
+            raise ChunkFrozenError('идентификатор уже задан')
+        if identifier is None and id_tail is not None:
+            check_custom_tail(id_tail)
+            object.__setattr__(self, '_id_tail', id_tail)
+            return self
+        if not isinstance(identifier, ChunkId):
+            raise ChunkFrozenError('идентификатор восстанавливается один раз на свежем чанке')
+        object.__setattr__(self, '_id_tail', custom_tail(identifier))
+        object.__setattr__(self, '_id', identifier)
+        return self
 
     @property
     def identifier_generated(self):
@@ -109,13 +151,17 @@ class Chunk(MutableObject):
 
     @property
     def custom_tail(self):
-        return custom_tail(self.id)
+        return self._id_tail
 
     @property
     def visible_name(self):
         """Единая форма «как имя файла»: хвост + расширение либо полный идентификатор + расширение."""
-        tail = custom_tail(self.id)
+        tail = self.custom_tail
         return f'{tail if tail is not None else self.id.value}.{self._extension}'
+
+    @property
+    def attachment_reference(self):
+        return attachment_reference(self.id, self.extension)
 
     @property
     def diagnostic_name(self):
@@ -146,12 +192,12 @@ class TextChunk(Chunk):
 
     __slots__ = ('_text', '_caches')
 
-    def __init__(self, text, *, type_hint=None, extension=TEXT_EXTENSION, identifier=None):
+    def __init__(self, text, *, type_hint=None, extension=TEXT_EXTENSION, id_tail=None):
         if not isinstance(text, str):
             raise TypeError(f'текст чанка — строка, получено {type(text).__name__}')
         object.__setattr__(self, '_text', text)
         object.__setattr__(self, '_caches', None)
-        super().__init__(type_hint=type_hint, extension=extension, identifier=identifier)
+        super().__init__(type_hint=type_hint, extension=extension, id_tail=id_tail)
 
     @property
     def text(self):
@@ -167,17 +213,17 @@ class TextChunk(Chunk):
         return caches
 
 
-def _joins_run(first, chunk):
+def joins_run(first, chunk):
     """Текстовый чанк продолжает ряд склейки: та же подсказка типа и расширение, собственной меты нет (мета — данные,
     молча терять нельзя: чанк с метой начинает новый ряд и отдаёт мету только как первый)."""
     return (isinstance(chunk, TextChunk) and chunk.type_hint == first.type_hint
-            and chunk.extension == first.extension and not chunk.meta.all_pairs_raw())
+            and chunk.extension == first.extension and not chunk.meta._has_records())
 
 
 def concatenate_text_chunks(chunks):
     """Склеить соседние текстовые чанки (вердикт к отчёту 1.15б, вопрос 3): каждый ряд соседних текстовых чанков —
     один новый `TextChunk` с подсказкой, расширением и метой первого чанка ряда; бинарные, одиночные и чанки, не
-    продолжающие ряд (`_joins_run`), едут как есть, тем же объектом. Чистая функция: без замка, без событий — обёртка
+    продолжающие ряд (`joins_run`), едут как есть, тем же объектом. Чистая функция: без замка, без событий — обёртка
     для сообщения в ленте — `kernel_concatenate_text_chunks_atomic` менеджера активностей."""
     out, run = [], []
 
@@ -186,17 +232,13 @@ def concatenate_text_chunks(chunks):
             out.append(run[0])
         elif run:
             first = run[0]
-            # Рождённый id первого переходит склейке (ТЗ 1.15ж, пакет 6.24; вердикт 8.2): мета получателя по id не
-            # теряется; не рождённый — склейка родит свой лениво.
-            merged = TextChunk(''.join(chunk.text for chunk in run), type_hint=first.type_hint, extension=first.extension,
-                               identifier=first.id if first.identifier_generated else None)
-            pairs = first.meta.all_value_pairs_raw()      # скоупы остаются у первого чанка: склейка — новый словарь
-            if pairs:
-                merged.meta.initialize_raw(tuple((key.area, key.name, key.owner, value) for key, value in pairs))
+            merged = TextChunk(''.join(chunk.text for chunk in run), type_hint=first.type_hint,
+                               extension=first.extension, id_tail=first.custom_tail)
+            merged.meta._copy_from(first.meta, clear=True, on_owner_conflict=MERGE_STRICT, initialize=True)
             out.append(merged)
         run.clear()
     for chunk in chunks:
-        if isinstance(chunk, TextChunk) and (not run or _joins_run(run[0], chunk)):
+        if isinstance(chunk, TextChunk) and (not run or joins_run(run[0], chunk)):
             run.append(chunk)
             continue
         flush()
@@ -235,18 +277,13 @@ class BinaryChunk(_BodyReading, Chunk):
 
     __slots__ = ('_block', '_blocks')
 
-    def __init__(self, block, blocks, *, type_hint=None, extension=BINARY_EXTENSION, identifier=None):
+    def __init__(self, block, blocks, *, type_hint=None, extension=BINARY_EXTENSION, id_tail=None):
         if not isinstance(block, ByteBlock):
             raise TypeError('бинарный чанк рождается только функциями ядра над менеджером блоков: '
                             'kernel_create_binary_chunk_from_bytes_atomic / kernel_create_binary_chunk_from_file_async')
         object.__setattr__(self, '_block', block)
         object.__setattr__(self, '_blocks', blocks)
-        super().__init__(type_hint=type_hint, extension=extension, identifier=identifier)
-
-    @property
-    def attachment_reference(self):
-        """Полная ссылка для передачи бинарного вложения в текстовом вызове тула."""
-        return f'{self.id.value}.{self.extension}'
+        super().__init__(type_hint=type_hint, extension=extension, id_tail=id_tail)
 
     @property
     def size(self):

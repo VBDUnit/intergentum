@@ -17,7 +17,6 @@ import shutil
 import tempfile
 import unittest
 
-from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.message import Message
 from kernel.launch_config import LaunchConfiguration
 from tests._support.frames import as_module
@@ -63,7 +62,7 @@ class FeedPointsTest(ShellStandCase):
     def attach(self, activity_id, name, extension, data):
         with as_module('tester'):
             chunk = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
-                data, extension=extension, identifier=new_identifier_with_custom_tail(ChunkId, name))
+                data, extension=extension, id_tail=name)
             self.kernel.activities.kernel_add_message_atomic(activity_id, Message((chunk,), author=activity_id))
 
     async def call_as(self, agent, line, commands):

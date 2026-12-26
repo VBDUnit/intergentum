@@ -6,7 +6,6 @@
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
 from kernel.entities.chunks import BinaryChunk, TextChunk
-from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from tests.stand.images._support import ImagesStandCase
 
 SVG = b'<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10" fill="blue"/></svg>'
@@ -185,7 +184,7 @@ class ToolsStand(ImagesStandCase):
         png 8x6."""
         return self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
             data or self.lib.encode_png(self.frame()), type_hint=hint, extension=extension,
-            identifier=new_identifier_with_custom_tail(ChunkId, tail))
+            id_tail=tail)
 
     async def pixel(self, chunk, x=0, y=0):
         frame = (await self.image_of(chunk)).frames[0]

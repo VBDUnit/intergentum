@@ -12,7 +12,6 @@ from base64 import b64decode
 from unittest.mock import patch
 
 from kernel.entities.chunks import BinaryChunk
-from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from tests.stand.documents._support import DocumentsStandCase, rewrite_ooxml
 
 
@@ -82,9 +81,8 @@ def header_picture(docx, png, vector_target):
 class MediaStand(DocumentsStandCase):
     def attachment(self, data, name, hint):
         stem, extension = name.rsplit('.', 1)
-        identifier = new_identifier_with_custom_tail(ChunkId, stem)
         return self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
-            data, type_hint=hint, extension=extension, identifier=identifier)
+            data, type_hint=hint, extension=extension, id_tail=stem)
 
     def _png(self, data):
         microimg = importlib.import_module('modules.documents.lib.microimg')

@@ -146,7 +146,7 @@ async def import_model(filepath, scene=None, name=None, location=None, rotation=
     if target is not None:
         parameters['into'] = bytes(await target.read_all_async())
     made = await effector(f'decoder_model_{fmt.name}').invoke_async(chunk, parameters)
-    result = named(made, target_name or object_name)
+    result = named(made, target_name or object_name, previous=target)
     found, root = made.meta.find_visible(ROOT_KEY)
     lines = [texts.text('imported', file=filepath, object=root if found else object_name)]
     if target is not None:
@@ -158,7 +158,7 @@ async def merge_into(target, scene, other, object_name, place):
     """Сцена `.m3d` в другую сцену `.m3d` — шагом `merge` обработчика правки (объекты другой — под узлом с именем)."""
     made = await effector('processor_model_apply').invoke_async(
         target, {'steps': [dict(place, op='merge', data=bytes(await other.read_all_async()), name=object_name)]})
-    result = named(made, stem(target, scene))
+    result = named(made, stem(target, scene), previous=target)
     lines = [changed_text(scene)]
     return '\n'.join(lines + report_text(made)), result
 

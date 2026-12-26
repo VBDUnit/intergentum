@@ -210,14 +210,36 @@ class SnapshotReadTest(_BlocksMixin, SnapshotsAsyncContractCase):
             activities.kernel_append_chunk_atomic(left, edited_message, TextChunk(' дописан'), concatenate=True)
         edited = context.try_capture_p_frame()
         with as_module('tester'):
+            new = activities.kernel_get_message_atomic(left, edited_message).chunks_non_atomic()[0]
+            self.assertNotEqual(text.id, new.id)
             activities.kernel_remove_message_atomic(left, edited_message)
         removed = context.try_capture_p_frame()
         self.release(kernel, context)
         module = self.module(kernel)
         async with await module.kernel_open_snapshot_read_async(initial, (edited,)) as snapshot:
-            self.assertEqual((await snapshot.get_chunks_async((text.id,)))[text.id].status, 'ambiguous')
+            versions = await snapshot.get_chunks_async((text.id, new.id))
+            self.assertEqual(versions[text.id].chunk.text, text.text)
+            self.assertEqual(versions[new.id].chunk.text, text.text + ' дописан')
         async with await module.kernel_open_snapshot_read_async(initial, (edited, removed)) as snapshot:
             self.assertEqual((await snapshot.get_chunks_async((text.id,)))[text.id].chunk.text, 'исходный текст')
+
+    async def test_historical_same_id_with_conflicting_bodies_is_diagnosed(self):
+        from kernel.snapshots import SnapshotReferenceError
+        kernel = self.make_snapshot_kernel()
+        ident = builders.CHUNK_ID
+        texts = tuple(Record(fr.LABEL_TEXT_CHUNK, (1, ident, None, 'txt', text, fr.meta_record(())))
+                      for text in ('left', 'rite'))
+        message = Record(fr.LABEL_MESSAGE, (1, builders.MESSAGE_ID, 'none', None, builders.WHEN, 0,
+                                            fr.meta_record(()), texts))
+        old = _frame(FRAME_I, 1, None, builders._root(None, (message,)))
+        bodies = tuple(Record(fr.LABEL_BODY, (2, n, str(n), fr.BODY_PAYLOAD_BYTES, data))
+                       for n, data in enumerate((b'left', b'rite'), 1))
+        binary = _frame(FRAME_I, 1, None, *bodies, _feed((ident, 4, 1), (ident, 4, 2)))
+        for frame in (old, binary):
+            async with await self.module(kernel).kernel_open_snapshot_read_async(frame) as snapshot:
+                self.assertEqual((await snapshot.get_chunks_async((ident,)))[ident].status, 'ambiguous')
+            with self.assertRaises(SnapshotReferenceError):
+                await self.materialize(kernel, frame)
 
     async def test_file_is_opened_only_on_demand_and_ranges_are_verified_after_close(self):
         kernel = self.make_snapshot_kernel(block_header_size=64, block_hash_check=True, block_corrupted_reaction='warn')

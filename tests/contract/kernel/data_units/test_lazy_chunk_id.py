@@ -4,7 +4,6 @@
 вставкой (ТЗ 1.15ж, пакет 6.8; вердикт 7.3(а); арх 010 «склейка и id» — заменяет прежнее правило F-13 «укладка id не
 трогает»): у чанка в ленте id есть всегда, репортёр меты и снимки его не рождают."""
 from kernel.entities.chunks import TextChunk
-from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.message import Message
 from tests.contract.kernel.data_units._support import UnitsContractCase, as_module
 
@@ -27,7 +26,7 @@ class LazyChunkIdTest(UnitsContractCase):
         acts = kernel.activities
         _, root = self.room(kernel)
         plain = TextChunk('plain')
-        named = TextChunk('named', identifier=new_identifier_with_custom_tail(ChunkId, 'report'))
+        named = TextChunk('named', id_tail='report')
         with as_module('a'):
             message_id = acts.kernel_add_message_atomic(root, Message((plain, named)))
             stored = acts.kernel_get_message_atomic(root, message_id).chunks_non_atomic()

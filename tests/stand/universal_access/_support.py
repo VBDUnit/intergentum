@@ -122,11 +122,10 @@ class AccessStandCase(ToolsAsyncContractCase):
 
     def attach(self, agent, data, name, extension, hint=None):
         """Вложение беседы: бинарный чанк с видимым именем `name.extension` в ленте агента."""
-        from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
         acts = self.kernel.activities
         with as_module('tester'):
             chunk = acts.kernel_create_binary_chunk_from_bytes_atomic(
-                data, type_hint=hint, extension=extension, identifier=new_identifier_with_custom_tail(ChunkId, name))
+                data, type_hint=hint, extension=extension, id_tail=name)
             acts.kernel_add_message_atomic(agent, Message((TextChunk('attachment'), chunk), author=self.root))
         return chunk
 

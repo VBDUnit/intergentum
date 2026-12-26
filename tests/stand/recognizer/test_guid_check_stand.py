@@ -12,7 +12,6 @@ import json
 import os
 import shutil
 
-from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.tools.model import ToolArgument
@@ -205,15 +204,14 @@ class RepeatAsksTest(WithLoopGuardCase):
         attachment_message = None
         for count, data in enumerate((b'original', b'corrected'), 1):
             with as_module(TESTER):
-                identifier = new_identifier_with_custom_tail(ChunkId, 'report')
-                chunk = self.acts.kernel_create_binary_chunk_from_bytes_atomic(data, identifier=identifier)
+                chunk = self.acts.kernel_create_binary_chunk_from_bytes_atomic(data, id_tail='report')
                 attachment = Message((chunk,), author=self.root)
                 if attachment_message is None:
                     attachment_message = self.acts.kernel_add_message_atomic(self.agent_id, attachment)
                 else:
                     self.acts.kernel_replace_message_content_atomic(self.agent_id, attachment_message, attachment,
                                                                     'keep_meta')
-            identifiers.append(identifier)
+            identifiers.append(chunk.id)
             self.say(self.agent_id, call.format(chunk.attachment_reference))
             await self.ran(count)
         self.assertEqual(self.started, identifiers)

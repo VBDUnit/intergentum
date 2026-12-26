@@ -515,7 +515,7 @@ class WorldChannel:
                 # До постановки в очередь: подтверждение получателя не должно застать скоупы незарегистрированными.
                 self._manager.hold_bodies(message.id.value, holds, self)
         except BaseException:
-            for hold in holds:
+            for hold in holds or ():
                 hold.release()
             raise
         self._outgoing.enqueue(data)

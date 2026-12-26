@@ -32,7 +32,7 @@ export function applyFeedPack(s, f) {
     if (!msg || msg.sgen !== t.sgen) continue;
     const chunks = msg.chunks.slice(0, t.from);
     t.chunks.forEach((c, k) => {
-      if (c.kind === 'text-tail') chunks.push({ ...msg.chunks[t.from + k], text: msg.chunks[t.from + k].text + c.text });
+      if (c.kind === 'text-tail') chunks.push({ ...msg.chunks[t.from + k], id: c.id ?? msg.chunks[t.from + k].id, text: msg.chunks[t.from + k].text + c.text });
       else chunks.push(c);
     });
     msg.chunks = chunks;

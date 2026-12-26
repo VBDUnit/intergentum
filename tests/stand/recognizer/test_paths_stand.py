@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Автозамена путей: история, штатные права и слоты, закрытие подготовки при восстановлении."""
+from tests._support.chunk_records import recorded_chunk
 import json
 
 from kernel.entities.chunks import TextChunk
-from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
+from kernel.entities.identifiers import ChunkId
 from kernel.entities.message import Message
 from tests.stand.recognizer._support import A, RecognizerStandCase, as_module, TESTER
 
@@ -38,9 +39,8 @@ class PathsTest(RecognizerStandCase):
 
     def attach(self, stem):
         with as_module(TESTER):
-            identifier = new_identifier_with_custom_tail(ChunkId, stem)
             chunk = self.acts.kernel_create_binary_chunk_from_bytes_atomic(b'image', extension='jpg',
-                                                                           identifier=identifier)
+                                                                           id_tail=stem)
             self.acts.kernel_add_message_atomic(self.agent_id, Message((chunk,), author=self.root))
         return chunk
 
@@ -51,9 +51,9 @@ class PathsTest(RecognizerStandCase):
     async def test_kernel_printed_chunks_roundtrip_with_exact_bytes(self):
         with as_module(TESTER):
             sources = [self.acts.kernel_create_binary_chunk_from_bytes_atomic(
-                data, extension='bin', identifier=new_identifier_with_custom_tail(ChunkId, 'sample'))
+                data, extension='bin', id_tail='sample')
                 for data in (b'first', b'second')]
-            note = TextChunk('text content', identifier=new_identifier_with_custom_tail(ChunkId, 'notes'))
+            note = TextChunk('text content', id_tail='notes')
             message_id = self.acts.kernel_add_message_atomic(self.agent_id, Message((*sources, note), author=self.root))
             message = next(m for m in self.feed(self.agent_id) if m.id == message_id)
             first, second, note = message.chunks
@@ -67,6 +67,28 @@ class PathsTest(RecognizerStandCase):
                          [b'second', b'first', b'second'])
         self.assertEqual(received[1].text, 'text content')
         self.assertFalse(self.reads())
+
+    async def test_only_exact_name_suggestions_and_repeated_unicode_references(self):
+        name = "План 1.2,;%'"
+        one, two = TextChunk('one', id_tail=name), TextChunk('two', id_tail=name)
+        near = TextChunk('near', id_tail='Супер' + name)
+        forbidden = TextChunk('hidden', id_tail=name)
+        with as_module(TESTER):
+            self.acts.kernel_add_message_atomic(self.agent_id, Message((one, near, two, one), author=self.root))
+            self.acts.kernel_add_message_atomic(self.root, Message((forbidden,)))
+        self.structured([one.visible_name.swapcase()])
+        answer = self.text_of(self.calls()[-1])
+        self.assertIn('__План%201.2%2C%3B%25%27.txt', one.attachment_reference)
+        self.assertEqual(answer.count(one.attachment_reference), 1)
+        self.assertEqual(answer.count(two.attachment_reference), 1)
+        self.assertLess(answer.index(one.attachment_reference), answer.index(two.attachment_reference))
+        self.assertNotIn(near.attachment_reference, answer)
+        self.assertNotIn(forbidden.attachment_reference, answer)
+        self.assertFalse(self.got)
+        self.assertFalse(self.reads())
+        self.structured([one.attachment_reference, two.attachment_reference, one.attachment_reference])
+        self.assertTrue(await self.wait_for(lambda: bool(self.got)))
+        self.assertEqual(self.got[0]['files'], (one, two, one))
 
     async def test_full_ids_and_marker_preserve_order_and_bytes(self):
         image = self.attach('image')
@@ -108,8 +130,8 @@ class PathsTest(RecognizerStandCase):
     def test_distinct_canonical_ids_with_the_same_spelling_refuse(self):
         head = ChunkId.generate().value
         with as_module(TESTER):
-            chunks = tuple(self.acts.kernel_create_binary_chunk_from_bytes_atomic(
-                data, extension='bin', identifier=ChunkId(head + '__' + suffix))
+            chunks = tuple(recorded_chunk(self.acts.kernel_create_binary_chunk_from_bytes_atomic(
+                data, extension='bin'), ChunkId(head + '__' + suffix))
                 for suffix, data in (('QUFB', b'one'), ('QUFb', b'two')))
             self.acts.kernel_add_message_atomic(self.agent_id, Message(chunks, author=self.root))
         self.structured(['a literal', f'{chunks[0].id.value}.bin'])
@@ -163,8 +185,8 @@ class PathsTest(RecognizerStandCase):
         self.assertTrue(await self.wait_for(lambda: bool(self.got)))
         self.assertEqual(self.got[0]['files'], (text,))
         self.structured('attachment id=' + text.visible_name)
-        self.assertIn('full attachment ID', self.text_of(self.calls()[-1]))
-        self.assertEqual(len(self.got), 1)
+        self.assertTrue(await self.wait_for(lambda: len(self.got) == 2))
+        self.assertEqual(self.got[1]['files'], (text,))
         self.assertFalse(self.reads())
 
     async def test_explicit_text_boundaries_and_mixed_read(self):

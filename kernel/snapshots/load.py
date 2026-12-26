@@ -249,9 +249,13 @@ class SnapshotLoader:
                 label, fields = entry.label, entry.fields
                 if label == fr.LABEL_ACTIVITY_CREATED:
                     if fields[0].identifier == owner:
+                        if entry.returning:
+                            activities.kernel_pour_returning_chunks_atomic(entry.returning)
                         activities.kernel_replace_mirror_feed_atomic(shell_id, tuple(fields[0].messages or ()))
                 elif label in TAIL_MESSAGE_LABELS:
                     if fields[0] == owner:
+                        if entry.returning:
+                            activities.kernel_pour_returning_chunks_atomic(entry.returning)
                         self._replay_message(shell_id, label, fields)
                 elif label in (fr.LABEL_META_SET, fr.LABEL_META_DELETED) and fields[0] in (CARRIER_MESSAGE,
                                                                                          CARRIER_CHUNK):
@@ -515,6 +519,8 @@ class SnapshotLoader:
                     created = fields[0]
                     if created.identifier in self._poured_set:
                         continue                     # корневая локальной комнаты влита парой с комнатой — её запись за ней
+                    if entry.returning:
+                        activities.kernel_pour_returning_chunks_atomic(entry.returning)
                     self._classify((created,), allow_identity=self._params.mode == LOAD_ADD,
                                    free_after_clear=self._params.mode == LOAD_REPLACE)
                     if created.kind == ROOM and created.isolation == ISOLATION_LOCAL:
@@ -527,6 +533,8 @@ class SnapshotLoader:
                         activities.kernel_finish_activity_atomic(fields[0])
                 elif label in TAIL_MESSAGE_LABELS:
                     if self._tail_applies(fields[0]):
+                        if entry.returning:
+                            activities.kernel_pour_returning_chunks_atomic(entry.returning)
                         self._replay_message(fields[0], label, fields)
                 elif label in (fr.LABEL_META_SET, fr.LABEL_META_DELETED):
                     self._replay_meta(label == fr.LABEL_META_DELETED, *fields)
@@ -552,7 +560,8 @@ class SnapshotLoader:
             for chunk in fields[2]:
                 activities.kernel_append_chunk_atomic(target_id, fields[1], chunk)
         elif label == fr.LABEL_MESSAGE_TEXT_EXTENDED:
-            activities.kernel_pour_text_extension_atomic(target_id, fields[1], fields[2], fields[3], fields[4], fields[6])
+            activities.kernel_pour_text_extension_atomic(target_id, fields[1], fields[2], fields[3], fields[4], fields[6],
+                                                        alias=self._world.chunk_aliases.get(fields[3].value))
 
     def _with_root(self, room):
         """Локальная комната из хвоста: её корневая рождена тем же окном, хвост несёт обе записи — пара вливается

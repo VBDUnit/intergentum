@@ -14,7 +14,7 @@ from kernel.acts.results import DirEntry, FileInfo, LINK_KIND_DIR, LINK_KIND_FIL
 from kernel.activities.errors import ActivityNotFoundError, MessageNotFoundError
 from kernel.entities.chunks import BinaryChunk
 from kernel.entities.identifiers import (
-    AgentActivityId, ChunkId, Identifier, ToolActivityId, check_custom_tail, new_identifier_with_custom_tail,
+    AgentActivityId, Identifier, ToolActivityId, check_custom_tail,
 )
 from kernel.entities.message import Message, MessageNotInFeedError
 from kernel.entities.meta import AREA_GLOBAL
@@ -163,6 +163,40 @@ def _iter_files(place, activity, messages, name=None):
             yield Found(activity, message, index, chunk, generation, filename)
 
 
+class _Projection:
+    """Резервируем выданные имена до исчезновения ленты. Объекты и байты здесь не удерживаются."""
+
+    def __init__(self):
+        self.by_id = {}
+        self.used = {DRAFT_DIR}
+        self.next_number = {}
+
+    def bind(self, identifier, name, extension, originals):
+        if identifier in self.by_id:
+            return self.by_id[identifier]
+        candidate = name
+        if name in self.used:
+            ext = '' if extension == MISSING_EXTENSION else '.' + extension
+            stem = name.removesuffix(ext)
+            number = self.next_number.get(name, 2)
+            while True:
+                candidate = f'{stem} ({number}){ext}'
+                number += 1
+                if candidate not in self.used and candidate not in originals:
+                    break
+            self.next_number[name] = number
+        self.used.add(candidate)
+        self.by_id[identifier] = candidate
+        return candidate
+
+
+def _live(activity, path):
+    try:
+        return state.CTX.kernel_get_activity_atomic(activity)
+    except ActivityNotFoundError:
+        raise os_errors.not_found(path) from None
+
+
 def visible_files(place, activity, messages=None):
     if messages is None:
         messages = _messages(activity, place.path)
@@ -170,29 +204,29 @@ def visible_files(place, activity, messages=None):
     if place.draft:
         yield from files
         return
-    # Assign in feed order: later messages cannot take a filename already given to a script.
-    seen = {DRAFT_DIR}
+    live = _live(activity, place.path)
+    # Несколько вхождений X образуют один файл. Удаление одного не прячет остальные.
+    unique = {}
     for found in files:
-        if found.name in seen:
-            ext = '' if found.chunk.extension == MISSING_EXTENSION else '.' + found.chunk.extension
-            stem = found.name.removesuffix(ext) if ext else found.name
-            number = 2
-            while (alias := f'{stem} ({number}){ext}') in seen:
-                number += 1
-            found = dataclasses.replace(found, name=alias)
-        seen.add(found.name)
-        yield found
+        unique.setdefault(found.chunk.id, found)
+    originals = {found.name for found in unique.values()}
+    with state.FEED_NAMES_LOCK.held(state.alive):
+        projection = state.FEED_NAMES.setdefault(live, _Projection())
+        names = [projection.bind(identifier, found.name, found.chunk.extension, originals)
+                 for identifier, found in unique.items()]
+    for found, name in zip(unique.values(), names, strict=True):
+        yield found if found.name == name else dataclasses.replace(found, name=name)
 
 
 def find(place, activity, messages=None):
-    if messages is None:
-        messages = _messages(activity, place.path)
-    if not place.draft:
-        if place.name == DRAFT_DIR:
-            return None
-        if ' (' in place.name:
-            return next((found for found in visible_files(place, activity, messages) if found.name == place.name), None)
-    return next(_iter_files(place, activity, messages, place.name), None)
+    return next((found for found in visible_files(place, activity, messages) if found.name == place.name), None)
+
+
+def _reserved(place, activity):
+    live = _live(activity, place.path)
+    with state.FEED_NAMES_LOCK.held(state.alive):
+        projection = state.FEED_NAMES.get(live)
+        return projection is not None and place.name in projection.used
 
 
 def require(place, *, current=None):
@@ -377,21 +411,19 @@ def _split_name(name, path):
 
 
 def chunk_identifier(name, path):
-    """Имя файла → (идентификатор чанка с хвостом из имени, расширение); имя, негодное в хвост, — `EINVAL`."""
+    """Имя файла → (авторский хвост, расширение); имя, негодное в хвост, — `EINVAL`."""
     stem, extension = _split_name(name, path)
     try:
         check_custom_tail(stem)     # запреты хвоста ядра (арх 005): `__`, символ, длина, одни точки — имя не годится
     except ValueError:
         raise os_errors.invalid(path) from None
-    # Имя годно — рождение id ничем не прикрыто: отказ здесь — поломка ядра, она должна быть громкой, а не «EINVAL».
-    return new_identifier_with_custom_tail(ChunkId, stem), extension
+    return stem, extension
 
 
 def _new_file(place, data, author):
-    identifier, extension = chunk_identifier(place.name, place.path)
-    if place.draft:
-        identifier = ChunkId.generate()
-    chunk = state.CTX.kernel_create_binary_chunk_from_bytes_atomic(data, extension=extension, identifier=identifier)
+    tail, extension = chunk_identifier(place.name, place.path)
+    chunk = state.CTX.kernel_create_binary_chunk_from_bytes_atomic(
+        data, extension=extension, id_tail=None if place.draft else tail)
     message = Message((chunk,), author=author)
     if place.draft:
         message.meta.set_many(AREA_GLOBAL, [(DRAFT_KEY, place.name), (NO_FORWARD_KEY, True)])
@@ -453,6 +485,8 @@ def write(place, data, overwrite=True):
                 if replace_body(place, found, data):
                     return len(data)
                 continue
+            if not place.draft and _reserved(place, activity):
+                raise os_errors.exists(place.path)
             if message is None:
                 message = _new_file(place, data, activity)
             if ctx.kernel_cas_add_message_atomic(generation, activity, message):

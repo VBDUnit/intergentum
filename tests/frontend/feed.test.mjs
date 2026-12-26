@@ -4,7 +4,7 @@
 // Зеркало — подделка, которая ведёт себя как mirror.applyFeed (полная лента, дельта: изменённые, хвосты, порядок).
 // Запуск: node tests/frontend/feed.test.mjs
 import { createFeedModel, REVEAL_MS } from '../../modules/gui/frontend/src/views/feed/feed-model.js';
-import { isServiceMessage, toLibMessage, THINK_OPEN, THINK_CLOSE, FOLD_OPEN, FOLD_CLOSE, answerToolOf, CONTENT_TYPE } from '../../modules/gui/frontend/src/views/feed/chunks.js';
+import { attachmentReference, isServiceMessage, toLibMessage, THINK_OPEN, THINK_CLOSE, FOLD_OPEN, FOLD_CLOSE, answerToolOf, CONTENT_TYPE } from '../../modules/gui/frontend/src/views/feed/chunks.js';
 import { AUTHOR } from '../../modules/gui/frontend/src/world/world.js';
 import { createFeedState, applyFeedPack } from '../../modules/gui/frontend/src/mirror/feed-state.js';
 import { createCore } from '../../modules/gui/frontend/src/world/core.js';
@@ -12,6 +12,20 @@ import { KIND } from '../../modules/gui/frontend/src/world/world.js';
 
 let failed = 0;
 const check = (cond, what, detail) => { if (!cond) { failed++; console.log('FAIL', what, detail ?? ''); } else console.log('ok  ', what); };
+
+// Хвост текста меняет и ID, даже если длина не выросла.
+{
+  const state = createFeedState('root');
+  const msg = { slot: 1, sgen: 2, id: 'm', chunks: [{ id: 'chunk_a', kind: 'text', text: 'a', ext: 'txt' }] };
+  applyFeedPack(state, { full: true, order: [1], msgs: [msg] });
+  for (const [id, text] of [['chunk_b', 'b'], ['chunk_c', '']]) {
+    applyFeedPack(state, { msgs: [], tails: [{ slot: 1, sgen: 2, from: 0, chunks: [{ kind: 'text-tail', id, text }] }] });
+    check(msg.chunks[0].id === id && msg.chunks[0].text === 'ab', 'открытая лента приняла ' + id);
+  }
+  const tail = btoa(String.fromCharCode(...new TextEncoder().encode('План 1.2,; %'))).replaceAll('=', '');
+  check(attachmentReference('chunk_head__' + tail, 'txt') === 'attach_head__План%201.2%2C%3B%20%25.txt',
+    'обратимая ссылка на вложение в ленте');
+}
 
 // --- подделка зеркала -------------------------------------------------------------------------------------------
 function fakeMirror() {

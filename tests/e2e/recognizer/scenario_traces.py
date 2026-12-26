@@ -287,11 +287,10 @@ class FinishTaskAttachmentsE2ETest(InferenceStandCase):
         return None                                      # пересылка настоящая
 
     async def test_named_but_not_attached_then_attached(self):
-        from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
         right = Message((TextChunk(self.RIGHT),), author=self.root)
         with as_module('tester'):
             right.meta.set(AREA_GLOBAL, 'type', 'tool')
-        deck = TextChunk('слайды', identifier=new_identifier_with_custom_tail(ChunkId, 'deck'))
+        deck = TextChunk('слайды', id_tail='deck')
         self.assertEqual(deck.visible_name, 'deck.txt')
         agent = self.agent(start_messages=(right, Message((deck,), author=self.root),
                                            Message((TextChunk('сделай презентацию'),), author=self.root)))
@@ -321,7 +320,6 @@ class FinishTaskSourcesE2ETest(InferenceStandCase):
         return None
 
     async def finish_with_role(self, role):
-        from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
         from kernel.lib import yaml
 
         text = world.read_text(os.path.join(ROOT, 'modules', 'roles', '.roles', f'{role}.md'))
@@ -331,9 +329,9 @@ class FinishTaskSourcesE2ETest(InferenceStandCase):
         with as_module('tester'):
             right.meta.set(AREA_GLOBAL, 'type', 'tool')
             archive = self.acts.kernel_create_binary_chunk_from_bytes_atomic(
-                b'archive', extension='rar', identifier=new_identifier_with_custom_tail(ChunkId, 'архив'))
+                b'archive', extension='rar', id_tail='архив')
             deck = self.acts.kernel_create_binary_chunk_from_bytes_atomic(
-                b'deck', extension='pptx', identifier=new_identifier_with_custom_tail(ChunkId, 'deck'))
+                b'deck', extension='pptx', id_tail='deck')
         agent = self.agent(start_messages=(right, Message((archive, deck), author=self.root)))
         exists = self.acts.kernel_activity_exists_atomic
         if not await self.wait_for(lambda: not exists(agent), TRACE_SECONDS):

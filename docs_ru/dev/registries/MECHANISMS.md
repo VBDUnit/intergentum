@@ -252,6 +252,8 @@
 | `find_repetition` | `kernel/lib/repetition.py` | Самый длинный периодический суффикс с периодом ≥ `min_period` и ≥ `min_repeats` полных повторов, или `None`. |
 | `settings_dir_for` | `kernel/lib/settings_dir.py` | Папка настроек для `platform` (значение `sys.platform`), окружения `environ`, домашней папки `home` (`None` — |
 | `merge_settings` | `kernel/lib/settings_merge.py` | — |
+| `dotted_key` | `kernel/lib/settings_path.py` | — |
+| `split_key` | `kernel/lib/settings_path.py` | — |
 | `split_text` | `kernel/lib/settings_text.py` | Байты файла → `(текст, bom, newline)`: текст без BOM и с переводами `\n`; стиль — по первому переводу строки |
 | `join_text` | `kernel/lib/settings_text.py` | Текст с переводами `\n` → байты файла в прежнем виде: BOM и стиль переводов строк как были. |
 | `toml_error_line` | `kernel/lib/settings_text.py` | Номер строки из ошибки `tomllib` («… (at line 2, column 12)»), либо `None`. |

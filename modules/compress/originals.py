@@ -2,10 +2,9 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Сохранение бинарных оригиналов в раскладке успешного сжатия ленты."""
 import itertools
-import re
 
 from kernel.entities.chunks import BinaryChunk
-from kernel.entities.identifiers import ChunkId, Identifier, custom_tail
+from kernel.entities.identifiers import Identifier
 from kernel.entities.message import ChunkStub, Message
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 
@@ -17,8 +16,6 @@ DRAFT = 'files.draft'
 IMPORT = 'import'
 NO_FORWARD = 'no_forward'
 HIDDEN = 'inference.hidden'
-MISSING_EXTENSION = '__missing_extension__'
-NUMBERED = re.compile(r' \((?:[2-9]|[1-9][0-9]+)\)(?=\.|$)')
 
 
 def _globals(pairs):
@@ -107,75 +104,6 @@ def _contents(layout, live):
             yield chunks, _globals(source.meta), source_message(source)
 
 
-def _file_name(chunk):
-    # Договор файловой проекции лент о файлах без расширения.
-    if chunk.extension == MISSING_EXTENSION:
-        return custom_tail(chunk.id) or chunk.id.value
-    return chunk.visible_name
-
-
-def _names(live):
-    names = set()
-    files = set()
-    ids = set()
-    for source in live.values():
-        draft = DRAFT in _globals(source.meta)
-        for chunk in source.chunks:
-            if not isinstance(chunk, ChunkStub):
-                continue
-            names.add(chunk.visible_name)
-            ids.add(chunk.id)
-            if not draft:
-                files.add(_file_name(chunk))
-    # Каталог temp занимает одно имя. Файл temp проецируется под первым свободным псевдонимом.
-    if 'temp' in files:
-        suffix = 2
-        while f'temp ({suffix})' in files:
-            suffix += 1
-        files.add(f'temp ({suffix})')
-    return names | files, ids
-
-
-def _reserve_names(ctx, layout, live, original_objects, archived):
-    """Ядро правит сохраняемые сообщения до вставки архива. Производные заранее уступают имена оригиналам."""
-    names, ids = _names(live)
-    families = names | {name[:match.start()] + name[match.end():]
-                        for name in names for match in NUMBERED.finditer(name)}
-    renamed = {}
-    archived_ids = {chunk.id for chunk in archived}
-
-    def rename(chunk, current):
-        if id(chunk) in original_objects and (chunk.id not in archived_ids or current):
-            return chunk
-        if chunk.id not in ids and not any(name in families for name in (chunk.visible_name, _file_name(chunk))):
-            return chunk
-        if id(chunk) not in renamed:
-            replacement = ctx.kernel_copy_chunk_atomic(chunk, identifier=ChunkId.generate())
-            while replacement.visible_name in names or _file_name(replacement) in names or replacement.id in ids:
-                replacement = ctx.kernel_copy_chunk_atomic(chunk, identifier=ChunkId.generate())
-            renamed[id(chunk)] = replacement
-        return renamed[id(chunk)]
-
-    for item in layout:
-        if isinstance(item, tuple):
-            message_id, chunks = item
-            # На своём месте исходный чанк сохраняет имя при правке содержимого сообщения.
-            current = {chunk.id for chunk in live[message_id].chunks}
-            yield message_id, tuple(rename(chunk, chunk.id in current and id(chunk) in original_objects)
-                                    for chunk in chunks)
-        elif isinstance(item, Message):
-            chunks = tuple(rename(chunk, False) for chunk in item.chunks_non_atomic())
-            if any(left is not right for left, right in zip(chunks, item.chunks_non_atomic())):
-                replacement = Message(chunks, author=item.author, identifier=item.id)
-                for key, value in item.meta.pairs():
-                    replacement.meta.set(key.area, key.name, value)
-                yield replacement
-            else:
-                yield item
-        else:
-            yield item
-
-
 def preserve(ctx, frozen, excluded, layout, snapshot):
     """Достраивает итоговую раскладку по разнице между замороженным входом и живыми размещениями."""
     live = {message.id: message for message in snapshot.messages}
@@ -197,7 +125,6 @@ def preserve(ctx, frozen, excluded, layout, snapshot):
                  if isinstance(chunk, ChunkStub) or (isinstance(chunk, BinaryChunk) and id(chunk) in original_objects)}
 
     archives = []
-    archived = []
     for source in inputs.values():
         values = _globals(source.meta)
         origin = source_message(source)
@@ -215,7 +142,6 @@ def preserve(ctx, frozen, excluded, layout, snapshot):
             first = False
         kept = {IMPORT: values[IMPORT]} if IMPORT in values else {}
         kept.update({HIDDEN: True, 'compress.disable': 1})
-        archived.extend(missing)
         if draft:
             archives.append(_new_message(source, (missing[0],), {**kept, DRAFT: values[DRAFT]}, origin,
                                          archive=True))
@@ -227,4 +153,4 @@ def preserve(ctx, frozen, excluded, layout, snapshot):
         for message in archives:
             info = message.meta.get(AREA_SEMILOCAL, INFO)
             message.meta.set_many(AREA_SEMILOCAL, [(MARK, True), (INFO, {**info, 'batch': batch})])
-    return archives + list(_reserve_names(ctx, planned, live, original_objects, archived))
+    return archives + planned

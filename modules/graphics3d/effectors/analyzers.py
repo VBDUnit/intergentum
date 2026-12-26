@@ -6,7 +6,7 @@
   ответ «подсказка, расширения» или отказ `{'value': None}`; любой бинарный чанк. Синхронно решает по шапке; там, где
   шапки мало (glTF JSON, текстовый `.m3d`, 3MF), — честный отказ синхронной попытки, асинхронное тело дочитывает.
   Отвечает и за EXR / HDR (их кодеки — у этого модуля до переезда в картинки).
-- `analyzer_model_version_key` — ключ группы версий одной сцены для сжатия: видимое имя без приписки ядра ` (N)`.
+- `analyzer_model_version_key` — ключ группы версий одной сцены для сжатия: идентификатор исходной сцены.
 - `get_<подсказка>_tokens` — грубая цена в контексте (навык content-modules §6): у сцены — плашка файла плюс «первый
   взгляд» фиксированного размера (картинка видов или ASCII-виды — большее: анализатор не знает, какую модель кормят;
   не растёт с треугольниками); у EXR / HDR — площадь по шапке, не больше предела, на пиксели токена."""
@@ -46,22 +46,15 @@ class IsContentAsyncSession(AsyncSingleShotSession):
         return answer(await measure.recognize_async(input))
 
 
-def version_key(visible_name):
-    """Ключ группы версий одной сцены (вторая ступень отбора сжатия, `except_latest_by`; решение владельца 05.11):
-    видимое имя без приписки ядра ` (N)` перед расширением — «scene (3).m3d» → «scene.m3d» (канон 005: коллизия имён
-    в ленте — приписка ` (2)`, ` (3)`… к хвосту). Номер не считается: «последний» в группе — по положению в наборе."""
-    stem, dot, extension = visible_name.rpartition('.')
-    if not dot:
-        stem, extension = visible_name, ''
-    head, mark, tail = stem.rpartition(' (')
-    if mark and tail.endswith(')') and tail[:-1].isdigit() and head:
-        stem = head
-    return f'{stem}.{extension}' if dot else stem
+def version_key(chunk):
+    """Имя не задаёт родство. У независимой сцены своя линия, даже если имя повторяется."""
+    found, lineage = chunk.meta.find_visible('graphics3d.version_root')
+    return lineage if found else chunk.id.value
 
 
 class VersionKeySession(SingleShotSession):
     def process(self, input, parameters):
-        return {'value': version_key(input.visible_name)}
+        return {'value': version_key(input)}
 
 
 def scene_tokens(parameters):

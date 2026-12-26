@@ -27,14 +27,12 @@ class ConcatenateFunctionTest(UnitsContractCase):
         self.assertEqual(out[4].type_hint, 'code', 'смена подсказки типа — граница')
         self.assertEqual(concatenate_text_chunks(()), ())
 
-    def test_merged_chunk_inherits_the_born_id_of_the_first(self):
-        """ТЗ 1.15ж, пакет 6.24 (вердикт 8.2, старые-11): склейка наследует рождённый id первого чанка ряда (мета
-        получателя по id не теряется); не рождённый — склейка рождает свой."""
+    def test_merged_chunk_has_a_fresh_id_even_when_the_source_has_one(self):
         self.make_units_kernel()                      # рождение id — актами времени и случайности
         first = TextChunk('19')
         born = first.id
         out = concatenate_text_chunks((first, TextChunk('92')))
-        self.assertEqual(out[0].id, born)
+        self.assertNotEqual(out[0].id, born)
         lazy = concatenate_text_chunks((TextChunk('09'), TextChunk('05')))
         self.assertIsNotNone(lazy[0].id)
 

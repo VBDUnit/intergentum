@@ -218,7 +218,7 @@ class WordRoundtripStand(DocumentsStandCase):
                b'<rect width="48" height="24" fill="#176044"/></svg>')
         identity = new_identifier_with_custom_tail(ChunkId, 'Word logo')
         picture = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
-            svg, type_hint='image/svg+xml', extension='svg', identifier=identity)
+            svg, type_hint='image/svg+xml', extension='svg', id_tail='Word logo')
         content = ('<document><style>.number {font-family:Georgia;color:#176044;font-size:18pt;'
                    'font-style:italic;text-decoration:underline;letter-spacing:1pt}</style>'
                    '<header><p>Before logo</p><table style="width:50%;border:1pt solid #176044">'

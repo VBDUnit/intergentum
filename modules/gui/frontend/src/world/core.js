@@ -495,7 +495,7 @@ export function createCore(post) {
       const c = list[i];
       if (i === from && M.tailByte[m] > 0 && C.kind[c] === CHUNK.TEXT) {
         const off = C.textOff[c] + M.tailByte[m];
-        chunks.push({ kind: 'text-tail', text: new TextDecoder().decode(w.arena.u8.subarray(off, C.textOff[c] + C.textLen[c])) });
+        chunks.push({ kind: 'text-tail', id: C.id[c], text: new TextDecoder().decode(w.arena.u8.subarray(off, C.textOff[c] + C.textLen[c])) });
       } else chunks.push(plainChunk(c));
     }
     return { slot: m, sgen: M.sgen[m], from, chunks };

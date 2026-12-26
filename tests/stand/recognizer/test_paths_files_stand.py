@@ -4,7 +4,7 @@
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.events import FORM_SYNC
 from kernel.entities.chunks import TextChunk
-from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
+from kernel.entities.identifiers import ChunkId
 from kernel.entities.message import Message
 from tests._support import world
 from tests._support.module_packages import load_modules
@@ -99,7 +99,7 @@ class PathsFilesTest(RecognizerStandCase):
     async def test_exact_feed_path_and_regular_file_share_one_call(self):
         with as_module(TESTER):
             exact = self.acts.kernel_create_binary_chunk_from_bytes_atomic(
-                b'from feed', extension='bin', identifier=new_identifier_with_custom_tail(ChunkId, 'one'))
+                b'from feed', extension='bin', id_tail='one')
             self.acts.kernel_add_message_atomic(self.agent_id, Message((exact,), author=self.root))
         world.write_bytes(self.workspace + '/one.bin', b'from disk')
         path = f'/mnt/attachments_in_feed_as_files/{self.agent_id.value}/one.bin'
@@ -127,13 +127,13 @@ class PathsFilesTest(RecognizerStandCase):
 
     async def test_delimited_list_still_passes_through_count_constraints(self):
         with as_module(TESTER):
-            chunks = tuple(TextChunk(stem, identifier=new_identifier_with_custom_tail(ChunkId, stem))
+            chunks = tuple(TextChunk(stem, id_tail=stem)
                            for stem in ('one', 'two'))
             self.acts.kernel_add_message_atomic(self.agent_id, Message(chunks, author=self.root))
         self.right(self.agent_id, 'show', extra=(
             'arguments:\n  files:\n    constraint: |\n      assert: chunk.each_asserts\n'
             '      min: 1\n      max: 1\n      inner:\n        assert: const.true\n'))
-        self.say(self.agent_id, 'tool: show\nfiles: one.txt; two.txt')
+        self.say(self.agent_id, 'tool: show\nfiles: ' + '; '.join(c.attachment_reference for c in chunks))
         self.assertTrue(await self.wait_for(lambda: any(
             'argument «files» failed' in self.text_of(slot) for slot in self.feed(self.agent_id)
             if self.meta_of(slot).get('answer'))))

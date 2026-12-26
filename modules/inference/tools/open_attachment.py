@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Открыть содержимое вложения по ID, видимому имени или точному абсолютному адресу в ленте."""
-from kernel.entities.chunks import TextChunk, binary_attachment_reference_value
-from kernel.entities.predicates import ID_STARTS_WITH, MessagePredicate, SearchOptions
+"""Открыть одно вложение или точный путь ленты вызывающего."""
+from kernel.entities.chunks import TextChunk
+from kernel.modules.model import FUNCTION_ATOMIC
 from kernel.multimodal import EffectorRouteError
 from kernel.tools import ToolArgument
 from modules.inference import state
@@ -16,57 +16,39 @@ FEED_PREFIX = '/mnt/attachments_in_feed_as_files/'
 DESCRIPTOR = dict(
     name=NAME,
     description={
-        'ru': ('Открыть вложение по полному ID, видимому имени или полному пути '
-               '/mnt/attachments_in_feed_as_files/<id>/report.png. Вернуть содержимое в понятном модели виде.'),
-        'en': ('Open an attachment by its full ID, displayed name or its full path '
-               '/mnt/attachments_in_feed_as_files/<id>/report.png. Return the content in a form the model can read.'),
+        'ru': 'Открыть одно вложение по полной ссылке attach_… или точному пути проекции ленты.',
+        'en': 'Open one attachment by its full attach_ reference or by an explicit feed path.',
     },
-    arguments=(ToolArgument('file_id', 'text', {'ru': 'полный ID вложения, видимое имя или путь в ленте',
-                                                'en': 'full attachment ID, displayed name or feed path'}),),
+    arguments=(
+        ToolArgument('file_id', 'chunks', {'ru': 'полная ссылка на одно вложение',
+                                           'en': 'one full attachment reference'}, optional=True),
+        ToolArgument('feed_path', 'text', {'ru': 'абсолютный путь ленты вместо ссылки',
+                                           'en': 'absolute feed projection path instead of a reference'}, optional=True),
+    ),
     default_timeout=TIMEOUT,
 )
 
 
-class AmbiguousAttachment(ValueError):
-    """Several visible binary objects have the same case-insensitive ID."""
-
-
-def _find(ctx, tool_activity, file_id):
-    if not file_id:
-        return None
-    if file_id.replace('\\', '/').startswith(FEED_PREFIX):
-        if ctx.kernel_module_exists_atomic('files'):
-            return ctx.kernel_call_module_function_atomic('files', 'feed_attachment', file_id)
-        return None
-    caller = tool_activity.emitter_id or tool_activity.id
-    reference = binary_attachment_reference_value(file_id)
-    if reference is not None:
-        result = ctx.kernel_resolve_binary_chunk_atomic(caller, reference)
-        if result.ambiguous:
-            raise AmbiguousAttachment(reference)
-        if result.chunk is not None or file_id != reference:
-            return result.chunk
-    # Старые безымянные TextChunk показаны в истории как ID с расширением.
-    identifier = reference.partition('.')[0] if reference is not None else None
-    predicate = MessagePredicate(chunk_name=file_id, chunk_id_condition=ID_STARTS_WITH, chunk_id_value=identifier)
-    found = ctx.kernel_find_message_ascending_atomic(caller, predicate, SearchOptions())
-    chunk = predicate.matching_chunk(found[1]) if found is not None else None
-    if reference is None or isinstance(chunk, TextChunk) and chunk.id.value == identifier:
-        return chunk
-    return None
-
-
-async def body(file_id):
+async def body(file_id=None, feed_path=None):
     ctx = state.CTX
-    try:
-        chunk = _find(ctx, ctx.kernel_get_current_activity_atomic(), file_id)
-    except AmbiguousAttachment as error:
-        return f'Attachment ID {error} matches multiple attachments in this conversation or above it.'
-    if chunk is None:
-        return f'Attachment {file_id} not found in this conversation or above it.'
-    text = getattr(chunk, 'text', None)
-    if text is not None:
-        return text
+    if (file_id is None) == (feed_path is None):
+        return 'Supply exactly one of file_id and feed_path.'
+    if feed_path is not None:
+        if not feed_path.replace('\\', '/').startswith(FEED_PREFIX) or not ctx.kernel_module_exists_atomic('files'):
+            return 'Expected an accessible feed attachment path.'
+        if not any(fn.name == 'feed_attachment' and fn.function_class == FUNCTION_ATOMIC
+                   and fn.signature == '(path, caller=None)' for fn in ctx.kernel_get_module_public_functions_atomic('files')):
+            return 'The files module cannot open a feed attachment by path.'
+        chunk = ctx.kernel_call_module_function_atomic('files', 'feed_attachment', feed_path)
+        if chunk is None:
+            return 'Attachment not found in the accessible feed.'
+    elif len(file_id) == 1:
+        chunk = file_id[0]
+    else:
+        return 'Expected exactly one attachment.'
+    if isinstance(chunk, TextChunk):
+        return chunk.text
+    file_id = chunk.attachment_reference
     content_type = await prepare.content_type_async(ctx, chunk)
     try:
         chain = ctx.kernel_find_route_non_atomic(content_type, TEXT_TYPE)

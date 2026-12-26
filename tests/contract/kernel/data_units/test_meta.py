@@ -9,6 +9,7 @@ import fractions
 from kernel.entities.meta import (DOOR_DETACHED, AREA_GLOBAL, AREA_LOCAL, AREA_SEMILOCAL, Meta, MetaAccessError, MetaKeyError,
                                   MetaValueError, split_value)
 from sync.errors import LockHierarchyError
+from tests.contract.kernel.data_units._support import stored_pairs
 from tests.contract.kernel.data_units._support import UnitsContractCase, as_module
 
 
@@ -138,7 +139,7 @@ class MetaAtomicsTest(UnitsContractCase):
 
 def _scope_records(meta, name):
     """Записи скоупов ключа в хранилище (сырой дверью ядра — модулю они не видны)."""
-    for key, value in meta.all_pairs_raw():
+    for key, value in stored_pairs(meta):
         if key.name == name:
             return split_value(value)[2]
     return ()

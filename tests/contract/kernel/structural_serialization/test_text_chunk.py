@@ -3,7 +3,6 @@
 """ТЗ 1.11а §3.3: текстовый чанк — текст, подсказка, расширение, мета и идентификатор round-trip точные;
 без режима сохранения идентификатор новый, остальное прежнее."""
 from kernel.entities.chunks import TextChunk
-from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.serialization import kernel_deserialize_non_atomic, kernel_serialize_non_atomic
 from kernel.serialization.structural import LABEL_TEXT_CHUNK, KernelUnpackContext, PackContext
@@ -13,7 +12,7 @@ from tests.contract.kernel.structural_serialization._support import StructuralCo
 class TextChunkTest(StructuralContractCase):
     def _chunk(self):
         chunk = TextChunk('многострочный\nтекст с \v и 日本語', type_hint='text/markdown', extension='md',
-                          identifier=new_identifier_with_custom_tail(ChunkId, 'отчёт за март'))
+                          id_tail='отчёт за март')
         with as_module('mod_a'):
             chunk.meta.set(AREA_SEMILOCAL, 'mod_a.lines', 2)
         return chunk

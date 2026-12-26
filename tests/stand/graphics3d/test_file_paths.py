@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Пути сцены проходят files: ленточная точка, рабочая папка, запрет реального диска."""
+from tests._support.chunk_records import recorded_chunk
 import importlib
 import os
 import shutil
@@ -78,11 +79,11 @@ class FilePathsTest(_ToolCalls):
         from tests._support.frames import as_module
         head = ChunkId.generate().value
         with as_module('tester'):
-            chunks = tuple(self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
-                data, extension='stl', identifier=ChunkId(head + '__' + suffix))
+            chunks = tuple(recorded_chunk(self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
+                data, extension='stl'), ChunkId(head + '__' + suffix))
                 for suffix, data in (('QUFB', b'first'), ('QUFb', b'second')))
             self.kernel.activities.kernel_add_message_atomic(self.root, Message(chunks, author=self.root))
-        text, result = await self.answer('get_scene_info', scene=chunks[0].attachment_reference, faces='false')
+        text, result = await self.answer('get_scene_info', scene=chunks[0].id.value + '.stl', faces='false')
         self.assertIn('matches multiple attachments', text)
         self.assertEqual(result, ())
 

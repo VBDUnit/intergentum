@@ -7,7 +7,7 @@ from kernel.activities import (ActivityNotFoundError, KernelActivityManager,
                                RootActivityError)
 from kernel.entities.activity import (AGENT, ROOM, TOOL, AgentActivityParams, AgentCard, ToolCard, ToolLaunchParams)
 from kernel.entities.chunks import TextChunk
-from kernel.entities.identifiers import AgentActivityId, ChunkId, RoomId, ToolActivityId, new_identifier_with_custom_tail
+from kernel.entities.identifiers import AgentActivityId, RoomId, ToolActivityId
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from kernel.events import EventVetoedError, HandlerResult
 from tests.contract.kernel.data_units._support import UnitsContractCase, as_activity, as_module
@@ -129,7 +129,7 @@ class RoomTest(UnitsContractCase):
         bare_text = acts.kernel_get_feed_messages_non_atomic(bare)[0].chunks_non_atomic()[0].text
         self.assertTrue(bare_text.startswith('# ') and 'noop' in bare_text and '\n' not in bare_text,
                         'без аргументов — одна строка-комментарий с именем тула')
-        chunk = TextChunk('payload', identifier=new_identifier_with_custom_tail(ChunkId, 'input'))
+        chunk = TextChunk('payload', id_tail='input')
         with_chunks = self.tool(kernel, root, 'read', (('files', (chunk,)),))
         first = acts.kernel_get_feed_messages_non_atomic(with_chunks)[0]
         self.assertIs(first.chunks_non_atomic()[1], chunk, 'чанковые аргументы — по ссылке')

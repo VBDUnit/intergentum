@@ -64,15 +64,17 @@ class EditTest(EditCase):
         self.assertEqual(bytes(await chunks[2].read_all_async()), b'\x89PNG..')
         self.assertEqual(bytes(await chunks[4].read_all_async()), b'new bytes')
 
-    async def test_repeated_attachment_gets_distinct_names_in_the_call(self):
+    async def test_repeated_attachment_keeps_identity_in_the_call(self):
         picture = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(b'abc', extension='bin')
         mid = self.put(TextChunk('x'), picture)
         result = await self.edit(mid, [{'kind': 'chunk', 'index': 1}, {'kind': 'chunk', 'index': 1}], count=2)
         self.assertEqual(result['status'], 'done', result)
         call = self.calls()[-1]
-        names = [chunk.visible_name for chunk in call.chunks if isinstance(chunk, BinaryChunk)]
-        self.assertEqual(len(set(names)), 2, names)
-        self.assertEqual(len([c for c in self.message(mid).chunks_non_atomic() if isinstance(c, BinaryChunk)]), 2)
+        for chunks in (call.chunks, self.message(mid).chunks_non_atomic()):
+            pictures = [c for c in chunks if isinstance(c, BinaryChunk)]
+            self.assertEqual(len(pictures), 2)
+            for repeated in pictures:
+                self.assertIs(repeated, picture)
 
     async def test_changed_message_is_refused_before_the_call(self):
         mid = self.put(TextChunk('a'), TextChunk('b'))

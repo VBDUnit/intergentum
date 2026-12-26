@@ -3,6 +3,7 @@
 """Строители golden-случаев структурного слоя: сущности без ядра с фиксированными идентификаторами и временем.
 Таблица `CASES` — имя → строитель, возвращающий кортеж записей блока. Один и тот же случай обязан строиться в
 одни и те же байты (детерминизм проверяет contract-тест)."""
+from tests._support.chunk_records import recorded_chunk
 import datetime
 import decimal
 import fractions
@@ -52,35 +53,32 @@ def meta_three_areas():
 
 
 def text_chunk():
-    chunk = _with_meta(TextChunk('многострочный\nтекст с \v и 日本語', type_hint='text/markdown', extension='md',
-                                 identifier=ChunkId(CHUNK_ID)))
+    chunk = _with_meta(recorded_chunk(TextChunk('многострочный\nтекст с \v и 日本語', type_hint='text/markdown', extension='md'), ChunkId(CHUNK_ID)))
     return (PackContext(_modes()).pack_text_chunk_non_atomic(chunk),)
 
 
 def binary_inline():
-    chunk = _with_meta(DetachedBinaryChunk(BODY, type_hint='image/png', extension='png', identifier=ChunkId(CHUNK_ID)))
+    chunk = _with_meta(recorded_chunk(DetachedBinaryChunk(BODY, type_hint='image/png', extension='png'), ChunkId(CHUNK_ID)))
     return (PackContext(_modes()).pack_chunk_non_atomic(chunk),)
 
 
 def binary_file_own():
     reference = FileReference(FILE_OWN, '/fmaos/swap/cold-deadbeef.swap', 5000, 1700000000000000000, None, None)
-    chunk = _with_meta(DetachedBinaryChunk(FileBody(reference), type_hint='application/octet-stream',
-                                           identifier=ChunkId(CHUNK_ID)))
+    chunk = _with_meta(recorded_chunk(DetachedBinaryChunk(FileBody(reference), type_hint='application/octet-stream'), ChunkId(CHUNK_ID)))
     context = PackContext(_modes(recipient=RECIPIENT_PROCESS_WITHOUT_KERNEL, own_file_body=BODY_FILE_REF))
     return (context.pack_chunk_non_atomic(chunk),)
 
 
 def binary_file_foreign_hashed():
     reference = FileReference(FILE_FOREIGN, '/data/video.mp4', 3_000_000, 1700000000123456789, (1, 2, 3), 1_048_576)
-    chunk = _with_meta(DetachedBinaryChunk(FileBody(reference), type_hint='video/mp4', extension='mp4',
-                                           identifier=ChunkId(CHUNK_ID)))
+    chunk = _with_meta(recorded_chunk(DetachedBinaryChunk(FileBody(reference), type_hint='video/mp4', extension='mp4'), ChunkId(CHUNK_ID)))
     context = PackContext(_modes(foreign_file_body=BODY_FILE_REF))
     return (context.pack_chunk_non_atomic(chunk),)
 
 
 def body_dedup():
-    chunk = DetachedBinaryChunk(BODY, identifier=ChunkId(CHUNK_ID))
-    other = DetachedBinaryChunk(BODY[:100], identifier=ChunkId(CHUNK_ID_2))
+    chunk = recorded_chunk(DetachedBinaryChunk(BODY), ChunkId(CHUNK_ID))
+    other = recorded_chunk(DetachedBinaryChunk(BODY[:100]), ChunkId(CHUNK_ID_2))
     context = PackContext(_modes(dedup_bodies=True))
     first = context.pack_chunk_non_atomic(chunk)
     second = context.pack_chunk_non_atomic(chunk)
@@ -89,9 +87,9 @@ def body_dedup():
 
 
 def message():
-    chunks = (TextChunk('a', identifier=ChunkId(CHUNK_ID)),
-              DetachedBinaryChunk(BODY[:64], type_hint='image/png', extension='png', identifier=ChunkId(CHUNK_ID_2)),
-              TextChunk('b', identifier=ChunkId(CHUNK_ID_3)))
+    chunks = (recorded_chunk(TextChunk('a'), ChunkId(CHUNK_ID)),
+              recorded_chunk(DetachedBinaryChunk(BODY[:64], type_hint='image/png', extension='png'), ChunkId(CHUNK_ID_2)),
+              recorded_chunk(TextChunk('b'), ChunkId(CHUNK_ID_3)))
     item = Message(chunks, author=ServiceAuthor.STDIN, identifier=MessageId(MESSAGE_ID), time=WHEN)
     item.meta.restore_pairs_raw(((AREA_SEMILOCAL, 'mod_m.kind', 'mod_m', 'note'),))
     return (PackContext(_modes()).pack_message_non_atomic(item),)

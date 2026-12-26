@@ -8,7 +8,6 @@ import importlib
 import asyncio
 import gc
 
-from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.message import Message
 from kernel.multimodal import Analyzer, Field, Schema, UNIVERSAL_BINARY
 from kernel.serialization import kernel_deserialize_non_atomic, kernel_serialize_non_atomic
@@ -271,7 +270,7 @@ class ContentTest(ViewersCase):
         with as_module('tester'):
             return self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
                 data, type_hint='application/x-probe-stream',
-                identifier=new_identifier_with_custom_tail(ChunkId, 'repro'))
+                id_tail='repro')
 
     def attach(self, chunk):
         with as_module('tester'):
@@ -288,7 +287,10 @@ class ContentTest(ViewersCase):
         await self.frames(self.stream)
         data = b'PRB1' + bytes(10000)
         original_id, original = self.attach(self.named_attachment(data))
-        alias_id, alias = self.attach(original)
+        with as_module('tester'):
+            copy = self.kernel.activities.kernel_copy_chunk_atomic(original, id_tail='repro (2)')
+        alias_id, alias = self.attach(copy)
+        del copy
         self.assertEqual(alias.visible_name, 'repro (2).bin')
         self.assertNotEqual(original.id, alias.id)
         self.assertEqual(original.body_token, alias.body_token)

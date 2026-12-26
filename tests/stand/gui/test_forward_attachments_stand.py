@@ -7,7 +7,6 @@ import tempfile
 
 from kernel.acts.names import FS_BINARY_STREAM_WRITE_NEXT_ACT_NAME
 from kernel.entities.chunks import BinaryChunk, TextChunk
-from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from tests._support.frames import as_activity, as_module
@@ -30,7 +29,7 @@ class ForwardAttachmentsCase(GuiStandCase):
 
     def chunk(self, data, name='report'):
         return self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
-            data, identifier=new_identifier_with_custom_tail(ChunkId, name))
+            data, id_tail=name)
 
     def deliver(self, data, name='report'):
         with as_module('tester'):

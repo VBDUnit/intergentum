@@ -270,6 +270,38 @@ class FeedStand(FilesStandCase):
         self.assertEqual(sorted(body for _, body in after.values()), sorted(
             (b'first', b'second', b'file named temp', b'later', b'later temp')))
 
+    async def test_projection_paths_never_retarget_after_removal(self):
+        from kernel.entities.message import Message
+        from kernel.entities.chunks import TextChunk
+        ops = self.kernel.activities
+        with as_module(MODULE):
+            chunks = [ops.kernel_create_binary_chunk_from_bytes_atomic(data, extension='txt', id_tail=tail)
+                      for tail, data in [('План', b'one'), ('План', b'two'), ('План (2)', b'literal')]]
+            first, second, _, duplicate = [ops.kernel_add_message_atomic(self.root, Message((c,)))
+                                           for c in (*chunks, chunks[1])]
+
+        async def projection():
+            root = self.emitter_feed
+            return {e.name: bytes(self.act(READ).run(root + '/' + e.name).value)
+                    for e in self.act(LIST).run(root).value if not e.is_dir}
+
+        before, error, _ = await self.in_tool(projection)
+        self.assertIsNone(error, repr(error))
+        self.assertEqual(before, {'План.txt': b'one', 'План (3).txt': b'two', 'План (2).txt': b'literal'})
+        with as_module(MODULE):
+            ops.kernel_remove_message_atomic(self.root, first)
+            ops.kernel_remove_message_atomic(self.root, second)
+        after, error, _ = await self.in_tool(projection)
+        self.assertIsNone(error, repr(error))
+        self.assertEqual(after, {'План (3).txt': b'two', 'План (2).txt': b'literal'})
+        with as_module(MODULE):
+            ops.kernel_remove_message_atomic(self.root, duplicate)
+            ops.kernel_add_message_atomic(self.root, Message((TextChunk('other'),)))
+        self.attach(self.root, 'План', 'txt', b'new')
+        final, error, _ = await self.in_tool(projection)
+        self.assertIsNone(error, repr(error))
+        self.assertEqual(final, {'План (4).txt': b'new', 'План (2).txt': b'literal'})
+
     async def test_names_behave_like_file_names(self):
         """Имена на точке ведут себя как имена файлов (имена вложений ядра, решение архитектора 22.10): одно имя с
         разными расширениями, точки внутри имени, удалить и создать снова, переименовать туда и обратно."""

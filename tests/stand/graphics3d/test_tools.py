@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Стенд тулов первого захода (арх §7.1, §7.5): `scene_new`, `get_viewport_screenshot` — на настоящем ядре, пуле
-воркеров и модуле. Сцена — вложением ленты по видимому имени и файлом по пути; ответ — текст и чанк.
+воркеров и модуле. Сцена — вложением ленты по полной ссылке и файлом по пути; ответ — текст и чанк.
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
@@ -11,7 +11,6 @@ import os
 import struct
 
 from kernel.entities.chunks import TextChunk
-from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.message import Message
 from kernel.multimodal import Converter, EffectorExecutionError, Field
 from kernel.workers.errors import RemoteTaskTimeoutError, RemoteWorkerDiedError
@@ -46,7 +45,7 @@ class _ToolCalls(Graphics3dStandCase):
     def attach(self, tail, data, hint='model/x-m3d', extension='m3d'):
         """Вложение в ленту корневой с видимым именем `<tail>.<extension>` (как файл, который прислали агенту)."""
         chunk = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
-            data, type_hint=hint, extension=extension, identifier=new_identifier_with_custom_tail(ChunkId, tail))
+            data, type_hint=hint, extension=extension, id_tail=tail)
         with as_module('tester'):
             self.kernel.activities.kernel_add_message_atomic(self.root, Message((chunk,), author=self.root))
         return chunk
@@ -60,8 +59,8 @@ class ToolsStand(_ToolCalls):
         scene.add_box(name='Subject', translation=(0, 0, -4))
         scene.add_camera(self.m3d.PerspectiveCamera(), name='Good')
         scene.add_camera(self.m3d.PerspectiveCamera(), name='Away', translation=(0, 0, -10))
-        self.attach('batch', self.m3d.encode_m3d(scene))
-        text, chunks = await self.answer('render_scene', scene='batch.m3d', camera='Good,Away',
+        batch_input = self.attach('batch', self.m3d.encode_m3d(scene))
+        text, chunks = await self.answer('render_scene', scene=batch_input.attachment_reference, camera='Good,Away',
                                          engine='RAYCAST', resolution_x='64', resolution_y='64')
         self.assertIn('stopped before sampling', text)
         self.assertIn('camera Away', text)
@@ -76,13 +75,13 @@ class ToolsStand(_ToolCalls):
         s.add_box(name='beside',translation=(10,0,-3))
         s.add_camera(self.m3d.PerspectiveCamera(near=.1,far=12),name='Hero')
         s.add_light(self.m3d.PointLight(intensity=2e6),name='Hot',translation=(0,1,-3))
-        self.attach('rig',self.m3d.encode_m3d(s))
-        text,_ = await self.answer('analyze_model',scene='rig.m3d',camera='active',object_name='hidden',
+        rig_input = self.attach('rig',self.m3d.encode_m3d(s))
+        text,_ = await self.answer('analyze_model',scene=rig_input.attachment_reference,camera='active',object_name='hidden',
                                    resolution_x='160',resolution_y='120')
         for part in ('Hero, 160×120','subject hidden: in frame','behind camera','outside frame','Hot: POINT',
                      'high power for this distance'):
             self.assertIn(part,text)
-        text, (frame,) = await self.answer('get_viewport_screenshot',scene='rig.m3d',camera='Hero',level='OBJECT',
+        text, (frame,) = await self.answer('get_viewport_screenshot',scene=rig_input.attachment_reference,camera='Hero',level='OBJECT',
                                             markup='true',hardware='false',max_size='160',
                                             resolution_x='160',resolution_y='96')
         raw = frame.meta.find_visible('images.raw')[1]
@@ -91,10 +90,10 @@ class ToolsStand(_ToolCalls):
         visible = frame.meta.find_visible('graphics3d.manifest')[1]
         self.assertTrue(any(v['node']=='front' or v['name']=='front' for v in visible.values()),visible)
         self.assertFalse(any(v['node']=='hidden' or v['name']=='hidden' for v in visible.values()),visible)
-        text,_ = await self.answer('get_viewport_screenshot',scene='rig.m3d',camera='Hero',markup='false',
+        text,_ = await self.answer('get_viewport_screenshot',scene=rig_input.attachment_reference,camera='Hero',markup='false',
                                    hardware='false',max_size='96')
         self.assertIn('Color samples',text)
-        text,_ = await self.answer('render_scene',scene='rig.m3d',camera='Hero',engine='RAYCAST',
+        text,_ = await self.answer('render_scene',scene=rig_input.attachment_reference,camera='Hero',engine='RAYCAST',
                                    resolution_x='64',resolution_y='48')
         self.assertIn('Color samples',text)
 
@@ -123,8 +122,8 @@ class ToolsStand(_ToolCalls):
     # --- get_viewport_screenshot ---
 
     async def test_screenshot_of_an_attachment_by_name(self):
-        self.attach('desk', self.m3d.encode_m3d(self.scene()))
-        text, (frame,) = await self.answer('get_viewport_screenshot', scene='desk.m3d', max_size='96')
+        desk_input = self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        text, (frame,) = await self.answer('get_viewport_screenshot', scene=desk_input.attachment_reference, max_size='96')
         self.assertEqual(frame.type_hint, 'image/bgra8')
         self.assertEqual(frame.visible_name.rsplit('.', 1)[0], 'desk_viewport')
         found, info = frame.meta.find_visible('images.raw')
@@ -142,13 +141,13 @@ class ToolsStand(_ToolCalls):
     # --- render_preview: рассмотреть сцену или деталь, ничего не меняя (арх §7.5) ---
 
     async def test_preview_frames_one_object_close_up(self):
-        self.attach('desk', self.m3d.encode_m3d(self.scene()))
-        text, (whole,) = await self.answer('render_preview', scene='desk.m3d', size='64')
+        desk_input = self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        text, (whole,) = await self.answer('render_preview', scene=desk_input.attachment_reference, size='64')
         found, manifest = whole.meta.find_visible('graphics3d.manifest')
         self.assertEqual({entry['node'] for entry in manifest.values()}, {'plate', 'leg'})
         self.assertIn('SIDES'.lower(), text)
         self.assertIn('192x168', text)
-        text, (close,) = await self.answer('render_preview', scene='desk.m3d', objects='leg', views='front, top',
+        text, (close,) = await self.answer('render_preview', scene=desk_input.attachment_reference, objects='leg', views='front, top',
                                            projection='PERSP', size='64')
         self.assertEqual(close.visible_name.rsplit('.', 1)[0], 'desk_preview')
         found, near = close.meta.find_visible('graphics3d.manifest')
@@ -159,53 +158,53 @@ class ToolsStand(_ToolCalls):
         self.assertIn('PERSP', text)
 
     async def test_preview_legend_limit_counts_each_visible_item_once(self):
-        self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        desk_input = self.attach('desk', self.m3d.encode_m3d(self.scene()))
         settings = importlib.import_module('modules.graphics3d.state').SETTINGS.views
         settings.preview_legend_limit = 2
-        text, (frame,) = await self.answer('render_preview', scene='desk.m3d', size='64')
+        text, (frame,) = await self.answer('render_preview', scene=desk_input.attachment_reference, size='64')
         _, manifest = frame.meta.find_visible('graphics3d.manifest')
         self.assertEqual(len(manifest), 2)
         settings.preview_legend_limit = 1
-        text, chunks = await self.answer('render_preview', scene='desk.m3d', size='64')
+        text, chunks = await self.answer('render_preview', scene=desk_input.attachment_reference, size='64')
         self.assertEqual(chunks, ())
         self.assertIn('legend limit (1 visible entries)', text)
         self.assertIn('SURFACE or OBJECT', text)
 
     async def test_preview_refuses_unknown_object_and_several(self):
-        self.attach('desk', self.m3d.encode_m3d(self.scene()))
-        text, chunks = await self.answer('render_preview', scene='desk.m3d', objects='nope', size='64')
+        desk_input = self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        text, chunks = await self.answer('render_preview', scene=desk_input.attachment_reference, objects='nope', size='64')
         self.assertEqual(chunks, ())
         self.assertIn('nope', text)
-        text, chunks = await self.answer('render_preview', scene='desk.m3d', objects='leg, plate', size='64')
+        text, chunks = await self.answer('render_preview', scene=desk_input.attachment_reference, objects='leg, plate', size='64')
         self.assertEqual(chunks, ())
 
     async def test_screenshot_levels_and_views(self):
-        self.attach('desk', self.m3d.encode_m3d(self.scene()))
-        text, (frame,) = await self.answer('get_viewport_screenshot', scene='desk.m3d', level='object', views='top',
+        desk_input = self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        text, (frame,) = await self.answer('get_viewport_screenshot', scene=desk_input.attachment_reference, level='object', views='top',
                                            max_size='96')
         found, manifest = frame.meta.find_visible('graphics3d.manifest')
         nodes = {entry['node'] for entry in manifest.values()}
         self.assertTrue(nodes and nodes <= {'plate', 'leg'}, manifest)          # детали целиком, по имени узла
         self.assertIn('top', text)
-        text, (frame,) = await self.answer('get_viewport_screenshot', scene='desk.m3d', level='MATERIAL',
+        text, (frame,) = await self.answer('get_viewport_screenshot', scene=desk_input.attachment_reference, level='MATERIAL',
                                            max_size='96')
         self.assertEqual(frame.type_hint, 'image/bgra8')
 
     async def test_screenshot_collage_plain_quality_and_the_engine(self):
         """Коллаж нескольких ракурсов, включение разметки и фактический путь рендера."""
-        self.attach('desk', self.m3d.encode_m3d(self.scene()))
-        text, (frame,) = await self.answer('get_viewport_screenshot', scene='desk.m3d', max_size='128',
+        desk_input = self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        text, (frame,) = await self.answer('get_viewport_screenshot', scene=desk_input.attachment_reference, max_size='128',
                                            hardware='false')
         self.assertIn('scanline', text)
         self.assertIn('default views', text)
         self.assertIn('128x168', text)
-        single = await self.answer('get_viewport_screenshot', scene='desk.m3d', views='top', max_size='128',
+        single = await self.answer('get_viewport_screenshot', scene=desk_input.attachment_reference, views='top', max_size='128',
                                    hardware='false')
         found, width = frame.meta.find_visible('image.width')
         found_single, width_single = single[1][0].meta.find_visible('image.width')
         if found and found_single:
             self.assertGreaterEqual(width, width_single, 'коллаж 2×2 — не уже одного вида')
-        text, chunks = await self.answer('get_viewport_screenshot', scene='desk.m3d', max_size='128',
+        text, chunks = await self.answer('get_viewport_screenshot', scene=desk_input.attachment_reference, max_size='128',
                                          views='sides', markup='false', hardware='true')
         if not chunks:
             self.assertIn('GPU viewport could not render:', text)
@@ -223,8 +222,8 @@ class ToolsStand(_ToolCalls):
         self.assertEqual(frame.type_hint, 'image/bgra8')
 
     async def test_screenshot_of_a_foreign_format_and_a_file_path(self):
-        self.attach('chair', self.encoded('glb'), 'application/octet-stream', 'glb')     # подсказка лжёт — тип по байтам
-        _, (frame,) = await self.answer('get_viewport_screenshot', scene='chair.glb', max_size='96')
+        chair_input = self.attach('chair', self.encoded('glb'), 'application/octet-stream', 'glb')     # подсказка лжёт — тип по байтам
+        _, (frame,) = await self.answer('get_viewport_screenshot', scene=chair_input.attachment_reference, max_size='96')
         self.assertEqual(frame.type_hint, 'image/bgra8')
         path = os.path.join(self.tmp_dir('scenes'), 'lamp.stl')
         with open(path, 'wb') as handle:
@@ -235,9 +234,13 @@ class ToolsStand(_ToolCalls):
     async def test_screenshot_of_the_newest_version(self):
         small = self.m3d.Scene()
         small.add_box(name='old', width=1, height=1, depth=1)
-        self.attach('desk', self.m3d.encode_m3d(small))
-        self.attach('desk', self.m3d.encode_m3d(self.scene()))         # ядро даст имя «desk (2).m3d»
-        _, (frame,) = await self.answer('get_viewport_screenshot', scene='desk (2).m3d', level='OBJECT', max_size='96')
+        first = self.attach('desk', self.m3d.encode_m3d(small))
+        desk_input = self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        text, chunks = await self.answer('get_viewport_screenshot', scene='desk.m3d')
+        self.assertEqual(chunks, ())
+        self.assertIn(first.attachment_reference, text)
+        self.assertIn(desk_input.attachment_reference, text)
+        _, (frame,) = await self.answer('get_viewport_screenshot', scene=desk_input.attachment_reference, level='OBJECT', max_size='96')
         found, manifest = frame.meta.find_visible('graphics3d.manifest')
         self.assertEqual({entry['node'] for entry in manifest.values()}, {'plate', 'leg'})
         self.assertTrue(frame.visible_name.startswith('desk_viewport'), frame.visible_name)
@@ -247,26 +250,26 @@ class ToolsStand(_ToolCalls):
         with scene.edit():
             camera = scene.add_camera(name='front_cam', translation=(0, 0.5, 6))
         self.assertIsNotNone(camera)
-        self.attach('desk', self.m3d.encode_m3d(scene))
-        text, (frame,) = await self.answer('get_viewport_screenshot', scene='desk.m3d', camera='front_cam',
+        desk_input = self.attach('desk', self.m3d.encode_m3d(scene))
+        text, (frame,) = await self.answer('get_viewport_screenshot', scene=desk_input.attachment_reference, camera='front_cam',
                                            max_size='96')
         found, info = frame.meta.find_visible('images.raw')
         self.assertEqual((info['width_px'], info['height_px']), (96, 72), 'пропорция кадра рендера 640×480')
         self.assertIn('front_cam', text)
-        text, chunks = await self.answer('get_viewport_screenshot', scene='desk.m3d', camera='nope', max_size='96')
+        text, chunks = await self.answer('get_viewport_screenshot', scene=desk_input.attachment_reference, camera='nope', max_size='96')
         self.assertEqual(chunks, ())
         self.assertIn('front_cam', text, 'отказ с перечнем камер')
 
     async def test_screenshot_refusals_in_words(self):
-        self.attach('desk', self.m3d.encode_m3d(self.scene()))
-        self.attach('notes', b'just some text, not a scene', 'text/plain', 'txt')
+        desk_input = self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        notes_input = self.attach('notes', b'just some text, not a scene', 'text/plain', 'txt')
         cases = (({'scene': 'missing.m3d'}, 'missing.m3d'),
-                 ({'scene': 'notes.txt'}, 'not a 3D scene'),
-                 ({'scene': 'desk.m3d', 'level': 'shiny'}, 'level'),
-                 ({'scene': 'desk.m3d', 'views': 'sideways'}, 'sideways'),
-                 ({'scene': 'desk.m3d', 'views': 'top', 'camera': 'c'}, "no camera named 'c'"),
-                 ({'scene': 'desk.m3d', 'markup': 'maybe'}, 'markup'),
-                 ({'scene': 'desk.m3d', 'max_size': '5'}, 'max_size'),
+                 ({'scene': notes_input.attachment_reference}, 'not a 3D scene'),
+                 ({'scene': desk_input.attachment_reference, 'level': 'shiny'}, 'level'),
+                 ({'scene': desk_input.attachment_reference, 'views': 'sideways'}, 'sideways'),
+                 ({'scene': desk_input.attachment_reference, 'views': 'top', 'camera': 'c'}, "no camera named 'c'"),
+                 ({'scene': desk_input.attachment_reference, 'markup': 'maybe'}, 'markup'),
+                 ({'scene': desk_input.attachment_reference, 'max_size': '5'}, 'max_size'),
                  ({'scene': '/no/such/file.m3d'}, '/no/such/file.m3d'))
         for arguments, expected in cases:
             with self.subTest(arguments=arguments):
@@ -278,12 +281,12 @@ class ToolsStand(_ToolCalls):
     async def test_refusals_inside_effectors_are_silent(self):
         """Отказ по вине входа внутри эффектора (нет камеры, битый файл) — штатный `EffectorInputError`: агенту
         словами, оператору — ни одного ERROR (решение владельца 06.11)."""
-        self.attach('desk', self.m3d.encode_m3d(self.scene()))
-        self.attach('broken', b'M3D\0' + b'\xff' * 64)
-        text, chunks = await self.answer('get_viewport_screenshot', scene='desk.m3d', camera='nope', max_size='96')
+        desk_input = self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        broken_input = self.attach('broken', b'M3D\0' + b'\xff' * 64)
+        text, chunks = await self.answer('get_viewport_screenshot', scene=desk_input.attachment_reference, camera='nope', max_size='96')
         self.assertEqual(chunks, ())
         self.assertIn('no camera', text)
-        text, chunks = await self.answer('get_viewport_screenshot', scene='broken.m3d', max_size='96')
+        text, chunks = await self.answer('get_viewport_screenshot', scene=broken_input.attachment_reference, max_size='96')
         self.assertEqual(chunks, ())
         self.assertIn('does not read', text)
         self.assert_no_warnings(self.kernel)
@@ -294,10 +297,10 @@ class ToolsStand(_ToolCalls):
         scene = self.scene()
         with scene.edit():
             scene.add_camera(name='front_cam', translation=(0, 0.5, 6))
-        self.attach('desk', self.m3d.encode_m3d(scene))
+        desk_input = self.attach('desk', self.m3d.encode_m3d(scene))
         for engine in ('WORKBENCH', 'RAYCAST', 'CYCLES', 'RAYTRACE'):
             with self.subTest(engine=engine):
-                text, (frame,) = await self.answer('render_scene', scene='desk.m3d', engine=engine.lower(),
+                text, (frame,) = await self.answer('render_scene', scene=desk_input.attachment_reference, engine=engine.lower(),
                                                    resolution_x='64', resolution_y='48', camera='front_cam')
                 self.assertEqual(frame.type_hint, 'image/png')
                 self.assertTrue(frame.visible_name.startswith('desk_render'), frame.visible_name)
@@ -318,13 +321,13 @@ class ToolsStand(_ToolCalls):
         png = importlib.import_module('modules.graphics3d.lib.micro3d.image.png')
         organism = importlib.import_module('modules.graphics3d.lib.micro3d.core.limits').Homeostasis
         scene.set_postprocess([self.m3d.Saturation(s=0)])
-        self.attach('gray', self.m3d.encode_m3d(scene))
+        gray_input = self.attach('gray', self.m3d.encode_m3d(scene))
         scene.set_postprocess([])
-        self.attach('color', self.m3d.encode_m3d(scene))
+        color_input = self.attach('color', self.m3d.encode_m3d(scene))
         for engine, samples in (('RAYCAST', None), ('PROGRESSIVE', '2')):
             with self.subTest(engine=engine):
                 pixels = []
-                for source in ('gray.m3d', 'color.m3d'):
+                for source in (gray_input.attachment_reference, color_input.attachment_reference):
                     options = dict(samples=samples) if samples else {}
                     _, (frame,) = await self.answer('render_scene', scene=source, engine=engine, camera='Front',
                                                      resolution_x='64', resolution_y='48', **options)
@@ -343,8 +346,8 @@ class ToolsStand(_ToolCalls):
         scene.auto_exposure = False
         with scene.edit():
             scene.add_camera(name='front_cam', translation=(0, 0.5, 6))
-        self.attach('desk', self.m3d.encode_m3d(scene))
-        feed = await self.call('render_scene', scene='desk.m3d', engine='raycast', resolution_x='320',
+        desk_input = self.attach('desk', self.m3d.encode_m3d(scene))
+        feed = await self.call('render_scene', scene=desk_input.attachment_reference, engine='raycast', resolution_x='320',
                                resolution_y='240', camera='front_cam')
         progress_of = lambda message: {key.name: value for key, value in message.meta}.get('graphics3d.render_progress')
         shown = [message for message in feed if progress_of(message) is not None]
@@ -406,8 +409,8 @@ class ToolsStand(_ToolCalls):
         self.assertEqual(bytes(one.data), bytes(many.data), 'кадр не зависит от числа процессов')
 
     async def test_render_scene_progressive_goes_by_passes(self):
-        self.attach('desk', self.m3d.encode_m3d(self.scene()))
-        feed = await self.call('render_scene', scene='desk.m3d', engine='PROGRESSIVE', samples='3',
+        desk_input = self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        feed = await self.call('render_scene', scene=desk_input.attachment_reference, engine='PROGRESSIVE', samples='3',
                                resolution_x='48', resolution_y='32', seed='17')
         progress_of = lambda message: {key.name: value for key, value in message.meta}.get('graphics3d.render_progress')
         shown = [progress_of(message) for message in feed if progress_of(message) is not None]
@@ -416,7 +419,7 @@ class ToolsStand(_ToolCalls):
         self.assertEqual(feed[-1].chunks[-1].type_hint, 'image/png')
         self.assertIn('Passes with one path per pixel: 3.', feed[-1].chunks[0].text)
         self.assertIn('Sampling seed: 17.', feed[-1].chunks[0].text)
-        text, chunks = await self.answer('render_scene', scene='desk.m3d', engine='PROGRESSIVE', views='top')
+        text, chunks = await self.answer('render_scene', scene=desk_input.attachment_reference, engine='PROGRESSIVE', views='top')
         self.assertEqual(chunks, ())
         self.assertIn('one camera frame', text)
 
@@ -424,24 +427,24 @@ class ToolsStand(_ToolCalls):
         scene = self.scene()
         with scene.edit():
             scene.add_camera(name='front_cam', translation=(0, 0.5, 6))
-        self.attach('desk', self.m3d.encode_m3d(scene))
-        text, chunks = await self.answer('render_ascii', scene='desk.m3d', views='top, front', cols='30', rows='12')
+        desk_input = self.attach('desk', self.m3d.encode_m3d(scene))
+        text, chunks = await self.answer('render_ascii', scene=desk_input.attachment_reference, views='top, front', cols='30', rows='12')
         self.assertEqual(chunks, ())
         self.assertIn('[top]', text)
         self.assertIn('[front]', text)
-        text = (await self.answer('render_ascii', scene='desk.m3d', camera='front_cam', mode='block', cols='30',
+        text = (await self.answer('render_ascii', scene=desk_input.attachment_reference, camera='front_cam', mode='block', cols='30',
                                   rows='12'))[0]
         self.assertIn('[camera front_cam]', text)
         self.assertGreater(len(set(text.split('[camera front_cam]')[1].strip())), 2, 'кадр не пустой')
         for arguments, expected in (({'mode': 'sparkle'}, 'mode'), ({'cols': '5'}, 'cols'), ({'ramp': 'x'}, 'ramp')):
             with self.subTest(arguments=arguments):
-                text, chunks = await self.answer('render_ascii', scene='desk.m3d', **arguments)
+                text, chunks = await self.answer('render_ascii', scene=desk_input.attachment_reference, **arguments)
                 self.assertIn(expected, text)
         self.assert_no_warnings(self.kernel)
 
     async def test_render_scene_collage_and_refusals(self):
-        self.attach('desk', self.m3d.encode_m3d(self.scene()))
-        text, (frame,) = await self.answer('render_scene', scene='desk.m3d', views='top, iso', resolution_x='128',
+        desk_input = self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        text, (frame,) = await self.answer('render_scene', scene=desk_input.attachment_reference, views='top, iso', resolution_x='128',
                                            resolution_y='64')
         self.assertIn('top, iso', text)
         png = await frame.read_all_async()
@@ -453,7 +456,7 @@ class ToolsStand(_ToolCalls):
                  ({'views': 'iso, nowhere'}, "unknown view 'nowhere'"))
         for arguments, expected in cases:
             with self.subTest(arguments=arguments):
-                text, chunks = await self.answer('render_scene', scene='desk.m3d', **arguments)
+                text, chunks = await self.answer('render_scene', scene=desk_input.attachment_reference, **arguments)
                 self.assertEqual(chunks, ())
                 self.assertIn(expected, text)
         self.assert_no_warnings(self.kernel)
@@ -463,25 +466,25 @@ class ToolsStand(_ToolCalls):
         with scene.edit():
             scene.add_camera(name='front', translation=(0, 0.5, 6))
             scene.add_camera(name='Detail, close', translation=(0, 0.5, 3))
-        self.attach('desk', self.m3d.encode_m3d(scene))
-        text, (collage,) = await self.answer('render_preview', scene='desk.m3d', size='64',
+        desk_input = self.attach('desk', self.m3d.encode_m3d(scene))
+        text, (collage,) = await self.answer('render_preview', scene=desk_input.attachment_reference, size='64',
                                              camera='front', views='iso', objects='leg')
         self.assertIn('leg', text)
         self.assertEqual(collage.type_hint, 'image/bgra8')
         self.assertIn('128x84', text)
-        feed = await self.call('get_viewport_screenshot', scene='desk.m3d', max_size='64',
+        feed = await self.call('get_viewport_screenshot', scene=desk_input.attachment_reference, max_size='64',
                                views='front, camera:"Detail, close"', hardware='false')
         images = [chunk for message in feed if any(key.name == 'forward_group' for key, _ in message.meta)
                   for chunk in message.chunks if chunk.type_hint == 'image/bgra8']
         self.assertEqual([image.meta.find_visible('graphics3d.shot')[1]['label'] for image in images],
                          ['front', 'camera Detail, close'])
-        text, _ = await self.answer('render_ascii', scene='desk.m3d', camera='Detail, close', views='quad')
+        text, _ = await self.answer('render_ascii', scene=desk_input.attachment_reference, camera='Detail, close', views='quad')
         self.assertEqual([line for line in text.splitlines() if line.startswith('[') and line.endswith(']')],
                          ['[camera Detail, close]', '[front]', '[right]', '[top]', '[iso]'])
 
     async def test_progressive_separate_frames_keep_dimensions_and_independent_progress(self):
-        self.attach('desk', self.m3d.encode_m3d(self.scene()))
-        feed = await self.call('render_scene', scene='desk.m3d', views='front, iso', layout='frames',
+        desk_input = self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        feed = await self.call('render_scene', scene=desk_input.attachment_reference, views='front, iso', layout='frames',
                                engine='PROGRESSIVE', samples='2', resolution_x='64', resolution_y='40')
         finals = [chunk for message in feed if any(key.name == 'forward_group' for key, _ in message.meta)
                   for chunk in message.chunks if chunk.type_hint == 'image/png']
@@ -555,8 +558,8 @@ class RenderFailureStand(_ToolCalls):
 
     async def test_budget_of_memory_is_reported_through_the_real_worker(self):
         self.register_render(memory_bytes=4096)
-        self.attach('desk', self.m3d.encode_m3d(self.scene()))
-        text, chunks = await self.answer('render_scene', scene='desk.m3d', resolution_x='256', resolution_y='256')
+        desk_input = self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        text, chunks = await self.answer('render_scene', scene=desk_input.attachment_reference, resolution_x='256', resolution_y='256')
         self.assertFalse(chunks)
         self.assertIn('Render memory budget exceeded', text)
         self.assertIn('Last known stage:', text)
@@ -564,9 +567,9 @@ class RenderFailureStand(_ToolCalls):
     async def test_expiring_a_worker_in_the_real_render_queue_reports_the_queue(self):
         self.register_render(worker_timeout=2)
         locks = importlib.import_module('modules.graphics3d.effectors.external_environment.render_lock')
-        self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        desk_input = self.attach('desk', self.m3d.encode_m3d(self.scene()))
         with locks.render_lock():
-            text, chunks = await self.answer('render_scene', scene='desk.m3d', engine='CYCLES',
+            text, chunks = await self.answer('render_scene', scene=desk_input.attachment_reference, engine='CYCLES',
                                              resolution_x='64', resolution_y='48')
         self.assertFalse(chunks)
         self.assertIn('Timed out while waiting in the render queue', text)
@@ -576,9 +579,9 @@ class RenderFailureStand(_ToolCalls):
         self.register_render()
         self.kernel.tools.set_module_timeout_overrides('graphics3d', {'render_scene': 1})
         locks = importlib.import_module('modules.graphics3d.effectors.external_environment.render_lock')
-        self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        desk_input = self.attach('desk', self.m3d.encode_m3d(self.scene()))
         with locks.render_lock():
-            text, chunks = await self.answer('render_scene', scene='desk.m3d', engine='CYCLES',
+            text, chunks = await self.answer('render_scene', scene=desk_input.attachment_reference, engine='CYCLES',
                                              resolution_x='64', resolution_y='48')
         self.assertFalse(chunks)
         self.assertIn('overall time limit for render_scene expired', text)
@@ -620,12 +623,12 @@ class FilesStand(_ToolCalls):
 
     async def test_scene_info_is_the_facade_text(self):
         scene = self.placed(self.m3d.Scene())
-        self.attach('desk', self.m3d.encode_m3d(scene))
-        text, chunks = await self.answer('get_scene_info', scene='desk.m3d')
+        desk_input = self.attach('desk', self.m3d.encode_m3d(scene))
+        text, chunks = await self.answer('get_scene_info', scene=desk_input.attachment_reference)
         self.assertEqual(chunks, ())
         self.assertIn('slab', text)
         self.assertEqual(text.split('\n', 1)[1].strip(), self.masks().scene_text(scene).strip())
-        short, _ = await self.answer('get_scene_info', scene='desk.m3d', faces='false')
+        short, _ = await self.answer('get_scene_info', scene=desk_input.attachment_reference, faces='false')
         self.assertLess(len(short), len(text))
 
     async def test_append_export_and_lookup_cover_all_roots(self):
@@ -638,19 +641,19 @@ class FilesStand(_ToolCalls):
         extra = m.Scene(unit=.001)
         extra.add_box(name='part', width=5, height=9, depth=7)
         sat = m.encode_sat(extra)
-        self.attach('extra', sat.files[sat.main], hint='model/x-sat', extension='sat')
-        _, (merged,) = await self.answer('import_model', scene='original.m3d', filepath='extra.sat',
+        extra_input = self.attach('extra', sat.files[sat.main], hint='model/x-sat', extension='sat')
+        _, (merged,) = await self.answer('import_model', scene=chunk.attachment_reference, filepath=extra_input.attachment_reference,
                                         name='original', location='100,0,0')
         dst = await self.decoded(merged)
         self.assertEqual(self.world_centre(dst, 'original'), (1, 2, 3))
         names = [nd.name for nd in dst.iter_nodes()]
         self.assertEqual(names.count('original'), 1)
         self.assertIn('original.001', names)
-        self.attach('both', bytes(await merged.read_all_async()))
-        info, _ = await self.answer('get_object_info', scene='both.m3d', object_name='original')
+        both_input = self.attach('both', bytes(await merged.read_all_async()))
+        info, _ = await self.answer('get_object_info', scene=both_input.attachment_reference, object_name='original')
         self.assertIn('original', info)
         for fmt in ('sat', '3mf', 'stl'):
-            text, (result,) = await self.answer('export_model', scene='both.m3d', format=fmt)
+            text, (result,) = await self.answer('export_model', scene=both_input.attachment_reference, format=fmt)
             doc = m.FORMATS[fmt].decode(bytes(await result.read_all_async())).scene
             nodes = [nd for nd in doc.iter_nodes() if m.is_geometry(nd.payload)]
             self.assertAlmostEqual(sum(doc.measure(nd).volume for nd in nodes), 9915, places=2, msg=text)
@@ -662,28 +665,28 @@ class FilesStand(_ToolCalls):
         scene.add_box(name='same')
         scene.add_box(name='same', translation=(5, 0, 0))
         scene.add_empty(name='empty')
-        self.attach('items', m.encode_m3d(scene))
+        items_input = self.attach('items', m.encode_m3d(scene))
         for fmt in ('obj', 'stl', 'ply', '3mf'):
-            text, files = await self.answer('export_model', scene='items.m3d', format=fmt, object_name='empty')
+            text, files = await self.answer('export_model', scene=items_input.attachment_reference, format=fmt, object_name='empty')
             self.assertFalse(files)
             self.assertIn('no exportable', text)
         for args, why in ((dict(parameters='unit: inch'), 'unit'), (dict(object_name='same'), 'multiple')):
-            text, files = await self.answer('export_model', scene='items.m3d', format='stl', **args)
+            text, files = await self.answer('export_model', scene=items_input.attachment_reference, format='stl', **args)
             self.assertFalse(files)
             self.assertIn(why, text)
 
     async def test_obj_mask_and_ply_polygon_profile(self):
         data = b'v 0 0 0\nv 2 0 0\nv 2 2 0\nv 0 2 0\ns 5\nf 1 2 3 4\n'
-        self.attach('quad', data, hint='model/obj', extension='obj')
-        text, (scene,) = await self.answer('import_model', filepath='quad.obj', smoothing='mask')
+        quad_input = self.attach('quad', data, hint='model/obj', extension='obj')
+        text, (scene,) = await self.answer('import_model', filepath=quad_input.attachment_reference, smoothing='mask')
         decoded = await self.decoded(scene)
         poly, = [nd.payload for nd in decoded.iter_nodes() if isinstance(nd.payload, self.m3d.PolyMesh)]
         self.assertEqual(list(poly.f_smoothing), [5], text)
-        self.attach('edited', bytes(await scene.read_all_async()))
-        _, files = await self.answer('export_model', scene='edited.m3d', format='obj', parameters='smoothing: mask')
+        edited_input = self.attach('edited', bytes(await scene.read_all_async()))
+        _, files = await self.answer('export_model', scene=edited_input.attachment_reference, format='obj', parameters='smoothing: mask')
         self.assertIn(b'\ns 5\n', bytes(await files[0].read_all_async()))
         for params, count in (('binary: false', 1), ('binary: false\ntriangles: true', 2)):
-            text, (ply,) = await self.answer('export_model', scene='edited.m3d', format='ply', parameters=params)
+            text, (ply,) = await self.answer('export_model', scene=edited_input.attachment_reference, format='ply', parameters=params)
             decoded = self.m3d.decode_ply(bytes(await ply.read_all_async()))
             self.assertEqual(decoded.root.payload.face_count, count, text)
 
@@ -692,11 +695,11 @@ class FilesStand(_ToolCalls):
         scene = self.placed(m.Scene(unit=.001))
         original, = [nd for nd in scene.iter_nodes() if m.is_geometry(nd.payload)]
         bounds = scene.measure(original).box
-        self.attach('board', m.encode_m3d(scene))
+        board_input = self.attach('board', m.encode_m3d(scene))
         for fmt, mime in (('3mf', 'model/3mf'), ('glb', 'model/gltf-binary')):
-            _, (exported,) = await self.answer('export_model', scene='board.m3d', format=fmt)
-            self.attach('part', bytes(await exported.read_all_async()), mime, fmt)
-            _, (back,) = await self.answer('import_model', filepath='part.' + fmt, name='copy')
+            _, (exported,) = await self.answer('export_model', scene=board_input.attachment_reference, format=fmt)
+            part_input = self.attach('part', bytes(await exported.read_all_async()), mime, fmt)
+            _, (back,) = await self.answer('import_model', filepath=part_input.attachment_reference, name='copy')
             result = await self.decoded(back)
             solid, = [nd for nd in result.iter_nodes() if m.is_geometry(nd.payload)]
             report = result.measure(solid)
@@ -706,16 +709,16 @@ class FilesStand(_ToolCalls):
             self.assertAlmostEqual(report.volume * (result.unit * 1000)**3, .4, places=5)
 
     async def test_export_glb_and_import_it_back_keeps_the_pose(self):
-        self.attach('desk', self.m3d.encode_m3d(self.placed(self.m3d.Scene())))
-        text, (glb,) = await self.answer('export_model', scene='desk.m3d', format='glb')
+        desk_input = self.attach('desk', self.m3d.encode_m3d(self.placed(self.m3d.Scene())))
+        text, (glb,) = await self.answer('export_model', scene=desk_input.attachment_reference, format='glb')
         self.assertEqual(glb.visible_name, 'desk.glb')
         self.assertIn('desk.glb', text)
         masks = self.masks()
         scene = self.placed(self.m3d.Scene())
         self.assertEqual(bytes(await glb.read_all_async()), masks.export_file(scene, 'glb', name='desk'),
                          'те же байты, что export_file фасада')
-        self.attach('desk', bytes(await glb.read_all_async()), 'model/gltf-binary', 'glb')
-        text, (back,) = await self.answer('import_model', filepath='desk.glb', name='copy')
+        desk_input = self.attach('desk', bytes(await glb.read_all_async()), 'model/gltf-binary', 'glb')
+        text, (back,) = await self.answer('import_model', filepath=desk_input.attachment_reference, name='copy')
         self.assertEqual(back.visible_name, 'copy.m3d')
         decoded = await self.decoded(back)
         self.assertIsNotNone(masks.container(decoded, create=False))
@@ -729,15 +732,15 @@ class FilesStand(_ToolCalls):
         src = m.Scene(unit=0.001)
         src.add_box(name='bracket', width=200, height=10, depth=30)
         src.add_plane(name='floor')
-        self.attach('studio', m.encode_m3d(src))
-        text, (sat,) = await self.answer('export_model', scene='studio.m3d', format='sat', name='exchange')
+        studio_input = self.attach('studio', m.encode_m3d(src))
+        text, (sat,) = await self.answer('export_model', scene=studio_input.attachment_reference, format='sat', name='exchange')
         self.assertEqual(sat.visible_name, 'exchange.sat')
         self.assertEqual(sat.type_hint, 'model/x-sat')
         self.assertIn('SAT body bracket', text)
         self.assertIn('skipped: floor', text)
         data = bytes(await sat.read_all_async())
-        self.attach('exchange', data, hint='application/octet-stream', extension='sat')
-        text, (new,) = await self.answer('import_model', filepath='exchange.sat', name='part')
+        exchange_input = self.attach('exchange', data, hint='application/octet-stream', extension='sat')
+        text, (new,) = await self.answer('import_model', filepath=exchange_input.attachment_reference, name='part')
         self.assertIn('SAT body #0', text)
         scene = await self.decoded(new)
         body, = [node for node in scene.iter_nodes() if isinstance(node.payload, m.CADBody)]
@@ -746,8 +749,8 @@ class FilesStand(_ToolCalls):
 
         target = m.Scene(unit=0.01)
         target.add_box(name='existing')
-        self.attach('assembly', m.encode_m3d(target))
-        text, (merged,) = await self.answer('import_model', filepath='exchange.sat', scene='assembly.m3d', name='part',
+        assembly_input = self.attach('assembly', m.encode_m3d(target))
+        text, (merged,) = await self.answer('import_model', filepath=exchange_input.attachment_reference, scene=assembly_input.attachment_reference, name='part',
                                            location='[3, 0, 0]')
         scene = await self.decoded(merged)
         body, = [node for node in scene.iter_nodes() if isinstance(node.payload, m.CADBody)]
@@ -757,13 +760,13 @@ class FilesStand(_ToolCalls):
         self.assertTrue(any(node.name == 'existing' for node in scene.iter_nodes()))
         self.assertTrue(merged.meta.find_visible('graphics3d.scene_revision')[1])
 
-        text, (selection,) = await self.answer('export_model', scene='studio.m3d', format='sat', object_name='bracket')
+        text, (selection,) = await self.answer('export_model', scene=studio_input.attachment_reference, format='sat', object_name='bracket')
         self.assertEqual(selection.visible_name, 'studio.sat')
         self.assertNotIn('floor', text)
-        text, chunks = await self.answer('export_model', scene='studio.m3d', format='sat', object_name='floor')
+        text, chunks = await self.answer('export_model', scene=studio_input.attachment_reference, format='sat', object_name='floor')
         self.assertEqual(chunks, ())
         self.assertIn('no representable solid bodies', text)
-        text, chunks = await self.answer('get_scene_info', scene='exchange.sat')
+        text, chunks = await self.answer('get_scene_info', scene=exchange_input.attachment_reference)
         self.assertEqual(chunks, ())
         self.assertIn('import_model', text)
 
@@ -788,8 +791,8 @@ class FilesStand(_ToolCalls):
         texture = self.m3d.Gradient(mapping=self.m3d.PlanarMap(space='object'))
         with scene.edit():
             scene.set_material(slab, self.m3d.StandardMaterial('paint', base_color=texture))
-        self.attach('desk', self.m3d.encode_m3d(scene))
-        text, (glb,) = await self.answer('export_model', scene='desk.m3d', format='glb')
+        desk_input = self.attach('desk', self.m3d.encode_m3d(scene))
+        text, (glb,) = await self.answer('export_model', scene=desk_input.attachment_reference, format='glb')
         self.assertTrue(bytes(await glb.read_all_async()).startswith(b'glTF'))
         self.assertIn('paint_base', text)
         self.assertIn('PlanarMap', text)
@@ -804,9 +807,9 @@ class FilesStand(_ToolCalls):
         raise AssertionError(f'no node {name}')
 
     async def test_import_into_an_existing_scene_with_a_pose(self):
-        self.attach('desk', self.m3d.encode_m3d(self.placed(self.m3d.Scene())))
-        self.attach('part', self.encoded('stl'), 'model/stl', 'stl')
-        text, (scene,) = await self.answer('import_model', filepath='part.stl', scene='desk.m3d', name='leg',
+        desk_input = self.attach('desk', self.m3d.encode_m3d(self.placed(self.m3d.Scene())))
+        part_input = self.attach('part', self.encoded('stl'), 'model/stl', 'stl')
+        text, (scene,) = await self.answer('import_model', filepath=part_input.attachment_reference, scene=desk_input.attachment_reference, name='leg',
                                            location='[3, 0, 0]')
         self.assertTrue(scene.visible_name.startswith('desk'), scene.visible_name)
         self.assertEqual(scene.meta.find_visible('graphics3d.scene_revision'), (True, True))
@@ -816,8 +819,8 @@ class FilesStand(_ToolCalls):
         self.assertTrue(any(name.startswith('leg') for name in names), names)
 
     async def test_export_gltf_gives_the_main_file_and_neighbours(self):
-        self.attach('desk', self.m3d.encode_m3d(self.placed(self.m3d.Scene())))
-        text, *files = await self.answer('export_model', scene='desk.m3d', format='gltf', name='table')
+        desk_input = self.attach('desk', self.m3d.encode_m3d(self.placed(self.m3d.Scene())))
+        text, *files = await self.answer('export_model', scene=desk_input.attachment_reference, format='gltf', name='table')
         files = files[0]
         self.assertEqual(files[0].visible_name, 'table.gltf')
         self.assertTrue(any(part.visible_name == 'table.bin' for part in files[1:]), [p.visible_name for p in files])
@@ -855,16 +858,16 @@ class FilesStand(_ToolCalls):
         self.assertIn('skipped', text, 'без соседа — пропуск словами кодека')
 
     async def test_format_refusals(self):
-        self.attach('desk', self.m3d.encode_m3d(self.placed(self.m3d.Scene())))
+        desk_input = self.attach('desk', self.m3d.encode_m3d(self.placed(self.m3d.Scene())))
         for fmt, expected in (('step', 'STEP'), ('fbx', 'glb'), ('3ds', 'unknown file type'), ('xyz', 'unknown')):
             with self.subTest(fmt=fmt):
-                text, chunks = await self.answer('export_model', scene='desk.m3d', format=fmt)
+                text, chunks = await self.answer('export_model', scene=desk_input.attachment_reference, format=fmt)
                 self.assertEqual(chunks, ())
                 self.assertIn(expected, text)
-        text, chunks = await self.answer('export_model', scene='desk.m3d', format='glb', parameters='colour: red')
+        text, chunks = await self.answer('export_model', scene=desk_input.attachment_reference, format='glb', parameters='colour: red')
         self.assertEqual(chunks, ())
         self.assertIn('parameters', text)
-        text, chunks = await self.answer('import_model', filepath='desk.m3d')
+        text, chunks = await self.answer('import_model', filepath=desk_input.attachment_reference)
         self.assertEqual(chunks, ())
         self.assertIn('.m3d', text)
 

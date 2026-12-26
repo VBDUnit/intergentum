@@ -55,7 +55,7 @@ def arguments(settings):
         ToolArgument('attachments', 'chunks', {
             'ru': 'вложения запроса (видимые имена чанков беседы, по одному на строку) — например, картинка для '
                   'поиска по картинке; принимает ли их провайдер, решает провайдер (DuckDuckGo — только текст)',
-            'en': 'query attachments (full binary IDs from attachment id= lines, one per line) — e.g. a picture for a '
+            'en': 'query attachments (full attach_ references, one per line) — e.g. a picture for a '
                   'search by picture; whether the provider accepts them is up to the provider (DuckDuckGo — text '
                   'only)'}, optional=True),
         ToolArgument('max_results', 'text', {

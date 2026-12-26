@@ -16,7 +16,6 @@ import shutil
 import tempfile
 
 from kernel.entities.chunks import BinaryChunk
-from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.message import Message
 from kernel.launch_config import LaunchConfiguration
 from tests._support.module_packages import load_modules
@@ -105,7 +104,7 @@ class FilesStandCase(ToolsAsyncContractCase):
         """Положить в ленту `activity_id` сообщение с одним бинарным чанком под человеческим именем."""
         with as_module('tester'):
             chunk = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
-                data, extension=extension, identifier=new_identifier_with_custom_tail(ChunkId, name))
+                data, extension=extension, id_tail=name)
             message = Message((chunk,), author=activity_id)
             for area, key, value in meta:
                 message.meta.set(area, key, value)

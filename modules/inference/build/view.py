@@ -75,8 +75,6 @@ def is_slot(message, values=None):
 
 
 def _label(chunk, filename):
-    if not isinstance(chunk, (BinaryChunk, ChunkStub)):
-        return chunk.visible_name
     label = attachment_label(chunk)
     if filename and custom_tail(chunk.id) is not None:
         return f'{label}\nfilename: {chunk.visible_name}'
@@ -86,13 +84,17 @@ def _label(chunk, filename):
 def chunk_text(chunk, forms=None, *, filename=False):
     """Текст в запросе строится по исходному чанку сообщения, даже если его преобразовали для доставки."""
     form = forms.get(str(chunk.id)) if forms else None
+    binary = isinstance(chunk, (BinaryChunk, ChunkStub))
+    named_text = not binary and chunk.custom_tail is not None
     if form is None:
-        return _label(chunk, filename) if isinstance(chunk, (BinaryChunk, ChunkStub)) else chunk.text
+        if binary:
+            return _label(chunk, filename)
+        return _label(chunk, filename) + '\n' + chunk.text if named_text else chunk.text
     if form.kind == FORM_DROP:
         return None
     if form.kind in (FORM_NATIVE, FORM_STUB):
         text = _label(chunk, filename)
-    elif isinstance(chunk, (BinaryChunk, ChunkStub)):
+    elif binary or named_text:
         text = '\n'.join(filter(None, (_label(chunk, filename), form.text)))
     else:
         text = form.text

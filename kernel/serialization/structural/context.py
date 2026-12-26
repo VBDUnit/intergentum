@@ -232,6 +232,13 @@ class _UnpackContext:
         """Свежий контекст той же конфигурации без записей тел и обхода — на следующую передачу."""
         return type(self)(**self.configuration_non_atomic())
 
+    def known_chunk(self, record):
+        """Область повторных ссылок задаёт получатель. Обычная передача использует обход 078."""
+        return None
+
+    def remember_chunk(self, record, chunk):
+        return chunk
+
     def feed_body_non_atomic(self, record):
         """Зарегистрировать запись тела; записи тел обязаны приходить раньше ссылок на них; занятый номер — отказ
         (молчаливая перезапись и есть подмена тела одной передачи телом другой)."""
@@ -299,7 +306,7 @@ class _UnpackContext:
 
     @staticmethod
     def make_text_chunk(text, hint, extension, identifier):
-        return TextChunk(text, type_hint=hint, extension=extension, identifier=identifier)
+        return TextChunk(text, type_hint=hint, extension=extension)
 
     @staticmethod
     def make_message(chunks, author, identifier, time):
@@ -342,7 +349,7 @@ class KernelUnpackContext(_UnpackContext):
 
     def make_binary_from_bytes(self, data, hint, extension, identifier):
         return self._kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
-            data, type_hint=hint, extension=extension, identifier=identifier)
+            data, type_hint=hint, extension=extension)
 
     def make_binary_from_file(self, reference, hint, extension, identifier, name):
         if not (reference.kind == FILE_OWN and self._adopt_own):
@@ -354,8 +361,7 @@ class KernelUnpackContext(_UnpackContext):
         (вердикт В-3 1.15в; получатель видит `is_corrupted` и причину, сообщение не теряется)."""
         activities = self._kernel.activities
         data = reason.encode('utf-8')[:self._kernel.settings.block_header_size]
-        chunk = activities.kernel_create_binary_chunk_from_bytes_atomic(data, type_hint=hint, extension=extension,
-                                                                         identifier=identifier)
+        chunk = activities.kernel_create_binary_chunk_from_bytes_atomic(data, type_hint=hint, extension=extension)
         activities.kernel_mark_chunk_corrupted_atomic(chunk, reason)
         return chunk
 
@@ -364,8 +370,7 @@ class KernelUnpackContext(_UnpackContext):
         записи сверяет менеджер блоков до и после копии."""
         try:
             return await self._kernel.activities.kernel_create_binary_chunk_from_held_file_async(
-                reference.path, (reference.size, reference.mtime_ns), type_hint=hint, extension=extension,
-                identifier=identifier)
+                reference.path, (reference.size, reference.mtime_ns), type_hint=hint, extension=extension)
         except (BlockSourceError, FileNotFoundError) as error:
             reason = (f'чанк {name}: тело из файла {reference.path} другого ядра не усыновлено — '
                       f'{type(error).__name__}: {error}')
@@ -382,7 +387,7 @@ class KernelUnpackContext(_UnpackContext):
         expected = (reference.size, reference.mtime_ns)
         try:
             return await self._kernel.activities.kernel_create_binary_chunk_from_file_async(
-                reference.path, type_hint=hint, extension=extension, identifier=identifier, fingerprint=expected)
+                reference.path, type_hint=hint, extension=extension, fingerprint=expected)
         except BlockFingerprintError as error:
             raise ForeignFileChangedError(f'чанк {name}: файл {reference.path} изменён между укладкой и приёмом — '
                                           f'{error}; передача не удалась') from error
@@ -409,11 +414,11 @@ class DetachedUnpackContext(_UnpackContext):
 
     @staticmethod
     def make_binary_from_bytes(data, hint, extension, identifier):
-        return DetachedBinaryChunk(data, type_hint=hint, extension=extension, identifier=identifier)
+        return DetachedBinaryChunk(data, type_hint=hint, extension=extension)
 
     def make_binary_from_file(self, reference, hint, extension, identifier, name):
         return DetachedBinaryChunk(FileBody(reference, sync_reads=self._sync_file_reads), type_hint=hint,
-                                   extension=extension, identifier=identifier)
+                                   extension=extension)
 
     async def make_binary_from_file_async(self, reference, hint, extension, identifier, name):
         return self.make_binary_from_file(reference, hint, extension, identifier, name)
@@ -422,7 +427,7 @@ class DetachedUnpackContext(_UnpackContext):
     def make_binary_deferred(deferred, hint, extension, identifier, name):
         """Сторона без ядра знает про отложенное тело всё, кроме байтов: чанк с телом-заглушкой `AbsentBody` —
         размер и расположение отвечают, чтение — диагностируемая ошибка."""
-        return DetachedBinaryChunk(AbsentBody(deferred), type_hint=hint, extension=extension, identifier=identifier)
+        return DetachedBinaryChunk(AbsentBody(deferred), type_hint=hint, extension=extension)
 
 
 __all__ = ['PackContext', 'PackResult', 'KernelUnpackContext', 'DetachedUnpackContext', 'BinaryChunk',

@@ -23,7 +23,7 @@ to the next edit or deliver that earlier attachment. In a script save a checkpoi
 `feed_attachments_dir`. A draft under `feed_attachments_dir + "/temp/"` or a file overwritten on disk can lose its previous contents.
 
 If the checked attachment only needs a name in the working folder, save it directly. Substitute the exact
-binary ID from the attachment id= line in the tool reply:
+binary ID from the attach_ line in the tool reply:
 
 ```yaml
 tool: write_file

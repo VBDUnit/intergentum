@@ -3,9 +3,10 @@
 """Восходящий поиск сообщения по чанку (решение владельца 03.11; арх 040 §3.2): видимое имя чанка целиком и строка его
 идентификатора (начинается / оканчивается / содержит) — декларативными полями `MessagePredicate`; ближайший — свежие
 раньше старых, нижняя лента раньше верхней; `matching_chunk` отдаёт сам чанк."""
+from tests._support.chunk_records import recorded_chunk
 from kernel.activities.model import BinaryChunkLookup
 from kernel.entities.chunks import TextChunk
-from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
+from kernel.entities.identifiers import ChunkId
 from kernel.entities.message import Message
 from kernel.entities.predicates import (ID_CONTAINS, ID_ENDS_WITH, ID_STARTS_WITH, MessagePredicate, PredicateError,
                                         SearchOptions)
@@ -17,7 +18,7 @@ class FindByChunkTest(UnitsContractCase):
     def _put(self, kernel, activity_id, name, data):
         acts = kernel.activities
         chunk = acts.kernel_create_binary_chunk_from_bytes_atomic(
-            data, extension='pdf', identifier=new_identifier_with_custom_tail('chunk', name))
+            data, extension='pdf', id_tail=name)
         with as_module('a'):
             acts.kernel_add_message_atomic(activity_id, Message((chunk,)))
         return chunk
@@ -104,10 +105,10 @@ class FindByChunkTest(UnitsContractCase):
         lookup = ModuleContext(kernel, kernel.modules, 'tester').kernel_resolve_binary_chunk_atomic
         # These two valid base64url tails decode to different filenames (AAA and AA[).
         head = ChunkId.generate().value
-        a = acts.kernel_create_binary_chunk_from_bytes_atomic(
-            b'a', extension='bin', identifier=ChunkId(head + '__QUFB'))
-        b = acts.kernel_create_binary_chunk_from_bytes_atomic(
-            b'b', extension='bin', identifier=ChunkId(head + '__QUFb'))
+        a = recorded_chunk(acts.kernel_create_binary_chunk_from_bytes_atomic(
+            b'a', extension='bin'), ChunkId(head + '__QUFB'))
+        b = recorded_chunk(acts.kernel_create_binary_chunk_from_bytes_atomic(
+            b'b', extension='bin'), ChunkId(head + '__QUFb'))
         reference = f'{a.id.value}.bin'
         with as_module('tester'):
             acts.kernel_add_message_atomic(root, Message((a,)))

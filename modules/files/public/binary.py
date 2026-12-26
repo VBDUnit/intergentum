@@ -60,9 +60,9 @@ def _answer(detection):
 
 
 def _chunk_of(path, data, type_hint):
-    identifier, extension = _named(path)
+    id_tail, extension = _named(path)
     return state.CTX.kernel_create_binary_chunk_from_bytes_atomic(data, type_hint=type_hint, extension=extension,
-                                                                  identifier=identifier)
+                                                                  id_tail=id_tail)
 
 
 def _not_dir(path, found):
@@ -90,10 +90,10 @@ def read_binary_file_pf(path):
     if where.place is not None:
         hit = _feed_chunk(where, target)
         if hit is not None:
-            chunk, extension, identifier = hit
+            chunk, extension, id_tail = hit
             detection = state.CTX.kernel_detect_content_type_or_ambiguity_non_atomic(chunk, extension)
             return state.CTX.kernel_copy_chunk_atomic(chunk, type_hint=detection.content_type, extension=extension,
-                                                      identifier=identifier)
+                                                      id_tail=id_tail)
     return _typed_non_atomic(_untyped_chunk_non_atomic(target, found, where))
 
 
@@ -129,8 +129,8 @@ def _feed_chunk(where, path):
     """Бинарный чанк ленточной точки под путём → `(чанк, расширение, id)` либо `None` (текстовый — читается
     байтами)."""
     found = feed.require(where.place)
-    identifier, extension = _named(path)
-    return found.chunk, extension, identifier
+    id_tail, extension = _named(path)
+    return found.chunk, extension, id_tail
 
 
 async def read_chunk(target, found):
@@ -144,10 +144,10 @@ async def read_chunk(target, found):
     if where.place is not None:
         hit = _feed_chunk(where, target)
         if hit is not None:
-            chunk, extension, identifier = hit
+            chunk, extension, id_tail = hit
             detection = await state.CTX.kernel_detect_content_type_or_ambiguity_async(chunk, extension)
             return state.CTX.kernel_copy_chunk_atomic(chunk, type_hint=detection.content_type, extension=extension,
-                                                      identifier=identifier)
+                                                      id_tail=id_tail)
     chunk = await _untyped_chunk(target, found, where)
     detection = await state.CTX.kernel_detect_content_type_or_ambiguity_async(chunk, chunk.extension)
     return _retyped(chunk, detection.content_type)
@@ -161,9 +161,9 @@ async def _untyped_chunk(target, found, where):
         data = await _async(act_names.FS_BINARY_READ_ACT_NAME, target, 0, found.size)
         return _chunk_of(target, data, None)
     router.gate_real(where, False)
-    identifier, extension = _named(target)
+    id_tail, extension = _named(target)
     return await state.CTX.kernel_create_binary_chunk_from_file_async(where.path, extension=extension,
-                                                                     identifier=identifier)
+                                                                     id_tail=id_tail)
 
 
 # --- тип контента ---

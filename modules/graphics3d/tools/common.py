@@ -2,21 +2,19 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Общее у тулов трёхмерной графики (арх §7.0): какая сцена, имя результата, отказы текстом, вызов эффекторов.
 
-- **`scene` — текстом** (арх §7.0): полный ID указывает на конкретное вложение. Короткое видимое имя ищется по ленте тула и
-  выше по родословной (`MessagePredicate(chunk_name=…)`, навык modules §6а; свежее раньше старого — то есть последняя
-  версия сцены); со слешем — путь к файлу: публичной функцией модуля файлов по обязательной процедуре
+- **`scene` — текстом** (арх §7.0): полный ID указывает на конкретное вложение. Короткое имя даёт подсказки
+  со ссылками из ленты вызывающего. Явный путь к файлу разрешается публичной функцией модуля файлов по обязательной процедуре
   (навык modules, pitfalls §0в). Тип — по байтам, не по
   подсказке (pitfalls «подсказка типа — не тип»): эффекторам — копия чанка с подсказкой своего формата.
-- **Результат-сцена или кадр — с коротким видимым именем**: хвост id — имя источника (без приписки ядра ` (N)`) и
-  слово операции; уникальность в ленте держит ядро (` (N)`, арх 005).
+- Производная сцена хранит ID родоначальника независимо от имени файла.
 - **Тело тула либу не зовёт** (арх §7.0): работа — эффекторами модуля в пуле.
 - **Отказы по вине вызвавшего** (нет сцены, не сцена, кривой аргумент, непосильная сцена) — текстом ответа, не
   исключением (навык tools §15); исключение — поломка тела."""
 import functools
 
 from kernel.entities.chunks import BinaryChunk, binary_attachment_reference_value
-from kernel.entities.identifiers import ChunkId, check_custom_tail, new_identifier_with_custom_tail
-from kernel.entities.predicates import MessagePredicate, SearchOptions
+from kernel.entities.identifiers import check_custom_tail
+from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.modules.model import FUNCTION_ASYNC
 from kernel.multimodal import EffectorExecutionError, EffectorInputError
 from kernel.workers.errors import RemoteLeaseExpiredError, RemoteTaskTimeoutError
@@ -132,7 +130,7 @@ async def file_or_attachment(text):
 
 
 async def _attachment(name):
-    """Вложение по полному ID или короткому видимому имени в области родословной тула."""
+    """Полный ID выбирает объект. Короткое имя даёт только подсказки из ленты вызывающего."""
     ctx = state.CTX
     activity = ctx.kernel_get_current_activity_atomic()
     reference = binary_attachment_reference_value(name)
@@ -143,12 +141,9 @@ async def _attachment(name):
         if result.chunk is None:
             raise Refusal(texts.text('missing_id', name=name))
         return result.chunk
-    predicate = MessagePredicate(chunk_name=name)
-    found = ctx.kernel_find_message_ascending_atomic(activity.id, predicate, SearchOptions())
-    chunk = predicate.matching_chunk(found[1]) if found is not None else None
-    if chunk is None:
-        raise Refusal(texts.text('not_found', name=name))
-    return chunk
+    suggestions = ctx.kernel_suggest_attachments_atomic(activity.emitter_id or activity.id, name)
+    detail = '\n' + '\n'.join(suggestions) if suggestions else ''
+    raise Refusal(texts.text('not_found', name=name) + detail)
 
 
 async def file_chunk(path):
@@ -180,8 +175,7 @@ def _with_name(chunk, path):
         check_custom_tail(tail)                 # имя, негодное в хвост (арх 005), — чанк как есть
     except ValueError:
         return chunk
-    identifier = new_identifier_with_custom_tail(ChunkId, tail)
-    return state.CTX.kernel_copy_chunk_atomic(chunk, identifier=identifier)
+    return state.CTX.kernel_copy_chunk_atomic(chunk, id_tail=tail)
 
 
 def typed(chunk, fmt):
@@ -193,21 +187,14 @@ def typed(chunk, fmt):
 
 
 def stem(chunk, scene):
-    """Имя источника для имени результата: хвост id без приписки ядра ` (N)` и без расширения; у файла по пути —
-    имя файла без расширения; у чанка без своего хвоста — `scene`."""
+    """Берём хвост исходника целиком, включая авторское окончание (2)."""
     if is_path(scene):
         base = scene.replace('\\', '/').rsplit('/', 1)[-1]
         return base.rsplit('.', 1)[0] if '.' in base else base
-    tail = chunk.custom_tail if chunk.identifier_generated else None
-    if not tail:
-        return 'scene'
-    head, mark, number = tail.rpartition(' (')
-    if mark and number.endswith(')') and number[:-1].isdigit():
-        tail = head
-    return tail
+    return chunk.custom_tail or 'scene'
 
 
-def named(chunk, tail):
+def named(chunk, tail, *, previous=None):
     """Результат с коротким хвостом имени — копия на том же блоке байт; хвост, который ядро не принимает (длина,
     запретные знаки), — отказ словами (имя сцены задаёт агент)."""
     if not isinstance(chunk, BinaryChunk):
@@ -216,8 +203,11 @@ def named(chunk, tail):
         check_custom_tail(tail)                 # имя, негодное в хвост (арх 005), — отказ с причиной ядра
     except ValueError as error:
         raise Refusal(texts.text('bad_name', name=tail, error=error)) from error
-    identifier = new_identifier_with_custom_tail(ChunkId, tail)
-    return state.CTX.kernel_copy_chunk_atomic(chunk, identifier=identifier)
+    result = state.CTX.kernel_copy_chunk_atomic(chunk, id_tail=tail)
+    if previous is not None:
+        found, lineage = previous.meta.try_get(AREA_SEMILOCAL, 'graphics3d.version_root')
+        result.meta.set(AREA_SEMILOCAL, 'graphics3d.version_root', lineage if found else previous.id.value)
+    return result
 
 
 def changed_text(scene):

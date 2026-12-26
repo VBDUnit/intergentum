@@ -9,7 +9,6 @@
 (ТЗ `TZ_kernel_tool_call_text`)."""
 
 from kernel.entities.activity import PAYLOAD_ARGUMENT, ToolLaunchParams, check_arguments
-from kernel.entities.chunks import BinaryChunk
 from kernel.lib import strict_yaml
 
 __all__ = ('split_payload', 'format_tool_call', 'format_chunks', 'call_chunks', 'check_call')
@@ -53,9 +52,8 @@ def format_tool_call(tool_name, arguments, payload=None):
 
 
 def format_chunks(chunks):
-    """Бинарные вложения по полным ссылкам, текстовые по видимым именам; порядок и повторы значимы."""
-    return '\n'.join(chunk.attachment_reference if isinstance(chunk, BinaryChunk) else chunk.visible_name
-                     for chunk in chunks)
+    """Все существующие объекты передаются по полной ссылке с сохранением порядка и повторов."""
+    return '\n'.join(chunk.attachment_reference for chunk in chunks)
 
 
 def _format(tool_name, arguments, payload):

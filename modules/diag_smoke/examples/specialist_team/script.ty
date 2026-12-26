@@ -3,10 +3,10 @@
 
 def attachment(request, extension):
     for line in reversed(request.splitlines()):
-        if "attachment id=" in line:
-            ref = line.split("attachment id=")[-1].strip()
-            end = ref.find(extension)
-            if ref.startswith("chunk_") and end >= 0:
+        if "attach_" in line:
+            ref = "attach_" + line.split("attach_")[-1]
+            end = ref.rfind(extension)
+            if end >= 0:
                 return ref[:end + len(extension)]
     return ""
 

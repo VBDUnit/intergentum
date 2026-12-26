@@ -401,12 +401,21 @@ def _check_kernel_lib_from_modules(unit):
 
 
 #: Сырые двери меты — запись владельцев «как в записи» мимо правила владения (ТЗ 1.15ж, пакет 6.13; арх 011 §3).
-META_RAW_DOORS = frozenset(('restore_pairs_raw', 'apply_raw'))
+META_RAW_DOORS = frozenset(('restore_pairs_raw', 'apply_raw', 'initialize_raw', 'all_pairs_raw',
+                            'held_keys_raw', 'all_value_pairs_raw', 'apply_to_store', '_copy_from', '_restore_chunk_id',
+                            '_value_entries_raw'))
 
 
 def _check_meta_raw_doors(unit):
     out = []
     for node in ast.walk(unit.tree):
+        if isinstance(node, ast.Call):
+            name = getattr(node.func, 'attr', None) or getattr(node.func, 'id', '')
+            if (name in ('TextChunk', 'BinaryChunk', 'DetachedBinaryChunk', 'kernel_copy_chunk_atomic')
+                    or name.startswith('kernel_create_binary_chunk_')) and any(
+                    keyword.arg == 'identifier' for keyword in node.keywords):
+                out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_META_RAW_IN_MODULES,
+                                     name + '(identifier=…)'))
         if isinstance(node, ast.Attribute) and node.attr in META_RAW_DOORS:
             out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_META_RAW_IN_MODULES, node.attr))
     return out
@@ -671,8 +680,8 @@ RULE_KERNEL_LIB_FROM_MODULES = Rule(
     _check_kernel_lib_from_modules)
 RULE_META_RAW_IN_MODULES = Rule(
     'meta_raw_door_in_modules', 'architecture_011_meta §3 (правило владения без исключений)', (AREA_MODULES,),
-    'модуль зовёт сырую дверь меты (restore_pairs_raw, apply_raw): запись владельцев мимо правила владения — только '
-    'ядру под его кадром; модулю — set / set_many, владелец из контекста действия',
+    'доступ к сырым записям меты и восстановление полного ID чанка разрешены только ядру. '
+    'Модуль использует публичные операции Meta и задаёт при создании только id_tail',
     _check_meta_raw_doors)
 RULE_KERNEL_SCOPE_OUTSIDE_KERNEL = Rule(
     'kernel_scope_outside_kernel', 'architecture_041_acts §5 (ядро под чужим кадром — только перечнем мест ядра)',

@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Unit-тесты единиц информации: замкнутый набор `Value`, алфавит имён, разбор префиксов, предикаты, формат
 печати вызова и первого сообщения, параметры создания (замысел автора; канон — в contract-тестах)."""
+from tests._support.chunk_records import recorded_chunk
 import datetime
 import decimal
 import fractions
@@ -76,10 +77,10 @@ class PredicateTest(FmaosTestCase):
 class FormattingTest(FmaosTestCase):
     def test_tool_call_yaml_lane(self):
         # Без ядра идентификаторы не генерируются (актов времени нет) — готовая строка с хвостом «data» (base64url).
-        chunk = TextChunk('x', extension='csv', identifier=ChunkId('chunk_cherry_1314223481_k9x_blue_orange__ZGF0YQ'))
+        chunk = recorded_chunk(TextChunk('x', extension='csv'), ChunkId('chunk_cherry_1314223481_k9x_blue_orange__ZGF0YQ'))
         arguments = (('path', '/a'), ('note', 'l1\nl2'), ('files', (chunk,)))
         text, chunks = format_tool_call('read_file', arguments), call_chunks(arguments)
-        self.assertEqual(text, 'tool: read_file\npath: /a\nnote: |-\n  l1\n  l2\nfiles: data.csv')
+        self.assertEqual(text, 'tool: read_file\npath: /a\nnote: |-\n  l1\n  l2\nfiles: attach_cherry_1314223481_k9x_blue_orange__data.csv')
         self.assertEqual(chunks, (chunk,))
 
     def test_first_message_is_neutral(self):
@@ -98,8 +99,10 @@ class ParamsTest(FmaosTestCase):
             ToolLaunchParams('')
         with self.assertRaises(TypeError):
             ToolLaunchParams('t', (('a', 1),))
+        # 020 §1. Пустой набор допустим, смесь чанка и строки — нет.
+        self.assertEqual(ToolLaunchParams('t', (('a', ()),)).arguments, (('a', ()),))
         with self.assertRaises(TypeError):
-            ToolLaunchParams('t', (('a', ()),))
+            ToolLaunchParams('t', (('a', (TextChunk('x'), 'y')),))
         params = ToolLaunchParams('t', (('a', TextChunk('x')),), ((AREA_GLOBAL, 'k', 1),))
         self.assertEqual(len(params.arguments[0][1]), 1, 'одиночный чанк — набор из одного')
         with self.assertRaises(ValueError):

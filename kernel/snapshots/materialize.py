@@ -33,15 +33,16 @@ from kernel.channels.errors import ReplyError, RequestDeadlineError
 from kernel.channels.scopes import SCOPE_WORLD
 from kernel.entities.activity import AGENT, ISOLATION_LOCAL, ROOM, ROOM_CLASSES, TOOL, AgentCard, ToolCard
 from kernel.entities.chunks import TextChunk
-from kernel.entities.identifiers import KINDS, Identifier, IdentifierError
-from kernel.entities.meta import CARRIER_ACTIVITY, Meta
+from kernel.entities.identifiers import KINDS, ChunkId, Identifier, IdentifierError, custom_tail, new_identifier_with_custom_tail
+from kernel.action_context import acting_as_kernel_scope
+from kernel.entities.meta import CARRIER_ACTIVITY, CARRIER_CHUNK, Meta
 from kernel.notifications import SEVERITY_WARNING
 from kernel.serialization import kernel_deserialize_non_atomic
 from kernel.serialization.format import EMPTY_MAGIC
 from kernel.serialization.record import Record
 from kernel.serialization.structural.context import KernelUnpackContext
 from kernel.serialization.structural.registry import PackNeedsAsyncError
-from kernel.serialization.structural.kinds import AUTHOR_ACTIVITY, LABEL_BODY, LABEL_MESSAGE
+from kernel.serialization.structural.kinds import AUTHOR_ACTIVITY, LABEL_BODY, LABEL_MESSAGE, unpack_meta
 from kernel.snapshots import records as fr
 from kernel.snapshots.capture import STATE_I, STATE_P
 from kernel.snapshots.model import (FRAME_I, FRAME_P, LOAD_ADD, MISSING_BODY_CORRUPTED, MISSING_BODY_REFUSE,
@@ -89,7 +90,13 @@ class PreparedActivity:
 
 
 #: Запись хвоста P после материализации: метка и поля (у `ACTIVITY_CREATED` единственное поле — `PreparedActivity`).
-TailEntry = dataclasses.make_dataclass('TailEntry', (('label', int), ('fields', tuple)), frozen=True, slots=True)
+@dataclasses.dataclass(frozen=True, slots=True)
+class TailEntry:
+    label: int
+    fields: tuple
+    # Вхождение после разрыва могло измениться вне ленты. Решение о восстановлении
+    # принимает вливание по фактическим вхождениям на этом шаге.
+    returning: tuple = ()
 
 
 class MaterializedWorld:
@@ -97,10 +104,10 @@ class MaterializedWorld:
 
     __slots__ = ('header', 'params', 'activities', 'globals', 'module_states', 'tool_states', 'timeout_ticks',
                  'tail', 'renames', 'bodies', 'missing_bodies', 'frames', 'bodies_collection', 'child_lines', 'main_room',
-                 '_consumed')
+                 '_consumed', 'chunk_aliases')
 
     def __init__(self, header, params, activities, globals_, module_states, tool_states, timeout_ticks, tail, renames,
-                 bodies, missing_bodies, frames=(), bodies_collection=None, child_lines=None, main_room=None):
+                 bodies, missing_bodies, frames=(), bodies_collection=None, child_lines=None, main_room=None, chunk_aliases=None):
         self.header = header
         #: Главная комната мира по заголовку последнего кадра цепочки (id текстом с учётом переименований; `None` —
         #: главной нет). Кадр с выборкой называет её и тогда, когда её самой в кадре нет: загрузка с замещением ставит
@@ -121,6 +128,7 @@ class MaterializedWorld:
         self.renames = dict(renames)
         self.bodies = int(bodies)
         self.missing_bodies = tuple(missing_bodies)
+        self.chunk_aliases = chunk_aliases or {}
         self._consumed = False
 
     @property
@@ -159,6 +167,37 @@ class SnapshotUnpackContext(KernelUnpackContext):
         self._owner = owner
         self._exists = kernel.acts.kernel_get_act_atomic(act_names.async_twin(act_names.FS_FILE_EXISTS_ACT_NAME))
         self.created = 0
+        self.chunks = {}
+        self.extended = set()
+        self.returning = {}
+
+    def _signature(self, record):
+        # Знак блока стабилен между кадрами, локальный номер тела — нет.
+        if record.label == fr.LABEL_BINARY_CHUNK_BODY_REF:
+            number = record.fields[5]
+            token = self.body_token(number)
+            body = ('token', token) if token is not None else self.body(number, record.fields[1])
+            return record.label, record.fields[2:5], body
+        return record.label, record.fields[2:-1]
+
+    def known_chunk(self, record):
+        if len(record.fields) < 2 or not isinstance(record.fields[1], str):
+            return None
+        found = self.chunks.get(record.fields[1])
+        if found is None:
+            return None
+        chunk, signature = found
+        if signature != self._signature(record):
+            raise SnapshotReferenceError(f'неоднозначный ID чанка {record.fields[1]}: разные содержимые')
+        self.returning[chunk.id] = (chunk, unpack_meta(record.fields[-1], self))
+        return chunk
+
+    def remember_chunk(self, record, chunk):
+        if chunk.identifier_generated:
+            self.chunks[chunk.id.value] = chunk, self._signature(record)
+            if chunk.id.value in self.extended:
+                self.returning[chunk.id] = (chunk, unpack_meta(record.fields[-1], self))
+        return chunk
 
     def configuration_non_atomic(self):
         return dict(kernel=self._kernel, bodies=self._collection, policy=self._policy, missing=self._missing,
@@ -167,13 +206,12 @@ class SnapshotUnpackContext(KernelUnpackContext):
     def _from_bytes(self, data, deferred, hint, extension, identifier):
         self.created += 1
         return self._kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
-            bytes(data), type_hint=hint, extension=extension, want_cold=deferred.temperature == COLD,
-            identifier=identifier)
+            bytes(data), type_hint=hint, extension=extension, want_cold=deferred.temperature == COLD)
 
     async def _from_file(self, path, deferred, hint, extension, identifier):
         self.created += 1
         return await self._kernel.activities.kernel_create_binary_chunk_from_file_async(
-            path, type_hint=hint, extension=extension, want_cold=deferred.temperature == COLD, identifier=identifier)
+            path, type_hint=hint, extension=extension, want_cold=deferred.temperature == COLD)
 
     def _absent(self, deferred, hint, extension, identifier):
         """Тела нет нигде: знак — в перечень; чанк с телом не больше шапки блока — текст о проблеме (знак, исходный
@@ -211,8 +249,7 @@ class SnapshotUnpackContext(KernelUnpackContext):
             return answer
         self.created += 1
         return await kernel.activities.kernel_create_binary_chunk_from_remote_async(
-            deferred.size, deferred.head, fetch, name=f'{chunk_text}@{owner}', type_hint=hint, extension=extension,
-            identifier=identifier)
+            deferred.size, deferred.head, fetch, name=f'{chunk_text}@{owner}', type_hint=hint, extension=extension)
 
     def make_binary_deferred(self, deferred, hint, extension, identifier, name):
         source = self._collection.get(deferred.token)
@@ -341,6 +378,36 @@ def _rename_map(kernel, notify, parsed):
     return renames
 
 
+_CHUNK_LABELS = frozenset((fr.LABEL_TEXT_CHUNK, fr.LABEL_BINARY_CHUNK_BODY_REF,
+                            fr.LABEL_BINARY_CHUNK_FILE, fr.LABEL_BINARY_CHUNK_INLINE))
+
+
+def _chunk_renames(kernel, parsed):
+    """Только добавление в населённый мир. По одному новому ID на все вхождения в данной цепочке."""
+    occupied = {chunk.id.value for act in kernel.activities.kernel_get_all_activities_atomic()
+                for message in act.feed.messages_non_atomic() for chunk in message.chunks_non_atomic()
+                if chunk.identifier_generated}
+    changes = {}
+    if not occupied:
+        return changes
+
+    def visit(value):
+        if isinstance(value, (tuple, list)):
+            for child in value:
+                visit(child)
+        elif isinstance(value, Record):
+            if value.label in _CHUNK_LABELS or value.label == fr.LABEL_MESSAGE_TEXT_EXTENDED:
+                old = value.fields[4 if value.label == fr.LABEL_MESSAGE_TEXT_EXTENDED else 1]
+                if old in occupied and old not in changes:
+                    tail = custom_tail(ChunkId(old))
+                    changes[old] = ChunkId.generate() if tail is None else new_identifier_with_custom_tail(ChunkId, tail)
+            if value.label not in _CHUNK_LABELS and value.label not in (fr.LABEL_CHILD_FRAME, LABEL_BODY, fr.LABEL_META):
+                visit(value.fields)
+    for _, values in parsed:
+        visit(values)
+    return changes
+
+
 def _renamed(value, mapping):
     """Согласованная замена идентификаторов активностей по всем полям формата (значения меты не трогаются)."""
     if not mapping:
@@ -353,8 +420,11 @@ def _renamed(value, mapping):
 
     def swap(index):
         fields[index] = mapping.get(fields[index], fields[index])
-    if label == fr.LABEL_ACTIVITY:
+    if label in _CHUNK_LABELS:
         swap(1)
+    elif label == fr.LABEL_ACTIVITY:
+        swap(1)
+        fields[7] = _renamed(fields[7], mapping)
         swap(3)
         swap(4)
         swap(14)
@@ -366,6 +436,7 @@ def _renamed(value, mapping):
     elif label == fr.LABEL_FEED:
         fields[2] = _renamed(fields[2], mapping)
     elif label == LABEL_MESSAGE:
+        fields[7] = _renamed(fields[7], mapping)
         if fields[2] == AUTHOR_ACTIVITY:
             swap(3)
     elif label == fr.LABEL_ACTIVITY_CREATED:
@@ -375,9 +446,11 @@ def _renamed(value, mapping):
         swap(3)
     elif label in TAIL_MESSAGE_LABELS:
         swap(1)
+        if label == fr.LABEL_MESSAGE_TEXT_EXTENDED:
+            swap(4)
         fields[2:] = [_renamed(item, mapping) for item in fields[2:]]
     elif label in (fr.LABEL_META_SET, fr.LABEL_META_DELETED):
-        if fields[1] == CARRIER_ACTIVITY:
+        if fields[1] in (CARRIER_ACTIVITY, CARRIER_CHUNK):
             swap(2)
     elif label == fr.LABEL_TOOL_STATE:
         swap(1)
@@ -404,7 +477,8 @@ def _card(record):
 
 def _meta_pairs(meta):
     if isinstance(meta, Meta):
-        return tuple((key.area, key.name, key.owner, value) for key, value in meta.all_pairs_raw())
+        with acting_as_kernel_scope('snapshots.materialize_meta'):
+            return tuple((key.area, key.name, key.owner, value) for key, value in meta.all_pairs_raw())
     return tuple(tuple(entry) for entry in fr.meta_pairs(meta))
 
 
@@ -573,16 +647,22 @@ async def materialize_async(kernel, notify, i_frame, p_frames=(), bodies=None, p
     # Карта переименования при занятом id — всегда, в любом режиме (ТЗ 1.15ж, пакет 6.9; вердикт 7.4; арх 090): дверь,
     # в которую пойдёт мир (вливание, комната из снимка), фазе 1 неизвестна; тождественный id не переименовывается.
     renames = _rename_map(kernel, notify, parsed)
+    if params.mode == LOAD_ADD:
+        renames.update(_chunk_renames(kernel, parsed))
     mapping = {old: fresh.value for old, fresh in renames.items()}
     child_lines = child_lines_of(_renamed(tuple(values for _header, values in parsed), mapping))
     policy = params.missing_body if params.missing_body is not None else kernel.settings.snapshot_missing_body
     missing = []
     activities, globals_, module_states, tool_states, timeout_ticks, tail = [], [], {}, {}, {}, []
+    chunks = {}
+    extended = set()
     created_bodies = 0
     own = kernel.channels.world_identity
     for index, (header, values) in enumerate(parsed):
         owner = None if header is None else tuple(header.world) + (header.pid,)
         context = SnapshotUnpackContext(kernel, bodies, policy, missing, notify, None if owner == own else owner)
+        context.chunks = chunks
+        context.extended = extended
         entries = []
         for value in _renamed(values, mapping):
             if isinstance(value, Record) and value.label == LABEL_BODY:
@@ -590,6 +670,7 @@ async def materialize_async(kernel, notify, i_frame, p_frames=(), bodies=None, p
                 continue
             if isinstance(value, Record) and (value.label in _SKIPPED_LABELS or value.label == fr.LABEL_CHILD_FRAME):
                 continue
+            context.returning.clear()
             record = await context.unpack_value_async(value)
             if not isinstance(record, Record):
                 continue
@@ -616,7 +697,12 @@ async def materialize_async(kernel, notify, i_frame, p_frames=(), bodies=None, p
                 elif label == fr.LABEL_KERNEL_STATE:
                     timeout_ticks.update(record.fields[1])
             else:
-                entries.append(_tail_entry(record))
+                if label == fr.LABEL_MESSAGE_TEXT_EXTENDED and record.fields[4] not in chunks:
+                    extended.add(record.fields[4])
+                entry = _tail_entry(record)
+                if context.returning and (label == fr.LABEL_ACTIVITY_CREATED or label in TAIL_MESSAGE_LABELS):
+                    entry = dataclasses.replace(entry, returning=tuple(context.returning.values()))
+                entries.append(entry)
         created_bodies += context.created
         if index > 0:
             tail.append(tuple(entries))
@@ -638,7 +724,7 @@ async def materialize_async(kernel, notify, i_frame, p_frames=(), bodies=None, p
                              {text: (owner, i_state, tuple(p_states))
                               for text, (owner, i_state, p_states) in tool_states.items()},
                              timeout_ticks, tail, renames, created_bodies, missing, frames, bodies, child_lines,
-                             main_room)
+                             main_room, {key: chunks[key][0] for key in extended if key in chunks})
 
 
 __all__ = ['MaterializedWorld', 'PreparedActivity', 'TAIL_MESSAGE_LABELS', 'TailEntry', 'SnapshotUnpackContext', 'materialize_async']

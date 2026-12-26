@@ -4,14 +4,14 @@
 
 Окно печатает в ленте своей GUI-активности вызов `edit_message(_interroom)` с аргументом `chunks` — все чанки
 сообщения по порядку (`text` не передаётся: тул ставит его первым, и порядок «текст — файл — текст» потерялся бы).
-Чанки лежат в сообщении вызова: распознаватель находит их по видимому имени восходящим поиском от ленты вызывающего
+Чанки лежат в сообщении вызова: распознаватель находит их по точной ссылке восходящим поиском от ленты вызывающего
 (как вложения `send_message`).
 
 Части от окна:
 - `{kind: 'text', text, from}` — текст; `from` — номер исходного чанка сообщения, чью мету и подсказку типа текст
   наследует (размышление остаётся размышлением: копия чанка ядра переносит мету с владельцами, окно чужую мету не
   пишет); нет `from` — новый текстовый чанк;
-- `{kind: 'chunk', index, id}` — исходный чанк без изменений (вложение, блок вызова тула), копией (тот же блок байт);
+- `{kind: 'chunk', index, id}` — исходный чанк без изменений (вложение, блок вызова тула), тот же объект;
 - `{kind: 'upload', upload}` — новое вложение, загрузка окна.
 
 Сверка «сообщение то же, что видел человек»: число чанков и id чанков, на которые ссылаются части, — как у
@@ -27,8 +27,7 @@
 # есть право на этот тул. Решение — пометка «данные аргумента, не вызов» на чанке у распознавателя."""
 from kernel.activities.errors import ActivityNotFoundError, MessageNotFoundError
 from kernel.entities.chunks import TextChunk
-from kernel.entities.identifiers import (ChunkId, Identifier, IdentifierError, MessageId, check_custom_tail, custom_tail,
-                                         new_identifier_with_custom_tail)
+from kernel.entities.identifiers import Identifier, IdentifierError, MessageId
 
 from modules.gui.server.commands import Refused
 
@@ -98,38 +97,14 @@ def build(ctx, activity_id, mid, count, parts, uploaded):
             source = part['from']
             base = original(source) if source is not None else None
             if isinstance(base, TextChunk):
-                chunks.append(ctx.kernel_copy_chunk_atomic(base, content=part['text']))
+                chunks.append(base if base.text == part['text'] else ctx.kernel_copy_chunk_atomic(base, content=part['text']))
             else:
                 chunks.append(TextChunk(part['text']))
         elif part['kind'] == CHUNK:
-            chunks.append(ctx.kernel_copy_chunk_atomic(original(part['index'], part['id'])))
+            chunks.append(original(part['index'], part['id']))
         else:
             chunks.append(uploaded[part['upload']])
-    return distinct(ctx, chunks), generation
-
-
-def distinct(ctx, chunks):
-    """Видимые имена чанков вызова — разные: распознаватель находит чанк аргумента по имени, а копия чанка ядра
-    несёт имя исходного (решение архитектора 21.10). Одно имя второй раз (вложение повторено в редакторе, текст
-    из одного исходного чанка разрезан, загрузка с именем вложения) — копия с хвостом «имя-N» (хвост негоден — без
-    хвоста)."""
-    out, seen = [], set()
-    for chunk in chunks:
-        if chunk.visible_name in seen:
-            stem = custom_tail(chunk.id)
-            stem = stem if stem is not None else chunk.id.value
-            n = 2
-            while f'{stem}-{n}.{chunk.extension}' in seen:
-                n += 1
-            try:
-                check_custom_tail(f'{stem}-{n}')
-                identifier = new_identifier_with_custom_tail(ChunkId, f'{stem}-{n}')
-            except ValueError:
-                identifier = ChunkId.generate()
-            chunk = ctx.kernel_copy_chunk_atomic(chunk, identifier=identifier)
-        seen.add(chunk.visible_name)
-        out.append(chunk)
-    return tuple(out)
+    return tuple(chunks), generation
 
 
 def changed(ctx, activity_id, mid, generation):

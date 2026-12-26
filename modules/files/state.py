@@ -3,16 +3,20 @@
 """Состояние модуля работы с файлами — только то, чего в сущностях ядра нет: контекст, настройки, разобранные
 тома виртуальных дисков и имена своих регистраций для снятия в `unload`.
 
-Лент и файлов модуль у себя не держит: список лентовой точки — каждый раз сканирование ленты заново (словарей нет —
-иначе «файл в списке есть, а не открывается»). Скоуп «только виртуальные носители» —
+В лентовой точке кэшируются только выданные имена. Доступ и присутствие определяются по живой ленте. Скоуп «только виртуальные носители» —
 переменная контекста исполнения (переживают `await`, в потоки переезжают обёртками слоя `sync/`)."""
 import contextlib
 import contextvars
+import weakref
+
+from sync.locks import Lock
 
 from sync.async_floor import AsyncLock
 from sync.atomic import Atomic
 from sync.collections_rw import ReadWriteDict
 
+FEED_NAMES = None
+FEED_NAMES_LOCK = None
 CTX = None
 SETTINGS = None
 #: Каталог, созданный в init и ожидающий стартовых файлов от загруженных модулей.
@@ -86,8 +90,10 @@ def reset():
     global CTX, SETTINGS, PLATFORM, SHADOWED, ACTS, ASSERTIONS, EFFECTORS, PUBLIC_FUNCTIONS, TOOLS, \
         TOOL_BODIES, TOOL_CONTRACTS, FILE_LOCKS, VDISKS, VDISK_HOLDERS, VDISK_DYING, VDISK_DUMPS, VDISK_RESTORE, \
         VDISK_SALT, VDISK_WATCHES, SUBSCRIPTIONS, REQUEST_HANDLERS, TREE, TREE_ROOTS, TREE_JOBS, TREE_RUNNING, \
-        TREE_WARNED, FEED_STREAMS, FEED_STREAM_NUMBERS, WORKSPACE_SEED
+        TREE_WARNED, FEED_STREAMS, FEED_STREAM_NUMBERS, WORKSPACE_SEED, FEED_NAMES, FEED_NAMES_LOCK
     CTX = None
+    FEED_NAMES = weakref.WeakKeyDictionary()
+    FEED_NAMES_LOCK = Lock('files.feed_names')
     FEED_STREAMS = ReadWriteDict('files.feed_streams')
     FEED_STREAM_NUMBERS = Atomic(0)
     TREE = None

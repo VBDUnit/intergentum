@@ -42,15 +42,15 @@ from kernel.activities.model import (KEEP_META, MERGE_KEEP, MERGE_OVERWRITE, MER
                                      FEED_EDITED, FEED_INSERTED, FEED_REMOVED, FeedChange, MessageChangePayload,
                                      MetaChangePayload, ToolCreatePayload,
                                      MessagePayload, MessagesPayload, MetaMergeReport, CONTENT_COMPARISON,
-                                     BinaryChunkLookup, ContentComparison, chunks_equal, first_message_parts)
+                                     ChunkLookup, ContentComparison, chunks_equal, first_message_parts)
 from kernel.atomic import (GATE_ITERATIVE_SEARCH, assert_allowed_here, atomic_operation, check_deadline,
                            long_atomic_operation, tighten_deadline)
 from kernel.entities import epoch as world_epoch
-from kernel.entities.activity import (AGENT, ISOLATION_LOCAL, ISOLATIONS, PAYLOAD_ARGUMENT, ROOM, ROOM_CLASSES, SHELL_STATES, TOOL,
+from kernel.entities.activity import (AGENT, ISOLATION_LOCAL, ISOLATIONS, ROOM, ROOM_CLASSES, SHELL_STATES, TOOL,
                                       Activity, AgentActivity, AgentActivityParams, RemoteRoomActivity, RoomActivity,
                                       ToolActivity, ToolLaunchParams, check_meta_pairs)
 from kernel.entities.cas import CasOutcome, check_expected_generation
-from kernel.entities.chunks import KEEP, BinaryChunk, Chunk, TextChunk, concatenate_text_chunks
+from kernel.entities.chunks import KEEP, BinaryChunk, Chunk, TextChunk, concatenate_text_chunks, joins_run
 from kernel.entities.feed import Feed, FeedSnapshot
 from kernel.entities.identifiers import (AgentActivityId, ChunkId, Identifier, MessageId, RoomId,
                                          ToolActivityId, custom_tail, new_identifier_with_custom_tail)
@@ -67,7 +67,6 @@ from kernel.notifications import SEVERITY_WARNING
 from kernel.registry import emit_registry_after, emit_registry_before
 from kernel.activities.run import RunHold
 from kernel.subsystem import KernelSubsystem
-from kernel.tools.printing import split_payload
 from kernel.tasks import schedule_or_defer_detached_kernel_task
 from sync.tasks import TaskHandle
 from sync import settings as sync_settings
@@ -259,27 +258,6 @@ def _name_deltas(added, removed):
             if name is not None:
                 deltas[name] = deltas.get(name, 0) + sign
     return deltas
-
-
-class _NameClaims:
-    """Занятость имён в пределах одной операции над лентой (арх 005 «Коллизии хвостов»): имя занято, если его держат
-    чанки ленты, кроме уходящих этой операцией (`leaving` — прежние чанки заменяемого сообщения), либо его уже заняли
-    новые чанки этой же операции. Чанк, остающийся в сообщении, уходит и приходит обратно — своё имя сохраняет;
-    имя, которое держал только уходящий, достаётся новому без ` (2)` (решение архитектора 21.10)."""
-
-    __slots__ = ('_feed', '_delta')
-
-    def __init__(self, feed, leaving=()):
-        self._feed = feed
-        self._delta = {}
-        for name, count in _name_deltas((), leaving).items():
-            self._delta[name] = count
-
-    def taken(self, name):
-        return self._feed.name_holders(name) + self._delta.get(name, 0) > 0
-
-    def claim(self, name):
-        self._delta[name] = self._delta.get(name, 0) + 1
 
 
 def _triples_equal(left, right):
@@ -526,50 +504,18 @@ class KernelActivityManager(KernelSubsystem):
                                   f'kernel_add_universe_message_atomic (арх 010 §7): модуль автора universe не ставит')
         return message
 
-    def _copy_chunk_with_tail(self, chunk, tail):
-        identifier = new_identifier_with_custom_tail(ChunkId, tail)
-        if isinstance(chunk, BinaryChunk):
-            copy = BinaryChunk(chunk._block, self._blocks, type_hint=chunk.type_hint, extension=chunk.extension,
-                               identifier=identifier)
-        else:
-            copy = TextChunk(chunk.text, type_hint=chunk.type_hint, extension=chunk.extension, identifier=identifier)
-        copy.meta.initialize_raw(tuple((key.area, key.name, key.owner, value)
-                                       for key, value in chunk.meta.all_value_pairs_raw()))
-        return copy
-
-    def _unique_chunk(self, feed, chunk, claims=None):
-        """Вход чанка в ленту: id рождается здесь (ТЗ 1.15ж, пакет 6.8; вердикт 7.3(а)) — атомарная операция менеджера,
-        атомарные акты разрешены; репортёр меты под замком ключа читает уже рождённый id (снимок не теряет мету
-        чанка). Имя `(хвост, расширение)` занято (`claims` — занятость в пределах операции) → чанк-копия по ссылке на
-        то же содержимое с припиской ` (2)`, ` (3)`… к хвосту (арх 005); номер — наименьший свободный."""
-        tail = custom_tail(chunk.id)
-        if tail is None:
-            return chunk
-        if claims is None:
-            claims = _NameClaims(feed)
-        extension = chunk.extension
-        if not claims.taken((tail, extension)):
-            claims.claim((tail, extension))
-            return chunk
-        number = 2
-        while claims.taken((f'{tail} ({number})', extension)):
-            number += 1
-        final = f'{tail} ({number})'
-        claims.claim((final, extension))
-        return self._copy_chunk_with_tail(chunk, final)
-
-    def _ensure_unique_tails(self, feed, message):
-        claims = _NameClaims(feed)
-        for index, chunk in enumerate(message.chunks_non_atomic()):
-            unique = self._unique_chunk(feed, chunk, claims)   # без хвоста чанк возвращается как есть
-            if unique is not chunk:
-                message._replace_chunk_at(index, unique)
+    @staticmethod
+    def _address(chunk):
+        """Назначить ленивый ID при помещении в ленту. Хвост не определяет идентичность."""
+        _ = chunk.id
+        return chunk
 
     def _place(self, activity, message, index, *, keep_time=False, author=None):
         """Уложить сообщение в ленту: хвосты, метка времени и автор, привязка меты, вставка. `keep_time` (только
         вливание снимка, 1.15в — вердикт В-4): время сообщения из записи сохраняется, укладка его не перештамповывает."""
         feed = activity._feed
-        self._ensure_unique_tails(feed, message)
+        for chunk in message.chunks_non_atomic():
+            self._address(chunk)
         message._stamp(author if author is not None else self._default_author(),
                        message.time if keep_time and message.time is not None
                        else system_acts.local_datetime())
@@ -610,25 +556,19 @@ class KernelActivityManager(KernelSubsystem):
     # --- создание чанков (бинарный чанк рождается только здесь: блок — internal) ---
 
     @atomic_operation('activities.copy_chunk')
-    def kernel_copy_chunk_atomic(self, chunk, *, content=KEEP, type_hint=KEEP, extension=KEEP, identifier=None):
-        """Копия чанка (ТЗ `TZ_kernel_copy_chunk`; было — `TZ_kernel_message_compare_exchange`): не заданное — как у
-        исходного. Содержимое: текстовый + `str` — текстовый, бинарный + `bytes` — бинарный на новом блоке; не задано —
-        то же (у бинарного — ТОТ ЖЕ блок: байты не читаются и не копируются; флаг «ошибочный», температура и кеши блока —
-        общие, байты-то те же). Вид не меняется. Подсказка типа и расширение — новые или прежние; мета — как есть, с
-        владельцами (это перенос, не подделка: значения и владельцы не меняются). Видимое имя — то же (решение
-        архитектора 21.10: модель не должна путаться): новый id с прежним хвостом имени (у исходного без своего хвоста —
-        с его прежним id целиком); id исходного ещё не родился — имени никто не видел, родится свой. Новое расширение
-        меняет видимое имя — это решение вызывающего. Явный `identifier` — по воле вызывающего."""
-        if identifier is None and chunk.identifier_generated:
-            tail = custom_tail(chunk.id)
-            identifier = new_identifier_with_custom_tail(ChunkId, tail if tail is not None else chunk.id.value)
+    def kernel_copy_chunk_atomic(self, chunk, *, content=KEEP, type_hint=KEEP, extension=KEEP, id_tail=KEEP):
+        """Самостоятельная копия. KEEP сохраняет авторский хвост, None снимает его. Блок без замены общий."""
+        if not isinstance(chunk, (TextChunk, BinaryChunk)):
+            raise TypeError('ожидался чанк ядра')
+        if id_tail is KEEP:
+            id_tail = chunk.custom_tail
         hint = chunk.type_hint if type_hint is KEEP else type_hint
         suffix = chunk.extension if extension is KEEP else extension
         if isinstance(chunk, TextChunk):
             text = chunk.text if content is KEEP else content
             if not isinstance(text, str):
                 raise TypeError(f'содержимое текстового чанка — str, получено {type(content).__name__}')
-            copy = TextChunk(text, type_hint=hint, extension=suffix, identifier=identifier)
+            copy = TextChunk(text, type_hint=hint, extension=suffix, id_tail=id_tail)
         elif isinstance(chunk, BinaryChunk):
             if content is KEEP:
                 block = chunk._block
@@ -636,53 +576,51 @@ class KernelActivityManager(KernelSubsystem):
                 block = self._blocks.kernel_create_block_from_bytes_atomic(bytes(content))
             else:
                 raise TypeError(f'содержимое бинарного чанка — bytes, получено {type(content).__name__}')
-            copy = BinaryChunk(block, self._blocks, type_hint=hint, extension=suffix, identifier=identifier)
+            copy = BinaryChunk(block, self._blocks, type_hint=hint, extension=suffix, id_tail=id_tail)
         else:
             raise TypeError(f'чанк — TextChunk/BinaryChunk, получено {type(chunk).__name__}')
-        pairs = chunk.meta.all_value_pairs_raw()          # скоупы — у словаря, где их открыли: копия их не несёт
-        if pairs:
-            copy.meta.initialize_raw(tuple((key.area, key.name, key.owner, value) for key, value in pairs))
+        copy.meta._copy_from(chunk.meta, clear=True, on_owner_conflict=MERGE_STRICT, initialize=True)
         return copy
 
     @atomic_operation('activities.create_binary_chunk')
     def kernel_create_binary_chunk_from_bytes_atomic(self, data, *, type_hint=None, extension='bin', want_cold=False,
-                                                     identifier=None):
+                                                     id_tail=None):
         block = self._blocks.kernel_create_block_from_bytes_atomic(data, want_cold=want_cold)
-        return BinaryChunk(block, self._blocks, type_hint=type_hint, extension=extension, identifier=identifier)
+        return BinaryChunk(block, self._blocks, type_hint=type_hint, extension=extension, id_tail=id_tail)
 
     async def kernel_create_binary_chunk_from_file_async(self, path, *, type_hint=None, extension='bin', want_cold=False,
-                                                         identifier=None, fingerprint=None):
+                                                         id_tail=None, fingerprint=None):
         """Бинарный чанк из файла (больше порога — ссылка, меньше — копия). `fingerprint=(размер, mtime_ns)` —
         ожидаемый отпечаток (запись тела по ссылке от другой системы): файл другой — `BlockSourceError` до чтения
         (ТЗ 1.15ж, пакет 4.4: SER-03), как у `kernel_create_binary_chunk_from_held_file_async`."""
         block = await self._blocks.kernel_create_block_from_file_async(path, want_cold=want_cold, fingerprint=fingerprint)
-        return BinaryChunk(block, self._blocks, type_hint=type_hint, extension=extension, identifier=identifier)
+        return BinaryChunk(block, self._blocks, type_hint=type_hint, extension=extension, id_tail=id_tail)
 
-    async def create_binary_chunk_from_file_version_async(self, path, size, *, type_hint, extension, identifier,
+    async def create_binary_chunk_from_file_version_async(self, path, size, *, type_hint, extension,
                                                           recorded_path, recorded_stamp, hashes, hash_chunk_size, head):
         """Чанк со ссылкой на заданную версию файла, без копирования всего тела."""
         block = await self._blocks.open_file_version_async(path, size, recorded_path=recorded_path,
                                                           recorded_stamp=recorded_stamp, hashes=hashes,
                                                           hash_chunk_size=hash_chunk_size, head=head)
-        return BinaryChunk(block, self._blocks, type_hint=type_hint, extension=extension, identifier=identifier)
+        return BinaryChunk(block, self._blocks, type_hint=type_hint, extension=extension)
 
     async def kernel_create_binary_chunk_from_held_file_async(self, path, fingerprint, *, type_hint=None, extension='bin',
-                                                              identifier=None):
+                                                              id_tail=None):
         """Бинарный чанк из собственного файла ДРУГОГО ядра под его удержанием (тело по ссылке между процессами одной
         машины, 1.15е §2.9): всегда копия в свой своп, холодная (больше порога — вечно холодная, не ссылка: своп
         чужого ядра источником не берётся, концепт 010); `fingerprint=(размер, mtime_ns)` из записи отправителя —
         файл другой → `BlockSourceError`. Только ядру (`KERNEL_ONLY_DOORS`): получатель канала миров."""
         block = await self._blocks.kernel_create_block_from_file_async(path, want_cold=True, link=False,
                                                                        fingerprint=fingerprint)
-        return BinaryChunk(block, self._blocks, type_hint=type_hint, extension=extension, identifier=identifier)
+        return BinaryChunk(block, self._blocks, type_hint=type_hint, extension=extension, id_tail=id_tail)
 
     async def kernel_create_binary_chunk_from_remote_async(self, size, head, fetch, *, name, type_hint=None,
-                                                           extension='bin', identifier=None):
+                                                           extension='bin', id_tail=None):
         """Бинарный чанк с телом у другого мира (ТЗ 1.15е §2.8): блок с удалённой подложкой — тело читается окнами
         через `fetch(offset, size)`, которое даёт вызывающий (материализация снимка). Только ядру (`KERNEL_ONLY_DOORS`):
         модуль источника окон не держит."""
         block = await self._blocks.kernel_create_block_from_remote_async(size, head, fetch, name=name)
-        return BinaryChunk(block, self._blocks, type_hint=type_hint, extension=extension, identifier=identifier)
+        return BinaryChunk(block, self._blocks, type_hint=type_hint, extension=extension, id_tail=id_tail)
 
     @atomic_operation('activities.mark_chunk_corrupted')
     def kernel_mark_chunk_corrupted_atomic(self, chunk, reason):
@@ -863,26 +801,12 @@ class KernelActivityManager(KernelSubsystem):
                                       'полной сборки ядра')
         return self._kernel.tools
 
-    def _placed_arguments(self, feed, arguments, claims):
-        """Для печати первого сообщения выбрать имена в его ленте, включая вложенную нагрузку."""
-        plain, payload = split_payload(arguments)
-        placed = []
-        for name, value in plain:
-            if not isinstance(value, str):
-                value = tuple(self._unique_chunk(feed, chunk, claims) for chunk in value)
-            placed.append((name, value))
-        if payload is not None:
-            nested = self._placed_arguments(feed, payload.arguments, claims)
-            placed.append((PAYLOAD_ARGUMENT, dataclasses.replace(payload, arguments=nested)))
-        return tuple(placed)
-
     def _write_first_message(self, activity, tool, arguments):
         """Первое сообщение инструментальной активности пишет ядро — всегда, нейтрально, валидным строгим YAML
         (арх 020 §1; приложение к ТЗ 1.10 §6); секретные аргументы — заглушкой; вложения — чанками сразу за именем."""
         tools = self._tools
         masked = tools.masked_arguments(tool, arguments)
-        placed = self._placed_arguments(activity._feed, masked, _NameClaims(activity._feed))
-        parts = first_message_parts(activity.tool_name, placed, tools.feed_texts())
+        parts = first_message_parts(activity.tool_name, masked, tools.feed_texts())
         chunks = tuple(TextChunk(part) if isinstance(part, str) else part for part in parts)
         message = Message(chunks, author=activity.id)
         self._place(activity, message, None)
@@ -1329,14 +1253,22 @@ class KernelActivityManager(KernelSubsystem):
         existing = self._message(activity, message.id)
 
         def apply():
-            claims = _NameClaims(activity._feed, existing.chunks_non_atomic())
-            existing._replace_chunks(tuple(self._unique_chunk(activity._feed, chunk, claims)
+            existing._replace_chunks(tuple(self._address(chunk)
                                            for chunk in message.chunks_non_atomic()))
             self._restore_meta_view(existing.meta, message.meta)
         self._change(REPLACE_CONTENT, activity, existing, 'restore content from snapshot', apply, data=True, meta=True)
 
+    @atomic_operation('activities.pour_returning_chunks')
+    def kernel_pour_returning_chunks_atomic(self, references):
+        """Повторное вхождение, перед которым нет живых ссылок, приносит мету с собой.
+        Если чанк уже в ленте, его мету двигают последовательно записи журнала."""
+        for chunk, saved in references:
+            if not self._messages_holding(chunk):
+                chunk.meta.restore_pairs_raw(((key.area, key.name, key.owner, value)
+                                              for key, value in saved.all_pairs_raw()), clear=True)
+
     @atomic_operation('activities.pour_text_extension')
-    def kernel_pour_text_extension_atomic(self, activity_id, message_id, position, chunk_id, text, chunks_after):
+    def kernel_pour_text_extension_atomic(self, activity_id, message_id, position, chunk_id, text, chunks_after, *, alias=None):
         """Накат записи «чанк дописан текстом» (1.15г): текстовый чанк на `position` заменяется чанком «прежний +
         `text`» с идентификатором из записи (подсказка, расширение, мета — прежние), после него добавляются
         `chunks_after`; пара событий «добавлен чанк», журнал снимков видит дописывание — повторное снятие даёт ту же
@@ -1349,16 +1281,20 @@ class KernelActivityManager(KernelSubsystem):
         old = chunks[position]
         if not isinstance(old, TextChunk):
             raise ChunkNotFoundError(f'чанк {position} сообщения {message_id.value} не текстовый — дописывать нечего')
-        merged = TextChunk(old.text + text, type_hint=old.type_hint, extension=old.extension, identifier=chunk_id)
-        pairs = old.meta.all_pairs_raw()
-        if pairs:
-            merged.meta.initialize_raw(tuple((key.area, key.name, key.owner, value) for key, value in pairs))
+        if alias is None:
+            merged = TextChunk(old.text + text, type_hint=old.type_hint, extension=old.extension)
+            merged._restore_chunk_id(chunk_id)
+        else:
+            if (not isinstance(alias, TextChunk) or alias.id != chunk_id or alias.text != old.text + text
+                    or alias.type_hint != old.type_hint or alias.extension != old.extension):
+                raise ChunkNotFoundError(f'неоднозначное продолжение чанка {chunk_id}')
+            merged = alias
+        merged.meta._copy_from(old.meta, clear=True, on_owner_conflict=MERGE_OVERWRITE, initialize=alias is None)
 
         def apply():
-            claims = _NameClaims(activity._feed, (old,))
-            message._replace_chunk_at(position, self._unique_chunk(activity._feed, merged, claims))
+            message._replace_chunk_at(position, self._address(merged))
             for chunk in chunks_after:
-                message._append_chunk(self._unique_chunk(activity._feed, chunk, claims))
+                message._append_chunk(self._address(chunk))
             message.notify_change()
         self._change(APPEND_CHUNK, activity, message, 'extend text from snapshot', apply,
                      extend=(position, len(old.text)))
@@ -1841,25 +1777,48 @@ class KernelActivityManager(KernelSubsystem):
         found = self._ascend(activity_id, self._meta_key_predicate(meta_key, meta_value), SearchOptions(), first_only)
         return tuple((message.id, message) for _, message in found)
 
+    @atomic_operation('activities.resolve_chunk')
+    def kernel_resolve_chunk_atomic(self, start_activity_id, reference):
+        """Полная ссылка в своей ленте и по родословной в пределах комнаты."""
+        return self._resolve_chunk(start_activity_id, reference, False)
+
     @atomic_operation('activities.resolve_binary_chunk')
     def kernel_resolve_binary_chunk_atomic(self, start_activity_id, reference):
-        """Полный ID с расширением без учёта регистра. Область поиска та же, что у восходящего поиска."""
+        return self._resolve_chunk(start_activity_id, reference, True)
+
+    def _resolve_chunk(self, start_activity_id, reference, binary_only):
         if not isinstance(reference, str):
-            raise TypeError('ссылка на бинарный чанк должна быть строкой')
+            raise TypeError('ссылка на чанк должна быть строкой')
         key = reference.casefold()
+        canonical = key.startswith('attach_')
+        head = key.partition('__')[0].partition('.')[0].removeprefix('attach_')
         found = None
         for activity in self._trajectory(self._activity(start_activity_id), SearchOptions()):
             for message in reversed(activity._feed.messages()):
                 for chunk in message.chunks_non_atomic():
-                    if not isinstance(chunk, BinaryChunk):
+                    if binary_only and not isinstance(chunk, BinaryChunk):
                         continue
-                    if chunk.attachment_reference.casefold() != key:
+                    if chunk.id.value.partition('__')[0].removeprefix('chunk_').casefold() != head.removeprefix('chunk_'):
+                        continue
+                    full = chunk.attachment_reference if canonical else f'{chunk.id.value}.{chunk.extension}'
+                    if full.casefold() != key:
                         continue
                     if found is None:
                         found = chunk
                     elif found.id != chunk.id:
-                        return BinaryChunkLookup(None, ambiguous=True)
-        return BinaryChunkLookup(found)
+                        return ChunkLookup(None, ambiguous=True)
+        return ChunkLookup(found)
+
+    @atomic_operation('activities.attachment_suggestions')
+    def kernel_suggest_attachments_atomic(self, activity_id, name):
+        """Только собственная лента. Одно предложение на сущность в порядке первого появления."""
+        key = name.casefold()
+        found = {}
+        for message in self._activity(activity_id)._feed.messages():
+            for chunk in message.chunks_non_atomic():
+                if chunk.custom_tail is not None and chunk.visible_name.casefold() == key:
+                    found[chunk.id] = chunk
+        return tuple(chunk.attachment_reference for chunk in found.values())
 
     @atomic_operation('activities.find_message_ascending')
     def kernel_find_message_ascending_atomic(self, start_activity_id, predicate, options):
@@ -2024,7 +1983,7 @@ class KernelActivityManager(KernelSubsystem):
         self._emit_after(pair, lambda: MessagePayload(activity_id=activity_id, message_id=message_id, message=message))
 
     def _change(self, pair, activity, message, description, apply, *, data=True, meta=False, append=False,
-                extend=None, meta_changes=None):
+                extend=None, meta_changes=None, extend_from_result=False):
         """Изменение сообщения: события «перед/после» с флагами, между ними — `apply()` (внутренний код ядра).
         `description` — текст либо вызываемое: вычисляется только при сборке нагрузки (есть подписчики), чтобы
         описание не рождало побочных эффектов вроде ленивого идентификатора чанка (второе ревью, R-09).
@@ -2040,12 +1999,18 @@ class KernelActivityManager(KernelSubsystem):
         before = message.chunk_count_non_atomic() if hooks is not None and append else None
         chunks_before = message.chunks_non_atomic()
         result = apply()
+        if extend_from_result and result is not None:
+            extend, before = result, None
         chunks_after = message.chunks_non_atomic()
         if chunks_after != chunks_before:
             self._place_chunks(activity.id, message.id, chunks_after, chunks_before)
             activity._feed._count_names(_name_deltas(chunks_after, chunks_before))
         self._mutations.increment()
         if hooks is not None:
+            if extend is not None:
+                position, length = extend
+                source, target = chunks_before[position], chunks_after[position]
+                extend = (position, length, source.id.value, target.id.value, len(target.text))
             hooks.note_message_changed(*self._feed_address(activity), message, before, meta, extend)
         self._emit_after(pair, payload)
         return result
@@ -2098,20 +2063,18 @@ class KernelActivityManager(KernelSubsystem):
     def _append_chunk(self, pair, activity, message, chunk, concatenate):
         if not isinstance(chunk, Chunk):
             raise TypeError(f'чанк — TextChunk/BinaryChunk, получено {type(chunk).__name__}')
-        chunks = message.chunks_non_atomic() if concatenate else ()
-        merged = concatenate_text_chunks(chunks[-1:] + (chunk,)) if chunks else ()
-        if len(merged) == 1:
-            def apply():
-                message._replace_chunk_at(len(chunks) - 1, self._unique_chunk(
-                    activity._feed, merged[0], _NameClaims(activity._feed, chunks[-1:])))
-                message.notify_change()
-            self._change(pair, activity, message, lambda: f'append chunk {chunk.visible_name} (concatenated)', apply,
-                         extend=(len(chunks) - 1, len(chunks[-1].text)))
-            return
-
+        # «Перед» может изменить как мету, так и сам хвост сообщения.
         def apply():
-            message._append_chunk(self._unique_chunk(activity._feed, chunk))
-        self._change(pair, activity, message, lambda: f'append chunk {chunk.visible_name}', apply, append=True)
+            chunks = message.chunks_non_atomic() if concatenate else ()
+            if chunks and isinstance(chunks[-1], TextChunk) and joins_run(chunks[-1], chunk):
+                merged, = concatenate_text_chunks((chunks[-1], chunk))
+                message._replace_chunk_at(len(chunks) - 1, self._address(merged))
+                message.notify_change()
+                return len(chunks) - 1, len(chunks[-1].text)
+            message._append_chunk(self._address(chunk))
+            return None
+        self._change(pair, activity, message, lambda: f'append chunk {chunk.visible_name}', apply,
+                     append=True, extend_from_result=True)
 
     @atomic_operation('activities.concatenate_text_chunks')
     def kernel_concatenate_text_chunks_atomic(self, activity_id, message_id):
@@ -2129,16 +2092,18 @@ class KernelActivityManager(KernelSubsystem):
 
     def _concatenate_text_chunks(self, pair, activity, message):
         chunks = message.chunks_non_atomic()
-        merged = concatenate_text_chunks(chunks)
-        gone = len(chunks) - len(merged)
-        if gone == 0:
+        if not any(isinstance(c, TextChunk) and joins_run(c, following)
+                   for c, following in zip(chunks, chunks[1:])):
             return 0
 
         def apply():
-            claims = _NameClaims(activity._feed, chunks)
-            message._replace_chunks(tuple(self._unique_chunk(activity._feed, chunk, claims) for chunk in merged))
+            current = message.chunks_non_atomic()
+            merged = concatenate_text_chunks(current)
+            gone = len(current) - len(merged)
+            if gone:
+                message._replace_chunks(tuple(self._address(chunk) for chunk in merged))
             return gone
-        return self._change(pair, activity, message, f'concatenate text chunks (-{gone})', apply)
+        return self._change(pair, activity, message, 'concatenate text chunks', apply)
 
     @atomic_operation('activities.insert_chunk_at')
     def kernel_insert_chunk_at_atomic(self, activity_id, message_id, index, chunk):
@@ -2160,7 +2125,7 @@ class KernelActivityManager(KernelSubsystem):
             raise FeedRangeError(f'индекс чанка {index!r} вне сообщения {message_id.value}')
 
         def apply():
-            message._insert_chunk(index, self._unique_chunk(activity._feed, chunk))
+            message._insert_chunk(index, self._address(chunk))
         self._change(pair, activity, message, f'insert chunk at {index}', apply)
 
     @atomic_operation('activities.remove_chunk')
@@ -2213,28 +2178,13 @@ class KernelActivityManager(KernelSubsystem):
             raise FeedRangeError(f'позиция {position!r} вне сообщения {message_id.value}')
 
         def apply():
-            name = _name_of(chunk)
             placed = chunk
-            if name is not None:
-                already = any(existing is chunk for existing in message.chunks_non_atomic())
-                if (not already and activity._feed.name_holders(name)
-                        and not self._tail_belongs_here(activity._feed, chunk)):
-                    placed = self._unique_chunk(activity._feed, chunk)
             if position is None:
                 message._append_chunk(placed)
             else:
                 message._insert_chunk(position, placed)
             return placed.id
         return self._change(pair, activity, message, f'attach chunk {chunk_id.value}', apply)
-
-    @staticmethod
-    def _tail_belongs_here(feed, chunk):
-        """Хвост занят этим же чанком в этой ленте (разделение по ссылке внутри ленты — не коллизия)."""
-        for message in feed.messages():
-            for existing in message.chunks_non_atomic():
-                if existing is chunk:
-                    return True
-        return False
 
     def _merge_meta(self, target, source_meta, mode, owner):
         """Слияние меты при замене содержимого (арх 040 §3.1): истина — действующая мета по id; трогаются только
@@ -2294,8 +2244,7 @@ class KernelActivityManager(KernelSubsystem):
         owner = _identity()
 
         def apply():
-            claims = _NameClaims(activity._feed, message.chunks_non_atomic())
-            chunks = tuple(self._unique_chunk(activity._feed, chunk, claims)
+            chunks = tuple(self._address(chunk)
                            for chunk in source_message.chunks_non_atomic())
             message._replace_chunks(chunks)
             return self._merge_meta(message.meta, source_message.meta, meta_mode, owner)
@@ -2362,8 +2311,7 @@ class KernelActivityManager(KernelSubsystem):
                 return False, previous_chunks, previous_meta
 
         def apply():
-            claims = _NameClaims(activity._feed, previous_chunks)
-            chunks = tuple(self._unique_chunk(activity._feed, chunk, claims) for chunk in new_chunks)
+            chunks = tuple(self._address(chunk) for chunk in new_chunks)
             message._replace_chunks(chunks)
             if source_meta is not None:
                 return self._merge_meta(message.meta, source_meta, REPLACE_ALL, owner)
@@ -2458,8 +2406,7 @@ class KernelActivityManager(KernelSubsystem):
         self._refuse_held(existing.meta, message.meta, MERGE_SILENT, owner)
 
         def apply():
-            claims = _NameClaims(activity._feed, existing.chunks_non_atomic())
-            existing._replace_chunks(tuple(self._unique_chunk(activity._feed, chunk, claims)
+            existing._replace_chunks(tuple(self._address(chunk)
                                            for chunk in message.chunks_non_atomic()))
             self._merge_meta(existing.meta, message.meta, MERGE_SILENT, owner)
             return existing.id
@@ -2601,8 +2548,7 @@ class KernelActivityManager(KernelSubsystem):
         """Новые чанки сохраняемого сообщения внутри замены куска: имена — уникальными в ленте (как у обмена
         содержимого), места чанков и учёт имён — по разнице, журналу снимков — правка сообщения."""
         previous = message.chunks_non_atomic()
-        claims = _NameClaims(activity._feed, previous)
-        message._replace_chunks(tuple(self._unique_chunk(activity._feed, chunk, claims) for chunk in chunks))
+        message._replace_chunks(tuple(self._address(chunk) for chunk in chunks))
         current = message.chunks_non_atomic()
         self._place_chunks(activity.id, message.id, current, previous)
         activity._feed._count_names(_name_deltas(current, previous))

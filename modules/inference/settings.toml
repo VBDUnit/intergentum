@@ -211,8 +211,8 @@ tool_names_batch = "More tools are available: {names}. Full descriptions — the
 #@ default = "Your previous answer was cut off. Continue it exactly from where it stopped, without repeating anything. The answer so far:\n\n{answer}"
 continuation_instruction = "Your previous answer was cut off. Continue it exactly from where it stopped, without repeating anything. The answer so far:\n\n{answer}"
 #@ title = { ru = "Инструкция «инлайн-данные»", en = "“Inline data” instruction" }
-#@ default = "To pass a binary attachment, copy its full ID from the attachment id= line. Use a file path for a path argument."
-inline_data_instruction = "To pass a binary attachment, copy its full ID from the attachment id= line. Use a file path for a path argument."
+#@ default = "To pass an attachment, copy its full attach_ reference including the extension. Use a file path for a path argument."
+inline_data_instruction = "To pass an attachment, copy its full attach_ reference including the extension. Use a file path for a path argument."
 #@ title = { ru = "Подсказка о сохранённых вложениях", en = "Preserved attachments note" }
 preserved_attachments = { ru = "Сохранённые при сжатии оригиналы вложений доступны по указанным ID.", en = "Original attachments preserved during context compression can be selected by their displayed IDs." }
 #@ title = { ru = "Блок тулов в system", en = "Tools block in system" }

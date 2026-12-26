@@ -20,7 +20,6 @@ import tempfile
 from unittest import mock
 
 from kernel.entities.chunks import TextChunk
-from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from tests.base import ROOT
 from tests._support.module_packages import load_modules
@@ -147,7 +146,7 @@ class PoliticsStandCase(InferenceStandCase):
 
     def assert_preview_text(self, chunk, content):
         self.assertIsInstance(content, str)
-        label = 'attachment id=' + chunk.attachment_reference
+        label = chunk.attachment_reference
         self.assertIn(label, content.splitlines())
         self.assertGreater(len(content.partition(label + '\n')[2].strip()), 8, content)
 
@@ -179,7 +178,7 @@ class SeeingModelTest(PoliticsStandCase):
         content = await self.ask(a, b)
         kinds = [(part['type'], part.get('text', '').splitlines()[-1] if part['type'] == 'text' else None)
                  for part in content]
-        self.assertEqual(kinds, [('text', 'attachment id=' + a.attachment_reference), ('image', None), ('text', 'attachment id=' + b.attachment_reference), ('image', None)],
+        self.assertEqual(kinds, [('text', a.attachment_reference), ('image', None), ('text', b.attachment_reference), ('image', None)],
                          repr(content))
         self.assertIn('look at', content[0]['text'], 'текст до вложения — на своём месте')
 
@@ -187,6 +186,14 @@ class SeeingModelTest(PoliticsStandCase):
         content = await self.ask(self.binary(self.png_bytes(), 'application/octet-stream'))
         images = self.parts(content, 'image')
         self.assertEqual([part['media_type'] for part in images], ['image/png'], repr(content))
+
+    async def test_named_text_and_binary_keep_their_references_in_order(self):
+        plan = TextChunk('agenda', id_tail='План')
+        image = self.binary(self.png_bytes(), 'image/png', 'png')
+        content = await self.ask(plan, image, plan)
+        self.assertEqual(self.text(content).splitlines(),
+                         ['look at', plan.attachment_reference, 'agenda', image.attachment_reference,
+                          plan.attachment_reference, 'agenda'])
 
     async def test_text_only_request_keeps_string_content(self):
         agent = self.agent()
@@ -221,7 +228,7 @@ class ToolResultAttachmentsTest(PoliticsStandCase):
         self.add(agent, chunks=(call,), author=agent)
         image = self.acts.kernel_create_binary_chunk_from_bytes_atomic(
             self.png_bytes(), type_hint='image/png', extension='png',
-            identifier=new_identifier_with_custom_tail(ChunkId, 'diagram'))
+            id_tail='diagram')
         self.put_slot(agent, author, tool=tool, call_id='c1', chunks=(TextChunk('done'), image))
         with _support.as_module(_support.TESTER):
             self.acts.kernel_get_activity_atomic(agent).meta.delete(AREA_GLOBAL, 'inference.disable')
@@ -234,18 +241,18 @@ class ToolResultAttachmentsTest(PoliticsStandCase):
         messages, image = await self._request_with_tool_image()
         roles = [message['role'] for message in messages]
         tool = roles.index('tool')
-        self.assertEqual(messages[tool]['content'], f'done\nattachment id={image.attachment_reference}', 'ответ тула — текст, имя на своём месте')
+        self.assertEqual(messages[tool]['content'], f'done\n{image.attachment_reference}', 'ответ тула — текст, имя на своём месте')
         follow = messages[tool + 1]
         self.assertEqual(follow['role'], 'user', repr(messages))
         self.assertEqual([part['type'] for part in follow['content'][:2]], ['text', 'image'], repr(follow))
-        self.assertEqual(follow['content'][0]['text'], 'attachment id=' + image.attachment_reference, 'вложение помечено тем же именем — общим правилом')
+        self.assertEqual(follow['content'][0]['text'], image.attachment_reference, 'вложение помечено тем же именем — общим правилом')
         self.assertEqual(follow['content'][1]['name'], image.visible_name)
         self.assertIn('thanks', self.text(messages[-1]['content']), 'реплика после — на месте')
 
     async def test_file_reader_shows_a_separate_filename_at_both_placements(self):
         messages, image = await self._request_with_tool_image('read_binary_file')
         tool = next(i for i, message in enumerate(messages) if message['role'] == 'tool')
-        label = f'attachment id={image.attachment_reference}\nfilename: diagram.png'
+        label = f'{image.attachment_reference}\nfilename: diagram.png'
         self.assertEqual(messages[tool]['content'], 'done\n' + label)
         parts = messages[tool + 1]['content']
         self.assertEqual(parts[0]['text'], label)
@@ -256,7 +263,7 @@ class ToolResultAttachmentsTest(PoliticsStandCase):
             messages, image = await self._request_with_tool_image()
         tool = next(message for message in messages if message['role'] == 'tool')
         self.assertEqual([part['type'] for part in tool['content']], ['text', 'image'], repr(tool))
-        self.assertEqual(tool['content'][0]['text'], f'done\nattachment id={image.attachment_reference}')
+        self.assertEqual(tool['content'][0]['text'], f'done\n{image.attachment_reference}')
         self.assertEqual(sum(1 for m in messages if m['role'] == 'user' and not isinstance(m['content'], str)), 0,
                          'переносить нечего')
 
@@ -305,7 +312,7 @@ class BlindModelTest(PoliticsStandCase):
     async def test_unknown_binary_is_a_stub(self):
         chunk = self.binary(b'PROBE ' + bytes((0xFF,)) * 34, 'application/x-probe', 'dat')
         content = await self.ask(chunk)
-        self.assertIn(chunk.visible_name, content)
+        self.assertIn(chunk.attachment_reference, content)
 
 
 class ActionsTest(PoliticsStandCase):
@@ -322,15 +329,15 @@ class ActionsTest(PoliticsStandCase):
         text = self.binary('<svg>круг</svg>'.encode('utf-8'), 'application/x-text')
         content = await self.ask(stub, drop, text)
         self.assertNotIn(CONVERTED, content, 'заглушка, выброс и текст как есть — без подписи')
-        self.assertIn(stub.visible_name, content)
-        self.assertNotIn(drop.visible_name, content)
+        self.assertIn(stub.attachment_reference, content)
+        self.assertNotIn(drop.attachment_reference, content)
         self.assertNotIn('drop bytes', content)
         self.assertIn('<svg>круг</svg>', content)
 
     async def test_missing_effector_is_loud_and_falls_to_the_next_rule(self):
         chunk = self.binary(b'whatever', 'application/x-missing')
         content = await self.ask(chunk)
-        self.assertIn(chunk.visible_name, content, 'дальше — стоковый финал: заглушка')
+        self.assertIn(chunk.attachment_reference, content, 'дальше — стоковый финал: заглушка')
         self.assertTrue(self.loud('inference.policy_action_failed'))
 
     async def test_svg_of_the_images_addition_goes_as_text(self):
@@ -390,9 +397,9 @@ class LevelsTest(PoliticsStandCase):
         a = self.binary(b'alpha', 'application/x-a')
         b = self.binary(b'bravo', 'application/x-b')
         content = await self.ask(a, b)
-        self.assertIn(a.visible_name, content, 'глобальная политика оператора перебила дополнение')
+        self.assertIn(a.attachment_reference, content, 'глобальная политика оператора перебила дополнение')
         self.assertNotIn('alpha', content)
-        self.assertNotIn(b.visible_name, content, 'политика провайдера раньше глобальной')
+        self.assertNotIn(b.attachment_reference, content, 'политика провайдера раньше глобальной')
         self.assertNotIn('bravo', content)
 
     async def test_a_broken_addition_is_loud_and_skipped(self):
@@ -504,7 +511,7 @@ class OpenAttachmentByBytesTest(PoliticsStandCase):
         chunk = self.binary(self.png_bytes(), 'application/octet-stream')
         self.add(agent, chunks=(TextChunk('see'), chunk))
         await self.settle(agent, seconds=30.0)
-        tool = self.launch(agent, 'open_attachment', (('file_id', chunk.visible_name),))
+        tool = self.launch(agent, 'open_attachment', (('file_id', (chunk,)),))
         self.put_slot(agent, tool, tool='open_attachment')
 
         def text():

@@ -10,7 +10,7 @@ Check the actual words and nearby action. Give the fiction editor actionable cha
 
 ## Tools and their limits
 
-Read staged sources under `fiction/_reader/` with the file tools from your role. For an assigned UTF-8 Russian or English file, call `read_binary_file` on its one path. Copy the full ID from the returned attachment id= line into a one-item list.
+Read staged sources under `fiction/_reader/` with the file tools from your role. For an assigned UTF-8 Russian or English file, call `read_binary_file` on its one path. Copy the full ID from the returned attach_ line into a one-item list.
 
 ```yaml
 tool: fiction_scan_style

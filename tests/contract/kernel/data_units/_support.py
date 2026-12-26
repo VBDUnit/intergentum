@@ -109,3 +109,10 @@ class UnitsContractCase(_UnitsMixin, KernelContractCase):
 
 class UnitsAsyncContractCase(_UnitsMixin, KernelAsyncContractCase):
     pass
+
+
+def stored_pairs(meta):
+    """Взгляд стенда из кадра ядра, пока модуль удерживает область действия."""
+    from kernel.action_context import ActionFrame, FRAME_ATOMIC_OPERATION, frame_scope
+    with frame_scope(ActionFrame(FRAME_ATOMIC_OPERATION, entity='test.scope')):
+        return meta.all_pairs_raw()

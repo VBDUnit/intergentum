@@ -11,6 +11,7 @@ stderr), `{'cmd': 'exit', 'code': N, 'last_words': S}` — выход кодом
 `{'cmd': 'big', 'size': N}` — вернуть объект с бинарным чанком стороны без ядра размером N (chaos).
 Внешний мир здесь трогается напрямую: процесс без ядра сам есть внешняя среда, актов у него нет.
 """
+from tests._support.chunk_records import recorded_chunk
 import asyncio
 import os
 import sys
@@ -63,8 +64,7 @@ async def _serve_objects(link):
         elif command == 'big':
             body = bytes(bytearray(range(256)) * (int(value['size']) // 256))
             # Идентификаторы рождает только ядро; у стороны без ядра идентификатор чанка — заданный.
-            chunk = DetachedBinaryChunk(body, type_hint='application/octet-stream',
-                                        identifier=ChunkId('chunk_echo_0509199200_bcd_big_child'))
+            chunk = recorded_chunk(DetachedBinaryChunk(body, type_hint='application/octet-stream'), ChunkId('chunk_echo_0509199200_bcd_big_child'))
             await link.send_object_async({'chunk': chunk})
         else:
             await link.send_object_async(value)

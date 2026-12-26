@@ -319,7 +319,7 @@ class _ChunkUnpack(KernelUnpackContext):
             if not size:
                 await read_exact(0, 0)
             return await self.kernel.activities.kernel_create_binary_chunk_from_remote_async(
-                size, None, fetch, name=token, type_hint=hint, extension=extension, identifier=identifier)
+                size, None, fetch, name=token, type_hint=hint, extension=extension)
         if source is None:
             raise BlockSourceError(f'тело {token!r} отсутствует в кадрах и в переданных источниках')
         if isinstance(source, bytes):
@@ -329,7 +329,7 @@ class _ChunkUnpack(KernelUnpackContext):
                 raise BlockSourceError(f'тело {token!r} не совпадает с таблицей хешей в кадре')
             return self.make_binary_from_bytes(source, hint, extension, identifier)
         return await self.kernel.activities.create_binary_chunk_from_file_version_async(
-            source, size, type_hint=hint, extension=extension, identifier=identifier, recorded_path=path,
+            source, size, type_hint=hint, extension=extension, recorded_path=path,
             recorded_stamp=stamp, hashes=hashes, hash_chunk_size=window, head=head)
 
     async def make_binary_deferred_async(self, deferred, hint, extension, identifier, name):

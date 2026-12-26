@@ -8,15 +8,13 @@ import dataclasses
 from kernel.entities.chunks import BinaryChunk, TextChunk
 from kernel.entities.identifiers import Identifier
 from kernel.entities.message import Message
+from kernel.entities.meta import MERGE_KEEP, MERGE_OVERWRITE, MERGE_STRICT, isolated_value
 from kernel.events.model import EventPayload
 from kernel.lib import strict_yaml
 from kernel.tools import printing
 
 #: Режимы меты при замене содержимого сообщения (арх 040 §3.1); callable-режима нет намеренно.
 REPLACE_ALL = 'replace_all'
-MERGE_OVERWRITE = 'merge_overwrite'
-MERGE_KEEP = 'merge_keep'
-MERGE_STRICT = 'merge_strict'
 PUBLIC_REPLACE_REST_MERGE = 'public_replace_rest_merge'
 MERGE_SILENT = 'merge_silent'
 KEEP_META = 'keep_meta'
@@ -24,11 +22,14 @@ META_MODES = (REPLACE_ALL, MERGE_OVERWRITE, MERGE_KEEP, MERGE_STRICT, PUBLIC_REP
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class BinaryChunkLookup:
+class ChunkLookup:
     """Найденный чанк; при отсутствии или неоднозначности chunk равен None."""
 
-    chunk: BinaryChunk | None
+    chunk: TextChunk | BinaryChunk | None
     ambiguous: bool = False
+
+
+BinaryChunkLookup = ChunkLookup
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -142,6 +143,17 @@ class MessageChangePayload(EventPayload):
     change: str = ''
     meta_changes: tuple = ()
 
+    def for_handler(self):
+        if not self.meta_changes:
+            return self
+        return dataclasses.replace(self, meta_changes=_event_changes(self.meta_changes))
+
+
+def _event_changes(changes):
+    # Отдельные данные подписчика не ссылаются на хранилище, журнал или другой обработчик.
+    return tuple(c._replace(old=isolated_value(c.old), new=isolated_value(c.new),
+                            raw=isolated_value(c.raw, scopes=True)) for c in changes)
+
 
 @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
 class MetaChangePayload(EventPayload):
@@ -155,6 +167,12 @@ class MetaChangePayload(EventPayload):
     changes: tuple = ()
     #: У меты чанка — где он лежит в лентах: `((id активности, сообщение), …)` (вердикт (а), ТЗ 1.15и).
     placements: tuple = ()
+
+    def for_handler(self):
+        if not self.changes:
+            return self
+        return dataclasses.replace(self, changes=_event_changes(self.changes))
+
 
 
 def added_messages(payload):

@@ -239,6 +239,12 @@ export function createFeedModel({ open, who, now = () => performance.now(), onTy
     // вызов (поле tool_calls) печатается своей строкой: дописался — строка вызова переписывается целиком
     if (callText(fresh) !== callText(lm)) { replace(m); return; }
     if (!t.chunks.every((c) => c.kind === 'text-tail' || c.kind === 'text') || !isPrefix(lm.chunks, goal)) { replace(m); return; }
+    // Версия меняется сразу, включая пустую добавку. По тактам идёт только отображение текста.
+    for (let i = 0; i < lm.chunks.length; i++) {
+      if (lm.chunks[i].type === 'text') lm.chunks[i].id = goal[i].id;
+    }
+    lm.meta.edit = fresh.meta.edit;
+    lm.meta.callChunks = fresh.meta.callChunks;
     const t0 = now();
     const s = streams.get(k);
     if (s) { s.goal = goal; s.deadline = t0 + REVEAL_MS; }

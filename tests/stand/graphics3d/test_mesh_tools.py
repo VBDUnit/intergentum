@@ -24,8 +24,8 @@ class MeshToolsStand(_ToolCalls):
         return self.attach(tail, self.m3d.encode_m3d(scene))
 
     async def test_extrude_by_a_reported_face_gives_a_new_version_of_the_same_name(self):
-        self.two_boxes()
-        text, (scene,) = await self.answer('extrude_faces', scene='desk.m3d', object_name='box', faces='1',
+        desk_input = self.two_boxes()
+        text, (scene,) = await self.answer('extrude_faces', scene=desk_input.attachment_reference, object_name='box', faces='1',
                                            amount='0.5')
         self.assertIn('desk', scene.visible_name)
         self.assertIn('collapsed to an editable mesh', text, text)
@@ -36,21 +36,21 @@ class MeshToolsStand(_ToolCalls):
         self.assert_no_warnings(self.kernel)
 
     async def test_boolean_of_touching_bodies_says_nothing_was_cut(self):
-        self.two_boxes()
-        text, (scene,) = await self.answer('boolean_operation', scene='desk.m3d', object_name='box', target='lid',
+        desk_input = self.two_boxes()
+        text, (scene,) = await self.answer('boolean_operation', scene=desk_input.attachment_reference, object_name='box', target='lid',
                                            operation='difference')
         self.assertIn('nothing was cut', text, text)
 
     async def test_delete_and_analyze(self):
-        self.two_boxes()
-        text = (await self.answer('analyze_model', scene='desk.m3d'))[0]
+        desk_input = self.two_boxes()
+        text = (await self.answer('analyze_model', scene=desk_input.attachment_reference))[0]
         self.assertIn('touches', text, text)
         self.assertIn('by face', text, text)
-        text, (scene,) = await self.answer('delete_object', scene='desk.m3d', object_name='lid')
+        text, (scene,) = await self.answer('delete_object', scene=desk_input.attachment_reference, object_name='lid')
         self.assertNotIn('lid', {node.name for node in (await self.decoded(scene)).iter_nodes()})
 
     async def test_refusals_are_words(self):
-        self.two_boxes()
+        desk_input = self.two_boxes()
         cases = ((('extrude_faces',), dict(object_name='box', faces='ZZ')), 'step 1 (extrude)'), \
             ((('boolean_operation',), dict(object_name='box', target='lid', operation='XOR')), 'UNION'), \
             ((('move_vertices',), dict(object_name='box', vertices='1-2', offset='[0, 0, 1]')), 'K-M-N'), \
@@ -58,40 +58,40 @@ class MeshToolsStand(_ToolCalls):
             ((('bridge_faces',), dict(object_name='box', faces='1')), 'exactly two')
         for ((tool,), arguments), words in cases:
             with self.subTest(tool=tool):
-                text, chunks = await self.answer(tool, scene='desk.m3d', **arguments)
+                text, chunks = await self.answer(tool, scene=desk_input.attachment_reference, **arguments)
                 self.assertIn(words, text)
                 self.assertEqual(chunks, ())
         self.assert_no_warnings(self.kernel)
 
     async def test_object_info_edges_and_cleanup(self):
-        self.two_boxes()
-        text = (await self.answer('get_object_info', scene='desk.m3d', object_name='box'))[0]
+        desk_input = self.two_boxes()
+        text = (await self.answer('get_object_info', scene=desk_input.attachment_reference, object_name='box'))[0]
         self.assertIn('object box: CUBE', text, text)
         self.assertIn('size=2', text, text)
-        text = (await self.answer('select_edges_by_angle', scene='desk.m3d', object_name='box'))[0]
+        text = (await self.answer('select_edges_by_angle', scene=desk_input.attachment_reference, object_name='box'))[0]
         self.assertIn('12 edges', text, text)
-        text = (await self.answer('select_edges_by_angle', scene='desk.m3d', object_name='box', angle='120'))[0]
+        text = (await self.answer('select_edges_by_angle', scene=desk_input.attachment_reference, object_name='box', angle='120'))[0]
         self.assertIn('no edge', text, text)
-        text, (scene,) = await self.answer('mesh_cleanup', scene='desk.m3d', object_name='box',
+        text, (scene,) = await self.answer('mesh_cleanup', scene=desk_input.attachment_reference, object_name='box',
                                            operation='merge_by_distance')
         self.assertIn('merge by distance done', text, text)
-        text, chunks = await self.answer('mesh_cleanup', scene='desk.m3d', object_name='box', operation='melt')
+        text, chunks = await self.answer('mesh_cleanup', scene=desk_input.attachment_reference, object_name='box', operation='melt')
         self.assertEqual(chunks, ())
         self.assertIn('MERGE_BY_DISTANCE', text)
         self.assert_no_warnings(self.kernel)
 
     async def test_check_settings_live_in_the_scene(self):
-        self.two_boxes()
-        text, (scene,) = await self.answer('scene_check_settings', scene='desk.m3d', rule='tiny', enabled='false',
+        desk_input = self.two_boxes()
+        text, (scene,) = await self.answer('scene_check_settings', scene=desk_input.attachment_reference, rule='tiny', enabled='false',
                                            surface_angle='45')
         self.assertIn('rule TINY: off', text, text)
         self.assertIn('angle 45', text, text)
         decoded = await self.decoded(scene)
         self.assertFalse(decoded.check.as_dict()['rules']['TINY']['enabled'])
         self.assertEqual(decoded.surfaces.as_dict()['angle'], 45.0)
-        text = (await self.answer('scene_check_settings', scene='desk.m3d', rule='OPEN', threshold='0.2'))[0]
+        text = (await self.answer('scene_check_settings', scene=desk_input.attachment_reference, rule='OPEN', threshold='0.2'))[0]
         self.assertIn('ratio = 0.2', text, text)
-        text, chunks = await self.answer('scene_check_settings', scene='desk.m3d', rule='NOPE', enabled='true')
+        text, chunks = await self.answer('scene_check_settings', scene=desk_input.attachment_reference, rule='NOPE', enabled='true')
         self.assertEqual(chunks, ())
         self.assertIn('FLOATING', text)
 
@@ -105,8 +105,8 @@ class MeshToolsStand(_ToolCalls):
             body = m.CADBody(stack=[m.SketchFeature('rect', plane='XY', entities=m.rect(x, 0, 8, 8)),
                                     m.Extrude(4, name='stock')])
             scene.add_body(body, name=name, parent=container)
-        self.attach('stock', m.encode_m3d(scene))
-        args = dict(scene='stock.m3d', object_name='plate', target='tool')
+        stock_input = self.attach('stock', m.encode_m3d(scene))
+        args = dict(scene=stock_input.attachment_reference, object_name='plate', target='tool')
         for operation, code in [('DIFFERENCE', 'NO_EFFECT'), ('INTERSECT', 'BOOLEAN_EMPTY')]:
             refusal, result = await self.answer('boolean_operation', operation=operation, **args)
             self.assertIn(code, refusal)
@@ -141,8 +141,8 @@ class MeshToolsStand(_ToolCalls):
         return scene
 
     async def test_intersection_can_be_measured_and_reused_after_elliptic_exchange(self):
-        self.attach('source', self.m3d.encode_m3d(self.crossing_scene(4)))
-        text, results = await self.answer('boolean_operation', scene='source.m3d',
+        source_input = self.attach('source', self.m3d.encode_m3d(self.crossing_scene(4)))
+        text, results = await self.answer('boolean_operation', scene=source_input.attachment_reference,
                                           object_name='plate', target='cutter', operation='INTERSECT')
         self.assertEqual(len(results), 1, text)
         scene = await self.decoded(results[0])
@@ -154,24 +154,24 @@ class MeshToolsStand(_ToolCalls):
         self.assertFalse(measures.by_mesh)
         self.assertAlmostEqual(measures.volume, math.pi * 2**2 * 30 - 16 * 2**3 / 3, places=8)
         self.assertAlmostEqual(measures.area, 128 * math.pi, places=8)
-        self.attach('crossed', self.m3d.encode_m3d(scene))
-        text, chunks = await self.answer('export_model', scene='crossed.m3d', format='sat')
+        crossed_input = self.attach('crossed', self.m3d.encode_m3d(scene))
+        text, chunks = await self.answer('export_model', scene=crossed_input.attachment_reference, format='sat')
         self.assertEqual(len(chunks), 1, text)
         transferred = self.m3d.decode_sat(bytes(await chunks[0].read_all_async()),
                                            scene=self.m3d.Scene(unit=scene.unit))
         self.assertEqual(len(transferred.root.children), 2)
         self.assertAlmostEqual(sum(transferred.scene.measure(n).volume for n in transferred.root.children),
                                measures.volume, places=7)
-        text, _ = await self.answer('analyze_model', scene='crossed.m3d', object_name='plate')
+        text, _ = await self.answer('analyze_model', scene=crossed_input.attachment_reference, object_name='plate')
         self.assertIn('334', text, text)
         self.assertIn('boundary integrals', text, text)
-        text, _ = await self.answer('get_object_info', scene='crossed.m3d', object_name='plate')
+        text, _ = await self.answer('get_object_info', scene=crossed_input.attachment_reference, object_name='plate')
         self.assertIn('Boolean', text, text)
-        text, results = await self.answer('boolean_operation', scene='source.m3d',
+        text, results = await self.answer('boolean_operation', scene=source_input.attachment_reference,
                                           object_name='cutter', target='plate', operation='DIFFERENCE')
         self.assertEqual(len(results), 1, text)
-        self.attach('pieces', bytes(await results[0].read_all_async()))
-        text, files = await self.answer('export_model', scene='pieces.m3d', format='sat')
+        pieces_input = self.attach('pieces', bytes(await results[0].read_all_async()))
+        text, files = await self.answer('export_model', scene=pieces_input.attachment_reference, format='sat')
         self.assertEqual(len(files), 1, text)
         self.assertNotIn('Partial SAT export', text, text)
         self.assertEqual(len(self.m3d.decode_sat(bytes(await files[0].read_all_async())).root.children), 3)
@@ -180,8 +180,8 @@ class MeshToolsStand(_ToolCalls):
         m = self.m3d
         scene = self.crossing_scene(diameter)
         name = f'cross{diameter}'
-        self.attach(name, m.encode_m3d(scene))
-        text, results = await self.answer('boolean_operation', scene=name+'.m3d',
+        named = self.attach(name, m.encode_m3d(scene))
+        text, results = await self.answer('boolean_operation', scene=named.attachment_reference,
                                           object_name='plate', target='cutter', operation='DIFFERENCE')
         self.assertEqual(len(results), 1, text)
         saved = await self.decoded(results[0])
@@ -205,8 +205,8 @@ class MeshToolsStand(_ToolCalls):
                                 m.Extrude(4, name='stock')])
         scene.add_body(part, name='plate', parent=container)
         masks.blender.create_object(scene, 'CUBE', name='tool', size=2, location=(0, 0, 4))
-        self.attach('mixed', m.encode_m3d(scene))
-        args = dict(scene='mixed.m3d', object_name='plate', target='tool', operation='DIFFERENCE')
+        mixed_input = self.attach('mixed', m.encode_m3d(scene))
+        args = dict(scene=mixed_input.attachment_reference, object_name='plate', target='tool', operation='DIFFERENCE')
         refusal, attachments = await self.answer('boolean_operation', **args)
         self.assertIn('as_mesh', refusal)
         self.assertFalse(attachments)

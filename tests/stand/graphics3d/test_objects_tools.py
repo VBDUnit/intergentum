@@ -19,17 +19,19 @@ class ObjectsToolsStand(_ToolCalls):
     two_boxes = MeshToolsStand.two_boxes
 
     async def keep(self, chunk):
-        """Новая версия сцены — снова вложением в корневую ленту (как агент передаёт её дальше): `desk (N).m3d`."""
-        self.attach('desk', bytes(await chunk.read_all_async()))
-        self.version = getattr(self, 'version', 1) + 1
-        return f'desk ({self.version}).m3d'
+        """Вернуть в ленту исходную версию без повторного чтения файла."""
+        from kernel.entities.message import Message
+        from tests._support.frames import as_module
+        with as_module('tester'):
+            self.kernel.activities.kernel_add_message_atomic(self.root, Message((chunk,), author=self.root))
+        return chunk.attachment_reference
 
     async def names(self, scene):
         return {node.name for node in (await self.decoded(scene)).iter_nodes()}
 
     async def test_create_and_modify_by_blender_names(self):
-        self.two_boxes()
-        text, (scene,) = await self.answer('create_object', scene='desk.m3d', type='uv_sphere', name='ball',
+        desk_input = self.two_boxes()
+        text, (scene,) = await self.answer('create_object', scene=desk_input.attachment_reference, type='uv_sphere', name='ball',
                                            location='[3, 0, 1]', parameters='radius: 0.5\nsegments: 16')
         self.assertIn('created ball (UV_SPHERE)', text, text)
         self.assertIn('ball', await self.names(scene))
@@ -43,8 +45,8 @@ class ObjectsToolsStand(_ToolCalls):
         self.assert_no_warnings(self.kernel)
 
     async def test_parameter_refusal_and_sibling_edits_use_the_selected_revision(self):
-        self.two_boxes()
-        base = 'desk.m3d'
+        desk_input = self.two_boxes()
+        base = desk_input.attachment_reference
         text, chunks = await self.answer('create_object', scene=base, type='TUBE',
                                          name='shell', parameters='sector: 180')
         self.assertFalse(chunks)
@@ -77,20 +79,20 @@ class ObjectsToolsStand(_ToolCalls):
 
         path = Path(ROOT, 'modules/graphics3d/.skills/threed-modeling/references/object-types.md')
         reference = path.read_text(encoding='utf-8')
-        self.two_boxes()
+        desk_input = self.two_boxes()
         self.assertEqual(set(NOTES), set(blender.OBJECT_TYPES))
         for kind in blender.OBJECT_TYPES:
             with self.subTest(kind=kind):
                 card = object_card(kind)
                 self.assertIn(card, reference)
-                text, chunks = await self.answer('create_object', scene='desk.m3d', type=kind,
+                text, chunks = await self.answer('create_object', scene=desk_input.attachment_reference, type=kind,
                                                  parameters='unknown_field: 1')
                 self.assertFalse(chunks)
                 self.assertIn(card, text)
 
     async def test_lights_and_cameras(self):
-        self.two_boxes()
-        text, (scene,) = await self.answer('create_object', scene='desk.m3d', type='LIGHT', name='sun',
+        desk_input = self.two_boxes()
+        text, (scene,) = await self.answer('create_object', scene=desk_input.attachment_reference, type='LIGHT', name='sun',
                                            parameters='light_type: SUN\nenergy: 3')
         self.assertIn('created sun (LIGHT)', text, text)
         text, (scene,) = await self.answer('frame_objects', scene=await self.keep(scene))
@@ -107,14 +109,14 @@ class ObjectsToolsStand(_ToolCalls):
                 scene.add_light(self.m3d.AreaLight(width=width, height=height, intensity=0.125),
                                 name='legacy', parent=masks.container(scene))
                 name = f'lights-{unit:g}'
-                self.attach(name, self.m3d.encode_m3d(scene))
+                named = self.attach(name, self.m3d.encode_m3d(scene))
                 parameters = f'light_type: AREA\nenergy: 6\nshape: RECTANGLE\nsize: {width}\nsize_y: {height}'
-                text, results = await self.answer('create_object', scene=f'{name}.m3d', type='LIGHT',
+                text, results = await self.answer('create_object', scene=named.attachment_reference, type='LIGHT',
                                                   name='softbox', parameters=parameters)
                 self.assertEqual(len(results), 1, text)
                 result, = results
-                self.attach(name, bytes(await result.read_all_async()))
-                _, (result,) = await self.answer('modify_object', scene=f'{name} (2).m3d', object_name='legacy',
+                named = self.attach(name, bytes(await result.read_all_async()))
+                _, (result,) = await self.answer('modify_object', scene=named.attachment_reference, object_name='legacy',
                                                  parameters='color: [0.8, 0.9, 1]')
                 decoded = await self.decoded(result)
                 lamps = {node.name: node.payload for node in decoded.lights()}
@@ -123,8 +125,8 @@ class ObjectsToolsStand(_ToolCalls):
                 self.assertEqual(lamps['legacy'].color, (0.8, 0.9, 1.0))
 
     async def test_copies_groups_join_and_separate(self):
-        self.two_boxes()
-        text, (scene,) = await self.answer('duplicate_object', scene='desk.m3d', object_name='lid', count='3',
+        desk_input = self.two_boxes()
+        text, (scene,) = await self.answer('duplicate_object', scene=desk_input.attachment_reference, object_name='lid', count='3',
                                            offset='[2, 0, 0]')
         self.assertEqual(text.count('Lid') + text.count('lid.'), text.count('Lid') + text.count('lid.'))
         names = await self.names(scene)
@@ -139,8 +141,8 @@ class ObjectsToolsStand(_ToolCalls):
         self.assertGreaterEqual(len(await self.names(scene)), 4)
 
     async def test_modifier_stack(self):
-        self.two_boxes()
-        text, (scene,) = await self.answer('add_modifier', scene='desk.m3d', object_name='box', type='bevel',
+        desk_input = self.two_boxes()
+        text, (scene,) = await self.answer('add_modifier', scene=desk_input.attachment_reference, object_name='box', type='bevel',
                                            parameters='width: 0.1')
         self.assertIn('modifier 0', text, text)
         text, (scene,) = await self.answer('set_modifier', scene=await self.keep(scene), object_name='box', modifier='0',
@@ -148,13 +150,13 @@ class ObjectsToolsStand(_ToolCalls):
         self.assertIn('modifier 0 set', text, text)
         text, (scene,) = await self.answer('apply_modifiers', scene=await self.keep(scene), object_name='box')
         self.assertIn('it is a mesh now', text, text)
-        text, chunks = await self.answer('add_modifier', scene='desk.m3d', object_name='box', type='subsurf')
+        text, chunks = await self.answer('add_modifier', scene=desk_input.attachment_reference, object_name='box', type='subsurf')
         self.assertEqual(chunks, ())
         self.assertIn('more segments', text, 'отказ с рецептом масок')
 
     async def test_material_and_world(self):
-        self.two_boxes()
-        text, (scene,) = await self.answer('set_material', scene='desk.m3d', object_name='box', material_name='oak',
+        desk_input = self.two_boxes()
+        text, (scene,) = await self.answer('set_material', scene=desk_input.attachment_reference, object_name='box', material_name='oak',
                                            parameters='base_color: [0.5, 0.3, 0.1, 1]\nroughness: 0.7')
         self.assertIn('material oak (STANDARD)', text, text)
         decoded = await self.decoded(scene)
@@ -164,7 +166,7 @@ class ObjectsToolsStand(_ToolCalls):
         self.assertIn('world set', text, text)
 
     async def test_refusals_are_words(self):
-        self.two_boxes()
+        desk_input = self.two_boxes()
         cases = (('create_object', dict(type='DRAGON'), 'UV_SPHERE'),
                  ('create_object', dict(type='CUBE', parameters='size 2'), 'key: value'),
                  ('modify_object', dict(object_name='ghost', location='[0, 0, 0]'), 'ghost'),
@@ -176,22 +178,22 @@ class ObjectsToolsStand(_ToolCalls):
                  ('set_active_camera', dict(camera='box'), 'not a camera'))
         for tool, arguments, words in cases:
             with self.subTest(tool=tool, arguments=arguments):
-                text, chunks = await self.answer(tool, scene='desk.m3d', **arguments)
+                text, chunks = await self.answer(tool, scene=desk_input.attachment_reference, **arguments)
                 self.assertEqual(chunks, ())
                 self.assertIn(words, text)
                 self.assertIn('desk.m3d', text)
         self.assert_no_warnings(self.kernel)
 
     async def test_merge_scenes_and_import_of_m3d_into_a_scene(self):
-        self.two_boxes()
-        self.two_boxes('shelf')
-        text, (scene,) = await self.answer('merge_scenes', scene='desk.m3d', other='shelf.m3d', name='shelf',
+        desk_input = self.two_boxes()
+        shelf_input = self.two_boxes('shelf')
+        text, (scene,) = await self.answer('merge_scenes', scene=desk_input.attachment_reference, other=shelf_input.attachment_reference, name='shelf',
                                            location='[5, 0, 0]')
         self.assertIn('merged the other scene as shelf', text, text)
         names = await self.names(scene)
         self.assertIn('shelf', names)
         self.assertGreaterEqual(len([name for name in names if name.startswith('box')]), 2, names)
-        text, (scene,) = await self.answer('import_model', filepath='shelf.m3d', scene='desk.m3d', name='copy')
+        text, (scene,) = await self.answer('import_model', filepath=shelf_input.attachment_reference, scene=desk_input.attachment_reference, name='copy')
         self.assertIn('merged the other scene as copy', text, text)
 
     async def test_merge_preserves_nodes_referenced_by_constraints_and_light_links(self):
@@ -208,9 +210,9 @@ class ObjectsToolsStand(_ToolCalls):
                     source.set_constraint(camera, m.LookAtConstraint(target, up_node=world))
                 else:
                     source.add_light(m.PointLight(include=[world]), parent=world)
-                self.attach(link + 'base', m.encode_m3d(dest))
-                self.attach(link, m.encode_m3d(source))
-                text, chunks = await self.answer('merge_scenes', scene=link + 'base.m3d', other=link + '.m3d',
+                dest_input = self.attach(link + 'base', m.encode_m3d(dest))
+                src_input = self.attach(link, m.encode_m3d(source))
+                text, chunks = await self.answer('merge_scenes', scene=dest_input.attachment_reference, other=src_input.attachment_reference,
                                                  name='rig')
                 self.assertEqual(len(chunks), 1, text)
                 restored = await self.decoded(chunks[0])
@@ -225,19 +227,20 @@ class ObjectsToolsStand(_ToolCalls):
         base = self.m3d.Scene(unit=0.001)
         world = base.add_empty(name='world')
         base.add_box(name='kept', parent=world, translation=(2, 0, 0))
-        self.attach('base', self.m3d.encode_m3d(base))
+        base_input = self.attach('base', self.m3d.encode_m3d(base))
         other = self.m3d.Scene()
-        self.attach('empty', self.m3d.encode_m3d(other))
+        empty_input = self.attach('empty', self.m3d.encode_m3d(other))
         group = other.add_empty(name='world')
         other.add_box(name='part', parent=group, translation=(3, 0, 0))
-        self.attach('tree', self.m3d.encode_m3d(other))
+        tree_input = self.attach('tree', self.m3d.encode_m3d(other))
         other.add_box(name='separate', translation=(4, 0, 0))
-        self.attach('forest', self.m3d.encode_m3d(other))
+        forest_input = self.attach('forest', self.m3d.encode_m3d(other))
 
-        for source in ('empty', 'tree', 'forest'):
+        for item in (empty_input, tree_input, forest_input):
+            source = item.custom_tail
             with self.subTest(source=source):
                 name = 'world' if source == 'tree' else 'imported'
-                text, (result,) = await self.answer('merge_scenes', scene='base.m3d', other=f'{source}.m3d',
+                text, (result,) = await self.answer('merge_scenes', scene=base_input.attachment_reference, other=item.attachment_reference,
                                                    name=name, location='[7, 0, 0]')
                 decoded = await self.decoded(result)
                 world, = decoded.root.children
@@ -256,8 +259,8 @@ class ObjectsToolsStand(_ToolCalls):
                         self.assertEqual(nodes['separate'].translation.x, 4)
 
     async def test_curves_into_meshes(self):
-        self.two_boxes()
-        text, (scene,) = await self.answer('create_curve', scene='desk.m3d', name='frame', closed='true',
+        desk_input = self.two_boxes()
+        text, (scene,) = await self.answer('create_curve', scene=desk_input.attachment_reference, name='frame', closed='true',
                                            points='0 0 0\n2 0 0\n2 2 0\n0 2 0',
                                            holes='0.5 0.5 0\n1.5 0.5 0\n1.5 1.5 0\n0.5 1.5 0')
         self.assertIn('created frame (shape with 1 holes', text, text)
@@ -267,13 +270,13 @@ class ObjectsToolsStand(_ToolCalls):
         decoded = await self.decoded(scene)
         made = next(node for node in decoded.iter_nodes() if node.name == 'frame_mesh')
         self.assertAlmostEqual(decoded.measure(made).volume, 0.9, places=3)
-        text, chunks = await self.answer('create_curve', scene='desk.m3d', points='0 0\n1 1')
+        text, chunks = await self.answer('create_curve', scene=desk_input.attachment_reference, points='0 0\n1 1')
         self.assertEqual(chunks, ())
         self.assertIn('x y z', text)
 
     async def test_textures_keep_the_material_numbers(self):
-        self.two_boxes()
-        text, (scene,) = await self.answer('set_material', scene='desk.m3d', object_name='box', material_name='tiles',
+        desk_input = self.two_boxes()
+        text, (scene,) = await self.answer('set_material', scene=desk_input.attachment_reference, object_name='box', material_name='tiles',
                                            parameters='roughness: 0.2')
         text, (scene,) = await self.answer('set_texture', scene=await self.keep(scene), object_name='box',
                                            texture_type='checker', parameters='scale: 4')
@@ -283,7 +286,7 @@ class ObjectsToolsStand(_ToolCalls):
         masks = __import__('modules.graphics3d.lib.micro3d_masks', fromlist=['blender'])
         settings = masks.blender.material_settings(box.material)
         self.assertEqual((settings['base_color'], settings['roughness'], settings['name']), ('texture', 0.2, 'tiles'))
-        text, chunks = await self.answer('set_texture', scene='desk.m3d', object_name='box', texture_type='image')
+        text, chunks = await self.answer('set_texture', scene=desk_input.attachment_reference, object_name='box', texture_type='image')
         self.assertEqual(chunks, ())
         self.assertIn('image:', text)
 
@@ -296,23 +299,23 @@ class ObjectsToolsStand(_ToolCalls):
         self.assertEqual(masks.scene_axes(await self.decoded(scene)), masks.DEFAULT_AXES)
 
     async def test_material_on_faces_and_a_gradient(self):
-        self.two_boxes()
-        text, (scene,) = await self.answer('set_material', scene='desk.m3d', object_name='box', material_name='red',
+        desk_input = self.two_boxes()
+        text, (scene,) = await self.answer('set_material', scene=desk_input.attachment_reference, object_name='box', material_name='red',
                                            parameters='base_color: [1, 0, 0, 1]', faces='1, 2')
         self.assertIn('on faces 1, 2', text, text)
         decoded = await self.decoded(scene)
         box = next(node for node in decoded.iter_nodes() if node.name == 'box')
         masks = __import__('modules.graphics3d.lib.micro3d_masks', fromlist=['blender'])
         self.assertEqual(masks.blender.material_settings(box.material)['kind'], 'MULTI')
-        text, (scene,) = await self.answer('set_texture', scene='desk.m3d', object_name='lid',
+        text, (scene,) = await self.answer('set_texture', scene=desk_input.attachment_reference, object_name='lid',
                                            texture_type='gradient', parameters='kind: radial')
         self.assertIn('lid: gradient texture in base_color', text, text)
-        text, chunks = await self.answer('set_material', scene='desk.m3d', object_name='box', faces='ZZ')
+        text, chunks = await self.answer('set_material', scene=desk_input.attachment_reference, object_name='box', faces='ZZ')
         self.assertEqual(chunks, ())
         self.assertIn("no face 'ZZ'", text)
 
     async def test_material_from_a_node_graph(self):
-        self.two_boxes()
+        desk_input = self.two_boxes()
         graph = ('nodes:\n'
                  '  pattern: {type: tex, texture: {type: checker, scale: 4}}\n'
                  '  base: {type: diffuse, color: pattern}\n'
@@ -320,7 +323,7 @@ class ObjectsToolsStand(_ToolCalls):
                  '  top: {type: layer, top: shine, bottom: base}\n'
                  'outputs:\n'
                  '  surface: top\n')
-        text, (scene,) = await self.answer('set_material_nodes', scene='desk.m3d', object_name='box',
+        text, (scene,) = await self.answer('set_material_nodes', scene=desk_input.attachment_reference, object_name='box',
                                            material_name='tiles', nodes=graph)
         self.assertIn('box: material tiles from a graph (surface)', text, text)
         _, (frame,) = await self.answer('render_scene', scene=await self.keep(scene), resolution_x='32',
@@ -331,7 +334,7 @@ class ObjectsToolsStand(_ToolCalls):
                               'outputs: {surface: a}', 'loops back'),
                              ('nodes: [', 'nodes:')):
             with self.subTest(nodes=nodes):
-                text, chunks = await self.answer('set_material_nodes', scene='desk.m3d', object_name='box',
+                text, chunks = await self.answer('set_material_nodes', scene=desk_input.attachment_reference, object_name='box',
                                                  material_name='x', nodes=nodes)
                 self.assertEqual(chunks, ())
                 self.assertIn(words, text)
@@ -342,9 +345,9 @@ class ObjectsToolsStand(_ToolCalls):
         scene = m.Scene()
         texture = m.Noise(mapping=m.BoxMap())
         scene.add_box(name='object', material=m.StandardMaterial(base_color=texture))
-        self.attach('surface', m.encode_m3d(scene))
+        surface_input = self.attach('surface', m.encode_m3d(scene))
         for tool, kwargs in (('get_scene_info', {'faces': 'false'}), ('get_object_info', {'object_name': 'object'})):
-            text, chunks = await self.answer(tool, scene='surface.m3d', **kwargs)
+            text, chunks = await self.answer(tool, scene=surface_input.attachment_reference, **kwargs)
             self.assertEqual(chunks, ())
             self.assertIn('Noise BoxMap(object_position, object_normal)', text, text)
 
@@ -355,8 +358,8 @@ class ObjectsToolsStand(_ToolCalls):
         group = scene.add_empty(name='pair')
         for x in (4, 8):
             scene.add_box(name=f'other{x}', parent=group, translation=(x, 0, 0))
-        self.attach('pair', m.encode_m3d(scene))
-        text, _ = await self.answer('analyze_model', scene='pair.m3d', object_name='selected')
+        pair_input = self.attach('pair', m.encode_m3d(scene))
+        text, _ = await self.answer('analyze_model', scene=pair_input.attachment_reference, object_name='selected')
         self.assertIn('whole scene', text)
         self.assertIn('FLOATING', text)
         self.assertIn('none detected', text)

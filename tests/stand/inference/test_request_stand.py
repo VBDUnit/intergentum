@@ -6,9 +6,10 @@
 
 Ленту теста собирают под `inference.disable` (скоуп держателя — тест), затем снимают его и будят агента репликой
 собеседника: запрос — один, по всей ленте."""
+from tests._support.chunk_records import recorded_chunk
 from kernel.entities.activity import AgentActivityParams
 from kernel.entities.chunks import TextChunk
-from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
+from kernel.entities.identifiers import ChunkId
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from tests._support.frames import as_activity
@@ -72,11 +73,11 @@ class AuthorshipTest(_FeedBuilder):
         self.add(agent, chunks=(TextChunk('look at'), binary))
         from modules.inference.build import view
         snapshot = self.acts.kernel_get_feed_snapshot_non_atomic(agent, light=True)
-        self.assertIn('attachment id=' + binary.attachment_reference, view.plain_text(snapshot.messages[-1]).splitlines())
+        self.assertIn(binary.attachment_reference, view.plain_text(snapshot.messages[-1]).splitlines())
         request = await self.wake(agent)
         content = request['messages'][0]['content']
         self.assertIn('look at', content)
-        self.assertIn('attachment id=' + binary.attachment_reference, content.splitlines())
+        self.assertIn(binary.attachment_reference, content.splitlines())
         self.assertIn(f"You are agent {agent.value}.", request['system'])
 
 
@@ -86,7 +87,7 @@ class SavedSourceTest(_FeedBuilder):
 
     def put_original(self, agent, data):
         chunk = self.acts.kernel_create_binary_chunk_from_bytes_atomic(
-            data, extension='bin', identifier=new_identifier_with_custom_tail(ChunkId, 'sample'))
+            data, extension='bin', id_tail='sample')
         source = self.add(agent, chunks=(chunk,))
         return chunk, {'source': source.value, 'chunk': chunk.id.value, 'name': chunk.visible_name}
 
@@ -107,10 +108,10 @@ class SavedSourceTest(_FeedBuilder):
         self.add_summary(agent, ref)
         request = await self.wake(agent)
         summary = next(m['content'] for m in request['messages'] if 'shortened view' in m['content'])
-        self.assertIn('[Saved source attachment]\nattachment id=' + original.attachment_reference, summary)
+        self.assertIn('[Saved source attachment]\n' + original.attachment_reference, summary)
         self.assertNotIn(other.attachment_reference, summary)
-        reference = next(line.removeprefix('attachment id=') for line in summary.splitlines()
-                         if line.startswith('attachment id='))
+        reference = next(line for line in summary.splitlines()
+                         if line.startswith('attach_'))
         received = self.acts.kernel_resolve_binary_chunk_atomic(agent, reference).chunk
         self.assertEqual(received.try_read_all(), b'original')
 
@@ -126,14 +127,14 @@ class SavedSourceTest(_FeedBuilder):
         self.assertEqual(len(summaries), 3)
         for text in summaries:
             self.assertIn('[Saved source attachment unavailable.]', text)
-            self.assertNotIn('attachment id=', text)
+            self.assertNotIn('attach_', text)
 
 
     async def test_saved_id_with_case_collision_is_unavailable(self):
         agent = self.quiet_agent()
         head = ChunkId.generate().value
-        originals = [self.acts.kernel_create_binary_chunk_from_bytes_atomic(
-            data, extension='bin', identifier=ChunkId(head + '__' + suffix))
+        originals = [recorded_chunk(self.acts.kernel_create_binary_chunk_from_bytes_atomic(
+            data, extension='bin'), ChunkId(head + '__' + suffix))
             for data, suffix in ((b'first', 'QUFB'), (b'second', 'QUFb'))]
         source = self.add(agent, chunks=tuple(originals))
         first = originals[0]
@@ -141,7 +142,7 @@ class SavedSourceTest(_FeedBuilder):
         request = await self.wake(agent)
         summary = next(m['content'] for m in request['messages'] if 'shortened view' in m['content'])
         self.assertIn('[Saved source attachment unavailable.]', summary)
-        self.assertNotIn('attachment id=', summary)
+        self.assertNotIn('attach_', summary)
 
 
 class ToolsDeclarationTest(_FeedBuilder):

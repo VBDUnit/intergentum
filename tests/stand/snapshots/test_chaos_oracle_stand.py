@@ -9,7 +9,7 @@
 Оракул. Мутаторы — корутины одной нити с ядром: каждая операция ядра и правка теневой модели мира идут без `await`
 между ними, поэтому на момент атомарной фазы любого кадра тень точно равна миру. На каждый кадр тест накатывает его
 записи на реплику (I — целиком, P — записями поверх) и сравнивает реплику с тенью, снятой перед снятием: живые
-активности, их мета, ленты (идентификаторы сообщений, чанки по виду и тексту/размеру, мета сообщений). Расхождение —
+активности, их мета, ленты (идентификаторы сообщений, ID, атрибуты, точные данные и мета чанков, мета сообщений). Расхождение —
 ошибка схлопывания, адресации или снимка, а не таймингов.
 
 Потоки ОС. Два настоящих потока (обёртка слоя `sync`) безостановочно пишут в свои ленты и мету из чужих потоков —
@@ -27,7 +27,7 @@ from kernel.activities.model import KEEP_META
 from kernel.entities.activity import AgentActivityParams
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
-from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL, CARRIER_ACTIVITY, CARRIER_MESSAGE
+from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL, CARRIER_ACTIVITY, CARRIER_MESSAGE, CARRIER_CHUNK
 from kernel.snapshots import BODIES_EMBED, BODIES_SKIP, FRAME_I, FRAME_P, records as fr
 from sync.threads import spawn_thread
 from tests.contract.kernel.block_manager._support import payload
@@ -44,7 +44,7 @@ I_INTERVAL = 10
 MUTATORS = 4
 THREADS = 2
 MODULE = 'chaos'
-BODY = payload(1992, seed=9)
+BODIES = (payload(1992, seed=9), payload(1992, seed=10))
 #: Чанки без меты, с подсказкой и расширением по умолчанию — склейка их всегда сливает.
 TIMES = {'apply': 0.0, 'unpack': 0.0, 'view': 0.0, 'lock': 0.0, 'pack': 0.0, 'shadow_view': 0.0}
 ALL_KINDS = frozenset(('add', 'insert_after', 'remove_message', 'append_chunk', 'insert_chunk', 'remove_chunk',
@@ -55,16 +55,13 @@ WORDS = ('альфа', 'бета', 'гамма', 'дельта', 'эпсилон
 
 
 def _sig(chunk):
-    """Подпись чанка для оракула: текстовый — текст, бинарный — размер."""
+    """Ожидаемое содержимое строится по операциям. Реальные случайные ID сверяются отдельно."""
     if isinstance(chunk, TextChunk):
-        return ('t', chunk.text)
-    return ('b', chunk.size)
-
-
-def _record_sig(record):
-    if record.label == fr.LABEL_TEXT_CHUNK:
-        return ('t', record.fields[4])
-    return ('b', record.fields[4])
+        kind, value = 't', chunk.text
+    else:
+        kind, value = 'b', (chunk.size, str(chunk.body_token[1]), bytes(chunk.try_read_all()))
+    meta = {(k.area, k.name, k.owner): v for k, v in chunk.meta.pairs()}
+    return kind, value, chunk.id.value, chunk.type_hint, chunk.extension, meta
 
 
 def _pairs(meta_record):
@@ -111,11 +108,15 @@ class Shadow:
         self.owner_of.pop(message_id, None)
 
     @staticmethod
-    def merge_text(sigs):
+    def merge_text(sigs, produced):
         out = []
         for sig in sigs:
             if sig[0] == 't' and out and out[-1][0] == 't':
-                out[-1] = ('t', out[-1][1] + sig[1])
+                previous = out[-1]
+                fresh = produced[len(out) - 1].id.value
+                if fresh == sig[2]:
+                    raise AssertionError('результат склейки унаследовал ID добавки')
+                out[-1] = ('t', previous[1] + sig[1], fresh, *previous[3:])
             else:
                 out.append(sig)
         return out
@@ -131,7 +132,34 @@ class Shadow:
 class Replica(Shadow):
     """Реплика по записям кадров: I — целиком, P — записями поверх."""
 
+    def __init__(self):
+        super().__init__()
+        self.bodies = {}
+        self.numbers = {}
+
+    def _index_bodies(self, frame):
+        # Номер живёт один кадр. Пропущенное тело берём через чанк, уже выданное — по знаку.
+        self.numbers.clear()
+        for deferred in frame.bodies:
+            self.bodies[str(deferred.token)] = bytes(deferred.chunk.try_read_all())
+        for record in frame.records:
+            if record.label == fr.LABEL_BODY:
+                _, number, token, form, data = record.fields
+                if form == fr.BODY_PAYLOAD_BYTES:
+                    self.bodies[token] = bytes(data)
+                self.numbers[number] = token
+
+    def _record_sig(self, record):
+        fields = record.fields
+        if record.label == fr.LABEL_TEXT_CHUNK:
+            kind, value = 't', fields[4]
+        else:
+            token = self.numbers[fields[5]]
+            kind, value = 'b', (fields[4], token, self.bodies[token])
+        return kind, value, fields[1], fields[2], fields[3], _pairs(fields[-1])
+
     def load_i(self, frame):
+        self._index_bodies(frame)
         self.activities.clear()
         self.owner_of.clear()
         self.globals.clear()
@@ -151,10 +179,11 @@ class Replica(Shadow):
                 self._place_record(identifier, None, message)
 
     def _place_record(self, identifier, position, message):
-        self.place(identifier, position, message.fields[1], [_record_sig(c) for c in fr.message_chunks(message)],
+        self.place(identifier, position, message.fields[1], [self._record_sig(c) for c in fr.message_chunks(message)],
                    _pairs(fr.message_meta(message)))
 
     def apply_p(self, frame):
+        self._index_bodies(frame)
         for record in frame.records:
             label = record.label
             if label == fr.LABEL_ACTIVITY_CREATED:
@@ -171,17 +200,19 @@ class Replica(Shadow):
             elif label == fr.LABEL_MESSAGE_CHANGED:
                 message = fr.message_of(record)
                 entry = self.message(record.fields[1], message.fields[1])
-                entry[1] = [_record_sig(c) for c in fr.message_chunks(message)]
+                entry[1] = [self._record_sig(c) for c in fr.message_chunks(message)]
                 entry[2] = _pairs(fr.message_meta(message))
             elif label == fr.LABEL_MESSAGE_APPENDED:
                 entry = self.message(record.fields[1], record.fields[2])
-                entry[1].extend(_record_sig(c) for c in fr.appended_chunks(record))
+                entry[1].extend(self._record_sig(c) for c in fr.appended_chunks(record))
             elif label == fr.LABEL_MESSAGE_TEXT_EXTENDED:
                 _v, activity_id, message_id, position, _chunk_id, addition, _meta_delta, after = record.fields
                 entry = self.message(activity_id, message_id)
-                kind, text = entry[1][position]
-                entry[1][position] = (kind, text + addition)
-                entry[1].extend(_record_sig(c) for c in after)
+                kind, text, old, hint, ext, meta = entry[1][position]
+                if old == _chunk_id:
+                    raise AssertionError('продолжение не сменило ID')
+                entry[1][position] = (kind, text + addition, _chunk_id, hint, ext, dict(meta))
+                entry[1].extend(self._record_sig(c) for c in after)
             elif label == fr.LABEL_GLOBAL_SET:
                 self.globals[record.fields[1]] = record.fields[2]
             elif label == fr.LABEL_GLOBAL_DELETED:
@@ -196,7 +227,16 @@ class Replica(Shadow):
                     owner_id = self.owner_of.get(carrier_id)
                     meta = self.message(owner_id, carrier_id)[2] if owner_id is not None else None
                 else:
-                    continue                                   # мета чанков — вне оракула
+                    if carrier_kind == CARRIER_CHUNK:
+                        for activity in self.activities.values():
+                            for _, chunks, _ in activity['feed'] or ():
+                                for chunk in chunks:
+                                    if chunk[2] == carrier_id:
+                                        if label == fr.LABEL_META_SET:
+                                            chunk[5][key] = record.fields[6]
+                                        else:
+                                            chunk[5].pop(key, None)
+                    continue
                 if meta is None:
                     continue                                   # носитель уже снесён в этом же окне
                 if label == fr.LABEL_META_SET:
@@ -236,7 +276,7 @@ class ChaosOracleStandTest(_StructuralMixin, SnapshotsAsyncContractCase):
                 state['kinds'].add('add')
                 chunks = self._text(rng)
                 if rng.random() < 0.05:
-                    chunks += (self.hot_chunk(kernel, BODY, extension='bin'),)
+                    chunks += (self.hot_chunk(kernel, rng.choice(BODIES), extension='bin'),)
                 message_id = acts.kernel_add_message_atomic(target, Message(chunks))
                 shadow.place(feed_owner.value, None, message_id.value, [_sig(c) for c in chunks])
             elif roll < 0.35:
@@ -259,7 +299,11 @@ class ChaosOracleStandTest(_StructuralMixin, SnapshotsAsyncContractCase):
                 concatenate = rng.random() < 0.5
                 acts.kernel_append_chunk_atomic(target, _mid(kernel, feed_owner, entry[0]), chunk, concatenate=concatenate)
                 if concatenate and entry[1] and entry[1][-1][0] == 't':
-                    entry[1][-1] = ('t', entry[1][-1][1] + chunk.text)
+                    before = entry[1][-1]
+                    fresh = acts.kernel_get_message_atomic(target, _mid(kernel, feed_owner, entry[0])).chunks_non_atomic()
+                    identifier = fresh[-1].id.value
+                    self.assertNotEqual(before[2], identifier)
+                    entry[1][-1] = ('t', before[1] + chunk.text, identifier, *before[3:])
                 else:
                     entry[1].append(_sig(chunk))
             elif roll < 0.68:
@@ -287,7 +331,8 @@ class ChaosOracleStandTest(_StructuralMixin, SnapshotsAsyncContractCase):
                 state['kinds'].add('concatenate')
                 entry = rng.choice(feed)
                 acts.kernel_concatenate_text_chunks_atomic(target, _mid(kernel, feed_owner, entry[0]))
-                entry[1] = Shadow.merge_text(entry[1])
+                fresh = acts.kernel_get_message_atomic(target, _mid(kernel, feed_owner, entry[0])).chunks_non_atomic()
+                entry[1] = Shadow.merge_text(entry[1], fresh)
             elif roll < 0.92:
                 state['kinds'].add('message_meta')
                 entry = rng.choice(feed)
@@ -409,6 +454,13 @@ class ChaosOracleStandTest(_StructuralMixin, SnapshotsAsyncContractCase):
                     ids = kernel.activities.kernel_add_multi_messages_atomic(pairs)
                     for message_id, (_, message) in zip(ids, pairs):
                         shadow.place(agent_id.value, None, message_id.value, [_sig(c) for c in message.chunks_non_atomic()])
+            left, right = (self.hot_chunk(kernel, data, extension='bin') for data in BODIES)
+            self.assertNotEqual(BODIES[0], BODIES[1])
+            self.assertEqual(left.size, right.size)
+            left.meta.set(AREA_SEMILOCAL, 'marker', 1)
+            for binary in ((left, right, left), (left,)):
+                mid = kernel.activities.kernel_add_message_atomic(root_id, Message(binary))
+                shadow.place(root_id.value, None, mid.value, [_sig(chunk) for chunk in binary])
         thread_agents = [self.agent(kernel, room_id) for _ in range(THREADS)]
         skip = {a.value for a in thread_agents}
         embed = self.context(kernel, bodies=BODIES_EMBED, i_frame_interval=I_INTERVAL)

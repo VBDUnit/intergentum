@@ -3,6 +3,7 @@
 """Строители golden-кадров (ТЗ 1.15 §2.8): записи кадра с фиксированными значениями без ядра — сущности стороны без
 ядра с фиксированными идентификаторами и временем. Таблица `CASES` — имя → строитель, возвращающий кортеж значений
 блока (заголовок, тела, записи). Один и тот же случай строится в одни и те же байты."""
+from tests._support.chunk_records import recorded_chunk
 import datetime
 
 from kernel.entities.chunks import TextChunk
@@ -81,7 +82,7 @@ def empty_world_i():
 
 def world_with_module_i():
     context = PackContext(_modes())
-    text = TextChunk('привет, мир', type_hint='text/plain', identifier=ChunkId(CHUNK_ID))
+    text = recorded_chunk(TextChunk('привет, мир', type_hint='text/plain'), ChunkId(CHUNK_ID))
     message = _message(context, MESSAGE_ID, text)
     records = (_header(FRAME_I, 1, None, module_hashes=(('mod_a', KERNEL_HASH),)), _room(context),
                _root(context, (message,)), _tool(context),
@@ -98,8 +99,8 @@ def world_with_module_i():
 
 def p_with_every_record():
     context = PackContext(_modes())
-    binary = DetachedBinaryChunk(BODY, type_hint='image/png', extension='png', identifier=ChunkId(CHUNK_ID_2))
-    text = TextChunk('добавлено', identifier=ChunkId(CHUNK_ID))
+    binary = recorded_chunk(DetachedBinaryChunk(BODY, type_hint='image/png', extension='png'), ChunkId(CHUNK_ID_2))
+    text = recorded_chunk(TextChunk('добавлено'), ChunkId(CHUNK_ID))
     added = _message(context, MESSAGE_ID, text, binary)
     changed = _message(context, MESSAGE_ID_2, TextChunk('изменено'))
     appended = (context.pack_chunk_non_atomic(TextChunk(' хвост')),)
@@ -149,7 +150,7 @@ def degenerate_p():
 def frame_with_body_heads():
     """Отложенное тело с шапкой (`bodies_head`): первые 64 байта тела едут в записи тела, сам байт тела — нет."""
     context = PackContext(_modes())
-    known = DetachedBinaryChunk(BODY, type_hint='image/png', extension='png', identifier=ChunkId(CHUNK_ID_2))
+    known = recorded_chunk(DetachedBinaryChunk(BODY, type_hint='image/png', extension='png'), ChunkId(CHUNK_ID_2))
     message = _message(context, MESSAGE_ID, known)
     bodies = context.finish_non_atomic().bodies
     deferred = fr.defer_body(bodies[0], token='0905', placement='in_memory', path=None, fingerprint=None, hashes=None,
@@ -159,7 +160,7 @@ def frame_with_body_heads():
 
 def frame_with_deferred_bodies():
     context = PackContext(_modes())
-    known = DetachedBinaryChunk(BODY, type_hint='image/png', extension='png', identifier=ChunkId(CHUNK_ID_2))
+    known = recorded_chunk(DetachedBinaryChunk(BODY, type_hint='image/png', extension='png'), ChunkId(CHUNK_ID_2))
     message = _message(context, MESSAGE_ID, known)
     bodies = context.finish_non_atomic().bodies
     deferred = fr.defer_body(bodies[0], token='1992', placement='own_file', path='/fmaos/swap/cold-1992.swap',

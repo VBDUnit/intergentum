@@ -445,7 +445,7 @@ class KernelEventManager(KernelSubsystem):
             # код другого модуля, ограничение тула, чья операция родила событие, на него не распространяется.
             with frame_scope(frame), sync_handler_scope(handler_name), acts_scope.unrestricted_acts_scope():
                 try:
-                    result = sub.handler(payload)
+                    result = sub.handler(payload.for_handler())
                     if result is not None and not isinstance(result, HandlerResult):
                         raise TypeError(f'синхронный обработчик «{sub.owner}» события «{name}» вернул '
                                         f'{type(result).__name__}: допустимы None или HandlerResult')
@@ -517,7 +517,7 @@ class KernelEventManager(KernelSubsystem):
             return EMPTY_RESULT                     # владелец выгружается: работа обработчика бессмысленна
         # Кадр «задача» уже поставлен обёрткой задач ядра; здесь — кадр обработчика (форма читается по стеку).
         with frame_scope(ActionFrame(kind=FRAME_HANDLER, module=sub.owner, entity=name)):
-            result = await sub.handler(payload)
+            result = await sub.handler(payload.for_handler())
         if isinstance(result, HandlerResult) and (result.veto_reason is not None or result.substitutions):
             self._notify(SEVERITY_WARNING, 'events.async_result_ignored',
                          f'асинхронный обработчик «{sub.owner}» события «{name}» вернул '

@@ -7,7 +7,6 @@ import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
-from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL
 from kernel.snapshots import CaptureSettings
@@ -85,7 +84,7 @@ class StoppedOutputTest(RecognizerStandCase):
     async def test_feed_inputs_bind_original_ids_to_the_placed_files(self):
         with as_module('tester'):
             files = [self.acts.kernel_create_binary_chunk_from_bytes_atomic(
-                data, extension='bin', identifier=new_identifier_with_custom_tail(ChunkId, 'scene'))
+                data, extension='bin', id_tail='scene')
                 for data in (b'first', b'second')]
         a, b = [item.attachment_reference for item in files]
         script = (f'print(attachment_filenames[{a!r}]); print(attachment_filenames[{b!r}])\n'
@@ -105,7 +104,7 @@ class StoppedOutputTest(RecognizerStandCase):
         def binary(stem, extension, data):
             with as_module('tester'):
                 return self.acts.kernel_create_binary_chunk_from_bytes_atomic(
-                    data, extension=extension, identifier=new_identifier_with_custom_tail(ChunkId, stem))
+                    data, extension=extension, id_tail=stem)
 
         first = binary('sample', 'md', b'first')
         second = binary('sample.md', '__missing_extension__', b'selected')

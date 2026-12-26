@@ -104,6 +104,7 @@ KERNEL_ONLY_DOORS = frozenset((
     # Внутренние операции вливания снимка (1.15в; записка §8.7): зовёт только фаза вливания под замком.
     'kernel_pour_room_atomic', 'kernel_pour_activity_atomic', 'kernel_pour_message_atomic',
     'kernel_pour_message_content_atomic', 'kernel_pour_meta_atomic', 'kernel_pour_text_extension_atomic',
+    'kernel_pour_returning_chunks_atomic',
     'kernel_clear_world_long_atomic',
     'kernel_mark_chunk_corrupted_atomic', 'kernel_restore_execution_atomic', 'kernel_get_all_activities_atomic',
     'kernel_find_message_anywhere_long_atomic', 'kernel_find_chunk_anywhere_long_atomic',
@@ -837,12 +838,12 @@ class ModuleContext:
         return self._invoke(self._kernel.activities.kernel_create_agent_room_atomic, emitter_activity_id, params, isolation, meta)
 
     @atomic_door
-    def kernel_create_binary_chunk_from_bytes_atomic(self, data, *, type_hint=None, extension='bin', want_cold=False, identifier=None):
-        return self._invoke(self._kernel.activities.kernel_create_binary_chunk_from_bytes_atomic, data, type_hint=type_hint, extension=extension, want_cold=want_cold, identifier=identifier)
+    def kernel_create_binary_chunk_from_bytes_atomic(self, data, *, type_hint=None, extension='bin', want_cold=False, id_tail=None):
+        return self._invoke(self._kernel.activities.kernel_create_binary_chunk_from_bytes_atomic, data, type_hint=type_hint, extension=extension, want_cold=want_cold, id_tail=id_tail)
 
     @async_door
-    async def kernel_create_binary_chunk_from_file_async(self, path, *, type_hint=None, extension='bin', want_cold=False, identifier=None, fingerprint=None):
-        return await self._invoke_async(self._kernel.activities.kernel_create_binary_chunk_from_file_async, path, type_hint=type_hint, extension=extension, want_cold=want_cold, identifier=identifier, fingerprint=fingerprint)
+    async def kernel_create_binary_chunk_from_file_async(self, path, *, type_hint=None, extension='bin', want_cold=False, id_tail=None, fingerprint=None):
+        return await self._invoke_async(self._kernel.activities.kernel_create_binary_chunk_from_file_async, path, type_hint=type_hint, extension=extension, want_cold=want_cold, id_tail=id_tail, fingerprint=fingerprint)
 
     @atomic_door
     def kernel_create_launched_room_atomic(self, launch_params):
@@ -879,6 +880,14 @@ class ModuleContext:
     @atomic_door
     def kernel_find_live_emitter_atomic(self, activity_id):
         return self._invoke(self._kernel.activities.kernel_find_live_emitter_atomic, activity_id)
+
+    @atomic_door
+    def kernel_suggest_attachments_atomic(self, activity_id, name):
+        return self._invoke(self._kernel.activities.kernel_suggest_attachments_atomic, activity_id, name)
+
+    @atomic_door
+    def kernel_resolve_chunk_atomic(self, start_activity_id, reference):
+        return self._invoke(self._kernel.activities.kernel_resolve_chunk_atomic, start_activity_id, reference)
 
     @atomic_door
     def kernel_resolve_binary_chunk_atomic(self, start_activity_id, reference):
@@ -1089,9 +1098,9 @@ class ModuleContext:
                             message_id, new_chunks, new_meta)
 
     @atomic_door
-    def kernel_copy_chunk_atomic(self, chunk, *, content=KEEP, type_hint=KEEP, extension=KEEP, identifier=None):
+    def kernel_copy_chunk_atomic(self, chunk, *, content=KEEP, type_hint=KEEP, extension=KEEP, id_tail=KEEP):
         return self._invoke(self._kernel.activities.kernel_copy_chunk_atomic, chunk, content=content,
-                            type_hint=type_hint, extension=extension, identifier=identifier)
+                            type_hint=type_hint, extension=extension, id_tail=id_tail)
 
     @atomic_door
     def kernel_replace_message_content_atomic(self, activity_id, message_id, source_message, meta_mode):

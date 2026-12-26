@@ -7,7 +7,6 @@ import os
 import shutil
 
 from kernel.entities.chunks import BinaryChunk
-from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.message import Message
 from tests._support.frames import as_module
 from tests._support.module_packages import load_modules
@@ -40,7 +39,7 @@ class CadToolsStand(RecognizerStandCase):
 
     def attach(self, name, data):
         chunk = self.acts.kernel_create_binary_chunk_from_bytes_atomic(
-            data, type_hint='model/x-m3d', extension='m3d', identifier=new_identifier_with_custom_tail(ChunkId, name))
+            data, type_hint='model/x-m3d', extension='m3d', id_tail=name)
         with as_module(TESTER):
             self.acts.kernel_add_message_atomic(self.agent_id, Message((chunk,), author=self.root))
         return chunk
@@ -79,10 +78,11 @@ class CadToolsStand(RecognizerStandCase):
             ('location', 'text', True), ('rotation', 'text', True),
         ])
         self.right(self.agent_id, TOOL)
-        answer = await self.call(scene=self.source.visible_name, name='  part  ',
+        answer = await self.call(scene=self.source.attachment_reference, name='  part  ',
                                  location='[1, 2, 3]', rotation='[0.15, -0.2, 0.3]')
         new_version, = [chunk for chunk in answer.chunks if isinstance(chunk, BinaryChunk)]
-        self.assertEqual(new_version.visible_name, 'fixture (2).m3d')
+        self.assertEqual(new_version.visible_name, 'fixture.m3d')
+        self.assertNotEqual(new_version.id, self.source.id)
         self.assertIn('created part.001 (empty CAD part)', self.text_of(answer))
         original = await self.decoded(self.source)
         result = await self.decoded(new_version)
@@ -100,7 +100,7 @@ class CadToolsStand(RecognizerStandCase):
         for actual, expected in zip(pose['rotation_euler'], (0.15, -0.2, 0.3)):
             self.assertAlmostEqual(actual, expected, places=9)
 
-        answer = await self.call(scene=new_version.visible_name)
+        answer = await self.call(scene=new_version.attachment_reference)
         latest, = [chunk for chunk in answer.chunks if isinstance(chunk, BinaryChunk)]
         self.assertIn('created part.002 (empty CAD part)', self.text_of(answer))
         result = await self.decoded(latest)
@@ -109,26 +109,26 @@ class CadToolsStand(RecognizerStandCase):
 
     async def test_bad_vector_is_explained_without_a_scene_version(self):
         self.right(self.agent_id, TOOL)
-        answer = await self.call(scene=self.source.visible_name, location='[1, 2]')
+        answer = await self.call(scene=self.source.attachment_reference, location='[1, 2]')
         self.assertIn('location: three numbers', self.text_of(answer))
         self.assertFalse(any(isinstance(chunk, BinaryChunk) for chunk in answer.chunks))
         self.assert_no_warnings(self.kernel)
 
     async def test_missing_right_and_failing_scene_constraint_refuse_the_call(self):
-        answer = await self.call(scene=self.source.visible_name)
+        answer = await self.call(scene=self.source.attachment_reference)
         self.assertTrue(self.meta_of(answer).get('recognizer.refused'))
         self.assertFalse(any(isinstance(chunk, BinaryChunk) for chunk in answer.chunks))
 
         self.right(self.agent_id, TOOL, extra=(
             'arguments:\n  scene:\n    constraint: |\n      assert: str.starts_with\n      prefix: allowed\n'))
-        answer = await self.call(scene=self.source.visible_name)
+        answer = await self.call(scene=self.source.attachment_reference)
         self.assertIn('scene', self.text_of(answer))
         self.assertIn('failed', self.text_of(answer))
         self.assertFalse(any(isinstance(chunk, BinaryChunk) for chunk in answer.chunks))
 
     async def edit(self, tool, source, **arguments):
         self.right_if_needed(tool)
-        answer = await self.call(tool, scene=source.visible_name, **arguments)
+        answer = await self.call(tool, scene=source.attachment_reference, **arguments)
         files = {chunk.extension: chunk for chunk in answer.chunks if isinstance(chunk, BinaryChunk)}
         self.assertIn('m3d', files, self.text_of(answer))
         return files, self.text_of(answer)
@@ -163,7 +163,7 @@ class CadToolsStand(RecognizerStandCase):
         self.assertTrue(bytes(await files['svg'].read_all_async()).startswith(b'<svg'))
         version = files['m3d']
         self.right_if_needed('cad_extrude')
-        answer = await self.call('cad_extrude', scene=version.visible_name, part='cad', sketch='open', depth='6')
+        answer = await self.call('cad_extrude', scene=version.attachment_reference, part='cad', sketch='open', depth='6')
         self.assertIn('not closed', self.text_of(answer).lower())
         self.assertFalse(any(isinstance(chunk, BinaryChunk) for chunk in answer.chunks))
         _, _, body = await self.cad_body(version)
@@ -180,7 +180,7 @@ class CadToolsStand(RecognizerStandCase):
         files, text = await self.edit('cad_sketch', part, part='cad', name='crossed',
                                       entities='- type: polygon\n  points: [[0, 0], [3, 3], [0, 3], [3, 0]]')
         self.assertIn('intersections: 1', text)
-        answer = await self.call('cad_extrude', scene=files['m3d'].visible_name, part='cad',
+        answer = await self.call('cad_extrude', scene=files['m3d'].attachment_reference, part='cad',
                                  sketch='crossed', depth='6')
         self.assertIn('crosses itself', self.text_of(answer))
         self.assertFalse(any(isinstance(chunk, BinaryChunk) for chunk in answer.chunks))
@@ -257,7 +257,7 @@ class CadToolsStand(RecognizerStandCase):
                 self.assertAlmostEqual(scene.measure(node).volume, expected, places=5)
         # CUT reverses the positive normal. Explicitly reversing it again
         # places the cutter in the air with only a shared contact patch.
-        answer = await self.call('cad_extrude', scene=files['m3d'].visible_name, part='cad',
+        answer = await self.call('cad_extrude', scene=files['m3d'].attachment_reference, part='cad',
                                  sketch='flush', depth='2', mode='CUT', direction='-1')
         self.assertIn('NO_EFFECT', self.text_of(answer))
         self.assertFalse(any(isinstance(chunk, BinaryChunk) for chunk in answer.chunks))
@@ -281,7 +281,7 @@ class CadToolsStand(RecognizerStandCase):
                 ('base.end', '100 0', {}, 'outside'),
                 ('base.end', '0 0', {'countersink': '8 82'}, '90-degree included cone angle')):
             with self.subTest(face=face, points=points, options=options):
-                answer = await self.call('cad_hole', scene=plate.visible_name, part='cad', face=face,
+                answer = await self.call('cad_hole', scene=plate.attachment_reference, part='cad', face=face,
                                          points=points, diameter='4', **options)
                 self.assertIn(text, self.text_of(answer))
                 self.assertFalse(any(isinstance(chunk, BinaryChunk) for chunk in answer.chunks))
@@ -293,7 +293,7 @@ class CadToolsStand(RecognizerStandCase):
         rotated, _ = await self.edit('modify_object', plate, object_name='cad', rotation='[0.4, 0.2, 0.1]')
         source = rotated['m3d']
         self.right_if_needed('get_object_info')
-        query = dict(scene=source.visible_name, object_name='cad')
+        query = dict(scene=source.attachment_reference, object_name='cad')
         report = self.text_of(await self.call('get_object_info', **query, face='normal: [0, 0, 1]'))
         self.assertIn('base.end', report)
         self.assertIn('O=(0.0, 0.0, 6.0)', report)
@@ -305,7 +305,7 @@ class CadToolsStand(RecognizerStandCase):
         wall = self.m3d.faces(name='probe.wall').one(body)
         self.assertAlmostEqual(wall.surface.origin.x, 4)
         self.assertAlmostEqual(wall.surface.origin.y, 2)
-        refusal = await self.call('cad_hole', scene=source.visible_name, part='cad', face='base.end',
+        refusal = await self.call('cad_hole', scene=source.attachment_reference, part='cad', face='base.end',
                                   points='40 2', diameter='2')
         self.assertIn('u range [-15, 15]', self.text_of(refusal))
         ambiguous = await self.call('get_object_info', **query, face='surface: plane')
@@ -314,7 +314,7 @@ class CadToolsStand(RecognizerStandCase):
     async def test_second_hole_failure_returns_no_scene_version(self):
         plate = await self.plate()
         self.right_if_needed('cad_hole')
-        answer = await self.call('cad_hole', scene=plate.visible_name, part='cad', face='base.end',
+        answer = await self.call('cad_hole', scene=plate.attachment_reference, part='cad', face='base.end',
                                  points='0 0\n14 0', diameter='4', countersink='8 90', name='batch')
         self.assertIn('hole edge on the face not found for the countersink', self.text_of(answer))
         self.assertFalse(any(isinstance(chunk, BinaryChunk) for chunk in answer.chunks))

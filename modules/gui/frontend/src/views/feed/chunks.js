@@ -104,11 +104,29 @@ export const isReceiving = (m) => (m.meta || []).some((e) => e.name === 'inferen
 
 
 /* Чанк модели → чанк либы. msgKey — ключ сообщения (для id чанка без своего id: состояние складок в банке либы). */
+// Те же границы имени и UTF-8, что в kernel.entities.chunks. В запросах тела сохраняется внутренний ID.
+const referencePart = (s) => Array.from(s, ch => /[\p{L}\p{N}._-]/u.test(ch) ? ch :
+  Array.from(new TextEncoder().encode(ch), b => '%' + b.toString(16).padStart(2, '0').toUpperCase()).join('')).join('');
+
+export function attachmentReference(id, ext) {
+  if (!id?.startsWith('chunk_') || !ext) return null;
+  const [head, encoded] = id.slice(6).split('__');
+  let tail = '';
+  if (encoded) {
+    try {
+      const bytes = Uint8Array.from(atob(encoded.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0));
+      tail = '__' + referencePart(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
+    } catch { return null; }
+  }
+  return 'attach_' + head + tail + '.' + referencePart(ext);
+}
+
 export function toLibChunk(c, msg, index) {
-  if (c.kind === 'text') return { type: 'text', id: c.id || `${messageKey(msg)}#${index}`, text: c.text || '' };
+  const refName = attachmentReference(c.id, c.ext);
+  if (c.kind === 'text') return { type: 'text', id: refName || c.id || `${messageKey(msg)}#${index}`, text: c.text || '' };
   // имя файла — id чанка (по канону оканчивается расширением); нет расширения — добавить из ext
   const base = c.id || 'file';
-  const name = c.ext && !base.toLowerCase().endsWith(`.${c.ext.toLowerCase()}`) ? `${base}.${c.ext}` : base;
+  const name = refName || (c.ext && !base.toLowerCase().endsWith(`.${c.ext.toLowerCase()}`) ? `${base}.${c.ext}` : base);
   // id бинарного чанка у либы — имя файла: по нему либа подписывает плашку «Скачать» (своего id у чанка нет — имя
   // с ключом сообщения, чтобы не совпасть с чужим)
   const id = c.id ? name : `${messageKey(msg)}#${index}${c.ext ? '.' + c.ext : ''}`;

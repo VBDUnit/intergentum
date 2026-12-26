@@ -96,10 +96,11 @@ def _identifier(kind, text):
 def entity_id_text(entity, context):
     """Идентификатор в записи. Ленивый идентификатор, которого ещё нет, сторона без ядра не рождает (случайность —
     только актом ядра): запись едет без него, получатель родит свой (найдено пулом воркеров, заход 1.11г)."""
-    if not context.modes.keep_ids:
-        return None
-    if (context.kernel is None or not context.modes.generate_ids) and not entity.identifier_generated:
-        return None
+    if not context.modes.keep_ids or (
+            (context.kernel is None or not context.modes.generate_ids) and not entity.identifier_generated):
+        # Воркер не генерирует ID. Отдельно передаём только авторский хвост в свободном поле.
+        tail = getattr(entity, 'custom_tail', None) if not isinstance(entity, Message) else None
+        return '__' + tail if tail is not None else None
     return str(entity.id)
 
 
@@ -108,7 +109,11 @@ def entity_id_text(entity, context):
 def pack_meta(meta, context):
     if not isinstance(meta, Meta):
         raise TypeError(f'мета — Meta, получено {type(meta).__name__}')
-    pairs = meta.all_pairs_raw() if context.modes.meta_areas == META_ALL else meta.pairs()
+    if context.modes.meta_areas == META_ALL:
+        with acting_as_kernel_scope('serialization.pack_meta'):
+            pairs = meta.all_pairs_raw()
+    else:
+        pairs = meta.pairs()
     entries = tuple((key.area, key.name, key.owner, value) for key, value in pairs)
     return Record(LABEL_META, (VERSION, entries))
 
@@ -148,19 +153,28 @@ def pack_text_chunk(chunk, context, meta_record=None):
                                      meta_record if meta_record is not None else pack_meta(chunk.meta, context)))
 
 
+def _chunk_id(identifier):
+    if isinstance(identifier, str) and identifier.startswith('__'):
+        return None
+    return _identifier(ChunkId, identifier)
+
+
 def unpack_text_chunk(record, context):
+    known = context.known_chunk(record)
+    if known is not None:
+        return known
     _version, identifier, hint, extension, text, meta_record = _fields(record, 6, 'текстового чанка')
     chunk = context.make_text_chunk(_check_str(text, 'текст чанка'), _check_str(hint, 'подсказка типа', True),
-                                    _check_str(extension, 'расширение'), _identifier(ChunkId, identifier))
-    _restore_meta(chunk, meta_record, context)
-    return chunk
+                                    _check_str(extension, 'расширение'), _chunk_id(identifier))
+    return _finish_chunk(chunk, meta_record, context, record)
 
 
 def _restore_meta(entity, meta_record, context):
     if not isinstance(meta_record, Record) or meta_record.label != LABEL_META:
         raise StructureError('мета сущности — запись меты')
     restored = unpack_meta(meta_record, context)
-    _restore_pairs(entity.meta, tuple((key.area, key.name, key.owner, value) for key, value in restored.all_pairs_raw()))
+    with acting_as_kernel_scope('serialization.restore_meta'):
+        _restore_pairs(entity.meta, tuple((key.area, key.name, key.owner, value) for key, value in restored.all_pairs_raw()))
 
 
 def _restore_pairs(meta, pairs):
@@ -252,19 +266,26 @@ def _binary_name(identifier, extension):
     return f'{identifier if identifier is not None else "<без id>"}.{extension}'
 
 
-def _finish_binary(chunk, meta_record, context):
+def _finish_chunk(chunk, meta_record, context, record):
+    identifier = record.fields[1]
+    if identifier is not None:
+        with acting_as_kernel_scope('serialization.chunk_identity'):
+            chunk._restore_chunk_id(_chunk_id(identifier), id_tail=identifier[2:] if identifier.startswith('__') else None)
     _restore_meta(chunk, meta_record, context)
-    return chunk
+    return context.remember_chunk(record, chunk)
 
 
 def unpack_binary_inline(record, context):
+    known = context.known_chunk(record)
+    if known is not None:
+        return known
     _version, identifier, hint, extension, size, data, meta_record = _fields(record, 7, 'бинарного чанка с телом внутри')
     if not isinstance(data, BYTES_LIKE) or len(data) != size:
         raise StructureError(f'чанк {_binary_name(identifier, extension)}: тело {len(data) if isinstance(data, BYTES_LIKE) else "?"} '
                              f'байт не совпадает с размером {size}')
     chunk = context.make_binary_from_bytes(data, _check_str(hint, 'подсказка типа', True), _check_str(extension, 'расширение'),
-                                           _identifier(ChunkId, identifier))
-    return _finish_binary(chunk, meta_record, context)
+                                           _chunk_id(identifier))
+    return _finish_chunk(chunk, meta_record, context, record)
 
 
 def _unpack_binary_file_fields(record):
@@ -278,19 +299,25 @@ def _unpack_binary_file_fields(record):
 
 
 def unpack_binary_file(record, context):
+    known = context.known_chunk(record)
+    if known is not None:
+        return known
     identifier, hint, extension, reference, meta_record = _unpack_binary_file_fields(record)
     chunk = context.make_binary_from_file(reference, _check_str(hint, 'подсказка типа', True),
-                                          _check_str(extension, 'расширение'), _identifier(ChunkId, identifier),
+                                          _check_str(extension, 'расширение'), _chunk_id(identifier),
                                           _binary_name(identifier, extension))
-    return _finish_binary(chunk, meta_record, context)
+    return _finish_chunk(chunk, meta_record, context, record)
 
 
 async def unpack_binary_file_async(record, context):
+    known = context.known_chunk(record)
+    if known is not None:
+        return known
     identifier, hint, extension, reference, meta_record = _unpack_binary_file_fields(record)
     chunk = await context.make_binary_from_file_async(reference, _check_str(hint, 'подсказка типа', True),
-                                                      _check_str(extension, 'расширение'), _identifier(ChunkId, identifier),
+                                                      _check_str(extension, 'расширение'), _chunk_id(identifier),
                                                       _binary_name(identifier, extension))
-    return _finish_binary(chunk, meta_record, context)
+    return _finish_chunk(chunk, meta_record, context, record)
 
 
 def _deferred_from(fields, what):
@@ -332,25 +359,31 @@ def _body_ref_parts(record, context):
 
 
 def unpack_binary_body_ref(record, context):
+    known = context.known_chunk(record)
+    if known is not None:
+        return known
     identifier, hint, extension, payload, reference, deferred, meta_record, name = _body_ref_parts(record, context)
     if deferred is not None:
-        chunk = context.make_binary_deferred(deferred, hint, extension, _identifier(ChunkId, identifier), name)
+        chunk = context.make_binary_deferred(deferred, hint, extension, _chunk_id(identifier), name)
     elif reference is None:
-        chunk = context.make_binary_from_bytes(payload, hint, extension, _identifier(ChunkId, identifier))
+        chunk = context.make_binary_from_bytes(payload, hint, extension, _chunk_id(identifier))
     else:
-        chunk = context.make_binary_from_file(reference, hint, extension, _identifier(ChunkId, identifier), name)
-    return _finish_binary(chunk, meta_record, context)
+        chunk = context.make_binary_from_file(reference, hint, extension, _chunk_id(identifier), name)
+    return _finish_chunk(chunk, meta_record, context, record)
 
 
 async def unpack_binary_body_ref_async(record, context):
+    known = context.known_chunk(record)
+    if known is not None:
+        return known
     identifier, hint, extension, payload, reference, deferred, meta_record, name = _body_ref_parts(record, context)
     if deferred is not None:
-        chunk = await context.make_binary_deferred_async(deferred, hint, extension, _identifier(ChunkId, identifier), name)
+        chunk = await context.make_binary_deferred_async(deferred, hint, extension, _chunk_id(identifier), name)
     elif reference is None:
-        chunk = context.make_binary_from_bytes(payload, hint, extension, _identifier(ChunkId, identifier))
+        chunk = context.make_binary_from_bytes(payload, hint, extension, _chunk_id(identifier))
     else:
-        chunk = await context.make_binary_from_file_async(reference, hint, extension, _identifier(ChunkId, identifier), name)
-    return _finish_binary(chunk, meta_record, context)
+        chunk = await context.make_binary_from_file_async(reference, hint, extension, _chunk_id(identifier), name)
+    return _finish_chunk(chunk, meta_record, context, record)
 
 
 # --- запись тела (0x0044): только кормится контексту восстановления, сама сущностью не становится ---------------

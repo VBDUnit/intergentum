@@ -7,7 +7,7 @@
 Тексты — по-английски: модели дешевле токенами (канон §7.1 п.2 (I)).
 
 Снапшот-контракт — рестарт (чтения состояния, идемпотентны); таймаут — 3600 с (`APPENDIX_tool_timeouts`)."""
-from kernel.entities.chunks import BinaryChunk, TextChunk
+from kernel.entities.chunks import TextChunk
 from kernel.tools import ToolArgument
 from modules.inference import state
 from modules.inference.agents import regulations
@@ -111,10 +111,7 @@ async def count_tokens(text, attachments=None, context=None):
         else:
             total += tokens
             count = f'{tokens} tokens'
-        if isinstance(chunk, BinaryChunk):
-            lines.extend((attachment_label(chunk), count))
-        else:
-            lines.append(f'{chunk.visible_name}: {count}')
+        lines.extend((attachment_label(chunk), count))
     head = f'total: {total} tokens' + (f' (not counted: {missing} attachment(s))' if missing else '')
     return '\n'.join([head] + lines)
 

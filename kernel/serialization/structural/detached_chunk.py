@@ -25,7 +25,7 @@ class DetachedBinaryChunk(_BodyReading, Chunk):
 
     __slots__ = ('_body', '_caches')
 
-    def __init__(self, body, *, type_hint=None, extension=BINARY_EXTENSION, identifier=None):
+    def __init__(self, body, *, type_hint=None, extension=BINARY_EXTENSION, id_tail=None):
         if isinstance(body, (bytearray, memoryview)):
             body = bytes(body)
         elif not isinstance(body, bytes) and not (hasattr(body, 'size') and hasattr(body, 'location') and hasattr(body, 'try_read_sync')
@@ -34,7 +34,7 @@ class DetachedBinaryChunk(_BodyReading, Chunk):
                             '(size, location, try_read_sync, read_async)')
         object.__setattr__(self, '_body', body)
         object.__setattr__(self, '_caches', None)
-        super().__init__(type_hint=type_hint, extension=extension, identifier=identifier)
+        super().__init__(type_hint=type_hint, extension=extension, id_tail=id_tail)
 
     @property
     def size(self):

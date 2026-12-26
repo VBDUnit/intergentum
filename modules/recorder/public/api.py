@@ -178,8 +178,8 @@ async def recorder_get_trace_info(directory_path):
 
 
 async def recorder_get_frame(directory_path, frame_index, feeds=True, meta_keys=()):
-    """Мир на кадре `frame_index` записи по пути её папки: активности, глобальные и (`feeds`) ленты; мета сообщений —
-    только ключи `meta_keys`. Мир системы не трогается."""
+    """Мир на кадре `frame_index` записи по пути её папки: активности, глобальные и (`feeds`) ленты; для каждого чанка
+    доступны ID и ссылка. Из меты сообщений и чанков возвращаются только ключи `meta_keys`. Мир системы не трогается."""
     return await reading.frame(directory_path, frame_index, feeds, tuple(meta_keys or ()))
 
 

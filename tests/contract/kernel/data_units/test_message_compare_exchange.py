@@ -8,7 +8,6 @@ import threading
 from kernel.activities import (CONTENT_COMPARISON, MESSAGE_CHANGED_EVENTS, ContentComparison, FEED_EDITED,
                                feed_changes)
 from kernel.entities.chunks import TextChunk
-from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL, AREA_LOCAL, AREA_SEMILOCAL
 from kernel.events import HandlerResult
@@ -268,14 +267,13 @@ class CopyChunkTest(_Case):
         self.assertEqual(copy.try_read_all().tobytes(), chunk.try_read_all().tobytes())
 
     def test_new_extension_and_identifier_keep_the_block(self):
-        from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
         with as_module('tester'):
             chunk = self.acts.kernel_create_binary_chunk_from_bytes_atomic(b'body', extension='bin')
-            identifier = new_identifier_with_custom_tail(ChunkId, 'renamed')
-            copy = self.acts.kernel_copy_chunk_atomic(chunk, extension='txt', identifier=identifier)
+            copy = self.acts.kernel_copy_chunk_atomic(chunk, extension='txt', id_tail='renamed')
         self.assertEqual(copy.body_token, chunk.body_token)
         self.assertEqual(copy.extension, 'txt')
-        self.assertEqual(copy.id, identifier)
+        self.assertEqual(copy.custom_tail, 'renamed')
+        self.assertNotEqual(copy.id, chunk.id)
 
     def test_nothing_given_is_a_copy_of_the_same_content(self):
         with as_module('tester'):
@@ -351,27 +349,29 @@ class VisibleNameTest(_Case):
     def test_named_attachment_keeps_its_name(self):
         with as_module('tester'):
             image = self.acts.kernel_create_binary_chunk_from_bytes_atomic(
-                b'\x89PNG', extension='png', identifier=new_identifier_with_custom_tail(ChunkId, 'image'))
+                b'\x89PNG', extension='png', id_tail='image')
         message_id = self.place(image)
         self.assertEqual(self.chunks(message_id)[0].visible_name, 'image.png')
         stored = self.replace_with_copy(message_id, b'\x89PNG other')
         self.assertEqual(stored.visible_name, 'image.png', 'было image.png — и осталось, без « (2)»')
         self.assertNotEqual(stored.id, image.id, 'чанк новый — id другой')
 
-    def test_unnamed_chunk_keeps_its_visible_id(self):
+    def test_unnamed_copy_gets_its_own_visible_id(self):
         message_id = self.message('секрет pw')
         before = self.chunks(message_id)[0].visible_name
         stored = self.replace_with_copy(message_id, 'секрет [hidden]')
-        self.assertEqual(stored.visible_name, before)
+        self.assertNotEqual(stored.visible_name, before)
+        self.assertIsNone(stored.custom_tail)
 
-    def test_name_held_elsewhere_in_the_feed_stays_unique(self):
+    def test_shared_source_keeps_its_name_when_one_occurrence_is_replaced(self):
         with as_module('tester'):
             image = self.acts.kernel_create_binary_chunk_from_bytes_atomic(
-                b'img', extension='png', identifier=new_identifier_with_custom_tail(ChunkId, 'photo'))
+                b'img', extension='png', id_tail='photo')
         message_id = self.place(image)
         with as_module('tester'):
             other = self.acts.kernel_add_message_atomic(self.root, Message((), author=self.root))
             self.acts.kernel_attach_chunk_by_id_atomic(self.root, other, image.id)
         stored = self.replace_with_copy(message_id, b'img 2')
-        self.assertEqual(stored.visible_name, 'photo (2).png',
-                         'тот же чанк лежит и в другом сообщении: имя photo.png занято им, копия — с приписью')
+        self.assertEqual(stored.visible_name, 'photo.png')
+        self.assertNotEqual(stored.id, image.id)
+        self.assertIs(self.chunks(other)[0], image)

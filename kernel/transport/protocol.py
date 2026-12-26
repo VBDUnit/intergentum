@@ -148,7 +148,7 @@ def describe_losses(message, capabilities):
     from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
     lost = [chunk.visible_name for chunk in message.chunks_non_atomic()
             if isinstance(chunk, (BinaryChunk, DetachedBinaryChunk))]
-    has_meta = bool(tuple(message.meta.all_pairs_raw()))
+    has_meta = message.meta._has_records()
     if not lost and not has_meta:
         return None
     what = []

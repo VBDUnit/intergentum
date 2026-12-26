@@ -169,8 +169,8 @@ class Limits(AccessStandCase):
 
     async def test_binary_over_the_limit_is_left_out(self):
         agent = self.agent()
-        self.attach(agent, b'\x89PNG\r\n\x1a\n' + b'\x00' * 3000, 'pic', 'png', hint='image/png')
-        answer = await self.open(agent, 'pic.png', max_bytes_total='1024')
+        picture = self.attach(agent, b'\x89PNG\r\n\x1a\n' + b'\x00' * 3000, 'pic', 'png', hint='image/png')
+        answer = await self.open(agent, picture.attachment_reference, max_bytes_total='1024')
         self.assertIn('[attachment pic.png left out: limit max_bytes_total]', answer.text)
         self.assert_no_warnings(self.kernel)
 

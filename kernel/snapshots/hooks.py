@@ -71,15 +71,15 @@ class SnapshotHooks:
         self._journal.append(ENTRY_MESSAGE_REMOVED, (activity_id, room_id, message_id), ENTRY_WEIGHT)
 
     def note_message_changed(self, activity_id, room_id, message, append_from, meta_changed, extended=None):
-        """`append_from` — добавка чанков с позиции; `extended` — `(позиция, прежняя длина текста)` дописанного
+        """`append_from` — добавка чанков с позиции; `extended` — `(позиция, начало, ID источника, ID результата, конец)` дописанного
         текстового чанка (склейка при стриминге, 1.15г); иное — изменение конечного вида."""
         self._journal.append(ENTRY_MESSAGE_CHANGED,
                              (activity_id, room_id, message, append_from, bool(meta_changed), extended),
-                             message_weight(message))
+                             ENTRY_WEIGHT + (extended[4] - extended[1]) * TEXT_CHAR_WEIGHT if extended else message_weight(message))
 
     # --- мета (под замком ключа меты; репортёр) ---
 
-    def report_meta(self, meta, area, name, owner, found, old, keep, new, raw=None):
+    def report_meta(self, meta, area, name, owner, found, old, keep, new, raw=None, *, addresses=None):
         if raw is not None:                     # журнал пишет хранилище как есть: с записями скоупов (`MetaChange.raw`)
             found, old, keep, new = raw
         carrier = meta.carrier
@@ -87,7 +87,7 @@ class SnapshotHooks:
             carrier = _carrier_of(meta.container())
             if carrier is None:
                 return
-        self._journal.append(ENTRY_META, (carrier[0], carrier[1], area, name, owner, bool(found), old, bool(keep), new),
+        self._journal.append(ENTRY_META, (carrier[0], carrier[1], area, name, owner, bool(found), old, bool(keep), new, addresses),
                              ENTRY_WEIGHT + value_weight(new) + value_weight(old))
 
     # --- глобальные (из тела акта, вне замков) ---

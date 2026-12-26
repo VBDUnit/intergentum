@@ -8,7 +8,6 @@ import shutil
 from pathlib import Path
 
 from kernel.entities.chunks import BinaryChunk, TextChunk
-from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.message import Message
 from kernel.lib.yaml import load
 from tests._support import world
@@ -87,7 +86,7 @@ class PythonScriptingStand(SkillsStandCase):
     def attach(self, agent, stem, ext, data, hint=None):
         with as_module('tester'):
             chunk = self.acts.kernel_create_binary_chunk_from_bytes_atomic(
-                data, extension=ext, type_hint=hint, identifier=new_identifier_with_custom_tail(ChunkId, stem))
+                data, extension=ext, type_hint=hint, id_tail=stem)
             message = Message((chunk,), author=agent)
             self.acts.kernel_add_message_atomic(agent, message)
             return message.chunks_non_atomic()[0]
@@ -190,13 +189,15 @@ m3d.render(renderer="projection", size=(160, 120), path=feed_attachments_dir + "
         save_build = dict(tool='write_file', path='temp/panel.py', text=script)
         build = dict(tool='run_python_file', path='temp/panel.py', packages='ThreeD')
         preview, = examples('graphics3d', 'threed-rendering', '### Inspect a saved camera and deliver its frame')
-        self.attach(agent, 'panel', 'm3d', b'older checkpoint')
+        old = self.attach(agent, 'panel', 'm3d', b'older checkpoint')
         await self.run_example(agent, save_build)
         answer = await self.run_example(agent, build)
         self.assertIn('panel checked 1 Slate', self.text(answer))
         panel, = [chunk for chunk in answer.chunks if isinstance(chunk, BinaryChunk)
                   and chunk.visible_name.endswith('.m3d')]
-        self.assertEqual(panel.visible_name, 'panel (2).m3d')
+        self.assertEqual(panel.visible_name, 'panel.m3d')
+        self.assertEqual(old.visible_name, panel.visible_name)
+        self.assertNotEqual(old.attachment_reference, panel.attachment_reference)
         self.assertTrue(any(chunk.visible_name == 'panel-preview.png' for chunk in answer.chunks
                             if isinstance(chunk, BinaryChunk)))
         def build_feed_closed():
@@ -213,7 +214,7 @@ m3d.render(renderer="projection", size=(160, 120), path=feed_attachments_dir + "
         self.assertTrue(found)
         self.assertEqual((image['width_px'], image['height_px']), (320, 240))
         self.assertTrue(await frames[0].read_all_async())
-        self.assertIn('panel (2).m3d', self.text(final))
+        self.assertIn(panel.visible_name, self.text(final))
         for wrong_script, reason in (
                 (save_build['text'].replace('[(0, 1, 2)]', '[(0, 1, 3)]'), 'vertex index out of range'),
                 (save_build['text'].replace('append(bpy.data.materials.new("Slate"))', 'append("Slate")'),
@@ -501,7 +502,7 @@ m3d.render(renderer="projection", size=(160, 120), path=feed_attachments_dir + "
         await self.load_skill(worker, 'files')
         with as_module('tester'):
             files = [self.acts.kernel_create_binary_chunk_from_bytes_atomic(
-                data, extension='bin', identifier=new_identifier_with_custom_tail(ChunkId, 'sample'))
+                data, extension='bin', id_tail='sample')
                 for data in (b'one', b'two')]
         refs = [file.attachment_reference for file in files]
         script = Path(self.workspace, 'selected.py')

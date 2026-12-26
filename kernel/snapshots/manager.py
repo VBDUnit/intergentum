@@ -140,8 +140,21 @@ class KernelSnapshotManager(KernelSubsystem):
             meta, changes = payload.message.meta, payload.meta_changes
         else:
             meta, changes = payload.meta, payload.changes
+        # К выдаче P из сообщения уже мог исчезнуть источник склейки.
+        if isinstance(payload, MessageChangePayload):
+            holders = (payload.activity_id,)
+        elif meta.carrier is not None:
+            holders = None
+        elif hasattr(payload.carrier, 'room_id'):
+            holders = (payload.carrier.id,)
+        else:
+            holders = tuple(dict.fromkeys(aid for aid, _ in payload.placements))
+        addresses = None
+        if holders is not None:
+            addresses = tuple((aid, activity.room_id) for aid in holders
+                              if (activity := self._kernel.activities.kernel_find_activity_atomic(aid)) is not None)
         for change in changes:
-            self._hooks.report_meta(meta, *change)
+            self._hooks.report_meta(meta, *change, addresses=addresses)
         return None
 
     async def _read_chunk_window_async(self, request, _source):

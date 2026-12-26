@@ -18,7 +18,6 @@ import tempfile
 import unittest
 
 from kernel.entities.chunks import BinaryChunk
-from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.message import Message
 from tests._support.module_packages import load_modules
 from tests._support.frames import as_module
@@ -64,7 +63,7 @@ class ExecutorsSeeFeedPoints(ToolsAsyncContractCase):
         self.room_id, self.root = self.room(self.kernel)
         with as_module('tester'):
             chunk = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
-                b'attached payload', extension='txt', identifier=new_identifier_with_custom_tail(ChunkId, 'report'))
+                b'attached payload', extension='txt', id_tail='report')
             self.kernel.activities.kernel_add_message_atomic(self.root, Message((chunk,), author=self.root))
 
     @property

@@ -6,6 +6,7 @@
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
+from tests._support.chunk_records import recorded_chunk
 import importlib
 
 from tests.stand.universal_access._support import AccessStandCase
@@ -61,11 +62,11 @@ class BatchClassification(AccessStandCase):
         own = self.attach(agent, b'valid source body', 'valid', 'txt')
         head = ChunkId.generate().value
         with as_module('tester'):
-            chunks = tuple(self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
-                data, extension='txt', identifier=ChunkId(head + '__' + suffix))
+            chunks = tuple(recorded_chunk(self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
+                data, extension='txt'), ChunkId(head + '__' + suffix))
                 for suffix, data in (('QUFB', b'first'), ('QUFb', b'second')))
             self.kernel.activities.kernel_add_message_atomic(agent, Message(chunks, author=self.root))
-        answer = await self.open(agent, f'{chunks[0].attachment_reference};{own.attachment_reference}')
+        answer = await self.open(agent, f'{chunks[0].id.value}.txt;{own.attachment_reference}')
         self.assertIn('matches multiple attachments', answer.text)
         self.assertIn('valid source body', answer.text)
         self.assertEqual(len(self.codes(FAILED)), 1)
@@ -75,21 +76,21 @@ class BatchClassification(AccessStandCase):
         self.write(b'inside', 'docs', 'a.txt')
         self.serve('https://example.test/page', data=b'page body', type='text/plain')
         agent = self.agent()
-        self.attach(agent, b'memo body', 'memo', 'txt')
-        sources = ['notes.txt', 'docs', 'memo.txt', 'missing/memo.txt', 'example.test/page', 'how to cook pasta',
+        ref = self.attach(agent, b'memo body', 'memo', 'txt').attachment_reference
+        sources = ['notes.txt', 'docs', ref, 'missing/memo.txt', 'example.test/page', 'how to cook pasta',
                    'camera']
         answer = await self.open(agent, ' ; '.join(sources))
         self.assertEqual(answer.outcome, 'result', answer.text)
-        self.assertEqual(answer.meta['import'], 'file;directory;inline;inline;url;web_search;camera')
+        self.assertEqual(answer.meta['import'], 'file;directory;inline;file;url;web_search;camera')
         source = answer.meta['source'].split(';')
         self.assertTrue(source[0].endswith('notes.txt') and source[1].endswith('docs'), source)
-        self.assertEqual(source[2:], ['memo.txt', 'missing/memo.txt', 'https://example.test/page',
+        self.assertEqual(source[2:], [ref, 'missing/memo.txt', 'https://example.test/page',
                                       'how to cook pasta', 'camera'])
         for expected in ('notes body', 'a.txt', 'memo body', 'page body', 'how to cook pasta result 1',
                          'https://found.example/1', 'camera is not available'):
             self.assertIn(expected, answer.text)
-        self.assertEqual(answer.text.count('memo body'), 2, 'вложение по имени и вложение-фолбэк по последнему имени')
-        self.assertEqual(len(self.codes(FAILED)), 1, 'провалилась только камера')
+        self.assertEqual(answer.text.count('memo body'), 1, 'по отсутствующему пути имя не подставляется')
+        self.assertEqual(len(self.codes(FAILED)), 2, 'отсутствующий путь и камера')
         self.assert_no_warnings(self.kernel, allowed=(FAILED,))
 
 

@@ -82,6 +82,7 @@ class ArchiveResumeStand(ArchivesStandCase, SnapshotsAsyncContractCase):
         self.assertEqual(len(checkpoints), len(expected) + 1)
         self.assertEqual([len(message.chunks) for message in checkpoints], [1] + [2] * len(expected))
         attachments = feed[-1].chunks[1:]
+        self.assertEqual(len({chunk.id for chunk in attachments}), len(expected))
         self.assertEqual([chunk.visible_name for chunk in attachments], [name for name, _ in expected])
         self.assertEqual([bytes(await chunk.read_async(0, chunk.size)) for chunk in attachments],
                          [data for _, data in expected])
@@ -90,7 +91,7 @@ class ArchiveResumeStand(ArchivesStandCase, SnapshotsAsyncContractCase):
     async def test_p_frame_continues_zip_between_members(self):
         archive = self.zip({'first/a.txt': b'A', 'second/a.txt': b'B', 'c.txt': b'C'})
         feed = await self.extract_from_snapshot(archive, stop=2, delta=True)
-        await self.assert_extracted(feed, [('a.txt', b'A'), ('a (2).txt', b'B'), ('c.txt', b'C')])
+        await self.assert_extracted(feed, [('a.txt', b'A'), ('a.txt', b'B'), ('c.txt', b'C')])
         sources = [chunk.meta.find_visible('archives.extracted_from')[1]['member'] for chunk in feed[-1].chunks[1:]]
         self.assertEqual(sources, ['first/a.txt', 'second/a.txt', 'c.txt'])
         self.assertTrue(any('Files saved: 1 of 3.' in text_of(item) for item in feed))

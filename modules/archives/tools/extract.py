@@ -7,7 +7,7 @@
 На диск: безопасность путей — scan_name и canonize_path модуля файлов; запись его публичными функциями.
 После загрузки снимка выполнение с dest прерывается. Обе ветки пишут ход работы в собственную ленту."""
 from kernel.entities.chunks import BinaryChunk, TextChunk
-from kernel.entities.identifiers import ChunkId, check_custom_tail, new_identifier_with_custom_tail
+from kernel.entities.identifiers import check_custom_tail
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.multimodal import EffectorInputError
 from kernel.tools import ToolArgument
@@ -36,14 +36,14 @@ def _matches(name, masks):
     return False
 
 
-def _identifier(name):
+def _tail(name):
     """Идентификатор с хвостом — имя члена без расширения; имя не годится для хвоста — без хвоста (полный id)."""
     stem, _extension = engine.split_name(name)
     try:
         check_custom_tail(stem)                 # имя члена, негодное в хвост (арх 005), — без хвоста
     except ValueError:
-        return ChunkId.generate().value
-    return new_identifier_with_custom_tail(ChunkId, stem).value
+        return None
+    return stem
 
 
 def _answer(text, unsafe):
@@ -93,9 +93,9 @@ async def _to_feed(chunk, plan, password, progress, resumed=False):
             raise
     if len(completed) != total:
         raise RuntimeError('archive extraction ended before completing the plan')
-    made = tuple(ctx.kernel_copy_chunk_atomic(item, identifier=ChunkId.parse(_identifier(name)))
+    made = tuple(ctx.kernel_copy_chunk_atomic(item, id_tail=_tail(name))
                  for name, item in zip(names, completed))
-    shown = '\n'.join(f'  {name} → {item.visible_name}' for name, item in zip(names, made))
+    shown = '\n'.join(f'  {name} → {item.visible_name}  {item.attachment_reference}' for name, item in zip(names, made))
     text = texts.text('extracted_feed', count=total, lines=shown) + _unsafe_lines(plan.unsafe)
     return (_answer(text, plan.unsafe),) + made
 

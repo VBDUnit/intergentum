@@ -263,6 +263,11 @@ def _prepare_chunks(turn, link):
             key, reason = _ATTACHMENT_REFUSALS[type(error)]
             hidden = link.hidden and name in link.hidden.secrets
             argument = name if error.position is None else f'{name}[{error.position}]'
+            if isinstance(error, attachments.MissingAttachmentId) and not hidden:
+                references = turn.ctx.kernel_suggest_attachments_atomic(turn.activity_id, error.name)
+                if references:
+                    return refuse('refused.attachment_choices', reason, argument=argument,
+                                  choices='\n'.join(references))
             return refuse(key, reason, argument=argument, name=name if hidden else error.name[:120])
         path = next((part.source for part in parts if part.chunk is None), None)
         if path is not None:
@@ -625,6 +630,6 @@ def _args_text(chain, params):
         elif isinstance(value, str):
             shown = value
         else:
-            shown = '\n'.join(chunk.visible_name for chunk in value)
+            shown = '\n'.join(chunk.attachment_reference for chunk in value)
         parts.append(f'{name}={shown}')
     return ARGS_SEPARATOR.join(parts)
