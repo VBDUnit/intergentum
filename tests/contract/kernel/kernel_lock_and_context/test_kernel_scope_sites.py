@@ -13,7 +13,8 @@ class KernelScopeSitesTest(unittest.TestCase):
         self.assertEqual(KERNEL_SCOPE_SITES, frozenset(('rooms.remote_body', 'tools.restore_execution',
                                                         'globals.apply_mirrored', 'serialization.restore_meta',
                                                         'serialization.pack_meta', 'serialization.chunk_identity',
-                                                        'snapshots.materialize_meta', 'multimodal.result_values',
+                                                        'snapshots.materialize_meta', 'snapshots.materialize_extension',
+                                                        'multimodal.result_values',
                                                         'multimodal.adopt_result')))
         with frame_scope(ActionFrame(kind=FRAME_MODULE_FUNCTION, module='visitor')):
             with acting_as_kernel_scope('rooms.remote_body'):

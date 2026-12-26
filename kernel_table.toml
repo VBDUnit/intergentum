@@ -3,12 +3,12 @@
 # Таблица хешей ядра (генерируется `tools/kernel_table.py` через `tools/update_registries.py`; руками не править).
 # Ядро сверяет с ней `kernel/` и `sync/` при сборке (настройка `kernel_integrity_check`); хеш ядра — дайджест этого перечня.
 
-kernel_hash = "b24da331b0d33d2b598ba4deda6d15b6"
+kernel_hash = "cf23b4d184ab598f78076371ce37b82f"
 
 [files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
-"kernel/__init__.py" = "628bdcf6661aaca783ca69ce7450cb82"
-"kernel/action_context.py" = "95435325c5a4f6e17641d2b8cd65f476"
+"kernel/__init__.py" = "bf81c47833c8a408d91159a1abfb5eb5"
+"kernel/action_context.py" = "b2a7e29f7f22c37eaecfea9cf373432d"
 "kernel/activities/__init__.py" = "aaba804d7f40f79e61752ca453e111ec"
 "kernel/activities/errors.py" = "1084744bc34ac6d039074f90c061eab9"
 "kernel/activities/manager.py" = "04cea6b9a5f0cf520871bc0fbcccb679"
@@ -271,7 +271,7 @@ kernel_hash = "b24da331b0d33d2b598ba4deda6d15b6"
 "kernel/snapshots/journal.py" = "3e5b22e90f5fdcd7939b540669dae267"
 "kernel/snapshots/load.py" = "e581a37cd68ed23255b35f853088eb23"
 "kernel/snapshots/manager.py" = "3ccd98dd3c239924e1e60dffa2c14c2d"
-"kernel/snapshots/materialize.py" = "07885a71bd31289e2bde2222157e10e5"
+"kernel/snapshots/materialize.py" = "187d3e56122f2d4af33d4042dbf892ff"
 "kernel/snapshots/model.py" = "456a4661d35c3673c422f70f26231f8b"
 "kernel/snapshots/position.py" = "f894f0eb4922f3f46b51bc81de12f7f4"
 "kernel/snapshots/read.py" = "64f04c2c196552a4b567fcdcfb8429b5"

@@ -4,11 +4,139 @@
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL
-from kernel.snapshots import LOAD_ADD, LoadParams, MergeRules
+from kernel.serialization import kernel_serialize_non_atomic
+from kernel.snapshots import LOAD_ADD, LoadParams, MergeRules, SnapshotReferenceError, records as fr
 from tests.contract.kernel.snapshots._support import SnapshotsAsyncContractCase, as_module, globals_view, world_view
 
 
 class ChunkIdentityTest(SnapshotsAsyncContractCase):
+    async def test_shared_extension_at_every_boundary(self):
+        """Новое сообщение сворачивается к моменту рождения. Оно может опередить источник своего чанка."""
+        kernel = self.make_snapshot_kernel()
+        _, root = self.room(kernel)
+        ops = kernel.activities
+
+        def last(mid):
+            return ops.kernel_get_message_atomic(root, mid).chunks_non_atomic()[-1]
+
+        # Одни и те же границы у четырёх независимых историй. Даже при равном тексте ID разные.
+        first, other, shared = {}, {}, {}
+        with as_module('tester'):
+            for addition in ('B', ''):
+                for early in (True, False):
+                    source = TextChunk('A')
+                    source.meta.set(AREA_GLOBAL, 'marker', 1)
+                    first[addition, early] = ops.kernel_add_message_atomic(root, Message((source,)))
+        readers = [self.context(kernel, notifications=False) for _ in range(8)]
+        chains = [[reader.capture_frame()] for reader in readers]
+
+        async def boundary(bit):
+            for mask, reader in enumerate(readers):
+                if not bit or mask & bit:
+                    frame = await reader.capture_frame_async() if mask % 2 else reader.capture_frame()
+                    chains[mask].append(frame)
+
+        try:
+            with as_module('tester'):
+                for bit, create_early in ((1, True), (2, False)):
+                    for (addition, early), mid in first.items():
+                        if early == create_early:
+                            other[addition, early] = ops.kernel_add_message_atomic(root, Message((TextChunk('other'),)))
+                        else:
+                            ops.kernel_append_chunk_atomic(root, mid, TextChunk(addition), concatenate=True)
+                            shared[addition, early] = last(mid)
+                    await boundary(bit)
+                for key, mid in first.items():
+                    ops.kernel_append_chunk_atomic(root, other[key], shared[key])
+                    self.assertIs(last(other[key]), last(mid))
+                await boundary(4)
+                for chunk in shared.values():
+                    chunk.meta.set(AREA_GLOBAL, 'marker', 4)
+                await boundary(0)
+            chains.append([self.snapshot_i(kernel, notifications=False)])
+            for mask, (base, *tail) in enumerate(chains):
+                await self.load_world(kernel, base, tail)
+                for key, mid in first.items():
+                    addition, early = key
+                    with self.subTest(mask=mask, addition=addition, early=early), as_module('tester'):
+                        x, y = last(mid), last(other[key])
+                        self.assertEqual((x.id, y.id), (shared[key].id, shared[key].id))
+                        self.assertEqual((x.text, y.text), ('A' + addition,) * 2)
+                        self.assertIs(x, y)
+                        self.assertIs(x.meta, y.meta)
+                        self.assertEqual(x.meta.get(AREA_GLOBAL, 'marker'), 4)
+                        y.meta.set(AREA_GLOBAL, 'marker', 8)
+                        self.assertEqual(x.meta.get(AREA_GLOBAL, 'marker'), 8)
+                        x.meta.set(AREA_GLOBAL, 'marker', 9)
+                        self.assertEqual(y.meta.get(AREA_GLOBAL, 'marker'), 9)
+        finally:
+            for reader in readers:
+                self.release(kernel, reader)
+            for chain in chains:
+                for frame in chain:
+                    frame.release()
+
+    async def test_repeated_extension_id_is_checked_before_loading(self):
+        """Один и тот же результат описан двумя дописываниями или дописыванием и полной записью."""
+        kernel = self.make_snapshot_kernel()
+        _, root = self.room(kernel)
+        ops = kernel.activities
+        with as_module('tester'):
+            source = TextChunk('A')
+            first = ops.kernel_add_message_atomic(root, Message((source,)))
+            second = ops.kernel_add_message_atomic(root, Message((TextChunk('AB'),)))
+            other_hint = ops.kernel_add_message_atomic(root, Message((TextChunk('AB', type_hint='html'),)))
+            other_extension = ops.kernel_add_message_atomic(root, Message((TextChunk('AB', extension='md'),)))
+        reader = self.context(kernel, notifications=False)
+        base = reader.capture_frame()
+        with as_module('tester'):
+            ops.kernel_append_chunk_atomic(root, first, TextChunk('BC'), concatenate=True)
+            result = ops.kernel_get_message_atomic(root, first).chunks_non_atomic()[0]
+            ops.kernel_add_message_atomic(root, Message((result,)))
+        frame = reader.capture_frame()
+        self.release(kernel, reader)
+        try:
+            def tail(*entries):
+                return (kernel_serialize_non_atomic((frame.records[0], *entries)),)
+
+            full, = self.records(frame, fr.LABEL_MESSAGE_ADDED)
+
+            def extend(mid, text, identifier=result.id, after=()):
+                return fr.message_text_extended(root.value, mid.value, 0, identifier.value, text, None, after)
+
+            good = extend(first, 'BC')
+            bad = extend(first, 'XX')
+            conflicts = {
+                'full first': (full, bad),
+                'full last': (bad, full),
+                'different text': (good, extend(second, 'X')),
+                'different hint': (good, extend(other_hint, 'C')),
+                'different extension': (good, extend(other_extension, 'C')),
+                'reused source ID': (extend(first, 'BC', source.id),),
+                'reused result ID': (good, extend(first, 'D')),
+            }
+            for reason, entries in conflicts.items():
+                with self.subTest(reason=reason):
+                    with self.assertRaises(SnapshotReferenceError):
+                        await self.materialize(kernel, base, tail(*entries))
+                    self.assertIs(ops.kernel_get_message_atomic(root, first).chunks_non_atomic()[0], result)
+
+            # В этой записи полное описание результата находится в её же хвосте.
+            after = fr.message_chunks(fr.message_of(full))
+            await self.load_world(kernel, base, tail(extend(first, 'BC', after=after)))
+            x, y = ops.kernel_get_message_atomic(root, first).chunks_non_atomic()
+            self.assertIs(x, y)
+
+            await self.load_world(kernel, base, tail(good, extend(second, 'C')))
+            x, = ops.kernel_get_message_atomic(root, first).chunks_non_atomic()
+            y, = ops.kernel_get_message_atomic(root, second).chunks_non_atomic()
+            self.assertEqual((x.id, x.text), (result.id, 'ABC'))
+            self.assertIs(x, y)
+            self.assertIs(x.meta, y.meta)
+        finally:
+            base.release()
+            frame.release()
+
     async def test_dependencies_in_every_partition(self):
         await self._partitions(1)
 

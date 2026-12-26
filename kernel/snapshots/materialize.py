@@ -26,6 +26,7 @@ I ребёнка в диапазоне «I родителя + хвост» и P 
 """
 import dataclasses
 import datetime
+from collections import Counter
 
 from kernel.acts import names as act_names
 from kernel.blocks.model import COLD
@@ -158,7 +159,7 @@ class SnapshotUnpackContext(KernelUnpackContext):
     (`owner` — идентичность мира из заголовка кадра, `None` — кадр свой): тело, которого нет в коллекции, при живом
     маршруте к владельцу читается у него окнами (ТЗ 1.15е §2.8)."""
 
-    def __init__(self, kernel, bodies, policy, missing, notify, owner=None):
+    def __init__(self, kernel, bodies, policy, missing, notify, owner=None, *, identities=None):
         super().__init__(kernel)
         self._collection = bodies if bodies is not None else {}
         self._policy = policy
@@ -167,8 +168,7 @@ class SnapshotUnpackContext(KernelUnpackContext):
         self._owner = owner
         self._exists = kernel.acts.kernel_get_act_atomic(act_names.async_twin(act_names.FS_FILE_EXISTS_ACT_NAME))
         self.created = 0
-        self.chunks = {}
-        self.extended = set()
+        self._identities = identities if identities is not None else _ChunkIdentities()
         self.returning = {}
 
     def _signature(self, record):
@@ -183,7 +183,7 @@ class SnapshotUnpackContext(KernelUnpackContext):
     def known_chunk(self, record):
         if len(record.fields) < 2 or not isinstance(record.fields[1], str):
             return None
-        found = self.chunks.get(record.fields[1])
+        found = self._identities.full.get(record.fields[1])
         if found is None:
             return None
         chunk, signature = found
@@ -194,8 +194,8 @@ class SnapshotUnpackContext(KernelUnpackContext):
 
     def remember_chunk(self, record, chunk):
         if chunk.identifier_generated:
-            self.chunks[chunk.id.value] = chunk, self._signature(record)
-            if chunk.id.value in self.extended:
+            self._identities.full[chunk.id.value] = chunk, self._signature(record)
+            if chunk.id.value in self._identities.extensions:
                 self.returning[chunk.id] = (chunk, unpack_meta(record.fields[-1], self))
         return chunk
 
@@ -515,6 +515,84 @@ def _warn_chunks_without_id(notify, activities):
                f'в кадре {count} чанк(ов) ленты без id (сообщения {where[:5]}): id родит генератор при вливании')
 
 
+class _ChunkIdentities:
+    """Одна таблица на загрузку мира. Номера тел локальны для кадра, ID чанков — для всей цепочки.
+
+    Полная запись и дописывание могут встретиться в любом порядке, даже в одной записи (чанки после
+    дописанного). Только после разбора всего хвоста известно, какие результаты имеют несколько описаний.
+    """
+
+    def __init__(self):
+        self.full = {}              # ID → (экземпляр, неизменяемые поля полной записи)
+        self.extensions = Counter()
+
+    def resolve(self, activities, tail):
+        """Проверить общие результаты до вливания. Для обычного потока остаются только добавки."""
+        aliases = {key: self.full[key][0] if key in self.full else None
+                   for key, count in self.extensions.items() if count > 1 or key in self.full}
+        if not aliases:
+            return {}
+
+        # Нужны позиции только в сообщениях, из которых получены общие результаты. Мета здесь не
+        # участвует: её читают у живого источника при накате соответствующей записи, в порядке журнала.
+        targets = {entry.fields[:2] for frame in tail for entry in frame
+                   if entry.label == fr.LABEL_MESSAGE_TEXT_EXTENDED and entry.fields[3].value in aliases}
+        messages = {}
+
+        def remember(activity_id, message):
+            if message.identifier_generated and (activity_id, message.id) in targets:
+                messages[activity_id, message.id] = (list(message.chunks_non_atomic()), {})
+
+        for activity in activities:
+            for message in activity.messages or ():
+                remember(activity.identifier, message)
+        for frame in tail:
+            for entry in frame:
+                label, fields = entry.label, entry.fields
+                if label == fr.LABEL_ACTIVITY_CREATED:
+                    for message in fields[0].messages or ():
+                        remember(fields[0].identifier, message)
+                elif label in (fr.LABEL_MESSAGE_ADDED, fr.LABEL_MESSAGE_INSERTED, fr.LABEL_MESSAGE_CHANGED):
+                    remember(fields[0], fields[-1])
+                elif label == fr.LABEL_MESSAGE_REMOVED:
+                    messages.pop(fields[:2], None)
+                elif label in (fr.LABEL_MESSAGE_APPENDED, fr.LABEL_MESSAGE_TEXT_EXTENDED) and fields[:2] in targets:
+                    if fields[:2] not in messages:
+                        raise SnapshotReferenceError(f'в снимке нет сообщения {fields[1]} для добавки')
+                    chunks, suffixes = messages[fields[:2]]
+                    if label == fr.LABEL_MESSAGE_TEXT_EXTENDED:
+                        self._extend(chunks, suffixes, fields, aliases)
+                    chunks.extend(fields[-1])
+        return aliases
+
+    @staticmethod
+    def _extend(chunks, suffixes, fields, aliases):
+        _, message_id, position, identifier, addition, _, _ = fields
+        if (type(position) is not int or not 0 <= position < len(chunks)
+                or not isinstance(chunks[position], TextChunk)):
+            raise SnapshotReferenceError(f'сообщение {message_id}: дописывание вне текстового чанка')
+        # Храним ссылки на порции, без копий растущих префиксов. В точке сопоставления общий
+        # экземпляр становится новой базой: исходный текст не придётся собирать повторно.
+        parts = suffixes.setdefault(position, [])
+        parts.append(addition)
+        if identifier.value not in aliases:
+            return
+        source = chunks[position]
+        text = ''.join((source.text, *parts))
+        shared = aliases[identifier.value]
+        if shared is None:
+            # Несколько дописываний с одним результатом и ни одной полной записи.
+            shared = TextChunk(text, type_hint=source.type_hint, extension=source.extension)
+            with acting_as_kernel_scope('snapshots.materialize_extension'):
+                shared._restore_chunk_id(identifier)
+            aliases[identifier.value] = shared
+        elif (not isinstance(shared, TextChunk) or shared.text != text or shared.type_hint != source.type_hint
+              or shared.extension != source.extension):
+            raise SnapshotReferenceError(f'неоднозначный ID чанка {identifier.value}: разные содержимые')
+        chunks[position] = shared
+        parts.clear()
+
+
 def _check_references(activities, tail):
     """Комната у не-комнаты — в кадре; у локальной комнаты корневая — в кадре и корневая именно этой комнаты; у
     удалённой (процесс, контейнер) корневой в кадре нет — она живёт в ребёнке (ТЗ 1.15 §1 п.33), есть только её id;
@@ -596,8 +674,10 @@ def _tail_entry(record):
             rest = (_identifier(rest[0], what), tuple(rest[1]))
         elif label == fr.LABEL_MESSAGE_TEXT_EXTENDED:
             message_id, position, chunk_id, addition, meta_delta, after = rest
-            rest = (_identifier(message_id, what), position, _identifier(chunk_id, what), addition, meta_delta,
-                    tuple(after))
+            result = _identifier(chunk_id, what)
+            if not isinstance(result, ChunkId) or not isinstance(addition, str):
+                raise SnapshotReferenceError(f'{what}: нужны ID чанка результата и текст добавки')
+            rest = (_identifier(message_id, what), position, result, addition, meta_delta, tuple(after))
         return TailEntry(label, head + rest)
     if label in (fr.LABEL_META_SET, fr.LABEL_META_DELETED):
         carrier_kind, carrier_id = fields[0], fields[1]
@@ -654,15 +734,13 @@ async def materialize_async(kernel, notify, i_frame, p_frames=(), bodies=None, p
     policy = params.missing_body if params.missing_body is not None else kernel.settings.snapshot_missing_body
     missing = []
     activities, globals_, module_states, tool_states, timeout_ticks, tail = [], [], {}, {}, {}, []
-    chunks = {}
-    extended = set()
+    identities = _ChunkIdentities()
     created_bodies = 0
     own = kernel.channels.world_identity
     for index, (header, values) in enumerate(parsed):
         owner = None if header is None else tuple(header.world) + (header.pid,)
-        context = SnapshotUnpackContext(kernel, bodies, policy, missing, notify, None if owner == own else owner)
-        context.chunks = chunks
-        context.extended = extended
+        context = SnapshotUnpackContext(kernel, bodies, policy, missing, notify, None if owner == own else owner,
+                                        identities=identities)
         entries = []
         for value in _renamed(values, mapping):
             if isinstance(value, Record) and value.label == LABEL_BODY:
@@ -697,9 +775,9 @@ async def materialize_async(kernel, notify, i_frame, p_frames=(), bodies=None, p
                 elif label == fr.LABEL_KERNEL_STATE:
                     timeout_ticks.update(record.fields[1])
             else:
-                if label == fr.LABEL_MESSAGE_TEXT_EXTENDED and record.fields[4] not in chunks:
-                    extended.add(record.fields[4])
                 entry = _tail_entry(record)
+                if label == fr.LABEL_MESSAGE_TEXT_EXTENDED:
+                    identities.extensions[entry.fields[3].value] += 1
                 if context.returning and (label == fr.LABEL_ACTIVITY_CREATED or label in TAIL_MESSAGE_LABELS):
                     entry = dataclasses.replace(entry, returning=tuple(context.returning.values()))
                 entries.append(entry)
@@ -711,6 +789,7 @@ async def materialize_async(kernel, notify, i_frame, p_frames=(), bodies=None, p
         raise SnapshotBodiesMissingError(f'тел нет ни в кадре, ни в коллекции: {", ".join(sorted(set(missing)))} '
                                          f'(настройка snapshot_missing_body = {MISSING_BODY_REFUSE})')
     activities = _check_references(activities, tail)
+    aliases = identities.resolve(activities, tail)
     # Склейки текстовых чанков при загрузке нет (решение владельца 03.11): сообщение после загрузки ровно такое, каким
     # было в кадре; `LoadParams(concatenate_text=True)` отказывает при рождении параметров.
     main_room = None
@@ -724,7 +803,7 @@ async def materialize_async(kernel, notify, i_frame, p_frames=(), bodies=None, p
                              {text: (owner, i_state, tuple(p_states))
                               for text, (owner, i_state, p_states) in tool_states.items()},
                              timeout_ticks, tail, renames, created_bodies, missing, frames, bodies, child_lines,
-                             main_room, {key: chunks[key][0] for key in extended if key in chunks})
+                             main_room, aliases)
 
 
 __all__ = ['MaterializedWorld', 'PreparedActivity', 'TAIL_MESSAGE_LABELS', 'TailEntry', 'SnapshotUnpackContext', 'materialize_async']

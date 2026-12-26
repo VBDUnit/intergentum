@@ -159,6 +159,7 @@ KERNEL_SCOPE_SITES = frozenset((
     'serialization.pack_meta',      # структурная запись с полным набором областей
     'serialization.chunk_identity', # восстановление ID при распаковке
     'snapshots.materialize_meta',   # перенос владельцев при подготовке мира
+    'snapshots.materialize_extension',  # ID общего результата дописываний без полной записи чанка
     'multimodal.result_values',     # назначение владельца результата в процессе ядра
     'serialization.restore_meta',   # разбор структурной записи меты: владельцы — как в записи (пакет 6.13)
     'multimodal.adopt_result',      # мета результата эффектора: владелец ключей — модуль-владелец эффектора (26.10)
