@@ -87,10 +87,11 @@
     // цель не пишет). Пишет ТОЛЬКО демиург (команда setDetached, смерть, освобождение). detP*_target — МЕСТО: мировая цель
     // ноды (слоты впечены — мировые единицы). Едет только с НАСТОЯЩИМИ сдвигами своей корневой комнаты (их ловит такт сам —
     // см. демиург, «ОТОРВАННЫЕ НОДЫ») и со сдвигом мира (global_move_world). Двери — detached_save_target /
-    // detached_restore_target / detached_shift_target, только в скоупе целей. NaN — место ещё не снято (первый такт отрыва).
+    // detached_restore_target / detached_shift_target, только в скоупе целей. detPlaceKnown = 0 — место ещё не снято (первый такт отрыва).
     // БЫЛО (первая версия, 15.10.2026): место относительно тела комнаты. Замер: стаб. 1 двигает якорь комнаты, гася сдвиг
     // укладки у пинов, — оторванную, которую укладка не двигала, утаскивало на сотни px за десяток перекладок.
     this.detached = new Uint8Array(cap);
+    this.detPlaceKnown = new Uint8Array(cap);
     this.detPX_target = F(); this.detPY_target = F();
     this.depthFromLive = I();              // G3 · рёбер до ближайшего живого предка (волна вдоль цепочки)
     this.childOrder = I();                 // G3 · порядковый номер среди сиблингов (куст светлячков)
@@ -277,11 +278,40 @@
   Universe.F_ALIVE = F_ALIVE; Universe.F_SLEEP = F_SLEEP; Universe.F_DYING = F_DYING;
   Universe.F_NO_MTV = F_NO_MTV; Universe.F_RESIZING = F_RESIZING; Universe.F_ACT_LIVE = F_ACT_LIVE; Universe.F_DISSOLVE = F_DISSOLVE; Universe.F_FLOAT = F_FLOAT;
 
+  // Возврат ячейки из свободного списка и повторный запуск после clear.
+  // До публикации нового поколения очищаем каждую группу в своём скоупе.
+  // У новой ячейки все числовые ленты изначально нулевые.
+  function resetReusedSlot(u, i) {
+    const S = u.scope;
+    S.targets++;
+    try {
+      u.set_target_slot(i, 0, 0); u.set_target_anchor(i, 0, 0);
+      u.set_target_size(i, 0, 0); u.set_target_box(i, 0, 0); u.set_target_frame_origin(i, 0, 0);
+      u.set_target_opacity(i, 0); u.set_target_morph(i, 0); u.set_target_glow(i, 0);
+      u.set_detached_target(i, 0, 0);
+      S.layoutWrite++;
+      try { u.set_layout_slot(i, 0, 0); u.set_layout_anchor(i, 0, 0); }
+      finally { S.layoutWrite--; }
+    } finally { S.targets--; }
+    S.fact++;
+    try {
+      u.set_fact_pos(i, 0, 0); u.set_fact_vel(i, 0, 0); u.set_fact_world_vel(i, 0, 0);
+      u.set_fact_pin_snap(i, 0, 0); u.set_fact_size(i, 0, 0); u.set_fact_frame(i, 0, 0, 0, 0);
+      u.set_fact_opacity(i, 0); u.set_fact_morph(i, 0); u.set_fact_glow(i, 0);
+      u.set_float_home(i, 0, 0, 0, 0);
+    } finally { S.fact--; }
+  }
+
   Universe.prototype.alloc = function () {
+    if (this.scope.targets || this.scope.fact)
+      throw new Error('[Intergentum] Рождение во время изменения координат');
     this._orderDirty = 1;      // структура дерева меняется → порядок обхода пересобрать
     let i;
     if (this.freelist.length) i = this.freelist.pop();
     else { i = this.count++; if (i >= this.cap) this._grow(); }
+    this.detached[i] = 0;
+    if (this.gen[i]) resetReusedSlot(this, i);
+    this.detPlaceKnown[i] = 0;
     this.inFree[i] = 0;
     this.gen[i] = (this.gen[i] | 0) + 1;   // П-3: новый жилец — новая версия
     this.matGen[i] = (this.matGen[i] | 0) + 1;   // C·этап1: новая матрица (для комнат — реальная, для тел не важно)
@@ -290,23 +320,10 @@
     this.domSlot[i] = -1; this.parentIdx[i] = -1; this.roomIdx[i] = -1;
     this.firstChild[i] = -1; this.lastChild[i] = -1;
     this.nextSibling[i] = -1; this.prevSibling[i] = -1;
-    this.velX_fact[i] = 0; this.velY_fact[i] = 0;
-    this.worldVelX_fact[i] = 0; this.worldVelY_fact[i] = 0;
-    this.pinSnapX_fact[i] = 0; this.pinSnapY_fact[i] = 0;
     this.mass[i] = 1; this.settle[i] = 0;
     this.memberLive[i] = 0; this.memberTotal[i] = 0;   // РК · чистые счётчики членства
-    // M6·NaN: занулить геометрию/цели чтобы не всплыв мусор от предыдущего жильца в фазах лерпа.
-    this.posX_fact[i] = 0; this.posY_fact[i] = 0; this.slotDX_target[i] = 0; this.slotDY_target[i] = 0;
-    this.anchorX_target[i] = 0; this.anchorY_target[i] = 0;
-    // укладочные = целям (решение автора: не мусор, а текущие целевые; напряжение новорождённого тождественно 0)
-    this.laidSlotDX_layout[i] = this.slotDX_target[i]; this.laidSlotDY_layout[i] = this.slotDY_target[i];
-    this.laidAnchorX_layout[i] = this.anchorX_target[i]; this.laidAnchorY_layout[i] = this.anchorY_target[i];
     this.relaxFrac_input[i] = 0;
-    this.tgtW_target[i] = 0; this.tgtH_target[i] = 0; this.sizeW_fact[i] = 0; this.sizeH_fact[i] = 0;
-    this.tgtOpacity_target[i] = 0; this.opacity_fact[i] = 0; this.tgtMorph_target[i] = 0; this.morph_fact[i] = 0;
-    this.boxW_target[i] = 0; this.boxH_target[i] = 0; this.rscale[i] = 1; this.frameLX_target[i] = 0; this.frameLY_target[i] = 0; this.factLX_fact[i] = 0; this.factLY_fact[i] = 0; this.factW_fact[i] = 0; this.factH_fact[i] = 0;
-    // G1 · новые ленты — занулить, иначе всплывёт мусор от предыдущего жильца слота
-    this.glow_fact[i] = 0; this.tgtGlow_target[i] = 0;
+    this.rscale[i] = 1;
     this.padX[i] = 0; this.padY[i] = 0;
     this.subcls[i] = 0; this.bucket[i] = 0; this.pinned[i] = 0;
     this.canResize[i] = 0;
@@ -315,8 +332,7 @@
     this.instant_world_node_x[i] = 0; this.instant_world_node_y[i] = 0;
     this.instant_world_node_width[i] = 0; this.instant_world_node_height[i] = 0;
     this.livingChildCount[i] = 0; this.depthFromLive[i] = 0; this.childOrder[i] = 0;
-    this.memberKids[i] = 0; this.floatHomeD_fact[i] = 0; this.floatHomeC_fact[i] = 0; this.floatHomeF_fact[i] = 0; this.floatHomeK_fact[i] = 0;
-    this.detached[i] = 0; this.detPX_target[i] = 0; this.detPY_target[i] = 0;
+    this.memberKids[i] = 0;
     this._recordLC('spawn', i);
     return i;
   };
@@ -585,22 +601,27 @@
   // ─────────────── ОТОРВАННЫЕ НОДЫ: МЕСТО ───────────
   // СОХРАНИТЬ: P = мировая цель ноды. ВОССТАНОВИТЬ: слот (якорь у корня) такой, что мировая цель = P + (ox, oy) — сдвиг
   // корневой комнаты, если он был настоящим (демиург). Родитель — по ТЕКУЩЕЙ цели (его могли переложить). Скоуп целей.
+  Universe.prototype.set_detached_target = function (i, x, y) {
+    this.check_target_scope();
+    this.detPX_target[i] = x; this.detPY_target[i] = y;
+    this.detPlaceKnown[i] = 1;
+  };
   Universe.prototype.detached_save_target = function (i) {
     this.check_target_scope();
     const a = this._detA || (this._detA = [0, 0]);
     Graph.math.localTargetToWorld(this, i, a);
     if (!(a[0] === a[0]) || !(a[1] === a[1])) return false;
-    this.detPX_target[i] = a[0]; this.detPY_target[i] = a[1];
+    this.set_detached_target(i, a[0], a[1]);
     return true;
   };
   Universe.prototype.detached_shift_target = function (i, dx, dy) {
     this.check_target_scope();
-    if (this.detPX_target[i] === this.detPX_target[i]) { this.detPX_target[i] += dx; this.detPY_target[i] += dy; }
+    if (this.detPlaceKnown[i]) { this.set_detached_target(i, this.detPX_target[i] + dx, this.detPY_target[i] + dy); }
   };
   Universe.prototype.detached_restore_target = function (i, ox, oy) {
     this.check_target_scope();
     const px = this.detPX_target[i], py = this.detPY_target[i];
-    if (!(px === px) || !(py === py)) return this.detached_save_target(i);   // место ещё не снято — снять, ничего не двигать
+    if (!this.detPlaceKnown[i]) return this.detached_save_target(i);   // место ещё не снято — снять, ничего не двигать
     const q = this._detQ || (this._detQ = [0, 0]), p = this.parentIdx[i];
     const wx = px + (ox || 0), wy = py + (oy || 0);
     // допуск 1e-6: круговой счёт «сохранить → восстановить» даёт шум последних разрядов — не будить тело ради него
@@ -615,7 +636,7 @@
       try { if (Math.abs(wx - this.get_target_anchor_x(i)) > 1e-6 || Math.abs(wy - this.get_target_anchor_y(i)) > 1e-6) { this.set_target_anchor(i, wx, wy); if (this.wake) this.wake(i); } }
       finally { this._detWriting = false; }
     }
-    if (ox || oy) { this.detPX_target[i] = wx; this.detPY_target[i] = wy; }
+    if (ox || oy) { this.set_detached_target(i, wx, wy); }
     return true;
   };
   Universe.prototype.set_relax_request = function (i, f) {
@@ -1075,6 +1096,7 @@
     const u = new Uint8Array(n); u.set(this.flags); this.flags = u;
     const c = new Uint8Array(n); c.set(this.cls); this.cls = c;
     const sc = new Uint8Array(n); sc.set(this.subcls); this.subcls = sc;    // G1 · узелки
+    { const known = new Uint8Array(n); known.set(this.detPlaceKnown); this.detPlaceKnown = known; }
     { const dt = new Uint8Array(n); dt.set(this.detached); this.detached = dt; }   // оторванные ноды
     const pn = new Float32Array(n); pn.set(this.pinned); this.pinned = pn;  // стабилизация · веса пинов
     const bk = new Uint8Array(n); bk.set(this.bucket); this.bucket = bk;    // G1 · узелки
@@ -1138,6 +1160,11 @@
   // вся цепочка сходится (ребёнок читает уже обновлённую позицию родителя).
   // Страховка: тела, не достижимые из корней (сироты при перелинковке), дописываются в хвост —
   // порядок для них хуже, но из анимации не выпадает никто.
+  // Обход общий с анимацией. Родители предшествуют детям, без сортировки на такт.
+  Universe.prototype.parentOrder = function () {
+    if (this._orderDirty) this._rebuildOrder();
+    return this._order;
+  };
   Universe.prototype._rebuildOrder = function () {
     const n = this.count, ord = this._order, seen = this._orderSeen, stack = this._orderStack;
     const fl = this.flags, fc = this.firstChild, ns = this.nextSibling, par = this.parentIdx;

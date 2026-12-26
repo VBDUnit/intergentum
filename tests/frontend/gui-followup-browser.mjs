@@ -304,7 +304,11 @@ async function graphCases() {
   engine.attach(host);
   const u = engine.universe, d = engine.demiurge;
   const step = (count = 1) => { for (let n = 0; n < count; n++) engine.step(1 / 60); };
-  const slots = bodies => JSON.stringify(bodies.map(i => [u.laidSlotDX_layout[i], u.laidSlotDY_layout[i]]));
+  const slots = bodies => {
+    u.scope.layoutRead++;
+    try { return JSON.stringify(bodies.map(i => [u.get_layout_slot_x(i), u.get_layout_slot_y(i)])); }
+    finally { u.scope.layoutRead--; }
+  };
   const islands = () => u.stats.linkForce?.островов || 0;
   const spawn = (room, parent, id) => {
     const body = d.spawn({ preset: 'agent', roomId: room, parentId: parent, activityId: id, instant: true });

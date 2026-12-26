@@ -1,828 +1,566 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* Intergentum · stabilizer2.js — ВТОРОЙ ТАКТ СТАБИЛИЗАЦИИ (расталкивание). ПОДЭТАП «а»: СБОРКА/РАЗБОРКА.
-
-   ЧТО ЭТО. Первый такт двигает ЯКОРЬ корневой комнаты, чтобы центр тяжести её запиненных нод
-   остался на месте в мировых. При одном пине это идеально; при двух и больше пины разъезжаются
-   друг относительно друга, потому что их взаимное расположение назначает укладчик, а у
-   стабилизатора одна ручка на много точек. Второй такт занимается уже САМИМИ нодами: тянет их
-   ЦЕЛЕВЫЕ мировые координаты к их ФАКТИЧЕСКИМ мировым — к тому, что уже нарисовано на экране.
-
-   ЧТО В ЭТОМ ФАЙЛЕ СЕЙЧАС (подэтап «а»). Только ГРАНИЦЫ такта:
-       СБОРКА    цели+габариты всех тел → плоские МИРОВЫЕ прямоугольники
-       РАЗБОРКА  мировые центры → целевые слоты/якоря
-       ПРИБОР    тождество «собрал → разобрал → ничего не изменилось» до 1e-9
-   Физики здесь ПОКА НЕТ ВОВСЕ: расталкивание живёт в engine/box-physics.js и подключается
-   следующим подэтапом. Поэтому tick() сейчас — тождественная операция: мир после него обязан быть
-   ПОБИТОВО тем же. Это и проверяет прибор.
-
-   ПОЧЕМУ СБОРКА И РАЗБОРКА — ОТДЕЛЬНЫЕ ФУНКЦИИ НА ГРАНИЦАХ, А НЕ «ПО ХОДУ ДЕЛА».
-   Закон автора: вся кухня в МИРОВЫХ координатах, всегда. Не «шаг считается от мирового габарита» —
-   а просто шаг, потому что другого габарита внутри алгоритма НЕ СУЩЕСТВУЕТ. Первую стабилизацию
-   удалось написать только с пятого раза, и два-три провала были ровно из-за того, что то
-   координаты, то размеры, то шаг считались не в мировых. Здесь локальное появляется дважды —
-   на сборке и на разборке — и внутри решателя его негде взять.
-
-   ГРЕП-ПРИЗНАКИ НАРУШЕНИЯ (проверять по этому файлу до приёмки; любое вхождение внутри решателя
-   означает возврат к снесённой форме): slotDX/slotDY, rscale, чтение posX/posY без перехода,
-   roomIdx в арифметике смещения, переменные local/rel/inRoom.
-
-   СКОУПЫ. Пишу ТОЛЬКО цели и только обёртками (set_target_slot / set_target_anchor). Факт —
-   исключительно ЧТЕНИЕ: он в скоупе целей прибит гвоздями, поэтому снимок факта не нужен
-   (лишняя копия величины — лишний источник расхождения). Ни одной записи факта здесь нет. */
+/* Вторая стабилизация. W хранит мировые цели и отдельные смещения центров
+   рамок. L — проба одного уровня в мире. Демиург владеет скоупами и рамками,
+   Boxes — контактами. До scatter вселенная доступна только для чтения. */
 (function (Graph) {
   'use strict';
-  // конфиг — у мира (u.cfg), модульного нет (06.10.2026, движок-компонент)
-  const M = Graph.math;
+  const M = Graph.math, BP = Graph.Boxes, U = Graph.Universe, ROOM = U.CLS.ROOM;
+  const point = [0, 0], size = [0, 0], frame = [0, 0, 0, 0];
 
-  const W = {                       // единственный рабочий буфер: аллокаций в такте ноль
-    n: 0, cap: 0,
-    cx: null, cy: null, ex: null, ey: null,
-    role: null, tx: null, ty: null, parent: null, idx: null, slot: null, depth: null, order: null,
-    isRoom: null, bestX: null, bestY: null, snapX: null, snapY: null, rooms: null, nRooms: 0
-  };
-
-  // ═══ РЕФОРМА «ПО УРОВНЯМ» ═══
-  // Физика решается ОТДЕЛЬНО в каждой АКТИВНОЙ комнате (в ней или глубже есть пин) — только её прямые члены. Сверху вниз
-  // (спуск), затем один подъём. L — буфер ОДНОГО уровня: те же поля, что читает box-physics (n, cx, cy, ex, ey, role, tx, ty,
-  // prio, skipPair; stuck и служебные _* box-physics заводит сам) + поля такта. Всё в МИРОВЫХ, как W.
-  const L = { n: 0, cap: 0, skipPair: null };
-  const AL = { k: null, n: 0 };     // активные комнаты (номера в W) по возрастанию глубины вложенности
-  const PL = { k: null, n: 0 };     // ноды-пины такта (номера в W) — для выведенной цели комнаты
-  const ACC = { outer: 0, iters: 0, pushes: 0, signFlips: 0, rolled: 0, stuck: 0, activeMax: 0,
-                down: 0, up: 0, plateau: 0, maxN: 0, finalSteps: 0 };
-  function growL(m) {
-    if (L.cap >= m && L.cap > 0) return;
-    const c = Math.max(m, 256);
-    L.cx = new Float64Array(c); L.cy = new Float64Array(c); L.ex = new Float64Array(c); L.ey = new Float64Array(c);
-    L.tx = new Float64Array(c); L.ty = new Float64Array(c); L.x0 = new Float64Array(c); L.y0 = new Float64Array(c);
-    L.bestX = new Float64Array(c); L.bestY = new Float64Array(c); L.snapX = new Float64Array(c); L.snapY = new Float64Array(c);
-    L.key = new Float64Array(c);
-    L.role = new Int8Array(c); L.prio = new Int8Array(c); L.hold = new Int8Array(c); L.junk = new Int8Array(c);
-    L.isRoom = new Uint8Array(c);
-    L.w = new Int32Array(c); L.parent = new Int32Array(c); L.kidHead = new Int32Array(c); L.kidNext = new Int32Array(c);
-    L.order = new Int32Array(c);
-    L.cap = c;
+  // Общая часть двух потребителей Boxes. Поле на ленту, рост только по ёмкости.
+  function fields(t, Type, names) {
+    for (const name of names.split(' ')) t[name] = new Type(t.cap);
   }
-
-  function grow(cap) {
-    if (W.cap >= cap && W.cap > 0) return;   // Д-5 (11.10.2026, разрешение автора): на пустом мире буферы тоже выделяются
-    const c = Math.max(cap, 1024);
-    W.cx = new Float64Array(c); W.cy = new Float64Array(c);
-    W.ex = new Float64Array(c); W.ey = new Float64Array(c);
-    W.tx = new Float64Array(c); W.ty = new Float64Array(c);
-    W.role = new Int8Array(c); W.parent = new Int32Array(c);
-    // П-4б (разрешение автора 17.10.2026): роль 2 — «для физики тела нет» (box-physics: sane). Свой смысл стабилизации — отдельно:
-    // junk — мусор (не пишем, не держим, не откатываем); hold — запиненный узелок: коллайдера нет, решение известно — цель = факт.
-    W.junk = new Int8Array(c); W.hold = new Int8Array(c);
-    // реформа по уровням: члены по комнатам (CSR), метка активной комнаты и её «изменилась» (штамп такта), глубина
-    // вложенности комнаты, коробки комнат до спуска, номер в буфере уровня, роль и влип из уровня (для рекордера)
-    W.memHead = new Int32Array(c); W.memNext = new Int32Array(c);
-    W.act = new Int32Array(c); W.chg = new Int32Array(c); W.rdepth = new Int32Array(c);
-    W.box0x = new Float64Array(c); W.box0y = new Float64Array(c);
-    W.lslot = new Int32Array(c); W.lrole = new Int8Array(c); W.lstuck = new Int8Array(c);
-    AL.k = new Int32Array(c); PL.k = new Int32Array(c);
-    W.idx = new Int32Array(c); W.slot = new Int32Array(c);
-    W.depth = new Int32Array(c); W.order = new Int32Array(c);
-    W.isRoom = new Uint8Array(c); W.rooms = new Int32Array(c);
-    W.room = new Int32Array(c);            // Б-1 · ГРУППА СТОЛКНОВЕНИЙ: индекс комнаты тела (−1 = вне комнат)
-    // Б-2 · РАМОЧНЫЕ ОТСТУПЫ КОМНАТЫ, УЖЕ В ПЛОСКИХ ЕДИНИЦАХ (сумма левого+правого и верхнего+нижнего).
-    // Считаются на сборке, чтобы пересчёт внутри цикла не лез в движок.
-    W.framePadW = new Float64Array(c); W.framePadH = new Float64Array(c);
-    W.kidHead = new Int32Array(c); W.kidNext = new Int32Array(c);
-    W.bestX = new Float64Array(c); W.bestY = new Float64Array(c);
-    W.snapX = new Float64Array(c); W.snapY = new Float64Array(c);
-    W.origX = new Float64Array(c); W.origY = new Float64Array(c);
-    W.cap = c;
+  // Задаём поля рабочих наборов сразу. Динамическое добавление десятков
+  // свойств превращает частые обращения к лентам в поиск по словарю.
+  function level(owner, n) {
+    const prev = owner.level;
+    if (prev && prev.cap >= n) { prev.n = n; return prev; }
+    const cap = BP.capacity(n), D = Float64Array, I = Int32Array, B = Uint8Array;
+    const t = owner.level = {
+      n, cap, opts: {}, cx: new D(cap), cy: new D(cap), ex: new D(cap), ey: new D(cap),
+      tx: new D(cap), ty: new D(cap), x0: new D(cap), y0: new D(cap),
+      snapX: new D(cap), snapY: new D(cap), bestX: new D(cap), bestY: new D(cap),
+      refX: new D(cap), refY: new D(cap), slotX: new D(cap), slotY: new D(cap),
+      idx: new I(cap), parent: new I(cap), role: new B(cap), prio: new B(cap),
+      hold: new B(cap), fixed: new B(cap), stuck: new B(cap), sourceContact: new B(cap),
+      skipPair: null, strict: null, scale: 1, weight: 0, distance: 0, moved: false,
+      _grid: null, _scan: null, _pairs: null, _contact: null, _result: null,
+      _sx: null, _sy: null, _tx: null, _ty: null, _active: null, _touch: null, _jam: null
+    };
+    return t;
   }
-
-  const _w2 = [0, 0], _s2 = [0, 0];
-
-  // ── СБОРКА ────────────────────────────────────────────────────────────────────────────
-  // Каждое живое тело → мировой прямоугольник: центр из АБСОЛЮТНОЙ мировой цели, полуэкстенты из
-  // мировой КОРОБКИ (габарит для укладчика, не рисуемый размер: рамка комнаты собирается по
-  // коробкам, и толкаться рисуемым значило бы мерить не то, чем упаковано).
-  //
-  // ЕДИНСТВЕННОЕ место, где живёт различие «нода / комната» по габариту:
-  //   нода    — коробка ЛОГИЧЕСКАЯ → умножить на масштаб вложенности (ось РАЗМЕРА);
-  //   комната — коробка УЖЕ ПЛОСКАЯ (её AABB собран из плоских членов) → умножать нельзя,
-  //             иначе двойной масштаб.
-  function gather(u) {
-    const CFG = u.cfg;
-    grow(u.count);
-    const CLSR = Graph.Universe.CLS.ROOM;
-    let n = 0;
-    for (let i = 0; i < u.count; i++) {
-      if (!(u.flags[i] & 1)) continue;
-      const k = n++;
-      W.idx[k] = i; W.slot[i] = k;
-
-      M.localTargetToWorld(u, i, _w2);        // абсолютная мировая цель центра (с якорем корня внутри)
-      W.cx[k] = _w2[0]; W.cy[k] = _w2[1];
-
-      let bw = u.get_target_box_w(i), bh = u.get_target_box_h(i);
-      W.isRoom[k] = (u.cls[i] === CLSR) ? 1 : 0;
-      if (u.cls[i] === CLSR) {
-        // Б-2 · пады в масштабе СОДЕРЖИМОГО комнаты — та же формула, что в _updateRoomFrameFor
-        // и в roomFrameWorld, иначе у габарита комнаты появится третий источник.
-        const ms = u.roomIdx[i] >= 0 ? (u.rscale[i] > 0 ? u.rscale[i] : 1) * 0.5 : 1;
-        const FP = Graph.framePads(CFG);   // ориентация укладки: отступы активной ориентации
-        W.framePadW[k] = (FP.L + FP.R) * ms;
-        W.framePadH[k] = (FP.T + FP.B) * ms;
-      } else { W.framePadW[k] = 0; W.framePadH[k] = 0; }
-      if (u.cls[i] !== CLSR) { M.localToWorldSize(u, i, bw, bh, _s2); bw = _s2[0]; bh = _s2[1]; }
-      W.ex[k] = bw / 2; W.ey[k] = bh / 2;
-
-      // Цель ведомого — его МИРОВОЙ ФАКТ (то, что уже на экране). Факт только читается.
-      M.getWorldPos(u, i, _w2);
-      W.tx[k] = _w2[0]; W.ty[k] = _w2[1];
-
-      // САНИТИЗАЦИЯ ДО ЛЮБОГО ЦИКЛА: мусор не участвует ни в детекции, ни в разводке —
-      // тогда NaN не может появиться на выходе из ниоткуда.
-      const ok = W.cx[k] === W.cx[k] && W.cy[k] === W.cy[k] &&
-                 W.tx[k] === W.tx[k] && W.ty[k] === W.ty[k] &&
-                 W.ex[k] > 0 && W.ey[k] > 0 && W.ex[k] !== Infinity && W.ey[k] !== Infinity;
-      // УЗЕЛКИ ПРОЗРАЧНЫ ДЛЯ ФИЗИКИ: узелок (целевой морф
-      // < 0.5, правило П-1) — роль 2: в буфере остаётся звеном цепочки (едет за предком, дети — от его места), box-physics
-      // его не видит (sane), scatter ему не пишет. Было: роль 0 — мелкий толкаемый ящик, с поддеревом «снаряд».
-      W.role[k] = ok && (W.isRoom[k] || !(u.get_target_morph(i) < 0.5)) ? 0 : 2;
-      W.junk[k] = ok ? 0 : 1;
-      W.hold[k] = (ok && W.role[k] === 2 && u.get_pin_weight(i) > 0) ? 1 : 0;   // П-4б
-    }
-    W.n = n;
-    // orig = состояние на входе (для scatter'а: писать только тех, кто реально сдвинулся). tick ниже переписывает
-    // то же самое; здесь — чтобы gather→scatter без tick (приборы стендов) тоже было тождеством.
-    for (let k0 = 0; k0 < n; k0++) { W.origX[k0] = W.cx[k0]; W.origY[k0] = W.cy[k0]; }
-
-    // Родитель — по parentIdx (цепочка ЦЕЛИ), а не по комнатам: у факта цепочка другая, и путать
-    // их запрещено. Расталкиваются только СИБЛИНГИ, поэтому родитель — это всё, что нужно физике.
-    for (let k = 0; k < n; k++) {
-      const i = W.idx[k], p = u.parentIdx[i];
-      W.parent[k] = (p >= 0 && (u.flags[p] & 1)) ? W.slot[p] : -1;
-      // Б-1 · КОМНАТА ТЕЛА — ГРУППА СТОЛКНОВЕНИЙ. Храним индекс движка, не буферный: это ключ
-      // группы, он сравнивается только на равенство. Мёртвая комната → −1, как и мёртвый родитель.
-      const rm = u.roomIdx[i];
-      W.room[k] = (rm >= 0 && (u.flags[rm] & 1)) ? rm : -1;
-    }
-    for (let k = 0; k < n; k++) {
-      let d = 0, q = W.parent[k], g = 0;
-      while (q >= 0 && g++ < 256) { d++; q = W.parent[q]; }
-      W.depth[k] = d;
-    }
-    // Порядок разборки — по возрастанию глубины (родитель раньше ребёнка): слот ребёнка считается
-    // от УЖЕ НОВОЙ мировой цели родителя. Сортировка устойчивая — детерминизм без рандомизации.
-    for (let k = 0; k < n; k++) W.order[k] = k;
-    const ord = Array.prototype.slice.call(W.order.subarray(0, n));
-    ord.sort((a, b) => (W.depth[a] - W.depth[b]) || (a - b));
-    for (let k = 0; k < n; k++) W.order[k] = ord[k];
-
-    // РОЛИ. Пин — ведомый (кинематический: двигается только к своей цели, реакцией не смещается,
-    // иначе никогда не доедет). ПРАВКА №1 (наследование роли, решение автора): каждый предок пина
-    // получает роль 3 — толкает, но его не толкают и сам никуда не едет. Без этого комната
-    // отъезжала ОТ того, к чему её тянет собственное содержимое, и увозила содержимое с собой
-    // (замер в песочнице: верх комнаты −115 px за 60 кадров, ящики внутри — ровно на столько же).
-    for (let k = 0; k < n; k++) {
-      if (W.role[k] === 2) continue;
-      if (u.get_pin_weight(W.idx[k]) > 0) W.role[k] = 1;
-    }
-    // ОТОРВАННЫЕ НОДЫ (вариант автора «(а)», 15.10.2026) — роль 3: препятствие на своём месте.
-    // Замер зондом в сцене автора: запиненный сосед, которого перекладка поставила целью на место оторванной (цель
-    // от факта 371 px), возвращаясь к факту, выталкивал её — единственную свободную — на (−214, +297); толчок становился
-    // её новым местом. Роль 3: её не двигает никто; ведомый сосед её обходит (stuckPushesDriven), свободных она толкает.
-    // Роль 1 (ведомая к своей цели) не годится: пара ведомых делит развод пополам — сдвигало бы наполовину.
-    // Только тела с u.detached; остальные роли — как были. Пин у оторванной всегда 0 — с ролью 1 не пересекается.
-    { const det = u.detached;
-      if (det) for (let k = 0; k < n; k++) if (W.role[k] !== 2 && det[W.idx[k]]) W.role[k] = 3; }
-    // ПРИОРИТЕТНОЕ ТЕЛО (решение автора 05.10.2026): флаг буфера для box-physics — в паре двух ведомых уступает не оно.
-    if (!W.prio || W.prio.length < W.cap) W.prio = new Int8Array(W.cap);
-    W.prio.fill(0, 0, n);
-    { const pb = u.get_priority_body ? u.get_priority_body() : -1; if (pb >= 0 && W.slot[pb] >= 0) W.prio[W.slot[pb]] = 1; }
-    // Б-1 · НАСЛЕДОВАНИЕ УПЁРТОСТИ КОМНАТАМИ-ПРЕДКАМИ ПИНОВ — СНЯТО реформой по уровням (решение автора 19.10.2026: на своём
-    // уровне вложенная комната — равноправное твёрдое тело). Роль комнаты теперь задаёт buildLevel: активная — ведома к
-    // выведенной цели (спуск) или упёрта (подъём), неактивная — толкаема.
-    // Б-1 · ГРУППА СТОЛКНОВЕНИЙ — КОМНАТА, А НЕ ТИДИ-РОДИТЕЛЬ (решение автора).
-    //
-    // БЫЛО: `W.parent[a] !== W.parent[b]` — в разводку попадали только тела С ОДНИМ ТИДИ-РОДИТЕЛЕМ.
-    // Правило приехало из песочницы, где «группа» и «родитель» были ОДНИМ И ТЕМ ЖЕ (все члены
-    // группы имели одного родителя). В движке эти понятия разъехались: единица метрики и
-    // вложенности — КОМНАТА, а дерево укладки — разбиение на порядок мельче.
-    //
-    // ЦЕНА ПРЕЖНЕГО ФИЛЬТРА, замер на плотной сцене (`stab2_dense.html`: 46 тел в комнате,
-    // 4 пина в разных поддеревьях): в комнате 1051 пара, фильтр допускал 41 — 3.9%.
-    // А наложения жили ровно в выброшенной части: сиблинги 0.0 px, двоюродные 92.0 px
-    // (пара 43↔49). Закономерно: укладчик tidy сам ставит сиблингов с зазором, а тесно становится
-    // МЕЖДУ ПОДДЕРЕВЬЯМИ разных родителей — то есть фильтр пропускал ровно то, где ничего
-    // не происходит. И по критерию автора это не качество, а тупик: мышью ноды не таскаются,
-    // значит наехавшие друг на друга ноды пользователь разрулить не может вообще.
-    //
-    // СТАЛО: одна комната = одна группа, внутри толкаются ВСЕ со ВСЕМИ, безотносительно родства,
-    // а вложенная комната участвует как один большой ящик (её тело лежит в группе внешней
-    // комнаты, а её содержимое — уже другая группа и снаружи не видно — герметичность бесплатно).
-    //
-    // ЗАПРЕТ «ПРЕДОК↔ПОТОМОК» НЕ НУЖЕН И НЕ СТАВИТСЯ. Он защищал ОДИН случай —
-    // «нода всегда пересекается по AABB со СВОЕЙ комнатой, это вложенность, а не коллизия», —
-    // а правило по комнате закрывает его ПО ПОСТРОЕНИЮ: у ноды комната R, а у самой R комната —
-    // уровнем выше, значит группы разные и пара не рассматривается. А родитель и ребёнок
-    // ВНУТРИ одной комнаты друг в друга НЕ вложены — укладчик ставит их рядом по горизонтали,
-    // и это законная пара. Лишний предикат глушил бы настоящие столкновения.
-    //
-    // ТЕЛА БЕЗ КОМНАТЫ ИСКЛЮЧЕНЫ ЦЕЛИКОМ. Это корневые комнаты, и ими владеет ФАЗА 3
-    // (разводка стопки по вертикали): двух хозяев у одной величины быть не должно.
-    // Побочный эффект: Б-3 (у корневой комнаты позиция — ТОП-ЛЕВЫЙ угол рамки, а прямоугольник
-    // ей строился как центр ± коробка/2, замерено 653/110/1258 px мимо) больше НИ НА ЧТО не
-    // влияет во второй фазе — этот прямоугольник больше негде употребить.
-    //
-    // ТУМБЛЕР СТЕНДА `CFG.stab2PairScope`: 'room' (штатно) | 'parent' (прежняя форма, только для
-    // замера «до/после» в одном прогоне, тот же приём, что `stab2Enabled`).
-    // ОТКАТ ПРАВКИ: поставить тумблер в 'parent'.
-    // РЕФОРМА ПО УРОВНЯМ: пары задаёт буфер уровня (setPairs) — все его тела члены одной комнаты, фильтр по комнате
-    // выполнен построением. Тумблеры stab2PairScope и stab2PinsPassPins — с тем же смыслом, внутри уровня.
-    W.skipPair = null;
-    // СПИСКИ ДЕТЕЙ ОДНИМ ПРОХОДОМ (CSR-подобно, без аллокаций).
-    // Без них перенос поддерева и пересчёт рамок искали детей линейным сканом всего буфера,
-    // то есть O(n²) на итерацию: на 10 000 тел это сотни миллионов операций и виснувшая вкладка.
-    W.kidHead.fill(-1, 0, n);
-    for (let k = n - 1; k >= 0; k--) {
-      const p = W.parent[k];
-      if (p < 0) { W.kidNext[k] = -1; continue; }
-      W.kidNext[k] = W.kidHead[p]; W.kidHead[p] = k;
-    }
-    // Комнаты СНИЗУ ВВЕРХ (глубокие раньше): в этом порядке идёт и перенос содержимого,
-    // и пересчёт габаритов: уровень выше обязан видеть уже НОВЫЕ коробки вложенных.
-    let nr = 0;
-    for (let k = 0; k < n; k++) if (W.isRoom[k]) W.rooms[nr++] = k;
-    const rr = Array.prototype.slice.call(W.rooms.subarray(0, nr));
-    rr.sort((a, b) => (W.depth[b] - W.depth[a]) || (a - b));
-    for (let k = 0; k < nr; k++) W.rooms[k] = rr[k];
-    W.nRooms = nr;
-    return W;
+  function configure(t, cfg, budget) {
+    const o = t.opts;
+    o.drivenPairSplit = cfg.boxDrivenPairSplit !== false;
+    o.stuckPushesDriven = cfg.boxStuckPushesDriven !== false;
+    o.budget = budget;
+    o.emergency = o.axis = o.settleOnSplit = false;
+    t.stuck.fill(0, 0, t.n);
   }
-
-  // ── РАЗБОРКА ──────────────────────────────────────────────────────────────────────────
-  // Мировые центры → целевые слоты (для тела без живого родителя это ЯКОРЬ: у корня цепочки
-  // «слот» и есть якорь). Обход сверху вниз по глубине.
-  function scatter(u, force) {
-    // УТЕЧКА 2 (найдена автором 05.10.2026 как «метание при кликах», замер: слот незапиненного ребёнка пина полз 64 → 66.7 →
-    // 71.7 → 78.9 за три перекладки без изменения топологии, толчков 0). БЫЛО: слот/якорь писались ВСЕМ телам буфера из
-    // мировых центров. Ребёнок пина в буфере едет за родителем (translateSubtree), а в движке его слот ОТНОСИТЕЛЬНЫЙ —
-    // worldTargetToLocal честно вычитает родителя… но у float32-слотов и у тел, которых физика не трогала, запись
-    // «мир → локаль» каждую перекладку добавляет остаток. СТАЛО: пишем ТОЛЬКО тем, чей СОБСТВЕННЫЙ сдвиг в буфере
-    // (полный минус сдвиг родителя) ненулевой. Нетронутые — остаются на укладочных слотах ровно.
-    for (let z = 0; z < W.n; z++) {
-      const k = W.order[z];
-      if (W.junk[k]) continue;                   // мусор не пишем: он и не участвовал (П-4б: узелок — пишем, роль 2 у него «нет в физике»)
-      const dx = W.cx[k] - W.origX[k], dy = W.cy[k] - W.origY[k];
-      const p = W.parent[k];
-      const pdx = p >= 0 ? W.cx[p] - W.origX[p] : 0, pdy = p >= 0 ? W.cy[p] - W.origY[p] : 0;
-      if (!force && Math.abs(dx - pdx) < 1e-9 && Math.abs(dy - pdy) < 1e-9) continue;   // собственного сдвига нет — слот не трогаем (force — для приборов стендов: писать всех)
-      const i = W.idx[k];
-      M.worldTargetToLocal(u, i, W.cx[k], W.cy[k], _s2);
-      if (W.parent[k] < 0) u.set_target_anchor(i, _s2[0], _s2[1]);
-      else                 u.set_target_slot(i, _s2[0], _s2[1]);
-    }
+  function box(u, i, out) {
+    const w = u.get_target_box_w(i), h = u.get_target_box_h(i);
+    if (u.cls[i] === ROOM) { out[0] = w; out[1] = h; }
+    else M.localToWorldSize(u, i, w, h, out);
+    if ((u.flags[i] & U.F_FLOAT) || u.is_bead(i) || w === 0 || h === 0) return 2;
+    return 0; // Некорректные числа физического тела обнаружит Boxes.
   }
-
-  // ── ТАКТ ──────────────────────────────────────────────────────────────────────────────
-  // Подэтап «а»: сборка → (физики пока нет) → разборка. Тождественная операция.
-  // Прибор считает НЕВЯЗКУ: насколько цели изменились после круга «в мировые и обратно».
-  // Обязан быть ноль до 1e-9 — иначе конвертация не обратна себе, и всё дальнейшее бессмысленно.
-  // ── МЕРА КАЧЕСТВА (подэтап «з») ────────────────────────────────────────────────────────
-  // Решение автора, определяющее всю приёмку: задача В ОБЩЕМ СЛУЧАЕ РЕШЕНИЯ НЕ ИМЕЕТ. Нет
-  // «получилось / не получилось» — есть МЕРА:
-  //
-  //     МЕРА = Σ по всем пинам  расстояние(мировая ЦЕЛЬ пина, мировой ФАКТ пина)
-  //
-  // Меньше — лучше решено. Ноль — идеал (цели совпали с фактами, на экране никто не пополз).
-  // Только по ПИНАМ и только по ЦЕНТРАМ: стабилизация не управляет размерами, поэтому габариты
-  // в оценку качества не входят вовсе. Незапиненные в меру не входят («на них пофиг, но в целом
-  // они не обязаны вырасти — двигаешь только если на пути становятся»).
-  //
-  // ЧЕГО ЗДЕСЬ НЕТ И ПОЧЕМУ:
-  //   • МАКСИМУМА вместо суммы — автор сказал «сумма». Прибор первого такта берёт максимум, это
-  //     его дело; здесь мера иная величина.
-  //   • ОБРАТНОЙ величины (1/d) — в идеале d = 0 и она обращается в бесконечность.
-  //   • ЯКОРЯ корневой комнаты слагаемым — он внутри localTargetToWorld, забыть его негде. Именно
-  //     потерянное слагаемое позиции комнаты убило четвёртую попытку.
-  function measure(u) {
-    let sum = 0, worst = 0, who = -1, cnt = 0;
-    for (let i = 0; i < u.count; i++) {
-      // П-4 (разрешение автора 16.10.2026): пин узелка в мере не участвует — физика узелок не двигает (роль 2)
-      if (!(u.flags[i] & 1) || !(u.get_pin_weight(i) > 0) || u.is_bead(i)) continue;
-      M.localTargetToWorld(u, i, _w2);
-      const tx = _w2[0], ty = _w2[1];
-      M.getWorldPos(u, i, _w2);
-      const dx = tx - _w2[0], dy = ty - _w2[1];
-      const d = Math.sqrt(dx * dx + dy * dy);
-      if (d === d) { sum += d; cnt++; if (d > worst) { worst = d; who = i; } }
-    }
-    return { сумма: sum, пинов: cnt, худший: worst, кто: who };
+  function scale(u, r) { return u.roomIdx[r] < 0 ? 1 : M.getWorldScale(u, r) * .5; }
+  function copy(t, x, y, toX, toY) {
+    for (let j = 0; j < t.n; j++) { toX[j] = x[j]; toY[j] = y[j]; }
   }
-
-  // ── ПЕРЕНОС СОДЕРЖИМОГО ЗА ТОЛКНУТОЙ ГРУППОЙ ───────────────────────────────
-  // Комната снаружи — цельный ящик; толкнули её — содержимое едет ВМЕСТЕ С НЕЙ. В движке
-  // это бесплатно на записи (члены хранят слоты относительно родителя), но В МОЁМ БУФЕРЕ мир
-  // плоский — значит переношу руками, иначе физика следующего шага увидит содержимое там, где
-  // его уже нет.
-  // det — лента u.detached (только перенос «утечки 2», см. ниже): ОТОРВАННАЯ нода за родителем
-  // не едет — её и её поддерево обход пропускает. Без det (перенос за толкнутой комнатой) — как было: едет всё.
-  function translateSubtree(k, dx, dy, det) {
-    const st = translateSubtree._st || (translateSubtree._st = new Int32Array(16384));
-    let sp = 0;
-    for (let c = W.kidHead[k]; c >= 0; c = W.kidNext[c]) st[sp++] = c;
-    let guard = 0;
-    while (sp > 0 && guard++ < 1e7) {
-      const v = st[--sp];
-      if (det && det[W.idx[v]]) continue;
-      W.cx[v] += dx; W.cy[v] += dy;
-      for (let c2 = W.kidHead[v]; c2 >= 0 && sp < 16380; c2 = W.kidNext[c2]) st[sp++] = c2;
-    }
-  }
-
-  // ПЕРЕСЧЁТ КОРОБКИ КОМНАТЫ В БУФЕРЕ (не в движке!). Разошлись внутренние — комната
-  // стала другим ящиком для своего уровня. В движок габарит НЕ пишется: размер — не юрисдикция
-  // стабилизации (закон автора: она работает только со смещением), а собственный источник
-  // габарита рядом с укладчиковым — отдельный класс беды в этом проекте.
-  function reframeRoomsInBuffer() { for (let z = 0; z < W.nRooms; z++) reframeOne(W.rooms[z]); }
-  // реформа по уровням: тело прежнего цикла по одной комнате, арифметика без изменений (нужна подъёму)
-  function reframeOne(g) {
-    const st = reframeOne._st || (reframeOne._st = new Int32Array(65536));
-    {
-      let minX = 0, minY = 0, maxX = 0, maxY = 0, has = 0;
-      // Б-2 · AABB ПО ВСЕМ ЧЛЕНАМ КОМНАТЫ, А НЕ ПО ПРЯМЫМ ДЕТЯМ.
-      //
-      // БЫЛО: `for (let c = W.kidHead[g]; c >= 0; c = W.kidNext[c])` — обход ТОЛЬКО прямых детей
-      // по дереву укладки. А прямой ребёнок у комнаты ОДИН — её внутренний корень; все остальные
-      // члены висят под ним. Плюс не добавлялись рамочные отступы.
-      //
-      // Цена: на входе в такт прямоугольник комнаты честный (коробка от укладчика, размером с
-      // настоящую рамку), а СО ВТОРОЙ внешней итерации он усыхал до размера ОДНОГО тела без
-      // отступов. Комната переставала толкаться по своему настоящему габариту, и сосед залезал
-      // в её поля — симптом автора «нода налезла на вложенную субкомнату» (оба дети одной ноды).
-      // По его же критерию это не качество, а тупик: мышью ноды не растаскиваются.
-      //
-      // СТАЛО: обход всего поддерева членов со СТОПОМ на вложенных комнатах — вложенная входит
-      // своим прямоугольником как один большой ящик, но её нутро членами этой комнаты не является.
-      // Правило один в один как в roomFrameWorld и в укладчиковом _updateRoomFrameFor: три места
-      // считают одну величину, и расходиться им теперь негде.
-      //
-      // ОТКАТ ПРАВКИ: вернуть обход одним уровнем и убрать добавление W.framePad*.
-      let sp = 0;
-      for (let c = W.kidHead[g]; c >= 0; c = W.kidNext[c]) st[sp++] = c;
-      let guard = 0;
-      while (sp > 0 && guard++ < 1e6) {
-        const v = st[--sp];
-        // РОЛЬ 2 (мусор и узелки, П-2) в габарит не входит САМА, но её дети в обход идут — правило П-1, как в
-        // roomFrameWorld и укладчиковом _updateRoomFrameFor. Было: `continue` до детей (нутро мусора выпадало) и узелки
-        // (роль 0) в габарит входили — четвёртое место рамки расходилось с тремя после П-1. У мусора с NaN-местом дети
-        // тоже NaN → сами роль 2 → пропускаются; комната-мусор как и было не раскрывается (isRoom ниже).
-        if (W.role[v] !== 2) {
-          const lx = W.cx[v] - W.ex[v], rx = W.cx[v] + W.ex[v];
-          const ty = W.cy[v] - W.ey[v], by = W.cy[v] + W.ey[v];
-          if (!has) { minX = lx; maxX = rx; minY = ty; maxY = by; has = 1; }
-          else {
-            if (lx < minX) minX = lx;
-            if (rx > maxX) maxX = rx;
-            if (ty < minY) minY = ty;
-            if (by > maxY) maxY = by;
-          }
-        }
-        if (W.isRoom[v]) continue;                     // нутро вложенной — не члены этой комнаты
-        for (let c2 = W.kidHead[v]; c2 >= 0 && sp < 65530; c2 = W.kidNext[c2]) st[sp++] = c2;
+  // cx до прохода = начало + собственный сдвиг. Родитель уже получил
+  // полное смещение. Абсолютное удержание разрывает цепочку, дети видят
+  // действительное движение удерживаемого тела. Порядок задаёт parentOrder.
+  function inherit(t, carry) {
+    let changed = false;
+    for (let j = 0; j < t.n; j++) {
+      const p = t.parent[j];
+      const x = t.cx[j], y = t.cy[j];
+      if (t.hold[j]) { t.cx[j] = t.refX[j]; t.cy[j] = t.refY[j]; }
+      else if (carry && p >= 0 && !t.fixed[j]) {
+        t.cx[j] += t.cx[p] - t.snapX[p]; t.cy[j] += t.cy[p] - t.snapY[p];
       }
-      if (!has) return;
-      // ПРАВКА №2 · РАМКА ОБНОВЛЯЕТ ТОЛЬКО ГАБАРИТ, НЕ ПОЛОЖЕНИЕ.
-      // БЫЛО: записывался и центр комнаты (cx = центр AABB содержимого), как в песочнице, где
-      // рамка была чистой производной. В движке это НЕВЕРНО: положение комнаты — величина,
-      // которой владеет ПЕРВЫЙ такт (якорь) или штатная стопка, а не AABB содержимого.
-      // Замер поймал цену ошибки: цели сдвигались за такт на 2310px — то есть выше порога
-      // катастрофы автора (>2000px), тот самый класс «ноды улетают», которым умерла первая попытка.
-      // СТАЛО: обновляются только полуэкстенты (чтобы уровень выше толкался по честному
-      // габариту), а центр комнаты меняется ТОЛЬКО толчками физики.
-      // ОТКАТ: вернуть две строки присвоения cx/cy из AABB — и сразу вернётся сдвиг на тысячи px.
-      W.ex[g] = ((maxX - minX) + W.framePadW[g]) / 2;
-      W.ey[g] = ((maxY - minY) + W.framePadH[g]) / 2;
+      if (x !== t.cx[j] || y !== t.cy[j]) changed = true;
     }
+    return changed;
   }
-
-  // Мера УРОВНЯ: цель ведомого (cx,cy) против его цели такта (tx,ty) — факт пина или выведенная цель активной комнаты.
-  function measureL() {
-    let s = 0;
-    for (let j = 0; j < L.n; j++) {
-      if (L.role[j] !== 1) continue;
-      const dx = L.cx[j] - L.tx[j], dy = L.cy[j] - L.ty[j];
-      s += Math.sqrt(dx * dx + dy * dy);
-    }
-    return s;
+  function weight(cfg) {
+    const k = cfg.stab2AreaWeight;
+    return Number.isFinite(k) && k >= 0 ? k : .01;
   }
+  function quality(distance, area, scale, k) { return distance + k * (area / scale); }
+  Graph.RoomPhysics = { fields, level, configure, box, scale, copy, inherit, weight, quality };
 
-  // РАЗМЕТКА УРОВНЕЙ: члены по комнатам; пины; активные комнаты — от каждого пина и удержанного узелка вверх по комнатам.
-  function markLevels() {
-    const T = (W.stamp = (W.stamp | 0) + 1), n = W.n;
-    W.memHead.fill(-1, 0, n);
-    for (let k = n - 1; k >= 0; k--) {
-      const r = W.room[k];
-      if (r < 0) { W.memNext[k] = -1; continue; }
-      const rk = W.slot[r]; W.memNext[k] = W.memHead[rk]; W.memHead[rk] = k;
-    }
-    AL.n = 0; PL.n = 0;
+  function world(u) {
+    const prev = u._stabWorld;
+    if (prev && prev.cap >= u.count) return prev;
+    const cap = BP.capacity(u.count), D = Float64Array, I = Int32Array, B = Uint8Array;
+    return u._stabWorld = {
+      cap, n: 0, before: {}, after: {}, level: prev && prev.level,
+      cx: new D(cap), cy: new D(cap), ex: new D(cap), ey: new D(cap),
+      tx: new D(cap), ty: new D(cap), origX: new D(cap), origY: new D(cap),
+      ox: new D(cap), oy: new D(cap), slotX: new D(cap), slotY: new D(cap),
+      weight: new D(cap), pullX: new D(cap), pullY: new D(cap),
+      idx: new I(cap), parent: new I(cap), depth: new I(cap), room: new I(cap), slot: new I(cap),
+      rooms: new I(cap), head: new I(cap), next: new I(cap), count: new I(cap), lslot: new I(cap), end: new I(cap),
+      role: new B(cap), hold: new B(cap), prio: new B(cap), isRoom: new B(cap),
+      active: new B(cap), pinned: new B(cap), rigid: new B(cap), changed: new B(cap),
+      sourceContact: new B(cap), lstuck: new B(cap), lrole: new Int8Array(cap),
+      moved: false, nRooms: 0, pins: 0, held: 0, cards: 0, beads: 0, maxDepth: 0
+    };
+  }
+  function gather(u, laid) {
+    const w = world(u);
+    const order = u.parentOrder(), n = w.n = u._orderN;
+    w.nRooms = w.pins = w.held = w.cards = w.beads = w.maxDepth = 0;
+    w.slot.fill(-1, 0, u.count);
+    w.head.fill(-1, 0, n); w.count.fill(0, 0, n);
+    w.active.fill(0, 0, n); w.pinned.fill(0, 0, n); w.changed.fill(0, 0, n);
+    w.lrole.fill(-1, 0, n); w.lstuck.fill(0, 0, n);
+    const pb = u.get_priority_body();
     for (let k = 0; k < n; k++) {
-      const pin = W.role[k] === 1 && !W.isRoom[k];
-      if (pin) PL.k[PL.n++] = k;
-      if (!pin && !W.hold[k]) continue;
-      let r = W.room[k], g = 0;
-      while (r >= 0 && g++ < 64) {
-        const rk = W.slot[r];
-        if (W.act[rk] === T) break;              // выше уже размечено
-        W.act[rk] = T;
-        let d = 0, q = W.room[rk], g2 = 0;
-        while (q >= 0 && g2++ < 64) { d++; q = W.room[W.slot[q]]; }
-        W.rdepth[rk] = d; W.box0x[rk] = W.ex[rk]; W.box0y[rk] = W.ey[rk];
-        AL.k[AL.n++] = rk;
-        r = W.room[rk];
-      }
+      const i = order[k], p = u.parentIdx[i], r = u.roomIdx[i], room = u.cls[i] === ROOM;
+      w.idx[k] = i; w.slot[i] = k; w.end[k] = k + 1;
+      w.parent[k] = p >= 0 ? w.slot[p] : -1;
+      w.depth[k] = w.parent[k] < 0 ? 0 : w.depth[w.parent[k]] + 1;
+      w.maxDepth = Math.max(w.maxDepth, w.depth[k]);
+      w.room[k] = r >= 0 ? w.slot[r] : -1;
+      w.isRoom[k] = room ? 1 : 0;
+      w.ox[k] = w.oy[k] = 0;
+      const parent = w.parent[k];
+      if (parent >= 0) M.localTargetToWorld(u, i, point, w.cx[parent], w.cy[parent]);
+      else M.localTargetToWorld(u, i, point);
+      w.origX[k] = w.cx[k] = point[0]; w.origY[k] = w.cy[k] = point[1];
+      const skip = box(u, i, size);
+      w.ex[k] = size[0] * .5; w.ey[k] = size[1] * .5;
+      const pin = u.get_pin_weight(i), fixed = u.detached[i] || u.instant_get_node_place(i);
+      w.rigid[k] = fixed ? 1 : 0;
+      w.role[k] = skip || (fixed ? 3 : pin > 0 ? 1 : 0);
+      w.prio[k] = i === pb ? 1 : 0;
+      w.hold[k] = pin > 0 && !fixed && u.is_bead(i) && !(u.flags[i] & U.F_FLOAT) ? 1 : 0;
+      w.held += w.hold[k];
+      if (room) {
+        w.rooms[w.nRooms++] = k;
+        if (!laid || laid.forest) w.active[k] = 1;
+      } else if (u.is_bead(i)) w.beads++;
+      else w.cards++;
+      const realPin = !skip && !room && pin > 0;
+      if (realPin) w.pins++;
+      if (realPin || w.hold[k]) M.getWorldPos(u, i, point);
+      w.tx[k] = point[0]; w.ty[k] = point[1];
+      w.weight[k] = realPin ? pin : 0;
+      w.pullX[k] = realPin ? pin * (point[0] - w.cx[k]) : 0;
+      w.pullY[k] = realPin ? pin * (point[1] - w.cy[k]) : 0;
     }
-    for (let a = 1; a < AL.n; a++) {           // по возрастанию глубины вставками: активных — десятки
-      const v = AL.k[a], dv = W.rdepth[v]; let b = a - 1;
-      while (b >= 0 && W.rdepth[AL.k[b]] > dv) { AL.k[b + 1] = AL.k[b]; b--; }
-      AL.k[b + 1] = v;
+    if (laid && !laid.forest) for (let z = 0; z < laid.islands.length; z++) {
+      const k = w.slot[laid.islands[z]];
+      if (k >= 0 && k < n) w.active[k] = 1;
     }
-    return T;
+    // Обратный обход одновременно строит списки прямых членов и суммирует
+    // голос каждого пина в каждой охватывающей комнате ровно один раз.
+    for (let k = n - 1; k >= 0; k--) {
+      const r = w.room[k];
+      if (w.parent[k] >= 0) w.end[w.parent[k]] = Math.max(w.end[w.parent[k]], w.end[k]);
+      if (r < 0) continue;
+      w.next[k] = w.head[r]; w.head[r] = k; w.count[r]++;
+      w.weight[r] += w.weight[k]; w.pullX[r] += w.pullX[k]; w.pullY[r] += w.pullY[k];
+      if (w.weight[k] || w.hold[k] || w.pinned[k]) w.pinned[r] = 1;
+      // Отрыв и ручное место защищают весь путь до корня комнаты.
+      // Иначе перенос внешней рамки сместит точку после проверки.
+      if (w.rigid[k]) w.rigid[r] = 1;
+      if (w.pinned[r] || w.active[k] || w.rigid[r]) w.active[r] = 1;
+    }
+    return w;
   }
 
-  // ВЫВЕДЕННАЯ ЦЕЛЬ АКТИВНОЙ КОМНАТЫ (вариант (б), предложение автора): текущий центр + взвешенное среднее (факт − цель) по
-  // нодам-пинам её поддерева (узелки не голосуют). По ТЕКУЩЕМУ W: внешние уровни уже сдвинули комнату вместе с родителем.
-  function levelTarget(u, Qk, out) {
-    const Qe = W.idx[Qk];
-    let sw = 0, sx = 0, sy = 0;
-    for (let z = 0; z < PL.n; z++) {
-      const p = PL.k[z];
-      let r = W.room[p], g = 0, inside = false;
-      while (r >= 0 && g++ < 64) { if (r === Qe) { inside = true; break; } r = W.room[W.slot[r]]; }
-      if (!inside) continue;
-      const w = u.get_pin_weight(W.idx[p]);
-      if (!(w > 0)) continue;
-      sw += w; sx += w * (W.tx[p] - W.cx[p]); sy += w * (W.ty[p] - W.cy[p]);
-    }
-    out[0] = W.cx[Qk] + (sw > 0 ? sx / sw : 0); out[1] = W.cy[Qk] + (sw > 0 ? sy / sw : 0);
+  function bounds(u, r, left, top, right, bottom, out) {
+    const pads = Graph.framePads(u.cfg), s = scale(u, r);
+    out[0] = left - pads.L * s; out[1] = top - pads.T * s;
+    out[2] = right - left + pads.L * s + pads.R * s;
+    out[3] = bottom - top + pads.T * s + pads.B * s;
+    return out;
   }
-
-  // ПОСТРОЕНИЕ УРОВНЯ: прямые члены комнаты Rk. Роли — по позиции члена.
-  function buildLevel(u, Rk, up) {
-    let m = 0;
-    for (let k = W.memHead[Rk]; k >= 0; k = W.memNext[k]) m++;
-    growL(m);
-    const T = W.stamp;
+  // Пересчёт рамки меняет её центр относительно текущего начала координат.
+  // В этой операции ни одно тело в комнате не едет вместе с её центром.
+  function reframe(u, w, r) {
+    if (u.cfg.reframeAfterStab === false || w.room[r] < 0) return false;
+    let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+    for (let k = w.head[r]; k >= 0; k = w.next[k]) {
+      if (w.role[k] === 2) continue;
+      const x = w.cx[k] + w.ox[k], y = w.cy[k] + w.oy[k];
+      left = Math.min(left, x - w.ex[k]); top = Math.min(top, y - w.ey[k]);
+      right = Math.max(right, x + w.ex[k]); bottom = Math.max(bottom, y + w.ey[k]);
+    }
+    if (left === Infinity) return false;
+    bounds(u, w.idx[r], left, top, right, bottom, frame);
+    const ex = Math.fround(frame[2]) / 2, ey = Math.fround(frame[3]) / 2;
+    const dx = frame[0] + frame[2] / 2 - w.cx[r], dy = frame[1] + frame[3] / 2 - w.cy[r];
+    const change = Math.max(Math.abs(ex - w.ex[r]), Math.abs(ey - w.ey[r]),
+      Math.abs(dx - w.ox[r]), Math.abs(dy - w.oy[r]));
+    w.ox[r] = dx; w.oy[r] = dy; w.ex[r] = ex; w.ey[r] = ey;
+    return change;
+  }
+  function parentOnly(i, j) { return this.family[i] !== this.family[j]; }
+  function passPins(i, j) {
+    return (this.role[i] === 1 && this.role[j] === 1 && !(this.prio[i] || this.prio[j])) ||
+           (this.strict && this.strict(i, j));
+  }
+  function buildLevel(u, w, r, up) {
+    const n = w.count[r], l = level(w, n);
+    if (!l.w || l.w.length < n) {
+      fields(l, Int32Array, 'w family');
+      fields(l, Float64Array, 'searchX searchY conflictX conflictY');
+    }
+    l.scale = scale(u, w.idx[r]);
+    l.strict = u.cfg.stab2PairScope === 'parent' ? parentOnly : null;
+    l.skipPair = l.strict;
     let j = 0;
-    for (let k = W.memHead[Rk]; k >= 0; k = W.memNext[k], j++) {
-      L.w[j] = k; W.lslot[k] = j;
-      L.cx[j] = L.x0[j] = W.cx[k]; L.cy[j] = L.y0[j] = W.cy[k];
-      L.ex[j] = W.ex[k]; L.ey[j] = W.ey[k]; L.tx[j] = W.tx[k]; L.ty[j] = W.ty[k];
-      L.isRoom[j] = W.isRoom[k]; L.hold[j] = W.hold[k]; L.junk[j] = W.junk[k]; L.prio[j] = W.prio[k];
-      let role;
-      if (W.role[k] === 2) role = 2;                       // мусор и узелки — для физики тела нет
-      else if (W.role[k] === 3) role = 3;                  // оторванная — препятствие на своём месте
-      else if (W.isRoom[k]) {
-        if (W.act[k] === T) {
-          if (up) role = 3;                                 // подъём: уже поставлена своими пинами
-          else { role = 1; levelTarget(u, k, _w2); L.tx[j] = _w2[0]; L.ty[j] = _w2[1]; }
-        } else role = 0;
-      } else role = W.role[k] === 1 ? 1 : 0;
-      L.role[j] = role;
-    }
-    L.n = m;
-    const Re = W.idx[Rk];
-    for (j = 0; j < m; j++) { const p = W.parent[L.w[j]]; L.parent[j] = (p >= 0 && W.room[p] === Re) ? W.lslot[p] : -1; }
-    for (j = 0; j < m; j++) { let d = 0, q = L.parent[j], g = 0; while (q >= 0 && g++ < 256) { d++; q = L.parent[q]; } L.key[j] = d * 1048576 + j; }
-    L.key.subarray(0, m).sort();
-    for (j = 0; j < m; j++) L.order[j] = L.key[j] % 1048576;   // родители раньше детей, устойчиво
-    L.kidHead.fill(-1, 0, m);
-    for (j = m - 1; j >= 0; j--) { const p = L.parent[j]; if (p < 0) { L.kidNext[j] = -1; continue; } L.kidNext[j] = L.kidHead[p]; L.kidHead[p] = j; }
-    if (m > ACC.maxN) ACC.maxN = m;
-  }
-
-  // ПАРЫ УРОВНЯ. Основной цикл: ведомые (пины и активные комнаты) проходят сквозь друг друга, кроме пары с приоритетным
-  // (stab2PinsPassPins). Финальный проход — сквозного прохода нет: у всех членов уровня равные права (решение автора, Р-1).
-  const _pass = (a, b) => L.role[a] === 1 && L.role[b] === 1 && !(L.prio[a] || L.prio[b]);
-  const _par = (a, b) => W.parent[L.w[a]] !== W.parent[L.w[b]];
-  const _passPar = (a, b) => _pass(a, b) || _par(a, b);
-  function setPairs(CFG, fin) {
-    const pass = !fin && CFG.stab2PinsPassPins !== false, par = CFG.stab2PairScope === 'parent';
-    L.skipPair = pass ? (par ? _passPar : _pass) : (par ? _par : null);
-  }
-
-  // перенос поддерева ВНУТРИ уровня (дерево по parentIdx среди членов комнаты); det — оторванные за родителем не едут
-  function translateL(j, dx, dy, det) {
-    const st = translateL._st || (translateL._st = new Int32Array(16384));
-    let sp = 0;
-    for (let c = L.kidHead[j]; c >= 0; c = L.kidNext[c]) st[sp++] = c;
-    let guard = 0;
-    while (sp > 0 && guard++ < 1e7) {
-      const v = st[--sp];
-      if (det && det[W.idx[L.w[v]]]) continue;
-      L.cx[v] += dx; L.cy[v] += dy;
-      for (let c2 = L.kidHead[v]; c2 >= 0 && sp < 16380; c2 = L.kidNext[c2]) st[sp++] = c2;
-    }
-  }
-
-  // ЦИКЛ УРОВНЯ — прежний внешний цикл на буфере уровня. fin — финальный проход: цель = где встали, лучшего слепка по мере нет
-  // (его задача — наложения, а не мера), стоп по «нет ни движения, ни толчков» или по бюджету stab2FinalOuter.
-  const OPTS_MAIN = { drivenPairSplit: true, stuckPushesDriven: true };
-  const OPTS_FIN = { drivenPairSplit: true, stuckPushesDriven: true, settleOnSplit: true };
-  // диагностика: наложения пар уровня по классам ролей (только при stab2DebugLevels)
-  function levelOverlaps() {
-    const n = L.n, o = {};
-    for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) {
-      if (L.role[a] === 2 || L.role[b] === 2) continue; if (L.skipPair && L.skipPair(a, b)) continue;
-      const ox = L.ex[a] + L.ex[b] - Math.abs(L.cx[a] - L.cx[b]), oy = L.ey[a] + L.ey[b] - Math.abs(L.cy[a] - L.cy[b]);
-      if (ox > 0.5 && oy > 0.5) { const k = Math.min(L.role[a], L.role[b]) + '' + Math.max(L.role[a], L.role[b]) + (L.isRoom[a] || L.isRoom[b] ? 'R' : ''); o[k] = (o[k] | 0) + 1; }
-    }
-    return o;
-  }
-  function runLevel(u, CFG, BP, fin) {
-    const n = L.n, det = u.detached, carry = CFG.stab2CarryKids !== false;
-    const opts = fin ? OPTS_FIN : OPTS_MAIN;
-    opts.drivenPairSplit = CFG.boxDrivenPairSplit !== false; opts.stuckPushesDriven = CFG.boxStuckPushesDriven !== false;
-    if (L.stuck) L.stuck.fill(0, 0, n);          // Б-8: метки «влип» — на входе каждого уровня
-    const OUTER = fin ? (CFG.stab2FinalOuter == null ? 64 : +CFG.stab2FinalOuter) : (CFG.stab2Outer || 256);   // 0 — финального прохода нет (стенд)
-    const K = CFG.stab2PlateauSteps || 16, EPS = CFG.stab2PlateauEps == null ? 0.5 : +CFG.stab2PlateauEps;
-    const IDEAL = CFG.stab2Ideal || 0.01;
-    let best = 0, ref = 0, refAt = 0, outer, why = 'бюджет';
-    // ДИАГНОСТИКА УРОВНЕЙ (cfg.stab2DebugLevels, по умолчанию выкл.): при выключенной — ни замеров, ни аллокаций
-    const DBG = CFG.stab2DebugLevels === true;
-    const mStart = DBG ? measureL() : 0, ov0 = DBG ? levelOverlaps() : null;
-    if (!fin) { best = ref = measureL(); L.bestX.set(L.cx.subarray(0, n)); L.bestY.set(L.cy.subarray(0, n)); }
-    for (outer = 1; outer <= OUTER; outer++) {
-      for (let j = 0; j < n; j++) { L.snapX[j] = L.cx[j]; L.snapY[j] = L.cy[j]; }
-      const r = BP.step(L, opts);
-      if (r.active > ACC.activeMax) ACC.activeMax = r.active;
-      ACC.iters += r.iters; ACC.pushes += r.journal.length; ACC.signFlips += r.signFlips;
-      if (r.rolled !== 'нет') ACC.rolled++;
-      if (DBG) { let sk = 0; if (L.stuck) for (let j = 0; j < n; j++) if (L.stuck[j]) sk++; (L._steps || (L._steps = [])).push(r.rolled + '/' + r.stop + '/вл' + sk + '/т' + r.journal.length + '/ит' + r.iters); }
-      // УТЕЧКА 2 (прежняя арифметика, индексы уровня): поддерево едет за сдвинувшейся нодой; удержанный узелок — на факт
-      if (carry) {
-        for (let z = 0; z < n; z++) {
-          const j = L.order[z];
-          if (L.isRoom[j] || L.junk[j]) continue;
-          if (L.hold[j]) { L.cx[j] = L.tx[j]; L.cy[j] = L.ty[j]; }
-          const dx = L.cx[j] - L.snapX[j], dy = L.cy[j] - L.snapY[j];
-          if (!dx && !dy) continue;
-          const p = L.parent[j], free = !!(det && det[W.idx[L.w[j]]]);
-          const pdx = p >= 0 && !free ? L.cx[p] - L.snapX[p] : 0, pdy = p >= 0 && !free ? L.cy[p] - L.snapY[p] : 0;
-          const ox = dx - pdx, oy = dy - pdy;
-          if (ox || oy) translateL(j, ox, oy, det);
-        }
-      } else { for (let j = 0; j < n; j++) if (L.hold[j]) { L.cx[j] = L.tx[j]; L.cy[j] = L.ty[j]; } }
-      if (fin) { if (r.advanced === 0 && r.journal.length === 0) { why = 'тихо'; break; } continue; }
-      const m = measureL();
-      if (m < best - 1e-12) { best = m; L.bestX.set(L.cx.subarray(0, n)); L.bestY.set(L.cy.subarray(0, n)); }
-      if (m <= IDEAL) { why = 'идеал'; break; }    // идеал: цели встали
-      if (r.advanced === 0 && r.journal.length === 0) { why = 'тихо'; break; }   // движения больше нет
-      if (best < ref - EPS) { ref = best; refAt = outer; }
-      else if (outer - refAt >= K) { ACC.plateau++; why = 'плато'; break; }   // ПЛАТО: K шагов лучшая мера не улучшилась на ε
-    }
-    const used = outer > OUTER ? OUTER : outer;
-    ACC.outer += used; if (fin) ACC.finalSteps += used;
-    if (!fin) { L.cx.set(L.bestX.subarray(0, n)); L.cy.set(L.bestY.subarray(0, n)); }
-    let stk = 0; if (L.stuck) for (let j = 0; j < n; j++) if (L.stuck[j]) stk++;
-    ACC.stuck += stk;
-    if (DBG) {   // диагностика стенда: что сделал каждый уровень (по умолчанию выкл.)
-      let dr = 0; for (let j = 0; j < n; j++) if (L.role[j] === 1) dr++;
-      (ACC.log || (ACC.log = [])).push({ комната: L.room, вверх: L.up, финал: fin, тел: n, ведомых: dr, шагов: used, выход: why, влипло: stk, мераДо: +mStart.toFixed(2), мераПосле: +measureL().toFixed(2), налож0: ov0, налож1: levelOverlaps(), шаги: L._steps ? L._steps.slice(0, 20).join(' ') : '' }); L._steps = null;
-    }
-  }
-
-  // РЕШЕНИЕ ОДНОЙ КОМНАТЫ: основной цикл → финальный проход → в W → нутро сдвинутых вложенных комнат едет с ними.
-  function solveLevel(u, CFG, BP, Rk, up) {
-    buildLevel(u, Rk, up);
-    L.room = W.idx[Rk]; L.up = up;
-    if (!L.n) return;
-    setPairs(CFG, false); runLevel(u, CFG, BP, false);
-    for (let j = 0; j < L.n; j++) if (L.role[j] === 1) { L.tx[j] = L.cx[j]; L.ty[j] = L.cy[j]; }
-    setPairs(CFG, true); runLevel(u, CFG, BP, true);
-    for (let j = 0; j < L.n; j++) {
-      const k = L.w[j];
-      W.cx[k] = L.cx[j]; W.cy[k] = L.cy[j];
-      W.lrole[k] = L.role[j]; W.lstuck[k] = (L.stuck && L.stuck[j]) ? 1 : 0;
-    }
-    // нутро вложенной комнаты в уровень не входит; его связь с уровнем — «едет со своей комнатой», перенос линейный
-    for (let j = 0; j < L.n; j++) {
-      if (!L.isRoom[j]) continue;
-      const dx = L.cx[j] - L.x0[j], dy = L.cy[j] - L.y0[j];
-      if (dx || dy) translateSubtree(L.w[j], dx, dy);
-    }
-    if (up) ACC.up++; else ACC.down++;
-  }
-
-  // ПРИБОР — у МИРА (u.stats.stab2), не у модуля (06.10.2026, движок-компонент): счётчики копятся между тактами.
-  function statsOf(u) {
-    return u.stats.stab2 || (u.stats.stab2 = { такты: 0, тел: 0, максГлубина: 0, невязкаСлот: 0, невязкаМир: 0, ктоСлот: -1, ктоМир: -1,
-                                               мераДо: 0, мераПосле: 0, пинов: 0, худшийПинДо: 0, худшийПинПосле: 0, ктоХудший: -1 });
-  }
-
-  function tick(u) {
-    const CFG = u.cfg, stats = statsOf(u);
-    u.check_target_scope();                      // писать цели можно только в своём скоупе
-
-    // МЕРА ДО второго такта — то есть СОСТОЯНИЕ ПОСЛЕ ПЕРВОГО. Именно с ним сравнивается
-    // результат (решение автора: «стало лучше — это результат второго такта относительно
-    // первого»), а не с идеалом и не с голым движком. Снимается В КОНЦЕ такта, в одном кадре:
-    // факт запечатлён, цели только что посчитаны — никаких 300 кадров жизни мира в этой величине нет.
-    // T0 · РАННИЙ ВЫХОД (реформа по уровням): нет ни одного пина — физике нечего держать. Эквивалентно прежнему пути
-    // (цикл не шёл, разборка писала только собственные сдвиги — их нет), но без сборки мира.
-    { let any = 0;
-      for (let i = 0; i < u.count; i++) if ((u.flags[i] & 1) && u.get_pin_weight(i) > 0) { any = 1; break; }
-      if (!any) { stats.такты++; stats.пустых = (stats.пустых | 0) + 1; stats.ведомых = 0; stats.внешних = 0; stats.мсТакта = 0; return true; } }
-
-    const m0 = measure(u);
-
-    gather(u);
-
-    let ws = 0, wsWho = -1, deep = 0;
-    const before = tick._b || (tick._b = { x: new Float64Array(0), y: new Float64Array(0) });
-    if (before.x.length < W.n) { before.x = new Float64Array(W.n + 256); before.y = new Float64Array(W.n + 256); }
-    for (let k = 0; k < W.n; k++) {
-      const i = W.idx[k];
-      before.x[k] = (W.parent[k] < 0) ? u.get_target_anchor_x(i) : u.get_target_slot_x(i);
-      before.y[k] = (W.parent[k] < 0) ? u.get_target_anchor_y(i) : u.get_target_slot_y(i);
-      if (W.depth[k] > deep) deep = W.depth[k];
-    }
-
-    // ── ВНЕШНИЙ ЦИКЛ · РАСТАЛКИВАНИЕ ──────────────────────────────────────
-    // Одна итерация = шаг ведомых → разводка сиблингов → содержимое едет за толкнутой
-    // группой → пересчёт коробок комнат СНИЗУ ВВЕРХ → мера и ЛУЧШИЙ СЛЕПОК.
-    // Порядок не произволен: мера, снятая до переноса или до пересчёта габаритов, описывает
-    // мир, которого нет. Лучший слепок покрывает ВСЕ тела буфера, а не только активные:
-    // иначе мир соберётся из двух разных моментов времени.
-    // Задача решения НЕ ИМЕЕТ в общем случае, поэтому бюджет — не аварийный обрыв, а бюджет
-    // поиска: на выходе отдаём ЛУЧШЕЕ виденное состояние, а не то, где остановились.
-    for (let k0 = 0; k0 < W.n; k0++) { W.origX[k0] = W.cx[k0]; W.origY[k0] = W.cy[k0]; }
-
-    const BP = window.Intergentum.graph.Boxes;
-    // Б-8 · ДЕФЕКТ 2 · МЕТКИ «ВЛИП» СНИМАЮТСЯ НА ВХОДЕ В КАЖДЫЙ ТАКТ.
-    //
-    // БЫЛО: не снимались вообще. `W` — постоянный буфер модуля, `W.stuck` создаётся один раз в
-    // box-physics и только растёт. Значит пин, влипший ОДИН раз, больше не тянулся НИКОГДА:
-    // step() пропускал его по `if (W.role[i] !== 1 || !sane(W,i) || W.stuck[i]) continue;`.
-    // Симптом автора «запинен, а уехал»: роль 1, мера его считает, HUD рисует белый тумблер —
-    // а физика его не касается. Замер: такты 412 · ведомых 13 · ВЛИПЛО 13 · откатов 0 (то есть
-    // в этом такте откатa не было вовсе, метки приехали из прошлых).
-    //
-    // Внутри ОДНОГО такта «выбывание окончательно» — решение автора и остаётся как есть.
-    // Между тактами — нет: «состав тянущихся пересчитывается каждую итерацию, потому что
-    // он доехал, а через 17 тактов снаружи его комнаты проплыла жирная нода».
-    //
-    // ЗАОДНО УМИРАЕТ ДЕФЕКТ 3: метка индексируется НОМЕРОМ В БУФЕРЕ, а состав сборки меняется при
-    // каждом рождении и смерти, поэтому устаревшая метка переезжала на постороннее тело. Обнуление
-    // на входе делает такой переезд невыразимым.
-    // РЕФОРМА ПО УРОВНЯМ: метки «влип» живут в буфере уровня и снимаются на входе каждого уровня (runLevel) — смысл Б-8 тот же.
-    const t0ms = (typeof performance !== 'undefined' && performance.now) ? performance.now() : 0;
-    let driven = 0, activeMax = 0, held = 0;
-    for (let k = 0; k < W.n; k++) { if (W.role[k] === 1) driven++; if (W.hold[k]) held++; }
-
-    let outer = 0, iters = 0, pushes = 0, signFlips = 0, stuckN = 0, rolled = 0, nActive = 0;
-    ACC.outer = ACC.iters = ACC.pushes = ACC.signFlips = ACC.rolled = ACC.stuck = ACC.activeMax = 0;
-    ACC.down = ACC.up = ACC.plateau = ACC.maxN = ACC.finalSteps = 0; ACC.log = null;
-    W.lrole.fill(-1, 0, W.n); W.lstuck.fill(0, 0, W.n);
-    if (BP && (driven > 0 || held > 0) && CFG.stab2Physics !== false) {   // П-4б: одни удержанные узелки — тоже такт
-      // коробки комнат — по содержимому до спуска (как прежний цикл пересчитывал на каждом шаге): целевая коробка укладчика
-      // отстаёт, если слоты двигали стабилизация и стравливание без перекладки, — по ней уровень видел ложные наложения
-      reframeRoomsInBuffer();
-      const T = markLevels();
-      nActive = AL.n;
-      // СПУСК — сверху вниз по вложенности: каждая активная комната решается со своими прямыми членами
-      for (let z = 0; z < AL.n; z++) solveLevel(u, CFG, BP, AL.k[z], false);
-      // ПОДЪЁМ (один проход, решение автора): коробка вложенной изменилась больше порога → перерешать уровень над ней
-      const TH = CFG.stab2AscentPx == null ? 1 : +CFG.stab2AscentPx;
-      const changed = (k) => Math.max(Math.abs(W.ex[k] - W.box0x[k]), Math.abs(W.ey[k] - W.box0y[k])) > TH;
-      for (let z = AL.n - 1; z >= 0; z--) reframeOne(AL.k[z]);              // глубокие раньше
-      for (let z = 0; z < AL.n; z++) { const q = AL.k[z]; if (W.room[q] >= 0 && changed(q)) W.chg[q] = T; }
-      for (let z = AL.n - 1; z >= 0; z--) {
-        const P = AL.k[z];
-        let need = false;
-        for (let k = W.memHead[P]; k >= 0; k = W.memNext[k]) if (W.isRoom[k] && W.chg[k] === T) { need = true; break; }
-        if (!need) continue;
-        solveLevel(u, CFG, BP, P, true);
-        reframeOne(P);
-        if (W.room[P] >= 0 && changed(P)) W.chg[P] = T;
+    for (let k = w.head[r]; k >= 0; k = w.next[k], j++) {
+      l.idx[j] = w.idx[k]; l.w[j] = k; w.lslot[k] = j;
+      const p = l.family[j] = w.parent[k];
+      l.parent[j] = p >= 0 && w.room[p] === r ? w.lslot[p] : -1;
+      l.cx[j] = l.x0[j] = w.cx[k] + w.ox[k]; l.cy[j] = l.y0[j] = w.cy[k] + w.oy[k];
+      l.ex[j] = w.ex[k]; l.ey[j] = w.ey[k];
+      l.hold[j] = w.hold[k]; l.prio[j] = w.prio[k];
+      let role = w.role[k], x = w.tx[k], y = w.ty[k];
+      if (w.isRoom[k] && role !== 2 && role !== 3) {
+        role = w.rigid[k] || (up && w.pinned[k]) ? 3 : w.pinned[k] ? 1 : 0;
+        const mass = w.weight[k];
+        x = l.cx[j] + (mass ? w.pullX[k] / mass : 0);
+        y = l.cy[j] + (mass ? w.pullY[k] / mass : 0);
       }
-      outer = ACC.outer; iters = ACC.iters; pushes = ACC.pushes; signFlips = ACC.signFlips;
-      stuckN = ACC.stuck; rolled = ACC.rolled; activeMax = ACC.activeMax;
-      // КОРОБКИ КОМНАТ В ДВИЖОК НЕ ПИШЕМ — только ЦЕНТРЫ (слоты/якоря). Размер не юрисдикция стабилизации.
+      l.tx[j] = l.refX[j] = x; l.ty[j] = l.refY[j] = y;
+      l.role[j] = role;
+      l.fixed[j] = role === 3 || w.rigid[k] || (u.flags[l.idx[j]] & U.F_FLOAT) ? 1 : 0;
     }
+    return l;
+  }
 
-    // ── ПОТОЛОК СДВИГА: НА ОДНУ ИТЕРАЦИЮ, А НЕ НА СУММУ ЗА ТАКТ (уточнение автора) ───────
-    // МОЯ ОШИБКА, СНЯТА: здесь стоял кламп СУММАРНОГО смещения цели за такт в 1/3 габарита тела.
-    // Автор уточнил: потолок нужен на ОДНУ итерацию микросдвига внутри физики; суммарно тело
-    // обязано доезжать до своего факта — в этом и смысл второго такта.
-    // Цена ошибки, поймана замером: кейс автора просел с «tool уехал 0.0px» до 89.3px, а
-    // расстояние между пинами разъехалось 139.4 → 228.2px — пин не мог догнать свой факт.
-    // ПОТОЛОК НА ИТЕРАЦИЮ УЖЕ СТОИТ в box-physics и СТРОЖЕ требуемого:
-    //     шаг = min(0.1 × габарит ведомого, 0.5 × меньший экстент соседа в заметённой полосе)
-    // то есть десятая габарита против трети. Поэтому суммарные 718px за такт — не рывок, а сумма
-    // многих микросдвигов: законный доезд цели к факту.
-    // Справка остаётся числом в статистике (максСдвигЦели), гейта на неё нет.
-    { let ms = 0;
-      for (let k = 0; k < W.n; k++) {
-        if (W.junk[k]) continue;
-        const dx = W.cx[k] - W.origX[k], dy = W.cy[k] - W.origY[k];
-        const d = Math.sqrt(dx * dx + dy * dy);
-        if (d > ms) ms = d;
+  // У поиска и у результата разные критерии. Поиск может подойти к пину
+  // через занятую область. Публиковать такой слепок поверх чистого нельзя.
+  function remember(l, s, initial) {
+    let d = 0, held = 0, correction = 0, changed = false, foreign = false;
+    for (let j = 0; j < l.n; j++) {
+      const dx = l.cx[j] - l.refX[j], dy = l.cy[j] - l.refY[j];
+      if (l.role[j] === 1) d += BP.length2D(dx, dy);
+      if (l.hold[j]) held += BP.length2D(dx, dy);
+      const p = l.parent[j];
+      if (p >= 0 && !l.fixed[j] && !l.hold[j]) {
+        correction += Math.abs(l.cx[j] - l.x0[j] - (l.cx[p] - l.x0[p])) +
+                      Math.abs(l.cy[j] - l.y0[j] - (l.cy[p] - l.y0[p]));
       }
-      stats.максСдвигЦели = ms; stats.клампов = 0; }
-
-    scatter(u);
-
-    for (let k = 0; k < W.n; k++) {
-      if (W.junk[k]) continue;
-      const i = W.idx[k];
-      const ax = (W.parent[k] < 0) ? u.get_target_anchor_x(i) : u.get_target_slot_x(i);
-      const ay = (W.parent[k] < 0) ? u.get_target_anchor_y(i) : u.get_target_slot_y(i);
-      const d = Math.max(Math.abs(ax - before.x[k]), Math.abs(ay - before.y[k]));
-      if (d > ws) { ws = d; wsWho = i; }
+      if (!initial && (l.cx[j] !== l.snapX[j] || l.cy[j] !== l.snapY[j])) changed = true;
+      if (initial) l.sourceContact[j] = l._contact[j];
+      else if (l._contact[j] && !l.sourceContact[j]) foreign = true;
     }
-    // Второе тождество, независимое от первого: пересобранная МИРОВАЯ цель обязана совпасть с той,
-    // что собрали до разборки. Проверять только слоты недостаточно — слоты могли сойтись, а
-    // цепочка собираться иначе.
-    // ТАКТ ТЕПЕРЬ ДВИГАЕТ ЦЕЛИ, поэтому тождество слотов больше не гейт, а СПРАВКА:
-    // «насколько сдвинулись цели за этот такт». Гейтом осталась только невязка МИРОВОЙ ЦЕЛИ:
-    // то, что разборка воспроизводит именно те мировые центры, которые посчитала физика.
-    let wm = 0, wmWho = -1;
-    for (let k = 0; k < W.n; k++) {
-      if (W.junk[k]) continue;
-      const i = W.idx[k];
-      M.localTargetToWorld(u, i, _w2);
-      const d = Math.max(Math.abs(_w2[0] - W.cx[k]), Math.abs(_w2[1] - W.cy[k]));
-      if (d > wm) { wm = d; wmWho = i; }
+    const q = quality(d, s.area, l.scale, l.weight);
+    if (!Number.isFinite(q + held + correction)) return false;
+    l.distance = d; l.moved = changed;
+    if (initial || q < l.searchQ || (q === l.searchQ && held < l.searchHeld)) {
+      l.searchQ = q; l.searchHeld = held;
+      copy(l, l.cx, l.cy, l.searchX, l.searchY);
     }
-
-    // ОДИН ГЛАВНЫЙ ГЕЙТ В САМОМ ТАКТЕ: мера НЕ ИМЕЕТ ПРАВА ВЫРАСТИ. Если выросла — такт
-    // усиливает тряску вместо того, чтобы её снижать, и его результат ОТКАТЫВАЕТСЯ целиком: лучше
-    // остаться с результатом первого такта, чем вернуть наружу более трясучий мир.
-    // Лучший слепок делает такой случай признаком БАГА, а не невезения со сценой.
-    const m1 = measure(u);
-    if (m1.сумма > m0.сумма + 1e-9) {
-      for (let z = 0; z < W.n; z++) {
-        const k = W.order[z];
-        if (W.junk[k]) continue;                 // П-4б: узелки откатываются вместе с нодами
-        const i = W.idx[k];
-        if (W.parent[k] < 0) u.set_target_anchor(i, before.x[k], before.y[k]);
-        else                 u.set_target_slot(i, before.x[k], before.y[k]);
+    // Поиск затора идёт по Q. Лучшее принимаемое положение ниже
+    // хранится независимо, с приоритетом минимальной площади.
+    if (s.overlapping && (q < l.conflictQ || (q === l.conflictQ && s.depth < l.conflictDepth))) {
+      l.conflictQ = q; l.conflictDepth = s.depth;
+      copy(l, l.cx, l.cy, l.conflictX, l.conflictY);
+    }
+    if (initial || (!foreign && (s.area < l.bestArea || (s.area === l.bestArea &&
+        (q < l.bestQ || (q === l.bestQ && (held < l.bestHeld ||
+          (held === l.bestHeld && correction < l.bestCorrection)))))))) {
+      l.bestArea = s.area; l.bestQ = q; l.bestHeld = held; l.bestCorrection = correction;
+      copy(l, l.cx, l.cy, l.bestX, l.bestY);
+    }
+    return true;
+  }
+  function note(st, r) {
+    st.активноеМножество = Math.max(st.активноеМножество, r.active);
+    st.итераций += r.iters; st.толчков += r.pushes; st.блокировок += r.locks;
+    st.знакНеверен += r.signFlips;
+    if (r.rolled !== 'нет') st.откатов++;
+  }
+  function runLevel(l, cfg, b, st, fin, max) {
+    const o = l.opts, plateau = BP.limit(cfg.stab2PlateauSteps, 16, 256);
+    const eps = Math.max(0, cfg.stab2PlateauEps), ideal = Math.max(0, cfg.stab2Ideal);
+    let ref = l.searchQ, noGain = 0;
+    o.settleOnSplit = fin;
+    l.stuck.fill(0, 0, l.n);
+    l.skipPair = !fin && cfg.stab2PinsPassPins ? passPins : l.strict;
+    for (let it = 0; it < max; it++) {
+      if (!BP.spend(b, 7 * l.n)) return 'budget';
+      copy(l, l.cx, l.cy, l.snapX, l.snapY);
+      const r = BP.step(l, o);
+      st.внешних++; if (fin) st.шаговФинал++;
+      note(st, r);
+      if (!r.complete) return r.stop;
+      // Полный шаг. После первичного переноса окончательная коррекция
+      // меняет относительные слоты в мире, в том числе у детей узелка.
+      const inherited = inherit(l, !fin && cfg.stab2CarryKids !== false);
+      let s = r;
+      if (inherited || l.skipPair !== l.strict) {
+        const previous = l.skipPair;
+        l.skipPair = l.strict;
+        s = BP.inspect(l, b);
+        l.skipPair = previous;
       }
-      stats.откатПоМере = (stats.откатПоМере | 0) + 1;
-      stats.мераПосле = m0.сумма;
-    } else stats.мераПосле = m1.сумма;
-    stats.такты++; stats.тел = W.n; stats.максГлубина = deep;
-    stats.невязкаСлот = ws; stats.ктоСлот = wsWho;
-    stats.невязкаМир = wm; stats.ктоМир = wmWho;
-    stats.мераДо = m0.сумма; stats.пинов = m1.пинов;
-    stats.худшийПинДо = m0.худший; stats.худшийПинПосле = m1.худший; stats.ктоХудший = m1.кто;
-    stats.внешних = outer; stats.итераций = iters; stats.толчков = pushes;
-    stats.знакНеверен = signFlips; stats.влипло = stuckN; stats.откатов = rolled;
-    stats.ведомых = driven; stats.сдвинулоСлот = ws;
-    stats.активноеМножество = activeMax;
-    stats.уровнейСпуск = ACC.down; stats.уровнейПодъём = ACC.up; stats.плато = ACC.plateau; stats.шаговВсего = ACC.outer;
-    stats.уровни = ACC.log; stats.шаговФинал = ACC.finalSteps; stats.телВУровнеМакс = ACC.maxN; stats.активныхКомнат = nActive;
-    { const t1 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : 0;
-      stats.мсТакта = t1 - t0ms;
-      if (stats.мсТакта > (stats.мсМакс || 0)) stats.мсМакс = stats.мсТакта; }
+      if (!s.complete) return s.stop;
+      if (!remember(l, s, false)) return 'geometry';
+      if (inherited) st.площадьПереноса = Math.max(st.площадьПереноса, s.area);
+      if (s.overlapping && (r.rolled !== 'нет' || !l.moved)) return 'blocked';
+      if (!s.overlapping && (fin || l.distance <= ideal)) return fin ? 'clear' : 'ideal';
+      if (!l.moved) return 'quiet';
+      if (l.searchQ < ref - eps) { ref = l.searchQ; noGain = 0; }
+      else if (++noGain >= plateau) { st.плато++; return 'plateau'; }
+    }
+    return 'limit';
+  }
+  function emergency(l, b, st, max) {
+    const o = l.opts;
+    o.emergency = true; o.settleOnSplit = false; o.axis = false;
+    l.skipPair = l.strict;
+    copy(l, l.conflictX, l.conflictY, l.cx, l.cy);
+    let area = Infinity, depth = Infinity;
+    for (let it = 0; it < max; it++) {
+      if (!BP.spend(b, 6 * l.n)) return 'budget';
+      copy(l, l.cx, l.cy, l.snapX, l.snapY);
+      const r = BP.step(l, o);
+      st.внешних++; st.шаговФинал++; st.аварийных++;
+      note(st, r);
+      if (!r.complete) return r.stop;
+      if (!remember(l, r, false)) return 'geometry';
+      if (!r.overlapping) return 'clear';
+      if (!r.moved || r.area > area || (r.area === area && r.depth >= depth)) {
+        if (o.axis || (!r.pushes && !l.bestArea)) return 'blocked';
+        o.axis = true;
+        if (l.bestArea) copy(l, l.bestX, l.bestY, l.cx, l.cy);
+        else copy(l, l.conflictX, l.conflictY, l.cx, l.cy);
+      }
+      area = r.area; depth = r.depth;
+    }
+    return 'limit';
+  }
+  function limited(why) {
+    return why === 'budget' || why === 'geometry' || why === 'cap' || why === 'pairs';
+  }
+  function solveLevel(u, w, r, up, b, st) {
+    const cfg = u.cfg, n = w.count[r];
+    if (!n) return true;
+    if (!BP.spend(b, 11 * n)) { st.причина = 'budget'; return false; }
+    const l = buildLevel(u, w, r, up);
+    configure(l, cfg, b);
+    l.weight = weight(cfg); l.conflictQ = Infinity;
+    const input = BP.inspect(l, b);
+    if (!input.complete || !remember(l, input, true)) { st.причина = input.complete ? 'geometry' : input.stop; return false; }
+    const start = input.area;
+    if (up) st.уровнейПодъём++; else st.уровнейСпуск++;
+    st.телВУровнеМакс = Math.max(st.телВУровнеМакс, n);
+    if (!input.overlapping && !l.distance && !l.bestHeld) return true;
+    const finalMax = BP.limit(cfg.stab2FinalOuter, 64);
+    const reserve = Math.min(BP.limit(cfg.stab2Emergency, 16, 64), finalMax);
+    const floor = b.floor;
+    b.floor = Math.max(floor, b.reserve);
+    let why = runLevel(l, cfg, b, st, false, BP.limit(cfg.stab2Outer, 256));
+    if (why !== 'blocked' && !limited(why) && (l.bestArea || l.bestHeld || l.searchQ < l.bestQ)) {
+      // При удержании узелков чистый вход — резерв. Сам перенос мог
+      // образовать конфликт при D=0, его ещё нужно разрешить.
+      const hold = l.bestHeld > 0 && l.conflictQ < Infinity;
+      copy(l, hold ? l.conflictX : l.searchX, hold ? l.conflictY : l.searchY, l.cx, l.cy);
+      copy(l, l.cx, l.cy, l.tx, l.ty);
+      why = runLevel(l, cfg, b, st, true, finalMax - reserve);
+    }
+    b.floor = floor;
+    if (l.conflictQ < Infinity && (l.bestArea || l.bestHeld || why === 'blocked') && reserve) {
+      why = emergency(l, b, st, reserve);
+    }
+    if (limited(why) || st.причина === 'empty' || l.bestArea) st.причина = why;
+    if (cfg.stab2DebugLevels && st.уровни.length < 64) {
+      st.уровни.push({ комната: w.idx[r], вверх: up, тел: n, выход: why, площадьДо: start,
+        площадьПосле: l.bestArea, оценка: l.bestQ });
+    }
+    // Уровень публикуется в W целиком. Зарезервировать все переносы комнат
+    // до первой записи. Поддерево в DFS непрерывно.
+    let moved = 0;
+    for (let j = 0; j < n; j++) {
+      const k = l.w[j];
+      if (w.isRoom[k] && (l.bestX[j] !== l.x0[j] || l.bestY[j] !== l.y0[j])) moved += w.end[k] - k - 1;
+    }
+    if (!BP.spend(b, moved)) { st.причина = 'budget'; return false; }
+    for (let j = 0; j < n; j++) {
+      const k = l.w[j], dx = l.bestX[j] - l.x0[j], dy = l.bestY[j] - l.y0[j];
+      w.lrole[k] = l.role[j]; w.lstuck[k] = l.stuck[j]; st.влипло += l.stuck[j];
+      if (!dx && !dy) continue;
+      w.cx[k] += dx; w.cy[k] += dy; w.moved = true;
+      if (!w.isRoom[k]) continue;
+      for (let c = k + 1; c < w.end[k]; c++) {
+        w.cx[c] += dx; w.cy[c] += dy;
+        if (w.isRoom[c]) { w.pullX[c] -= w.weight[c] * dx; w.pullY[c] -= w.weight[c] * dy; }
+      }
+    }
     return true;
   }
 
-  // ── РАМКА КОМНАТЫ В МИРОВЫХ (подэтап «ж») ─────────────────────────────────────────────
-  // Прямое указание автора: «не рассчитывать компенсации каких-то там дельт, а тупо считать рамку
-  // комнаты в мировых координатах и её присваивать. Все эти дельты обычно приводят к
-  // непредсказуемому поведению и багам».
-  //
-  // Поэтому существующую _updateRoomFrameFor внутри такта звать НЕЛЬЗЯ: она думает в локальных и,
-  // посчитав AABB, НОРМАЛИЗУЕТ слоты прямых детей (у корневой сдвигает на −lx, чтобы локальный нуль
-  // сел на левый-верх рамки). Для укладчика это безобидно — он и слоты ставит сам. Для второго
-  // такта это капкан: я растолкал ноды, позвал пересчёт, и он сдвинул всё содержимое ровно на ту
-  // величину, которую я минимизирую.
-  //
-  // Обход повторяет укладчиков ОДИН В ОДИН, иначе сравнивать нечего:
-  //   • только ЧЛЕНЫ комнаты (её прямые дети и их поддеревья), НЕ спускаясь внутрь вложенных комнат;
-  //   • AABB по КОРОБКАМ (габарит для укладчика), а не по рисуемому размеру;
-  //   • коробка тела ЛОГИЧЕСКАЯ → в мировые через ось РАЗМЕРА; коробка комнаты УЖЕ мировая;
-  //   • пады в масштабе СОДЕРЖИМОГО комнаты (вдвое мельче её собственного, если вложенная).
-  //
-  // РИСК, КОТОРЫЙ ЭТО СОЗДАЁТ, И ПРИБОР ПОД НЕГО: габарит рамки получает ВТОРОЙ ИСТОЧНИК —
-  // укладчик считает своей формулой, я своей. В проекте это отдельный класс беды (этаж Э6
-  // «габарит комнаты — один источник»), поэтому под сборку сразу поставлен прибор-тождество:
-  // на НЕПОДВИЖНОЙ сцене моя мировая рамка обязана совпасть с укладчиковой до 0.1px. Расходится —
-  // красный, и это не «допуск подкрутить», а признак того, что я считаю не то.
+  // Число, которое реально останется в Float32-слоте после изменения родителя.
+  // Округление происходит до последней проверки, без пробных записей в мир.
+  function project(u, w) {
+    for (let k = 0; k < w.n; k++) {
+      const i = w.idx[k], p = w.parent[k];
+      const px = p < 0 ? 0 : w.cx[p], py = p < 0 ? 0 : w.cy[p];
+      M.worldTargetToLocal(u, i, w.cx[k], w.cy[k], point, px, py);
+      w.slotX[k] = Math.fround(point[0]); w.slotY[k] = Math.fround(point[1]);
+      w.cx[k] = px + w.slotX[k]; w.cy[k] = py + w.slotY[k];
+      if (!Number.isFinite(w.cx[k]) || !Number.isFinite(w.cy[k])) return false;
+    }
+    return true;
+  }
+  function scatter(u, force) {
+    u.check_target_scope();
+    const w = u._stabWorld, st = statsOf(u);
+    if (!w || !project(u, w)) return false;
+    return publish(u, w, st, force);
+  }
+  function publish(u, w, st, force) {
+    for (let k = 0; k < w.n; k++) {
+      const i = w.idx[k], root = w.parent[k] < 0;
+      const x = w.slotX[k], y = w.slotY[k];
+      const dx = x - (root ? u.get_target_anchor_x(i) : u.get_target_slot_x(i));
+      const dy = y - (root ? u.get_target_anchor_y(i) : u.get_target_slot_y(i));
+      if (!dx && !dy && !force) continue;
+      if (root) u.set_target_anchor(i, x, y);
+      else u.set_target_slot(i, x, y);
+      st.записей++;
+      const delta = Math.max(Math.abs(dx), Math.abs(dy));
+      if (delta > st.невязкаСлот) { st.невязкаСлот = delta; st.ктоСлот = i; }
+    }
+    return true;
+  }
+  function measure(u) {
+    let sum = 0, worst = 0, who = -1, count = 0;
+    for (let i = 0; i < u.count; i++) {
+      if (!(u.flags[i] & 1) || !u.get_pin_weight(i) || u.is_bead(i) || u.cls[i] === ROOM) continue;
+      M.localTargetToWorld(u, i, point); M.getWorldPos(u, i, size);
+      const d = BP.length2D(point[0] - size[0], point[1] - size[1]);
+      sum += d; count++;
+      if (d > worst) { worst = d; who = i; }
+    }
+    return { сумма: sum, пинов: count, худший: worst, кто: who };
+  }
+  function evaluate(u, w, b, result, input) {
+    result.d = result.area = result.p = result.depth = result.worst = result.hold = 0;
+    result.who = result.a = result.b = -1;
+    result.foreign = false;
+    if (!BP.spend(b, w.n * 4)) return 'budget';
+    for (let k = 0; k < w.n; k++) {
+      if (!w.hold[k] && !(w.weight[k] && !w.isRoom[k])) continue;
+      const d = BP.length2D(w.cx[k] - w.tx[k], w.cy[k] - w.ty[k]);
+      if (w.hold[k]) result.hold += d;
+      else {
+        result.d += d;
+        if (d > result.worst) { result.worst = d; result.who = w.idx[k]; }
+      }
+    }
+    for (let z = w.nRooms - 1; z >= 0; z--) {
+      const r = w.rooms[z];
+      reframe(u, w, r);
+      if (!w.active[r] || w.count[r] < 1) continue;
+      const l = buildLevel(u, w, r, false), s = BP.inspect(l, b);
+      if (!s.complete) return s.stop;
+      result.area += s.area; result.p += s.area / l.scale;
+      if (s.depth > result.depth) {
+        result.depth = s.depth; result.a = l.idx[s.first]; result.b = l.idx[s.second];
+      }
+      for (let j = 0; j < l.n; j++) {
+        const k = l.w[j];
+        if (input) w.sourceContact[k] = l._contact[j];
+        else if (l._contact[j] && !w.sourceContact[k]) result.foreign = true;
+      }
+    }
+    result.q = result.d + weight(u.cfg) * result.p;
+    return Number.isFinite(result.q + result.hold) ? '' : 'geometry';
+  }
+  function statsOf(u) {
+    return u.stats.stab2 || (u.stats.stab2 = { такты: 0, откатПоМере: 0, пустых: 0, мсМакс: 0 });
+  }
+  function resetStats(u) {
+    const s = statsOf(u);
+    s.тел = s.карточек = s.узелков = s.комнат = s.пинов = s.удержано = s.ведомых = 0;
+    s.внешних = s.итераций = s.толчков = s.знакНеверен = s.влипло = s.откатов = s.блокировок = 0;
+    s.уровнейСпуск = s.уровнейПодъём = s.плато = s.активноеМножество = s.активныхКомнат = 0;
+    s.шаговФинал = s.аварийных = s.телВУровнеМакс = s.шаговВсего = s.максГлубина = 0;
+    s.записей = s.сдвинулоСлот = s.невязкаСлот = s.невязкаМир = s.максСдвигЦели = 0;
+    s.ктоСлот = s.ктоМир = s.ктоХудший = s.параА = s.параБ = -1;
+    s.мераДо = s.мераПосле = s.худшийПинДо = s.худшийПинПосле = 0;
+    s.площадьДо = s.площадьПосле = s.площадьПереноса = s.глубина = s.штраф = s.оценка = 0;
+    s.проверено = false; s.причина = 'empty'; s.выбор = 'input'; s.уровни = null;
+    s.мсТакта = s.посещений = s.сеток = s.проверок = s.крупных = s.пул = s.остаток = 0;
+    return s;
+  }
+  function solve(u, w, b, st) {
+    const cfg = u.cfg, before = w.before, after = w.after;
+    w.moved = false;
+    for (let z = 0; z < w.nRooms; z++) if (w.active[w.rooms[z]]) st.активныхКомнат++;
+    const fail = evaluate(u, w, b, before, true);
+    if (fail) { st.причина = fail; st.площадьДо = st.площадьПосле = null; return; }
+    st.мераДо = before.d; st.худшийПинДо = before.worst; st.площадьДо = before.area;
+    st.проверено = true;
+    // Зарезервировать последнюю проекцию и контроль. Исчерпание резерва
+    // при более плотном результате также безопасно: вход ещё не тронут.
+    const check = b.total - b.left + w.n * 4;
+    b.floor = Math.min(b.left, check);
+    let ok = true;
+    if (st.удержано || before.area || before.d) {
+      for (let z = 0; z < w.nRooms; z++) {
+        const r = w.rooms[z];
+        if (w.active[r] && !solveLevel(u, w, r, false, b, st)) { ok = false; break; }
+      }
+      // Один подъём. Даже малое изменение любой границы требует измерения.
+      for (let z = w.nRooms - 1; ok && z >= 0; z--) {
+        const r = w.rooms[z];
+        if (!w.active[r]) continue;
+        if (w.changed[r] && !solveLevel(u, w, r, true, b, st)) { ok = false; break; }
+        if (reframe(u, w, r)) w.changed[w.room[r]] = 1;
+      }
+    }
+    b.floor = 0;
+    let chosen = before;
+    if (w.moved) {
+      const incomplete = !project(u, w) ? 'geometry' : evaluate(u, w, b, after, false);
+      if (incomplete) st.причина = incomplete;
+      if (!incomplete && !after.foreign && (after.p < before.p ||
+          (after.p === before.p && (after.q < before.q || (after.q === before.q && after.hold <= before.hold))))) {
+        chosen = after; st.выбор = 'candidate';
+        publish(u, w, st, false);
+        // Слоты уже записаны. Их рабочие ленты теперь хранят прочитанные
+        // обратно мировые точки. Родитель проверяется один раз на всё поддерево.
+        for (let k = 0; k < w.n; k++) {
+          const i = w.idx[k], p = w.parent[k];
+          if (p < 0) M.localTargetToWorld(u, i, point);
+          else M.localTargetToWorld(u, i, point, w.slotX[p], w.slotY[p]);
+          w.slotX[k] = point[0]; w.slotY[k] = point[1];
+          const d = Math.max(Math.abs(point[0] - w.cx[k]), Math.abs(point[1] - w.cy[k]));
+          if (d > st.невязкаМир) { st.невязкаМир = d; st.ктоМир = i; }
+          st.максСдвигЦели = Math.max(st.максСдвигЦели, BP.length2D(w.cx[k] - w.origX[k], w.cy[k] - w.origY[k]));
+        }
+      } else {
+        st.откатПоМере++;
+        copy(w, w.origX, w.origY, w.cx, w.cy);
+        for (let z = w.nRooms - 1; z >= 0; z--) reframe(u, w, w.rooms[z]);
+      }
+    }
+    st.мераПосле = chosen.d; st.площадьПосле = chosen.area;
+    st.оценка = chosen.q; st.штраф = chosen.p * weight(cfg);
+    st.глубина = chosen.depth; st.параА = chosen.a; st.параБ = chosen.b;
+    st.худшийПинПосле = chosen.worst; st.ктоХудший = chosen.who;
+    if (st.причина === 'empty') st.причина = chosen.area ? 'residual' : 'clear';
+    if (chosen.area && (st.причина === 'quiet' || st.причина === 'ideal' || st.причина === 'clear')) st.причина = 'residual';
+  }
+  function tick(u, budget, laid) {
+    u.check_target_scope();
+    const t0 = performance.now(), st = budget ? statsOf(u) : resetStats(u), b = budget || BP.begin(u, u.cfg);
+    st.такты++;
+    if (u.cfg.stab2DebugLevels) st.уровни = [];
+    const w = gather(u, laid);
+    st.тел = w.n; st.карточек = w.cards; st.узелков = w.beads; st.комнат = w.nRooms;
+    st.пинов = st.ведомых = w.pins; st.удержано = w.held; st.максГлубина = w.maxDepth;
+    if (w.n && u.cfg.stab2Physics !== false) solve(u, w, b, st);
+    else st.пустых++;
+    st.посещений = b.total - b.left; st.остаток = b.left;
+    st.сеток = b.grids; st.проверок = b.scans; st.крупных = b.large; st.пул = b.maxPool;
+    st.сдвинулоСлот = st.невязкаСлот; st.шаговВсего = st.внешних;
+    st.мсТакта = performance.now() - t0; st.мсМакс = Math.max(st.мсМакс, st.мсТакта);
+    return true;
+  }
   function roomFrameWorld(u, r, out4) {
-    const CFG = u.cfg;
     const CLSR = Graph.Universe.CLS.ROOM;
     if (u.cls[r] !== CLSR) return null;
-    const ms = u.roomIdx[r] >= 0 ? u.rscale[r] * 0.5 : 1;
-    const FP = Graph.framePads(CFG);   // ориентация укладки (П-2)
-    const FL = FP.L * ms, FT = FP.T * ms, FR = FP.R * ms, FB = FP.B * ms;
     let minX = 0, minY = 0, maxX = 0, maxY = 0, has = 0;
-    const stack = roomFrameWorld._st || (roomFrameWorld._st = new Int32Array(4096));
+    const stack = u._frameStack && u._frameStack.length >= u.count ? u._frameStack : (u._frameStack = new Int32Array(u.cap));
     let sp = 0;
     for (let c = u.firstChild[r]; c >= 0; c = u.nextSibling[c]) stack[sp++] = c;
     let guard = 0;
-    while (sp > 0 && guard++ < 65536) {
+    while (sp > 0 && guard++ < u.count) {
       const v = stack[--sp];
       if (!(u.flags[v] & 1)) continue;
       const isRoom = u.cls[v] === CLSR;
@@ -830,28 +568,23 @@
       // вложенные комнаты, дети узелка в обход идут. То же правило, что у укладчика (_updateRoomFrameFor) и фактической
       // рамки. Было: охват ловил и парящих — слот 0 у парящей с родителем-комнатой = угол рамки, переподгонка его не
       // компенсирует, точка уезжает с углом → рамка росла ступенькой на каждой переподгонке (Д-33 §1.2).
-      if (isRoom || !(u.get_target_morph(v) < 0.5)) {
-        M.localTargetToWorld(u, v, _w2);
-        let bw = u.get_target_box_w(v), bh = u.get_target_box_h(v);
-        if (!isRoom) { M.localToWorldSize(u, v, bw, bh, _s2); bw = _s2[0]; bh = _s2[1]; }
-        const hx = bw / 2, hy = bh / 2;
-        if (!has) { minX = _w2[0] - hx; maxX = _w2[0] + hx; minY = _w2[1] - hy; maxY = _w2[1] + hy; has = 1; }
+      if (box(u, v, size) !== 2) {
+        M.localTargetToWorld(u, v, point);
+        const hx = size[0] / 2, hy = size[1] / 2;
+        if (!has) { minX = point[0] - hx; maxX = point[0] + hx; minY = point[1] - hy; maxY = point[1] + hy; has = 1; }
         else {
-          if (_w2[0] - hx < minX) minX = _w2[0] - hx;
-          if (_w2[0] + hx > maxX) maxX = _w2[0] + hx;
-          if (_w2[1] - hy < minY) minY = _w2[1] - hy;
-          if (_w2[1] + hy > maxY) maxY = _w2[1] + hy;
+          if (point[0] - hx < minX) minX = point[0] - hx;
+          if (point[0] + hx > maxX) maxX = point[0] + hx;
+          if (point[1] - hy < minY) minY = point[1] - hy;
+          if (point[1] + hy > maxY) maxY = point[1] + hy;
         }
       }
       if (isRoom) continue;                      // нутро вложенной комнаты — не члены этой
-      for (let cc = u.firstChild[v]; cc >= 0 && sp < 4090; cc = u.nextSibling[cc]) stack[sp++] = cc;
+      for (let cc = u.firstChild[v]; cc >= 0 && sp < stack.length; cc = u.nextSibling[cc]) stack[sp++] = cc;
     }
     if (!has) return null;
-    out4[0] = minX - FL; out4[1] = minY - FT;                    // левый-верх рамки в МИРОВЫХ
-    out4[2] = (maxX - minX) + FL + FR; out4[3] = (maxY - minY) + FT + FB;   // размер в МИРОВЫХ
-    return out4;
+    return bounds(u, r, minX, minY, maxX, maxY, out4);
   }
 
-  Graph.PhysStab2 = { gather: gather, scatter: scatter, tick: tick, statsOf: statsOf, world: W,
-                    roomFrameWorld: roomFrameWorld, measure: measure };
+  Graph.PhysStab2 = { gather, scatter, tick, statsOf, resetStats, roomFrameWorld, measure };
 })(window.Intergentum.graph);

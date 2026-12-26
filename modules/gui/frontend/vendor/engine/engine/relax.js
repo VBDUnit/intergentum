@@ -9,14 +9,13 @@
                 переложенных островов записались бы уже застабилизированные цели, и их напряжение молча
                 обнулилось бы.
      ТЯГА     — по ЗАПРОСУ (set_relax_request) пододвинуть мировую цель тела к мировой укладочной на долю f.
-                Само ничего не решает: ни камеры, ни времени, ни поля зрения здесь нет (решение автора —
-                решает демиург, которого ещё нет). Нет запросов → ни одной записи.
+                Запросы формирует Director. Без запросов нет обхода тел и записи целей.
 
    ЗАКОНЫ: вся кухня тяги — в МИРОВЫХ; доля — точкой назначения, не множителем шага; укладочные
-   пишет только снимок (и rebase); читает только тяга. Греп-признаки нарушения в тяге: slotDX, rscale, roomIdx
-   в арифметике сдвига.
+   пишет снимок, штатный сдвиг якорей и rebase. Начало и конец движения проверяются
+   в системе комнаты. На выходе публикуются только изменённые якоря и слоты.
 
-   ПОДЭТАП: снимок + прямая тяга. Физики ящиков и разводки корневых ещё нет (шаги 5–6).  */
+   Все предложения проходят проверку до публикации. Корневые комнаты разводит фаза 3.  */
 (function (Graph) {
   'use strict';
   if (Graph.__loaded_relax) { console.warn('[Intergentum] модуль relax: повторное исполнение подавлено (П-1)'); return; }
@@ -51,7 +50,7 @@
       }
       stats.снимковПолных++;
     } else {
-      const st = snapshot._st || (snapshot._st = new Int32Array(65536));
+      const st = u._layoutStack && u._layoutStack.length >= u.count ? u._layoutStack : (u._layoutStack = new Int32Array(u.cap));
       const isl = laid.islands;
       for (let z = 0; z < isl.length; z++) {
         const r = isl[z];
@@ -59,12 +58,12 @@
         let sp = 0;
         for (let c = u.firstChild[r]; c >= 0; c = u.nextSibling[c]) st[sp++] = c;
         let guard = 0;
-        while (sp > 0 && guard++ < 1e6) {
+        while (sp > 0 && guard++ < u.count) {
           const v = st[--sp];
           if (!(u.flags[v] & 1)) continue;
           u.set_layout_slot(v, u.get_target_slot_x(v), u.get_target_slot_y(v)); bodies++;
           if (u.cls[v] === CLSR) continue;                       // нутро вложенной — не члены этого острова
-          for (let cc = u.firstChild[v]; cc >= 0 && sp < 65530; cc = u.nextSibling[cc]) st[sp++] = cc;
+          for (let cc = u.firstChild[v]; cc >= 0 && sp < st.length; cc = u.nextSibling[cc]) st[sp++] = cc;
         }
       }
       if (laid.place) {
@@ -104,7 +103,7 @@
     if (p < 0 || !(u.flags[p] & 1)) { dx = u.get_target_anchor_x(i) - u.get_layout_anchor_x(i); dy = u.get_target_anchor_y(i) - u.get_layout_anchor_y(i); }
     else { dx = u.get_target_slot_x(i) - u.get_layout_slot_x(i); dy = u.get_target_slot_y(i) - u.get_layout_slot_y(i); }
     _a[0] = dx; _a[1] = dy;
-    return Math.sqrt(dx * dx + dy * dy);
+    return BP.length2D(dx, dy);
   }
   function measure(u, eps, filter) {
     eps = eps || 0;
@@ -127,7 +126,7 @@
       if (!(u.flags[i] & 1)) continue;
       if (filter && !filter(i)) continue;
       M.localTargetToWorld(u, i, _a); M.localLayoutToWorld(u, i, _b);
-      const d = Math.hypot(_a[0] - _b[0], _a[1] - _b[1]);
+      const d = BP.length2D(_a[0] - _b[0], _a[1] - _b[1]);
       if (d !== d) continue;
       n++; sum += d; if (d > eps) over++; if (d > worst) { worst = d; who = i; }
     }
@@ -141,281 +140,374 @@
   // Порядок: (а) множество ведомых; (б) физика ящиков в комнатах ведомых — корректирует точки назначения,
   // подвинутые соседи добавляются; (в) запись: слот = точка − место родителя (родитель уже там, где он сейчас).
   // Без физики (а)→(в) сводится к прямой записи слота: перевод «в мировые и обратно» тождественен.
-  const B = { cap: 0, idx: null, f: null, dX: null, dY: null, mark: null, n: 0 };   // dX/dY — СДВИГ слота (новый − текущий), плоские
-  function ensure(cap) {
-    if (B.cap >= cap) return;
-    const c = Math.max(cap, 1024);
-    B.idx = new Int32Array(c); B.f = new Float64Array(c);
-    B.dX = new Float64Array(c); B.dY = new Float64Array(c);
-    B.mark = new Uint8Array(c);
-    B.cap = c;
+  const BP = Graph.Boxes, R = Graph.RoomPhysics;
+  function resetStats(u) {
+    const s = statsOf(u);
+    s.запросов = s.ведомых = s.записей = s.физика = s.напряжениеВедомыхДо = s.ограниченоСкоростью = 0;
+    s.внешних = s.толчков = s.подвинутоСоседей = s.телВБуфере = s.влипло = s.отсечка = s.отложено = 0;
+    s.мераДо = s.мераПосле = s.компенсированоДетей = s.максШаг = s.комнат = 0;
+    s.разводкаСдвинуто = s.наложеноДо = s.наложеноПосле = s.площадьПосле = 0;
+    s.посещений = s.сеток = s.проверок = s.остаток = s.блокировок = s.откатов = 0;
+    s.причина = 'empty'; s.режим = 'idle'; s.проверено = false;
+    return s;
   }
-
-  // ── ФИЗИКА ЯЩИКОВ ДЛЯ ТЯГИ (семантика Б) ────────────────────────────────────────────
-  // В буфер — ТОЛЬКО комнаты, где есть ведомые, члены целиком (внутри комнаты толкаются все со всеми — Б-1;
-  // вложенная комната-член — один ящик). Решатель — box-physics.js без правок. Центр = мировая цель,
-  // полуэкстенты = мировая коробка (как stabilizer2.gather).
-  // РОЛИ: ведомый → 1 (цель = текущее место + свой сдвиг слота); пин без запроса / instant → 3 (упёртый);
-  // комната-член с ведомым внутри, сама не ведомый → 3; остальные → 0. Корневые комнаты — не участники (фаза 3).
-  // ПЕРЕНОС ЗА РОДИТЕЛЕМ: после каждого шага поддерево (по parentIdx) любого сдвинувшегося тела едет на его
-  // сдвиг — это и есть (Б) в буфере: дети ходят с родителем. Комнаты в буфере переносят членов тем же кодом:
-  // члены комнаты — поддерево её тела по parentIdx.
-  // РЕЗУЛЬТАТ: сдвиг слота тела = (его сдвиг в буфере) − (сдвиг его родителя в буфере). Тела, чей слот не
-  // изменился (ехали ровно с родителем), не пишутся.
-  const P = { n: 0, cap: 0, cx: null, cy: null, ex: null, ey: null, role: null, tx: null, ty: null, room: null, idx: null,
-              isRoom: null, snapX: null, snapY: null, bestX: null, bestY: null, origX: null, origY: null, slot: null, stuck: null,
-              kidHead: null, kidNext: null, order: null, depth: null };
-  function growP(cap) {
-    if (P.cap >= cap) return;
-    const c = Math.max(cap, 1024);
-    P.cx = new Float64Array(c); P.cy = new Float64Array(c); P.ex = new Float64Array(c); P.ey = new Float64Array(c);
-    P.tx = new Float64Array(c); P.ty = new Float64Array(c); P.role = new Int8Array(c); P.room = new Int32Array(c);
-    P.idx = new Int32Array(c); P.isRoom = new Uint8Array(c); P.depth = new Int32Array(c);
-    P.snapX = new Float64Array(c); P.snapY = new Float64Array(c); P.bestX = new Float64Array(c); P.bestY = new Float64Array(c);
-    P.origX = new Float64Array(c); P.origY = new Float64Array(c); P.slot = new Int32Array(c); P.stuck = new Int8Array(c);
-    P.kidHead = new Int32Array(c); P.kidNext = new Int32Array(c); P.order = new Int32Array(c);
-    P.junk = new Int8Array(c);   // П-4б: мусор отдельно от роли 2 («для физики тела нет»)
-    P.cap = c;
+  function workspace(u) {
+    let b = u._relaxWork;
+    if (!b || b.cap < u.count) {
+      const cap = BP.capacity(u.count), I = Int32Array, B = Uint8Array;
+      b = u._relaxWork = {
+        cap, n: 0, nr: 0, inside: 0, level: b && b.level,
+        idx: new I(cap), pos: new I(cap), slot: new I(cap), head: new I(cap),
+        next: new I(cap), rooms: new I(cap), count: new I(cap),
+        dx: new Float64Array(cap), dy: new Float64Array(cap),
+        touched: new B(cap), protected: new B(cap), written: new B(cap),
+        roots: { force: true, noRequest: r => !b.written[r] }
+      };
+    }
+    b.pos.fill(-1, 0, u.count); b.touched.fill(0, 0, u.count);
+    b.protected.fill(0, 0, u.count); b.written.fill(0, 0, u.count);
+    b.n = b.nr = b.inside = 0;
+    return b;
   }
-  P.skipPair = (a, b) => P.room[a] < 0 || P.room[b] < 0 || P.room[a] !== P.room[b];
-  // ═══ ТЕСТИРУЕМОЕ · ВЕДОМЫЙ ПИН ↔ ВЕДОМЫЙ ПИН — НЕ КОЛЛИЗИЯ ═══
-  // СИМПТОМ (director_check П-11): комната, все 6 нод крупные → запинены; после ресайза средней у всех собственное
-  // напряжение 32…356 px; Director при пане каждый кадр просит стравливание (ведомых 13) — записей 0, влипло 5,
-  // за 120 кадров ни одна не сдвинулась ни на пиксель.
-  // ПРИЧИНА: ведомые ящики едут к совместимым финишам (укладка — валидная раскладка), по дороге пересекаются →
-  // решатель: «два ведомых лоб в лоб — замок» → откат → влипание. Та же дыра, что закрыта в фазе 2
-  // (stabilizer2 «пин сквозь пин»). Отличие: шаг — доля пути, промежуточное пересечение возможно, но каждый кадр
-  // доля сокращает путь, и оба дойдут. Незапиненных соседей ведомые толкают как прежде.
-  // ПРАВКА: пара роль1↔роль1 исключена из кандидатов. ОТКАТ: CFG.relaxDrivenPassDriven = false.
-  {
-    const base = P.skipPair;
-    // флаг кладёт physics(u) из конфига своего мира перед решением (P — рабочий буфер вызова, не состояние)
-    P.skipPair = (a, b) => (P.passDriven && P.role[a] === 1 && P.role[b] === 1) || base(a, b);
+  function touch(b, r) {
+    if (b.touched[r]) return;
+    b.touched[r] = 1;
+    b.rooms[b.nr++] = r; b.head[r] = -1; b.count[r] = 0;
   }
-  function measureP() { let s = 0; for (let k = 0; k < P.n; k++) { if (P.role[k] !== 1) continue; s += Math.hypot(P.cx[k] - P.tx[k], P.cy[k] - P.ty[k]); } return s; }
-  // поддерево тела k в буфере (по parentIdx, через kidHead) сдвинуть на (dx,dy)
-  function translateKids(k, dx, dy) {
-    const st = translateKids._st || (translateKids._st = new Int32Array(65536));
-    let sp = 0;
-    for (let c = P.kidHead[k]; c >= 0; c = P.kidNext[c]) st[sp++] = c;
-    let g = 0;
-    while (sp > 0 && g++ < 1e6) { const v = st[--sp]; P.cx[v] += dx; P.cy[v] += dy; for (let c2 = P.kidHead[v]; c2 >= 0 && sp < 65530; c2 = P.kidNext[c2]) st[sp++] = c2; }
-  }
-
-  function physics(u, nDriven) {
-    const CFG = u.cfg, BP = window.Intergentum.graph.Boxes, CLSR = Graph.Universe.CLS.ROOM, stats = statsOf(u);
-    P.passDriven = CFG.relaxDrivenPassDriven !== false;
-    stats.физика = 0; stats.внешних = 0; stats.толчков = 0; stats.подвинутоСоседей = 0; stats.телВБуфере = 0; stats.влипло = 0; stats.мераДо = 0; stats.мераПосле = 0; stats.отсечка = 0;
-    if (!BP || CFG.relaxPhysics === false) return nDriven;
-    const mark = B.mark;
-    let drivenIn = 0;
-    for (let k = 0; k < nDriven; k++) { const r = u.roomIdx[B.idx[k]]; if (r >= 0 && (u.flags[r] & 1)) { drivenIn++; mark[r] |= 2; } }
-    if (!drivenIn) return nDriven;
-    if (drivenIn > (CFG.relaxPhysicsMaxDriven || 16)) { for (let i = 0; i < u.count; i++) mark[i] &= 1; stats.отсечка = drivenIn; return nDriven; }
-    growP(u.count);
-    const slot = P.slot; slot.fill(-1, 0, u.count);
-    let m = 0;
-    for (let i = 0; i < u.count; i++) {
-      if (!(u.flags[i] & 1)) continue;
-      const r = u.roomIdx[i];
-      if (r < 0 || !(mark[r] & 2)) continue;
-      const k = m++;
-      P.idx[k] = i; slot[i] = k; P.room[k] = r; P.isRoom[k] = u.cls[i] === CLSR ? 1 : 0;
-      M.localTargetToWorld(u, i, _a); P.cx[k] = _a[0]; P.cy[k] = _a[1];
-      let bw = u.get_target_box_w(i), bh = u.get_target_box_h(i);
-      if (P.isRoom[k]) { const ms = (u.rscale[i] > 0 ? u.rscale[i] : 1) * 0.5; const FP = Graph.framePads(CFG); bw += (FP.L + FP.R) * ms; bh += (FP.T + FP.B) * ms; }
-      else { M.localToWorldSize(u, i, bw, bh, _b); bw = _b[0]; bh = _b[1]; }
-      P.ex[k] = bw / 2; P.ey[k] = bh / 2;
-      P.role[k] = (P.cx[k] === P.cx[k] && P.cy[k] === P.cy[k] && P.ex[k] > 0 && P.ey[k] > 0) ? 0 : 2;
-      P.junk[k] = P.role[k] === 2 ? 1 : 0;
-      // УЗЕЛКИ ПРОЗРАЧНЫ: роль 2 — физика их не видит, перенос поддерева несёт, запись
-      // слота их пропускает. Ведомыми узелки не бывают (директор узелку пин и ставку не даёт, П14).
-      if (P.role[k] === 0 && !P.isRoom[k] && u.get_target_morph(i) < 0.5) P.role[k] = 2;
-      P.tx[k] = P.cx[k]; P.ty[k] = P.cy[k];
-      if (P.role[k] === 0 && (u.get_pin_weight(i) > 0 || u.instant_get_node_place(i))) P.role[k] = 3;
-    }
-    P.n = m; stats.телВБуфере = m;
-    // дерево по parentIdx внутри буфера (CSR) + порядок по глубине для переноса поддеревьев (родители раньше). П-4б: построено ДО ведомых — узелку нужен перенос детей
-    P.kidHead.fill(-1, 0, m);
-    for (let k = m - 1; k >= 0; k--) { const p = u.parentIdx[P.idx[k]]; const ps = p >= 0 ? slot[p] : -1; if (ps < 0) { P.kidNext[k] = -1; continue; } P.kidNext[k] = P.kidHead[ps]; P.kidHead[ps] = k; }
-    for (let k = 0; k < m; k++) { let d = 0, q = u.parentIdx[P.idx[k]], g = 0; while (q >= 0 && g++ < 256) { d++; q = u.parentIdx[q]; } P.depth[k] = d; }
-    const ord = []; for (let k = 0; k < m; k++) ord.push(k);
-    ord.sort((a, b) => (P.depth[a] - P.depth[b]) || (a - b));
-    // П-4б (разрешение автора 17.10.2026): стравливаемый УЗЕЛОК — без коллайдера, решение известно: встаёт на своё место сразу,
-    // его поддерево в буфере едет с ним (ведомые-потомки ниже считают цель уже от нового места). В физику не идёт (роль 2),
-    // его сдвиг слота B.dX — решение как есть (результат ниже роль 2 пропускает).
-    for (let k = 0; k < nDriven; k++) {
-      const s = slot[B.idx[k]];
-      if (s < 0 || P.junk[s] || P.role[s] !== 2) continue;
-      P.cx[s] += B.dX[k]; P.cy[s] += B.dY[k]; translateKids(s, B.dX[k], B.dY[k]);
-    }
-    // ведомые: цель = текущее место + свой сдвиг слота (Б)
-    for (let k = 0; k < nDriven; k++) {
-      const i = B.idx[k], s = slot[i];
-      if (s < 0 || P.role[s] === 2) continue;
-      P.role[s] = 1; P.tx[s] = P.cx[s] + B.dX[k]; P.ty[s] = P.cy[s] + B.dY[k];
-    }
-    // ПРИОРИТЕТНОЕ ТЕЛО (решение автора 05.10.2026): в стравливании тоже — его сосед-ведомый уступает.
-    if (!P.prio || P.prio.length < P.cx.length) P.prio = new Int8Array(P.cx.length);
-    P.prio.fill(0, 0, m);
-    { const pb = u.get_priority_body ? u.get_priority_body() : -1; if (pb >= 0 && slot[pb] >= 0) P.prio[slot[pb]] = 1; }
-    for (let k = 0; k < nDriven; k++) {                  // комнаты-предки ведомого (в буфере), сами не ведомые → упёртые
-      { const sb = slot[B.idx[k]]; if (sb >= 0 && P.role[sb] === 2 && !P.junk[sb]) continue; }   // П-4б: узелок без коллайдера комнату не держит
-      let r = u.roomIdx[B.idx[k]], g = 0;
-      while (r >= 0 && g++ < 32) { const s = slot[r]; if (s >= 0 && P.role[s] === 0) P.role[s] = 3; r = u.roomIdx[r]; }
-    }
-    for (let k = 0; k < m; k++) { P.origX[k] = P.cx[k]; P.origY[k] = P.cy[k]; }
-    P.stuck.fill(0, 0, m);
-    let best = measureP(); stats.мераДо = best;
-    P.bestX.set(P.cx.subarray(0, m)); P.bestY.set(P.cy.subarray(0, m));
-    const OUTER = CFG.relaxOuter || 64;
-    let outer = 0, pushes = 0;
-    for (outer = 1; outer <= OUTER; outer++) {
-      for (let k = 0; k < m; k++) { P.snapX[k] = P.cx[k]; P.snapY[k] = P.cy[k]; }
-      const r = BP.step(P, { settleOnSplit: true, drivenPairSplit: CFG.boxDrivenPairSplit !== false, stuckPushesDriven: CFG.boxStuckPushesDriven !== false });   // стравливание: цели промежуточные — столкнулись → цель шага = где развели (без этого качели)
-      pushes += r.journal.length;
-      // (Б) в буфере: сдвинулся — поддерево едет с ним. Родители раньше детей: у ребёнка его собственный сдвиг
-      // берётся ПОСЛЕ переноса за родителем (иначе перенос удвоится).
-      for (let z = 0; z < m; z++) {
-        const k = ord[z], dx = P.cx[k] - P.snapX[k], dy = P.cy[k] - P.snapY[k];
-        if (!dx && !dy) continue;
-        // сдвиг РОДИТЕЛЯ уже перенёс k (если родитель в буфере); собственный сдвиг k = полный − родительский
-        const p = u.parentIdx[P.idx[k]], ps = p >= 0 ? slot[p] : -1;
-        const pdx = ps >= 0 ? P.cx[ps] - P.snapX[ps] : 0, pdy = ps >= 0 ? P.cy[ps] - P.snapY[ps] : 0;
-        const ox = dx - pdx, oy = dy - pdy;
-        if (ox || oy) translateKids(k, ox, oy);
-      }
-      const mm = measureP();
-      if (mm < best - 1e-12) { best = mm; P.bestX.set(P.cx.subarray(0, m)); P.bestY.set(P.cy.subarray(0, m)); }
-      if (mm <= 1e-3) break;
-      if (r.advanced === 0 && r.journal.length === 0) break;
-    }
-    P.cx.set(P.bestX.subarray(0, m)); P.cy.set(P.bestY.subarray(0, m));
-    stats.физика = 1; stats.внешних = outer; stats.толчков = pushes; stats.мераПосле = best;
-    for (let k = 0; k < m; k++) if (P.stuck[k]) stats.влипло++;
-    // результат: сдвиг слота = свой сдвиг в буфере − сдвиг родителя в буфере
-    let n = nDriven;
-    for (let k = 0; k < m; k++) {
-      if (P.role[k] === 2) continue;
-      const i = P.idx[k], p = u.parentIdx[i], ps = p >= 0 ? slot[p] : -1;
-      const dx = (P.cx[k] - P.origX[k]) - (ps >= 0 ? P.cx[ps] - P.origX[ps] : 0);
-      const dy = (P.cy[k] - P.origY[k]) - (ps >= 0 ? P.cy[ps] - P.origY[ps] : 0);
-      if (mark[i] & 1) {                                   // ведомый: его сдвиг слота уточнён физикой
-        for (let q = 0; q < nDriven; q++) if (B.idx[q] === i) { B.dX[q] = dx; B.dY[q] = dy; break; }
-        continue;
-      }
-      if (Math.abs(dx) < 1e-9 && Math.abs(dy) < 1e-9) continue;   // ехал ровно с родителем или стоял — слот тот же
-      B.idx[n] = i; B.f[n] = 0; B.dX[n] = dx; B.dY[n] = dy; mark[i] |= 1; n++; stats.подвинутоСоседей++;
-    }
-    for (let i = 0; i < u.count; i++) mark[i] &= 1;
-    return n;
-  }
-
-  function tick(u, demiurge, dt) {
-    const stats = statsOf(u);
-    stats.кадры++;
-    const L = u.relaxList;
-    stats.запросов = L.length;
-    stats.ведомых = 0; stats.записей = 0; stats.физика = 0; stats.напряжениеВедомыхДо = 0; stats.ограниченоСкоростью = 0;
-    if (!L.length) return 0;
-    const CFG = u.cfg, EPS = CFG.relaxTensionEps || 0;
-    // ПОТОЛОК СКОРОСТИ. Вектор смещения цели за тик не длиннее relaxMaxSpeedPx·dt
-    // (мировые px/с × с), направление сохраняется. Без dt (старые стенды) или потолок 0 — не ограничиваем.
-    // Сдвиг считается в ЛОКАЛЬНЫХ тела (слот/якорь), потолок — в мировых: делим на масштаб цепочки тела.
-    const maxStepWorld = (dt > 0 && CFG.relaxMaxSpeedPx > 0) ? CFG.relaxMaxSpeedPx * dt : 0;
-    ensure(u.count);
-    const mark = B.mark; mark.fill(0, 0, u.count);
-    let n = 0;
-    // (а) ведомые: свой сдвиг слота (Б) → сдвиг на долю → потолок скорости
-    for (let k = 0; k < L.length; k++) {
-      const i = L[k];
-      if (!(u.flags[i] & 1) || mark[i]) continue;
+  function requests(u, b, st, dt) {
+    const cfg = u.cfg, list = u.relaxList;
+    const max = dt > 0 && cfg.relaxMaxSpeedPx > 0 ? cfg.relaxMaxSpeedPx * dt : 0;
+    for (let k = 0; k < list.length; k++) {
+      const i = list[k];
+      if (!(u.flags[i] & 1) || b.pos[i] >= 0 || u.detached[i] || u.instant_get_node_place(i)) continue;
       const f = u.get_relax_request(i);
       if (!(f > 0)) continue;
-      if (u.detached && u.detached[i]) continue;              // оторванная: её цель не тянет никто
-      if (u.instant_get_node_place(i)) continue;            // под ручным местом — не трогаем
-      const d = ownTension(u, i);                           // _a = (слот − укладочный слот)
-      if (!(d === d) || d <= EPS) continue;
-      stats.напряжениеВедомыхДо += d;
-      let dx = -_a[0] * f, dy = -_a[1] * f;
-      if (maxStepWorld > 0) {
-        const sc = M.getWorldScale(u, i) || 1, maxLocal = maxStepWorld / sc, len = Math.sqrt(dx * dx + dy * dy);
-        if (len > maxLocal) { const q = maxLocal / len; dx *= q; dy *= q; stats.ограниченоСкоростью++; }
-      }
-      B.idx[n] = i; B.f[n] = f; B.dX[n] = dx; B.dY[n] = dy;
-      mark[i] = 1; n++;
+      const d = ownTension(u, i);
+      if (!Number.isFinite(d) || d <= cfg.relaxTensionEps) continue;
+      let fraction = f;
+      if (max && d * f > max) { fraction = max / d; st.ограниченоСкоростью++; }
+      const j = b.n++;
+      b.idx[j] = i; b.pos[i] = j; b.dx[j] = -_a[0] * fraction; b.dy[j] = -_a[1] * fraction;
+      st.напряжениеВедомыхДо += d;
+      const r = u.roomIdx[i];
+      if (r >= 0 && (u.flags[r] & 1)) { touch(b, r); b.inside++; }
+      else if (u.cls[i] === Graph.Universe.CLS.ROOM) touch(b, i);
     }
-    const nDriven = n;
-    stats.ведомых = nDriven;
-    if (!nDriven) { u.clear_relax_requests(); return 0; }
-    // (б) физика (при ведомых ≤ N) — уточняет сдвиги ведомых, добавляет подвинутых соседей
-    n = physics(u, nDriven);
-    // (в) запись: слот/якорь += сдвиг. Порядок не важен — сдвиг уже относительный (Б).
-    let written = 0, compensated = 0, maxStep = 0;
-    for (let k = 0; k < n; k++) {
-      const i = B.idx[k], dx = B.dX[k], dy = B.dY[k];
-      if (!dx && !dy) continue;
-      { const sc = M.getWorldScale(u, i) || 1, st = Math.sqrt(dx * dx + dy * dy) * sc; if (st > maxStep) maxStep = st; }   // мировой шаг (для порога пересчёта рамок)
-      const p = u.parentIdx[i];
-      if (p < 0 || !(u.flags[p] & 1)) u.set_target_anchor(i, u.get_target_anchor_x(i) + dx, u.get_target_anchor_y(i) + dy);
-      else u.set_target_slot(i, u.get_target_slot_x(i) + dx, u.get_target_slot_y(i) + dy);
-      if (u.wake) u.wake(i);
-      written++;
-      // ═══════════════════════════════════════════════════════════════════════════════════════════════════════
-      // КОМПЕНСАЦИЯ ЗАПИНЕННЫМ ДЕТЯМ СДВИНУТОГО ТЕЛА (решение автора 05.10.2026)
-      // ═══════════════════════════════════════════════════════════════════════════════════════════════════════
-      // ЧТО ЭТО. Слот ребёнка хранится ОТНОСИТЕЛЬНО родителя (закон укладки). Когда стравливание двигает родителя
-      // на (dx, dy) к его укладке, ВСЕ его потомки едут в мире на столько же — бесплатно, по построению. Для
-      // незапиненных потомков это правильно: их укладка относительна родителю, они едут вместе с ней. Для
-      // ЗАПИНЕННОГО потомка это неверно: пин означает «стою в мире, где стоял», а не «стою относительно родителя».
-      //
-      // СИМПТОМ (Canvas, автор): увеличил тул в sandbox до 810 px и отпустил. Укладчик положил корень комнаты по
-      // центру высокой комнаты (укладочный слот 402), фаза 1 удержала корень-пин на 93 → у корня напряжение 309 вниз.
-      // Тул (приоритетный, крупный → Director его не стравливает) сидел на корне со слотом 322; корень мелкий →
-      // стравливается → каждый кадр едет вниз к 402 и ТАЩИТ ТУЛ ЗА СОБОЙ: цель тула 879 → 918 → 982 → 1068 при
-      // укладке 866 — ОТ укладки, при стоящей камере. Факт-рамка sandbox росла вниз и накрывала review на 177 px,
-      // хотя по целям наложения не было. Фаза 2 чинит такое только в кадре перекладки; между перекладками — некому.
-      //
-      // КАК. Сразу после записи сдвига родителя — каждому его ПРЯМОМУ ребёнку-пину слот −= (dx, dy): мировая
-      // позиция пина не меняется. Его собственное напряжение при этом честно растёт на величину сдвига родителя
-      // (укладка пина относительна родителю и тоже уехала) — и будет стравлено ЕГО СОБСТВЕННЫМ запросом, когда
-      // Director его выдаст (камера двинулась / нода стала мельче). Тот же приём, что в reframe_rooms_after_stab:
-      // комната сдвинулась — слоты детей на −Δ, члены в мире на месте.
-      //
-      // ПОЧЕМУ ТОЛЬКО ПРЯМЫЕ ДЕТИ. Компенсация прямого ребёнка-пина автоматически удерживает всё его поддерево
-      // (оно относительно него). Незапиненный прямой ребёнок едет с родителем — и его поддерево тоже; если глубже
-      // есть пин, он получит компенсацию тогда, когда стравливание сдвинет ЕГО родителя (а не деда) — дед же сдвинул
-      // ребёнка, и это сдвиг «вместе с укладкой», законный.
-      //
-      // ПОЧЕМУ НЕ В ФИЗИКЕ (б) И НЕ ЧЕРЕЗ translateKids. Буфер физики работает в мировых и переносит поддерево за
-      // родителем как раз чтобы столкновения считались по актуальным местам — это про геометрию шага. Здесь же —
-      // про смысл записи: что означает «пин» при движении предка. Запись одна, читается в одном месте, ОТКАТ:
-      // CFG.relaxCompensatePinnedKids = false.
-      if (CFG.relaxCompensatePinnedKids !== false) {
-        for (let c = u.firstChild[i]; c >= 0; c = u.nextSibling[c]) {
-          if (!(u.flags[c] & 1) || !(u.get_pin_weight(c) > 0)) continue;
-          if (mark[c] & 1) continue;                        // ребёнок сам ведомый в этом кадре — его сдвиг уже посчитан физикой относительно родителя
-          u.set_target_slot(c, u.get_target_slot_x(c) - dx, u.get_target_slot_y(c) - dy);
-          if (u.wake) u.wake(c);
-          compensated++;
-        }
-      }
-    }
-    stats.записей = written; stats.компенсированоДетей = compensated; stats.максШаг = maxStep;
-    // РАЗВОДКА КОРНЕВЫХ ПОСЛЕ ТЯГИ. Опорная — корневая комната, которую тяга не трогала.
-    stats.разводкаСдвинуто = 0; stats.наложеноДо = 0; stats.наложеноПосле = 0;
-    if (written && demiurge && demiurge.stabilize_third_tact_rooms_calculation) {
-      const touched = B.mark;
-      demiurge.stabilize_third_tact_rooms_calculation(false, { force: true, noRequest: (r) => !touched[r] });
-      const s3 = u.stats.stab3;
-      if (s3 && s3.источник === 'relax') { stats.разводкаСдвинуто = s3.сдвинуто; stats.наложеноДо = s3.наложеноДо; stats.наложеноПосле = s3.наложеноПосле; stats.опорная = s3.опорная; }
-    }
-    u.clear_relax_requests();
-    return written;
+    st.ведомых = b.n;
   }
 
-  // ПРОБА ОДНОГО ТЕЛА для консоли (узелки — бусины без тултипа): Graph.Relax.probe(engine.universe, i).
-  // Скоуп чтения открывает сама — прибор. Мир передаётся явно: модуль не знает, какой движок «главный».
+  // Одна группировка на все комнаты. Распространяем защиту от подвижного
+  // содержимого вверх, не создавая физические буферы остальных уровней.
+  function group(u, b) {
+    const order = u.parentOrder();
+    for (let z = u._orderN - 1; z >= 0; z--) {
+      const i = order[z], r = u.roomIdx[i];
+      if (r < 0) continue;
+      if (b.protected[i] || b.pos[i] >= 0 || u.detached[i] || u.get_pin_weight(i) > 0 || u.instant_get_node_place(i))
+        b.protected[r] = 1;
+      if (!b.touched[r]) continue;
+      b.next[i] = b.head[r]; b.head[r] = i; b.count[r]++;
+    }
+  }
+
+  function prepare(u, b, r, work) {
+    const p = R.level(b, b.count[r]), cfg = u.cfg;
+    if (!p.group || p.group.length < p.n) {
+      R.fields(p, Int32Array, 'group');
+      R.fields(p, Uint8Array, 'blocked');
+    }
+    R.configure(p, cfg, work);
+    p.opts.settleOnSplit = true;
+    const pb = u.get_priority_body(), root = u.roomIdx[r] < 0 ? b.pos[r] : -1;
+    M.localTargetToWorld(u, r, _a);
+    p.rx = _a[0]; p.ry = _a[1];
+    p.mx = root < 0 ? 0 : Math.fround(p.rx + b.dx[root]) - p.rx;
+    p.my = root < 0 ? 0 : Math.fround(p.ry + b.dy[root]) - p.ry;
+    p.root = root;
+    let j = 0;
+    for (let i = b.head[r]; i >= 0; i = b.next[i], j++) {
+      const par = u.parentIdx[i], parent = par >= 0 && u.roomIdx[par] === r ? b.slot[par] : -1;
+      p.idx[j] = i; b.slot[i] = j; p.parent[j] = parent;
+      M.localTargetToWorld(u, i, _a, parent < 0 ? p.rx : p.x0[parent], parent < 0 ? p.ry : p.y0[parent]);
+      const x = p.x0[j] = p.snapX[j] = _a[0], y = p.y0[j] = p.snapY[j] = _a[1];
+      const skip = R.box(u, i, _b);
+      p.ex[j] = _b[0] * .5; p.ey[j] = _b[1] * .5;
+      const k = b.pos[i], pin = u.get_pin_weight(i) > 0 && k < 0;
+      const locked = u.detached[i] || u.instant_get_node_place(i) || b.protected[i];
+      const fixed = locked || (pin && cfg.relaxCompensatePinnedKids !== false);
+      p.role[j] = skip || (pin || locked ? 3 : k >= 0 ? 1 : 0);
+      p.prio[j] = i === pb ? 1 : 0; p.fixed[j] = fixed ? 1 : 0; p.hold[j] = 0;
+      const rootShift = (!fixed && parent < 0) || u.detached[i];
+      p.cx[j] = p.tx[j] = x + (k < 0 || locked ? 0 : b.dx[k]) + (rootShift ? p.mx : 0);
+      p.cy[j] = p.ty[j] = y + (k < 0 || locked ? 0 : b.dy[k]) + (rootShift ? p.my : 0);
+      // Зависимость перемещения передаётся по ветви до следующей компенсации.
+      const owner = !fixed && parent >= 0 ? p.group[parent] : -1;
+      p.group[j] = owner >= 0 ? owner : (k >= 0 || (rootShift && (p.mx || p.my))) ? j : -1;
+      p.blocked[j] = 0;
+    }
+    R.inherit(p, true);
+    R.copy(p, p.cx, p.cy, p.refX, p.refY);
+    p.skipPair = null;
+    return p;
+  }
+  // Доводим до представимого положения. При переносе вложенной комнаты
+  // её рамка уже включает поля. Движение за её границу требует проверки
+  // родителя, поэтому отдельно такую попытку не публикуем.
+  function project(u, r, p) {
+    const nested = u.roomIdx[r] >= 0, pads = Graph.framePads(u.cfg), scale = R.scale(u, r);
+    const ex = u.get_target_box_w(r) / 2, ey = u.get_target_box_h(r) / 2;
+    const left = p.rx - ex + pads.L * scale, right = p.rx + ex - pads.R * scale;
+    const top = p.ry - ey + pads.T * scale, bottom = p.ry + ey - pads.B * scale;
+    let changed = false;
+    for (let j = 0; j < p.n; j++) {
+      const parent = p.parent[j];
+      const px = parent < 0 ? p.rx + p.mx : p.cx[parent], py = parent < 0 ? p.ry + p.my : p.cy[parent];
+      const x = p.cx[j], y = p.cy[j];
+      M.worldTargetToLocal(u, p.idx[j], x, y, _a, px, py);
+      p.slotX[j] = Math.fround(_a[0]); p.slotY[j] = Math.fround(_a[1]);
+      p.cx[j] = px + p.slotX[j]; p.cy[j] = py + p.slotY[j];
+      if (!Number.isFinite(p.cx[j]) || !Number.isFinite(p.cy[j])) return -1;
+      if (p.cx[j] !== x || p.cy[j] !== y) changed = true;
+      if (nested && p.role[j] !== 2 &&
+          (p.cx[j] < Math.min(p.x0[j], left + p.ex[j]) - 1e-6 ||
+           p.cx[j] > Math.max(p.x0[j], right - p.ex[j]) + 1e-6 ||
+           p.cy[j] < Math.min(p.y0[j], top + p.ey[j]) - 1e-6 ||
+           p.cy[j] > Math.max(p.y0[j], bottom - p.ey[j]) + 1e-6)) return -1;
+    }
+    return changed ? 1 : 0;
+  }
+  function distance(p) {
+    let d = 0;
+    for (let j = 0; j < p.n; j++) if (p.role[j] === 1)
+      d += BP.length2D(p.cx[j] - p.refX[j], p.cy[j] - p.refY[j]);
+    return d;
+  }
+  function passDriven(a, b) { return this.role[a] === 1 && this.role[b] === 1; }
+
+  // Малое число ведомых. Первый шаг физики выполняется до наследования.
+  // Все последующие коррекции работают прямо с полученными мировыми
+  // местами, не прибавляя повторно движение предков.
+  function small(u, r, p, work, st, max) {
+    const cfg = u.cfg;
+    // Если прямоугольники по всей полосе движения свободны, полный
+    // шаг Boxes закончен за один поиск. Полоса включает исходную и
+    // округлённую конечную коробки, защиту потомков и перенос узелков.
+    if (!BP.spend(work, p.n * 4)) return 'budget';
+    if (project(u, r, p) >= 0) {
+      let d = 0;
+      for (let j = 0; j < p.n; j++) {
+        p.bestX[j] = p.ex[j]; p.bestY[j] = p.ey[j];
+        const dx = p.cx[j] - p.x0[j], dy = p.cy[j] - p.y0[j];
+        p.ex[j] += Math.abs(dx); p.ey[j] += Math.abs(dy);
+        if (p.role[j] === 1) d += BP.length2D(p.refX[j] - p.x0[j], p.refY[j] - p.y0[j]);
+      }
+      const sweep = BP.inspect(p, work);
+      R.copy(p, p.bestX, p.bestY, p.ex, p.ey);
+      if (!sweep.complete) return sweep.stop;
+      if (!sweep.overlapping) {
+        st.мераДо += d; st.мераПосле += distance(p);
+        return '';
+      }
+    }
+    R.copy(p, p.x0, p.y0, p.cx, p.cy);
+    const initial = distance(p);
+    let inputArea, area, best = initial, saved = false, rolled = false, stop = '';
+    st.мераДо += initial;
+    // Обычный шаг уже строит сетку входа. Отдельная проверка нужна
+    // только при экспериментальном пропуске пар на первом шаге.
+    if (cfg.relaxDrivenPassDriven) {
+      const start = BP.inspect(p, work);
+      if (!start.complete) return start.stop;
+      inputArea = area = start.area;
+      for (let j = 0; j < p.n; j++) p.sourceContact[j] = p._contact[j];
+    }
+    for (let it = 0; st.внешних < max; it++) {
+      if (!BP.spend(work, p.n * 7)) { stop = 'budget'; break; }
+      p.skipPair = !it && cfg.relaxDrivenPassDriven ? passDriven : null;
+      p.opts.inputContacts = !it && !p.skipPair ? p.sourceContact : null;
+      const res = BP.step(p, p.opts);
+      st.внешних++; st.толчков += res.pushes; st.блокировок += res.locks;
+      if (res.rolled !== 'нет') { rolled = true; st.откатов++; }
+      if (!res.complete) { stop = res.stop; break; }
+      let changed = false;
+      if (!it) {
+        if (!p.skipPair) inputArea = area = res.inputArea;
+        for (let j = 0; j < p.n; j++) {
+          if (p.role[j] === 2 || p.role[j] === 0 || (p.role[j] === 3 && !p.fixed[j])) {
+            p.cx[j] += p.tx[j] - p.x0[j]; p.cy[j] += p.ty[j] - p.y0[j];
+            if (p.tx[j] !== p.x0[j] || p.ty[j] !== p.y0[j]) changed = true;
+          }
+        }
+        changed = R.inherit(p, true) || changed || p.skipPair !== null;
+        p.skipPair = null;
+        // Точка назначения родителя уже учтена. Ведомый добирает лишь
+        // оставшуюся часть собственного шага. Разводку двух пинов не отменяем.
+        for (let j = 0; j < p.n; j++) if (p.role[j] === 1) {
+          const par = p.parent[j];
+          if (par >= 0 && !p.fixed[j]) {
+            p.tx[j] += p.cx[par] - p.x0[par]; p.ty[j] += p.cy[par] - p.y0[par];
+          }
+        }
+      }
+      const rounded = project(u, r, p);
+      if (rounded < 0) { stop = 'frame'; break; }
+      const s = changed || rounded ? BP.inspect(p, work) : res;
+      if (!s.complete) { stop = s.stop; break; }
+      const d = distance(p);
+      let foreign = false;
+      if (s.overlapping) for (let j = 0; j < p.n; j++)
+        if (p._contact[j] && !p.sourceContact[j]) { foreign = true; break; }
+      if (!foreign && (s.area < area || s.area === area && (d < best || !saved && d === best))) {
+        area = s.area; best = d; saved = true;
+        R.copy(p, p.slotX, p.slotY, p.bestX, p.bestY);
+      }
+      if (!s.overlapping && (d < .001 || !res.moved || res.pushes)) break;
+      if (it && !res.moved) break;
+    }
+    // Откат Boxes может захватить дальние ветви той же комнаты.
+    // Держим исходное предложение отдельно от скорректированных точек
+    // тяги и проверяем комбинацию свободных движений общим проходом.
+    if (!stop && rolled && area === inputArea && best === initial && !p.mx && !p.my && work.left > 0) {
+      R.copy(p, p.refX, p.refY, p.cx, p.cy);
+      const reason = bulk(u, r, p, work, st);
+      st.мераПосле += reason ? initial : distance(p);
+      return reason;
+    }
+    st.мераПосле += best;
+    if (!saved) return stop || 'deferred';
+    if (stop && st.причина !== 'budget') st.причина = stop;
+    R.copy(p, p.bestX, p.bestY, p.slotX, p.slotY);
+    st.площадьПосле += area;
+    return '';
+  }
+
+  // Выше порога нет итерационной тяги. Сначала одно совместное
+  // предложение. При конфликте отзываем зависимые ветви и обязательно
+  // проверяем сочетание оставленных и отозванных движений.
+  function bulk(u, r, p, work, st) {
+    for (let pass = 0; pass <= p.n; pass++) {
+      if (!BP.spend(work, p.n * 3)) return 'budget';
+      if (project(u, r, p) < 0) return 'frame';
+      const s = BP.inspect(p, work);
+      if (!s.complete) return s.stop;
+      if (!s.overlapping) return '';
+      // Якорь и компенсации составляют одну группу.
+      if (p.mx || p.my) return 'root';
+      let moved = false;
+      for (let j = 0; j < p.n; j++) {
+        const owner = p.group[j];
+        if (p._contact[j] && owner >= 0 && !p.blocked[owner]) { p.blocked[owner] = 1; moved = true; }
+      }
+      if (!moved) {
+        // Остались только исходные, неподвижные пары.
+        st.площадьПосле += s.area;
+        return '';
+      }
+      for (let j = 0; j < p.n; j++) if (p.group[j] >= 0 && p.blocked[p.group[j]]) {
+        p.cx[j] = p.x0[j]; p.cy[j] = p.y0[j];
+      }
+    }
+    return 'limit';
+  }
+  function write(u, b, st, i, x, y, root) {
+    const dx = x - (root ? u.get_target_anchor_x(i) : u.get_target_slot_x(i));
+    const dy = y - (root ? u.get_target_anchor_y(i) : u.get_target_slot_y(i));
+    if (!dx && !dy) return;
+    if (root) u.set_target_anchor(i, x, y);
+    else u.set_target_slot(i, x, y);
+    u.wake(i); b.written[i] = 1; st.записей++;
+    st.максШаг = Math.max(st.максШаг, BP.length2D(dx, dy));
+    if (b.pos[i] < 0) {
+      if (u.get_pin_weight(i)) st.компенсированоДетей++;
+      else st.подвинутоСоседей++;
+    }
+  }
+  function applyRoom(u, b, r, work, st, fast, max) {
+    // Группы, не помещающиеся в оставшийся бюджет, не начинают публикацию.
+    if (!BP.spend(work, 12 * b.count[r] + 1)) return 'budget';
+    const p = prepare(u, b, r, work);
+    st.телВБуфере += p.n; st.комнат++;
+    const why = fast ? bulk(u, r, p, work, st) : small(u, r, p, work, st, max);
+    if (why) return why;
+    if (p.root >= 0) write(u, b, st, r, p.rx + p.mx, p.ry + p.my, true);
+    for (let j = 0; j < p.n; j++) {
+      const i = p.idx[j];
+      write(u, b, st, i, p.slotX[j], p.slotY[j], false);
+      if (p.stuck[j]) st.влипло++;
+      if (b.pos[i] >= 0 && !b.written[i]) st.отложено++;
+    }
+    return '';
+  }
+  function tick(u, demiurge, dt, budget) {
+    const st = budget ? statsOf(u) : resetStats(u);
+    st.кадры++;
+    st.запросов = u.relaxList.length;
+    if (!st.запросов) return 0;
+    u.check_target_scope(); u.check_layout_read_scope();
+    const b = workspace(u), cfg = u.cfg;
+    const work = budget || BP.begin(u, cfg), left = work.left, scans = work.scans, grids = work.grids;
+    try {
+      requests(u, b, st, dt);
+      if (!b.n) return 0;
+      const raw = cfg.relaxPhysics === false;
+      const fast = b.inside > BP.limit(cfg.relaxPhysicsMaxDriven, 16, 512);
+      const max = BP.limit(cfg.relaxOuter, 64);
+      st.режим = raw ? 'raw' : fast ? 'bulk' : 'physics';
+      st.отсечка = fast && !raw ? b.inside : 0;
+      st.физика = !raw && !fast && b.inside ? 1 : 0;
+      if (!raw && b.nr) {
+        group(u, b);
+        const first = u.relaxCursor >= 0 && u.gen[u.relaxCursor] === u.relaxGeneration
+          ? u.relaxCursor : -1;
+        let start = 0;
+        if (first >= 0) for (let k = 0; k < b.nr; k++) if (b.rooms[k] === first) { start = k; break; }
+        u.relaxCursor = -1;
+        st.проверено = true;
+        for (let k = 0; k < b.nr; k++) {
+          const r = b.rooms[(start + k) % b.nr];
+          const reason = !fast && st.внешних >= max ? 'limit' : applyRoom(u, b, r, work, st, fast, max);
+          if (!reason) continue;
+          if (st.причина !== 'budget') st.причина = reason;
+          st.проверено = false;
+          if ((reason === 'budget' || reason === 'limit') && u.relaxCursor < 0) {
+            // Следующая подача тех же запросов не должна голодать за первой комнатой.
+            const next = b.rooms[(start + (k || 1)) % b.nr];
+            u.relaxCursor = next; u.relaxGeneration = u.gen[next];
+          }
+          for (let i = b.head[r]; i >= 0; i = b.next[i]) if (b.pos[i] >= 0) st.отложено++;
+        }
+        if (st.проверено && st.причина === 'empty') st.причина = st.площадьПосле ? 'residual' : 'clear';
+      }
+      // Явное упорядочивание и тела вне комнат сохраняют штатную прямую тягу.
+      for (let j = 0; j < b.n; j++) {
+        const i = b.idx[j];
+        if (!raw && (u.roomIdx[i] >= 0 || b.touched[i])) continue;
+        const root = u.parentIdx[i] < 0;
+        write(u, b, st, i, Math.fround((root ? u.get_target_anchor_x(i) : u.get_target_slot_x(i)) + b.dx[j]),
+          Math.fround((root ? u.get_target_anchor_y(i) : u.get_target_slot_y(i)) + b.dy[j]), root);
+        if (raw && cfg.relaxCompensatePinnedKids !== false) {
+          for (let c = u.firstChild[i]; c >= 0; c = u.nextSibling[c]) {
+            if (!(u.flags[c] & 1) || !u.get_pin_weight(c) || b.pos[c] >= 0) continue;
+            write(u, b, st, c, Math.fround(u.get_target_slot_x(c) - b.dx[j]), Math.fround(u.get_target_slot_y(c) - b.dy[j]), false);
+          }
+        }
+      }
+      if (st.записей && demiurge && demiurge.stabilize_third_tact_rooms_calculation) {
+        demiurge.stabilize_third_tact_rooms_calculation(false, b.roots);
+        const s3 = u.stats.stab3;
+        if (s3 && s3.источник === 'relax') {
+          st.разводкаСдвинуто = s3.сдвинуто; st.наложеноДо = s3.наложеноДо;
+          st.наложеноПосле = s3.наложеноПосле; st.опорная = s3.опорная;
+        }
+      }
+      return st.записей;
+    } finally {
+      u.clear_relax_requests();
+      st.посещений = left - work.left; st.остаток = work.left;
+      st.проверок = work.scans - scans; st.сеток = work.grids - grids;
+    }
+  }
+
   function probe(u, i) {
     if (!u) return null;
     const S = u.scope; S.layoutRead++;
@@ -423,10 +515,10 @@
     try { own = ownTension(u, i); M.localTargetToWorld(u, i, _a); M.localLayoutToWorld(u, i, _b); absA = _a.slice(); absB = _b.slice(); } finally { S.layoutRead--; }
     const kids = []; for (let c = u.firstChild[i]; c >= 0; c = u.nextSibling[c]) kids.push(c);
     return { тело: i, цель: absA.map(v => +v.toFixed(2)), укладка: absB.map(v => +v.toFixed(2)),
-             напряжениеСвоё: +own.toFixed(3), напряжениеАбс: +Math.hypot(absA[0] - absB[0], absA[1] - absB[1]).toFixed(3),
+             напряжениеСвоё: +own.toFixed(3), напряжениеАбс: +BP.length2D(absA[0] - absB[0], absA[1] - absB[1]).toFixed(3),
              пин: u.get_pin_weight(i), запрос: u.get_relax_request(i),
              узелок: u.get_target_morph(i) < 0.5, комната: u.cls[i] === Graph.Universe.CLS.ROOM, родитель: u.parentIdx[i], вКомнате: u.roomIdx[i], дети: kids };
   }
 
-  Graph.Relax = { snapshot: snapshot, shiftLayoutAnchor: shiftLayoutAnchor, measure: measure, measureAbs: measureAbs, ownTension: ownTension, tick: tick, probe: probe, statsOf: statsOf };
+  Graph.Relax = { snapshot: snapshot, shiftLayoutAnchor: shiftLayoutAnchor, measure: measure, measureAbs: measureAbs, ownTension: ownTension, tick: tick, probe: probe, statsOf, resetStats };
 })(window.Intergentum.graph);

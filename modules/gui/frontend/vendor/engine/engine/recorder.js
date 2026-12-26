@@ -191,7 +191,7 @@
   // тянули), итог x,y, мешают[[объект, роль, комната?, пересечение w×h]]]; мешают — тела буфера, чьи коробки (комната —
   // с отступами рамки) пересекают коридор от итога до факта шириной коробки ведомого. Свои предки не считаются.
   Recorder.prototype._s2 = function (u) {
-    const W = Graph.PhysStab2.world; if (!W || !W.n) return;
+    const W = u._stabWorld; if (!W || !W.n) return;
     // реформа по уровням: роль и влип — из буфера уровня (W.lrole, W.lstuck); тело вне решённых уровней — роль сборки
     const RL = (q) => (W.lrole && W.lrole[q] >= 0) ? W.lrole[q] : W.role[q];
     const st = u.stats.stab2 || {};
@@ -201,17 +201,18 @@
       if (RL(k) !== 1 && !moved) continue;
       const anc = new Set(); for (let p = u.parentIdx[i]; p >= 0; p = u.parentIdx[p]) anc.add(p);
       for (let r = u.roomIdx[i]; r >= 0; r = u.roomIdx[r]) anc.add(r);
-      const x0 = Math.min(W.cx[k], W.tx[k]) - W.ex[k], x1 = Math.max(W.cx[k], W.tx[k]) + W.ex[k];
-      const y0 = Math.min(W.cy[k], W.ty[k]) - W.ey[k], y1 = Math.max(W.cy[k], W.ty[k]) + W.ey[k];
+      const fact = Graph.math.getWorldPos(u, i, this._s2point || (this._s2point = [0, 0]));
+      const x0 = Math.min(W.cx[k], fact[0]) - W.ex[k], x1 = Math.max(W.cx[k], fact[0]) + W.ex[k];
+      const y0 = Math.min(W.cy[k], fact[1]) - W.ey[k], y1 = Math.max(W.cy[k], fact[1]) + W.ey[k];
       const blk = [];
       for (let q = 0; q < W.n && blk.length < 8; q++) {
         if (q === k || RL(q) === 2) continue;
         const j = W.idx[q]; if (anc.has(j)) continue;
-        const hx = W.ex[q] + (W.framePadW ? W.framePadW[q] / 2 : 0), hy = W.ey[q] + (W.framePadH ? W.framePadH[q] / 2 : 0);
-        const ix = Math.min(x1, W.cx[q] + hx) - Math.max(x0, W.cx[q] - hx), iy = Math.min(y1, W.cy[q] + hy) - Math.max(y0, W.cy[q] - hy);
+        const hx = W.ex[q], hy = W.ey[q], x = W.cx[q] + W.ox[q], y = W.cy[q] + W.oy[q];
+        const ix = Math.min(x1, x + hx) - Math.max(x0, x - hx), iy = Math.min(y1, y + hy) - Math.max(y0, y - hy);
         if (ix > 0.5 && iy > 0.5) blk.push([this._obj(j), RL(q), W.isRoom[q], r1(ix), r1(iy)]);
       }
-      this._s2buf.push([this._obj(i), RL(k), W.lstuck ? W.lstuck[k] | 0 : (W.stuck ? W.stuck[k] | 0 : 0), r1(W.origX[k]), r1(W.origY[k]), r1(W.tx[k]), r1(W.ty[k]), r1(W.cx[k]), r1(W.cy[k]), blk]);
+      this._s2buf.push([this._obj(i), RL(k), W.lstuck ? W.lstuck[k] | 0 : (W.stuck ? W.stuck[k] | 0 : 0), r1(W.origX[k]), r1(W.origY[k]), r1(fact[0]), r1(fact[1]), r1(W.cx[k]), r1(W.cy[k]), blk]);
     }
     this._s2st = [st.такты | 0, st.пинов | 0, +(st.мераДо || 0).toFixed(1), +(st.мераПосле || 0).toFixed(1)];
   };

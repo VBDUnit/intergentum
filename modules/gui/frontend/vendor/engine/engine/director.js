@@ -331,12 +331,17 @@
     P.stuck.fill(0, 0, P.n);
     const snapX = P._snapX && P._snapX.length >= P.n ? P._snapX : (P._snapX = new Float64Array(P.cx.length));
     const snapY = P._snapY && P._snapY.length >= P.n ? P._snapY : (P._snapY = new Float64Array(P.cx.length));
-    snapX.set(P.cx.subarray(0, P.n)); snapY.set(P.cy.subarray(0, P.n));
-    const OUTER = CFG.gesturePhysOuter || 32;
-    let it;
-    for (it = 0; it < OUTER; it++) {
-      const r = BP.step(P, { drivenPairSplit: CFG.boxDrivenPairSplit !== false, stuckPushesDriven: CFG.boxStuckPushesDriven !== false });
-      if (r.journal.length === 0) break;
+    for (let k = 0; k < P.n; k++) { snapX[k] = P.cx[k]; snapY[k] = P.cy[k]; }
+    const opts = P._gestureOpts || (P._gestureOpts = {});
+    opts.budget = BP.begin(P, CFG);
+    opts.drivenPairSplit = CFG.boxDrivenPairSplit !== false;
+    opts.stuckPushesDriven = CFG.boxStuckPushesDriven !== false;
+    const outer = BP.limit(CFG.gesturePhysOuter, 32);
+    let it = 0;
+    while (it < outer) {
+      it++;
+      const r = BP.step(P, opts);
+      if (!r.complete || !r.moved || !r.overlapping) break;
     }
     // ресайзнутая — роль 3, её движок не трогает; но откат мог вернуть снимок — вернём курсорную коробку
     P.cx[k0] = cx; P.cy[k0] = cy;

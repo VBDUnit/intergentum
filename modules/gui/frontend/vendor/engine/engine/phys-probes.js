@@ -53,11 +53,20 @@
 
   // ─────────────────── ЦЕЛЕВОЙ МИРОВОЙ ПРЯМОУГОЛЬНИК ───────────────────
   // out4 = [left, top, right, bottom]. Возвращает false, если тело не имеет геометрии.
-  function targetRect(u, i, out4) {
+  function targetRect(u, i, out4, physical = false) {
     if (!(u.flags[i] & F_ALIVE)) return false;
     const CLSR = Graph.Universe.CLS.ROOM;
     const t2 = u._prRect || (u._prRect = [0, 0]);
     Graph.math.localTargetToWorld(u, i, t2);
+    if (physical) {
+      const wh = u._prBox || (u._prBox = [0, 0]);
+      if (Graph.RoomPhysics.box(u, i, wh) === 2) return false;
+      const root = u.cls[i] === CLSR && u.roomIdx[i] < 0;
+      out4[0] = t2[0] - (root ? 0 : wh[0] / 2);
+      out4[1] = t2[1] - (root ? 0 : wh[1] / 2);
+      out4[2] = out4[0] + wh[0]; out4[3] = out4[1] + wh[1];
+      return true;
+    }
     if (u.cls[i] === CLSR) {
       // КОМНАТА: позиция + frameL, размер как есть (коробка плоская)
       const lx = t2[0] + u.get_target_frame_lx(i), ly = t2[1] + u.get_target_frame_ly(i);
@@ -84,17 +93,17 @@
   function overlaps(u, opt) {
     opt = opt || {};
     const onlyPins = !!opt.onlyPins;
-    const eps = opt.eps != null ? opt.eps : 0.01;   // касание пересечением не считается
+    const eps = opt.eps != null ? opt.eps : opt.physical ? Graph.Boxes.TOL : 0.01;   // касание пересечением не считается
     const list = [], rect = [];
     for (let i = 0; i < u.count; i++) {
       if (!(u.flags[i] & F_ALIVE)) continue;
-      if (u.get_target_opacity(i) <= 0) continue;   // растворяющиеся не в счёт
+      if (!opt.physical && u.get_target_opacity(i) <= 0) continue;   // растворяющиеся не в счёт
       const r = [0, 0, 0, 0];
-      if (!targetRect(u, i, r)) continue;
+      if (!targetRect(u, i, r, opt.physical)) continue;
       list.push(i); rect.push(r);
     }
     const pairs = [];
-    let worst = 0, worstPair = null;
+    let total = 0, area = 0, worst = 0, worstPair = null;
     for (let a = 0; a < list.length; a++) {
       for (let b = a + 1; b < list.length; b++) {
         const ia = list[a], ib = list[b];
@@ -104,23 +113,16 @@
         const A = rect[a], B = rect[b];
         const ox = Math.min(A[2], B[2]) - Math.max(A[0], B[0]);
         const oy = Math.min(A[3], B[3]) - Math.max(A[1], B[1]);
-        if (ox <= eps || oy <= eps) continue;
-        const m = Math.min(ox, oy);
+        // При полном вложении ширина пересечения и глубина проникновения различаются.
+        const m = opt.physical ? Math.min(A[2] - B[0], B[2] - A[0], A[3] - B[1], B[3] - A[1]) : Math.min(ox, oy);
+        if (m <= eps) continue;
+        total++; area += ox * oy;
         if (m > worst) { worst = m; worstPair = [ia, ib, +ox.toFixed(1), +oy.toFixed(1)]; }
         if (pairs.length < 40) pairs.push({ a: ia, b: ib, пинA: pa, пинB: pb,
           ox: +ox.toFixed(1), oy: +oy.toFixed(1) });
       }
     }
-    let total = 0;
-    for (let a = 0; a < list.length; a++) for (let b = a + 1; b < list.length; b++) {
-      const ia = list[a], ib = list[b];
-      if (u.roomIdx[ia] !== u.roomIdx[ib]) continue;
-      if (onlyPins && !(u.get_pin_weight(ia) > 0) && !(u.get_pin_weight(ib) > 0)) continue;
-      const A = rect[a], B = rect[b];
-      if (Math.min(A[2], B[2]) - Math.max(A[0], B[0]) > eps &&
-          Math.min(A[3], B[3]) - Math.max(A[1], B[1]) > eps) total++;
-    }
-    return { тел: list.length, 'ПАР НАЛОЖЕНО': total, худшее: +worst.toFixed(1),
+    return { тел: list.length, площадь: area, 'ПАР НАЛОЖЕНО': total, худшее: +worst.toFixed(1),
              'худшая пара': worstPair, примеры: pairs.slice(0, 12) };
   }
 

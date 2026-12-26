@@ -413,9 +413,12 @@
     // если она вложенная). Иначе на глубине d рамка была бы в 2^d раз толще содержимого.
     const ms = u.roomIdx[r] >= 0 ? u.rscale[r] * 0.5 : 1;
     const C = this.cfg, FP = Graph.framePads(C), FL = FP.L * ms, FT = FP.T * ms, FR = FP.R * ms, FB = FP.B * ms;   // ориентация укладки (П-2)
-    const stack = this._szStack || (this._szStack = new Int32Array(4096));
-    const sxs = this._szX || (this._szX = new Float32Array(4096));
-    const sys = this._szY || (this._szY = new Float32Array(4096));
+    // Для широких деревьев стек растёт вместе с лентами мира.
+    if (!this._szStack || this._szStack.length < u.count) {
+      this._szStack = new Int32Array(u.cap);
+      this._szX = new Float64Array(u.cap); this._szY = new Float64Array(u.cap);
+    }
+    const stack = this._szStack, sxs = this._szX, sys = this._szY;
     {
       // 2G · AABB ТОЛЬКО ПО ЧЛЕНАМ (правка косяка №1): точка тела (0,0) в AABB растягивала рамку
       // влево-вверх на пустоту и отрывала корневую от левого края. Привязка локали обеспечена
@@ -460,7 +463,7 @@
         }
         if (rm2) continue;                       // нутро вложенной — не члены этой комнаты
         // СТРАХОВКА от кольца в списке детей: без неё битый граф вешает вкладку наглухо
-        for (let cc = u.firstChild[v]; cc >= 0 && (sp < 4090 || (console.error('[Intergentum] ПОТОЛОК: стек _updateRoomFrames переполнен, обход усечён'), false)); cc = u.nextSibling[cc]) {
+        for (let cc = u.firstChild[v]; cc >= 0; cc = u.nextSibling[cc]) {
           if (u.flags[cc] & 128) continue;   // парящая — не член рамки
           stack[sp] = cc; sxs[sp] = vx + u.get_target_slot_x(cc); sys[sp] = vy + u.get_target_slot_y(cc); sp++;   // цели, не факт
         }
@@ -871,6 +874,9 @@
     u.instantList.length = 0;
     if (u.relaxList) { for (let k = 0; k < u.relaxList.length; k++) u.set_relax_request(u.relaxList[k], 0); u.relaxList.length = 0; }
     for (let i = 0; i < u.count; i++) u.flags[i] = 0;
+    u.relaxCursor = -1;
+    u._orderN = 0; u._orderDirty = 1;
+    if (u._stabWorld) u._stabWorld.n = 0;
     u.count = 0; u.freelist.length = 0; u.clearEdges();
     u.activeCount = 0; u._checksum = 0; u._tickNo = 0; u.dirtyN = 0;
     if (u._reap) u._reap.length = 0;
@@ -1392,10 +1398,11 @@
     if (on === was) return true;
     if (on) {
       u.detached[i] = 1;
-      u.detPX_target[i] = NaN; u.detPY_target[i] = NaN;         // место снимется в первом такте целей (из текущей цели — без рывка)
+      u.detPlaceKnown[i] = 0;  // снимок — в скоупе целей
       u.set_pin_weight(i, 0); u.set_relax_request(i, 0);
       L.push(i); this._detSort();
-      if (this._detRet) { const k = this._detRet.indexOf(i); if (k >= 0) this._detRet.splice(k, 1); }
+      if (this._detRet) for (let k = this._detRet.length - 1; k >= 0; k--)
+        if (this._detRet[k].i === i) this._detRet.splice(k, 1);
     } else {
       u.detached[i] = 0;
       const k = L.indexOf(i); if (k >= 0) L.splice(k, 1);
@@ -1753,6 +1760,9 @@
     if (S.fact !== 0) throw new Error('[Intergentum] ДИСЦИПЛИНА: идёт установка фактических значений');
     if (S.targets !== 0) throw new Error('[Intergentum] ДИСЦИПЛИНА: установка целевых значений уже начата');
     this._resolveMembership();                    // структура (флаги, счётчики, словарь выравнивателя) — до скоупа целей
+    const budget = Graph.Boxes.begin(this.u, CFG);
+    Graph.PhysStab2.resetStats(this.u);
+    Graph.Relax.resetStats(this.u);
     S.targets = 1;
     try {
       this._detRootsMark();                       // ОТОРВАННЫЕ: где их корневые комнаты до укладки
@@ -1764,7 +1774,7 @@
         this.snapshot_layout_calculation();                    // копия целей → укладочные (скоуп записи укладочных)
         this.stabilize_nodes_targets_calculation(did);
         this._detRestore(true);                                // ОТОРВАННЫЕ: отменить укладчик и гашение его сдвига стаб. 1
-        this.stabilize_second_tact_physics_calculation(did);   // ВТОРОЙ ТАКТ: расталкивание целей
+        this.stabilize_second_tact_physics_calculation(did, budget);   // ВТОРОЙ ТАКТ: расталкивание целей
         this.reframe_rooms_after_stab_calculation(did);        // РАМКИ ПО МИРОВЫМ ЦЕЛЯМ ЧЛЕНОВ: фазы 1–2 сдвинули членов — рамка догоняет
         this.restack_roots_after_reframe_calculation(did);    // СТОПКА КОРНЕВЫХ ПО ЧЕСТНОМУ ГАБАРИТУ + укладочные якоря корневых (утечка 1)
         this.stabilize_third_tact_rooms_calculation(did);      // ТРЕТИЙ ТАКТ: корневые комнаты не налезают
@@ -1772,7 +1782,7 @@
       }
       this._detReturnRequests(dt);                // мягкий возврат: удерживаемый запрос стравливания до прихода
       this._detRootsMark();                       // ОТОРВАННЫЕ: где корневые до стравливания (стравливание комнаты — настоящий сдвиг)
-      this.relax_targets_calculation(dt);         // СТРАВЛИВАНИЕ по запросам (скоуп чтения укладочных); запросов нет → ничего; dt — для потолка скорости
+      this.relax_targets_calculation(dt, budget);         // СТРАВЛИВАНИЕ по запросам (скоуп чтения укладочных); запросов нет → ничего; dt — для потолка скорости
       this._detRestore(false);                    // ОТОРВАННЫЕ: тяга родителя не утащила (слот относительный)
       // ═══ РАМКИ ДОГОНЯЮТ СТРАВЛИВАНИЕ (решение автора 06.10.2026) ═══
       // СИМПТОМ: ноду утащили далеко и отпустили → перекладка раздула рамку main до 1791; нода вернулась стравливанием, а
@@ -1819,7 +1829,7 @@
     finally { S.layoutWrite--; }
   };
   // СТРАВЛИВАНИЕ. Скоуп чтения укладочных вложен в скоуп целей. Каждый кадр; без запросов — ни одной записи.
-  Demiurge.prototype.relax_targets_calculation = function (dt) {
+  Demiurge.prototype.relax_targets_calculation = function (dt, budget) {
     const CFG = this.cfg;
     if (!Graph.Relax) return 0;
     if (CFG.relaxEnabled === false || (this.u.stabSuppress & 1)) { this.u.clear_relax_requests(); return 0; }   // бит 1 — перемотка
@@ -1827,7 +1837,7 @@
     // «УПОРЯДОЧИТЬ» (engine.arrange): один кадр без потолка скорости (dt = 0) и без физики — цели ровно на укладку
     const raw = this._relaxRaw; this._relaxRaw = false;
     const physSaved = CFG.relaxPhysics; if (raw) CFG.relaxPhysics = false;
-    try { const n = Graph.Relax.tick(this.u, this, raw ? 0 : dt); this._detReturnArrived(); return n; }
+    try { const n = Graph.Relax.tick(this.u, this, raw ? 0 : dt, budget); this._detReturnArrived(); return n; }
     finally { S.layoutRead--; if (raw) CFG.relaxPhysics = physSaved; }
   };
 
@@ -1881,8 +1891,8 @@
   //   тождества на неё есть) → новая позиция комнаты (корневая — левый-верх, закон автора; вложенная — центр), размер,
   //   происхождение рамки (0,0 / −w/2,−h/2). Комната сдвинулась на Δ → слоты ПРЯМЫХ детей на −Δ: мировые цели членов
   //   НЕ МЕНЯЮТСЯ (матрицы — чистая трансляция, масштаб впечён в слоты → мировая Δ = слотовая Δ). Тот же приём, что
-  //   в _updateRoomFrameFor, но из МИРОВЫХ целей, а не из локальных слотов, и СНАРУЖИ цикла фазы 2 (капкан из stabilizer2 —
-  //   «пересчёт сдвигает содержимое» — был про вызов ВНУТРИ итераций; здесь компенсация слотов держит мир на месте).
+  //   в _updateRoomFrameFor. Фаза 2 считает пробные границы отдельно на мировых лентах.
+  //   Здесь записывается рамка принятой геометрии, с компенсацией слотов.
   //   Публикация `_pub` обновляется, чтобы порог «рамка изменилась» у укладчика сравнивался с тем, что видит мир.
   // ЧТО ПИШЕТ: anchor/slot комнаты, slot прямых детей, size/box/frame_origin комнаты — всё дверями, в скоупе целей.
   // СПРАВКА: u.stats.reframe = { такты, комнат, изменено, максСдвиг, максРост }.
@@ -1998,10 +2008,10 @@
     } finally { S.layoutWrite--; }
     return n > 0;
   };
-  Demiurge.prototype.stabilize_second_tact_physics_calculation = function (didRelayout) {
+  Demiurge.prototype.stabilize_second_tact_physics_calculation = function (didRelayout, budget) {
     const CFG = this.cfg;
     if (!didRelayout || !Graph.PhysStab2 || CFG.stab2Enabled === false || this.u.stabSuppress) return false;
-    Graph.PhysStab2.tick(this.u);
+    Graph.PhysStab2.tick(this.u, budget, this.aligner.laid);
     return true;
   };
 

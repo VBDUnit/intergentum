@@ -289,7 +289,7 @@
 
   function walkChainToWorld(u, start, kind, out2) {
     let x = 0, y = 0, cur = start, guard = 0;
-    while (guard++ < 256) {
+    while (guard++ < u.count) {
       if (kind === KIND.FACT)        { x += u.get_fact_pos_x(cur); y += u.get_fact_pos_y(cur); }
       else if (kind === KIND.TARGET) { x += u.get_target_slot_x(cur); y += u.get_target_slot_y(cur); }
       else                           { x += u.get_layout_slot_x(cur); y += u.get_layout_slot_y(cur); }
@@ -309,9 +309,14 @@
 
   // Обратно: мировая величина → локальная (смещение от своего звена цепочки).
   // Тело без живого звена выше — само корень: его «локальное» и есть мировое.
-  function unwalkFromWorld(u, i, kind, wx, wy, out2) {
+  function unwalkFromWorld(u, i, kind, wx, wy, out2, parentX, parentY) {
     const up = (kind === KIND.FACT) ? u.roomIdx[i] : u.parentIdx[i];
     if (up < 0 || !(u.flags[up] & 1)) { out2[0] = wx; out2[1] = wy; return out2; }
+    // Для ещё не принятой цели вызывающий уже спроецировал её родителя.
+    // Дерево и ленты вселенной при пробе остаются неизменными.
+    if (kind === KIND.TARGET && parentX !== undefined) {
+      out2[0] = wx - parentX; out2[1] = wy - parentY; return out2;
+    }
     const t = u._unwalkScratch || (u._unwalkScratch = [0, 0]);
     walkChainToWorld(u, up, kind, t);
     out2[0] = wx - t[0]; out2[1] = wy - t[1]; return out2;
@@ -328,11 +333,18 @@
   function worldFactToLocal(u, i, wx, wy, out2) {
     return unwalkFromWorld(u, i, KIND.FACT, wx, wy, out2);
   }
-  function localTargetToWorld(u, i, out2) {
+  function localTargetToWorld(u, i, out2, parentX, parentY) {
+    // При обходе от родителя к детям его мировая цель уже получена
+    // через эту же ось. Корень с якорем проходит обычным путём.
+    if (parentX !== undefined && u.parentIdx[i] >= 0) {
+      out2[0] = parentX + u.get_target_slot_x(i);
+      out2[1] = parentY + u.get_target_slot_y(i);
+      return out2;
+    }
     return walkChainToWorld(u, i, KIND.TARGET, out2);
   }
-  function worldTargetToLocal(u, i, wx, wy, out2) {
-    return unwalkFromWorld(u, i, KIND.TARGET, wx, wy, out2);
+  function worldTargetToLocal(u, i, wx, wy, out2, parentX, parentY) {
+    return unwalkFromWorld(u, i, KIND.TARGET, wx, wy, out2, parentX, parentY);
   }
   // Мировая УКЛАДОЧНАЯ. Обратного перевода нет: укладочные пишет только снимок (копией целей) и rebase.
   function localLayoutToWorld(u, i, out2) {
