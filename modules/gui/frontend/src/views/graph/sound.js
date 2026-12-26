@@ -26,9 +26,10 @@
    Всё играется СРАЗУ, без задержек (владелец 03.11: звук позже картинки — мозг их не связывает).
    Пакет со сбросом мира (I-кадр, пересинхронизация, перезапуск, перемотка) не звучит: это загрузка, а не события.
 
-   Высота по вложенности комнат: +SEMITONES_PER_LEVEL полутонов за уровень. Ручки высоты у движка нет (только
-   разброс), поэтому сдвинутый вариант звука готовится здесь пересэмплингом PCM и грузится отдельным ключом. */
+   Высота по вложенности комнат: +SEMITONES_PER_LEVEL полутонов за уровень. Для пиков готовим варианты PCM
+   заранее. Для длинных фраз движок меняет скорость при запуске с учётом регистра конкретной активности. */
 
+import { seedOf, hash01 } from '../../core/rng.js';
 import { Theme } from '../../core/theme.js';
 import { SoundLevel, SoundSet } from '../../core/sound-level.js';
 import { SOUND_THEMES } from '../../core/sound-themes.js';
@@ -47,7 +48,7 @@ const MUTED_DB = -150;
 const MIN_AUDIBLE_DB = -110;
 const PREWARM_LEVELS = 5;
 const CUT_FADE_MS = 12;
-// печать агента, у которой высота растёт с вложенностью комнат, — заранее готовим сдвиги по уровням
+// печать агента, у которой высота растёт с вложенностью комнат
 const NESTED_EVENTS = ['agent_token', 'agent_thinking'];
 // вид звука для движка по умолчанию — часть имени события после семьи: agent_birth → birth
 const kindOf = (event, spec) => spec.kind || event.slice(event.indexOf('_') + 1);
@@ -105,7 +106,10 @@ export function createSound({ engine, mirror, host, feeds = null }) {
   let on = false, theme = null, loading = null;
   const wavs = new Map();           // ключ → разобранный WAV темы (для сдвигов высоты)
   const loaded = new Set();         // ключи, отданные движку (с высотой: «ключ@полутоны»)
+  const typed = new Map();          // id → { answer, think } за такт
+  const lastKind = new Map();       // id → 'answer' | 'think' — что печаталось в прошлый раз
   const lastTick = new Map();       // id активности → мс последнего тика
+  const phrases = new Map();        // id → последний прозвучавший вариант и срок следующей допустимой фразы
   const born = new Map();           // id активности → мс рождения (видели сами)
   const fading = new Set();         // слоты, у которых уже звучало «растворился»
   const birthAt = new Map();       // id → мс, когда прозвучало рождение
@@ -128,7 +132,7 @@ export function createSound({ engine, mirror, host, feeds = null }) {
   let loadedFor = null;             // «тема|тема окна», что загружено
   async function loadSet(set, th) {
     for (const k of loaded) audio.unload(k);
-    loaded.clear(); wavs.clear();
+    loaded.clear(); wavs.clear(); typed.clear(); phrases.clear();
     const want = set + '|' + th;
     loadedFor = want; theme = th;
     const d = SOUND_THEMES[set];
@@ -142,6 +146,9 @@ export function createSound({ engine, mirror, host, feeds = null }) {
     for (const [event, spec] of Object.entries(d.sounds)) {
       const stem = (th === 'dark' && spec.dark) || spec.file || event;
       out[event] = variantsOf(pack, stem).slice(0, spec.variants ?? Infinity);
+      if (spec.phrases && out[event].length !== spec.phrases.perVoice * spec.phrases.intervalsMs.length) {
+        throw new Error(`звук: в пакете ${packName} число вариантов ${stem} не совпадает с описанием голосов`);
+      }
       if (!out[event].length) console.warn(`[звук] в пакете ${packName} нет ${stem}`);
     }
     desc = d; names = out; turn.clear();
@@ -153,10 +160,13 @@ export function createSound({ engine, mirror, host, feeds = null }) {
     }
     // разброс высоты и уровни вложенности — заранее: вариант, которого ещё нет, первый раз промолчал бы
     for (const [event, spec] of Object.entries(desc.sounds)) {
-      if (!spec.pitch || !spec.pitch.bag) continue;
+      if (spec.phrases || !spec.pitch?.bag) continue;
       for (const k of names[event]) for (const semis of new Set(spec.pitch.bag)) keyAt(k, semis);
     }
-    for (let lv = 1; lv < PREWARM_LEVELS; lv++) for (const e of NESTED_EVENTS) for (const k of names[e] || []) keyAt(k, SEMITONES_PER_LEVEL * lv);
+    for (const e of NESTED_EVENTS) {
+      if (desc.sounds[e]?.phrases) continue;
+      for (let lv = 1; lv < PREWARM_LEVELS; lv++) for (const k of names[e] || []) keyAt(k, SEMITONES_PER_LEVEL * lv);
+    }
   }
   // Пакет набора (tools/build_gui_sounds.py): блок 078 со сжатием, одно значение {format, sounds: {ключ: WAV}} — одним
   // запросом, расжатие — браузером (DecompressionStream), разбор — своим читателем 078. Скачанный держим, пока окно
@@ -209,20 +219,42 @@ export function createSound({ engine, mirror, host, feeds = null }) {
   }
   const depthOf = (a) => { let d = 0, r = A.room[a]; while (r >= 0 && d < 64) { d++; r = A.room[r]; } return Math.max(0, d - 1); };
   const fam = (a) => (A.kind[a] === KIND.AGENT ? 'agent' : A.kind[a] === KIND.TOOL ? 'tool' : null);
-  // событие у тела активности: вариант по кругу, высота — уровень вложенности плюс разброс темы, вид и поправка — по теме
-  function play(id, name, semis = 0) {
+  // При смене слота ноды голос сохраняется по id. Разные особи одного вида различаются регистром.
+  function pickPhrase(id, spec, semis) {
+    const { perVoice, intervalsMs, register, minGain } = spec;
+    const seed = seedOf(id), voice = seed % intervalsMs.length;
+    const last = phrases.get(id)?.variant;
+    // Равномерно из всех, кроме прошлого, без повторных бросков.
+    const skip = last !== undefined && perVoice > 1;
+    let variant = Math.floor(Math.random() * (skip ? perVoice - 1 : perVoice));
+    if (skip && variant >= last) variant++;
+    const rate = 2 ** (semis / 12) * (1 + register * (2 * hash01(seed) - 1));
+    const gain = minGain + Math.random() * (1 - minGain);
+    const [min, max] = intervalsMs[voice];
+    // Чаще вблизи своего обычного темпа, изредка — короткая или длинная пауза.
+    const interval = min + (max - min) * (Math.random() + Math.random()) / 2;
+    return { variant, index: voice * perVoice + variant, rate, db: 20 * Math.log10(gain), interval };
+  }
+  function play(id, name, semis = 0, now = 0) {
     const spec = desc && desc.sounds[name];
     const body = engine.bodyOfActivity(id);
     lastPlayed = null;
     if (!spec || body < 0) return false;
-    const pitch = spec.pitch;
+    const pitch = spec.pitch, jitter = pitch?.jitter || 0;
     const shift = pitch && pitch.bag && pitch.bag.length ? pitch.bag[Math.floor(Math.random() * pitch.bag.length)] : 0;
-    const file = fileOf(name);
-    const key = file ? keyAt(file, semis + shift) : null;
+    const phrase = spec.phrases && pickPhrase(id, spec.phrases, semis + shift);
+    const key = phrase ? names[name][phrase.index] : keyAt(fileOf(name), semis + shift);
     if (!key) return false;
-    const ch = audio.play({ sound: key, kind: kindOf(name, spec), volumeDb: spec.db || 0, place: { body },
-      pitch: { jitter: (pitch && pitch.jitter) || 0 } });
-    lastPlayed = ch;
+    const volumeDb = (spec.db || 0) + (phrase?.db || 0);
+    lastPlayed = audio.play({ sound: key, kind: kindOf(name, spec), volumeDb, place: { body },
+      pitch: { rate: phrase?.rate ?? 1, jitter } });
+    if (phrase && lastPlayed != null) {
+      // Даже при самом медленном проигрывании не накладываем фразу на собственный хвост.
+      // Это порог для следующей допечатки, никакой звук на будущее не запланирован.
+      const wav = wavs.get(key);
+      const duration = 1000 * wav.pcm.length / (wav.ch * wav.sr * phrase.rate * (1 - jitter));
+      phrases.set(id, { variant: phrase.variant, nextAt: now + Math.max(phrase.interval, duration) });
+    }
     return true;
   }
   function later(id, name, semis) {
@@ -241,6 +273,14 @@ export function createSound({ engine, mirror, host, feeds = null }) {
   }
 
   const offMirror = mirror.watch((ch) => {
+    // Удаление видно и в неактивной вкладке. Старая лента не должна задавать паузу в новом мире.
+    if (ch.resets || ch.world) {
+      typed.clear(); phrases.clear(); lastTick.clear(); lastKind.clear();
+    }
+    for (const g of ch.gone) {
+      typed.delete(g.id); phrases.delete(g.id); lastTick.delete(g.id); lastKind.delete(g.id);
+      fading.delete(g.slot); born.delete(g.id); birthAt.delete(g.id);
+    }
     if (!active() || !desc) return;
     if (ch.resets || ch.world) { for (const a of ch.created) born.set(A.id[a], 0); return; }   // загрузка мира — тихо
     const now = performance.now();
@@ -260,15 +300,12 @@ export function createSound({ engine, mirror, host, feeds = null }) {
       fading.add(a);
       const f = fam(a); if (f) play(A.id[a], `${f}_gone`);
     }
-    for (const g of ch.gone) { fading.delete(g.slot); born.delete(g.id); lastTick.delete(g.id); lastKind.delete(g.id); birthAt.delete(g.id); }
   });
   // Печать в ленту — в такт тому, что видно (владелец 03.11: «звуки печати и сама печать живут своей жизнью», «агента
   // передо мной не слышно»). Источник — модели лент (feed-model.js): они допечатывают пришедший текст плавно, кадр за
   // кадром, и сообщают, сколько допечатали на экране. Лента есть только у нод, которые показывают содержимое, — значит,
   // звучит то, что человек видит. События одного такта копятся и разбираются разом: первыми — самые заметные.
-  const typed = new Map();          // id → { answer, think } за такт
   let typedArmed = false;
-  const lastKind = new Map();       // id → 'answer' | 'think' — что печаталось в прошлый раз
   const offTyping = feeds && feeds.onTyping ? feeds.onTyping((id, answer, think) => {
     if (!active() || !desc) return;
     const e = typed.get(id) || { answer: 0, think: 0 };
@@ -277,6 +314,7 @@ export function createSound({ engine, mirror, host, feeds = null }) {
   }) : null;
   function typingTick() {
     typedArmed = false;
+    if (!active() || !desc) { typed.clear(); return; }
     const now = performance.now(), cands = [];
     for (const [id, e] of typed) {
       const a = mirror.byId.get(id);
@@ -287,34 +325,31 @@ export function createSound({ engine, mirror, host, feeds = null }) {
       const was = lastKind.get(id); lastKind.set(id, kind);
       if (kind === 'think' && was === 'think') continue;
       if (kind === 'answer' && now - (lastTick.get(id) || 0) < TICK_MIN_MS) continue;
+      if (kind === 'answer' && now < (phrases.get(id)?.nextAt ?? 0)) continue;
       const body = engine.bodyOfActivity(id);
       if (body < 0) continue;
       cands.push({ a, f, id, typing: kind, seen: seenArea(body) });
     }
     typed.clear();
     cands.sort((x, y) => y.seen - x.seen);
-    if (!desc) return;
     // Токены агентов — по теме: каждый своим голосом либо один голос на всю систему (созвучие чистых пиков даёт
     // биения — «скрежет», разбор записи Prey 03.11) не чаще gapMs. Тики тулов — каждый тул своим, не чаще gapMs темы.
-    const tokens = desc.tokens || { voices: 'many' }, one = tokens.voices === 'one';
+    const tokens = desc.tokens || { voices: 'many' };
     const toolGap = (desc.toolTicks && desc.toolTicks.gapMs) || 0;
-    let ticks = 0, agentDone = !one || now - tokenAt < (tokens.gapMs || 0);
+    let ticks = 0, agentDone = false;
     for (const c of cands) {
       if (ticks >= TICKS_PER_BATCH) break;
       const level = SEMITONES_PER_LEVEL * depthOf(c.a);
       if (c.f === 'agent') {
         const name = c.typing === 'think' && names.agent_thinking && names.agent_thinking.length ? 'agent_thinking' : 'agent_token';
+        const policy = c.typing === 'think' ? desc.thinking || tokens : tokens;
+        const one = policy.voices === 'one';
+        if (one && (agentDone || now - tokenAt < (policy.gapMs || 0))) continue;
+        play(c.id, name, level, now);
+        if (lastPlayed == null) continue;                 // не слышно (за краем) — следующий
         if (one) {
-          // один голос: не раньше gapMs после прошлого; прошлый ещё звучит — гасим коротко, если тема так велит
-          if (agentDone) continue;
-          const prev = tokenCh;
-          play(c.id, name, level);
-          if (lastPlayed == null) continue;                 // не слышно (за краем) — следующий
-          if (tokens.cutPrevious && prev != null && prev !== lastPlayed) audio.stop(prev, { fadeMs: CUT_FADE_MS });
+          if (policy.cutPrevious && tokenCh != null && tokenCh !== lastPlayed) audio.stop(tokenCh, { fadeMs: CUT_FADE_MS });
           tokenCh = lastPlayed; tokenAt = now; agentDone = true;
-        } else {
-          play(c.id, name, level);
-          if (lastPlayed == null) continue;
         }
         lastTick.set(c.id, now); ticks++;
         continue;
@@ -347,7 +382,7 @@ export function createSound({ engine, mirror, host, feeds = null }) {
       on = true;
       audio.enable(true);                 // громкость видов — по теме, при её загрузке
       if (loadedFor !== SoundSet.get() + '|' + Theme.get()) reload();
-    } else if (!want && on) { on = false; audio.enable(false); }
+    } else if (!want && on) { on = false; typed.clear(); phrases.clear(); audio.enable(false); }
     syncFocus();
   }
   const offLevel = SoundLevel.watch(apply);
@@ -360,6 +395,7 @@ export function createSound({ engine, mirror, host, feeds = null }) {
     get on() { return on; },
     get loading() { return loading; },
     destroy() {
+      typed.clear(); phrases.clear();
       offMirror(); offTheme(); offSet(); offLevel(); if (offTyping) offTyping();
       window.removeEventListener('focus', syncFocus); window.removeEventListener('blur', syncFocus);
       document.removeEventListener('visibilitychange', syncFocus);

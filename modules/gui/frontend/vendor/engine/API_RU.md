@@ -422,7 +422,7 @@ engine.cancelLinkDraw()   // отменить протяжку, режим ос�
 engine.audio.enable(on) · enable() → bool     // звать из жеста человека (автоплей)
 engine.audio.load(key, arrayBuffer | url)     // → Promise(key) — исполнится, когда звук декодирован (декод — после enable(true))
 engine.audio.unload(key)
-engine.audio.play({ sound, channel, volumeDb, kind, loop, pitch: { jitter }, place }) → channel | null
+engine.audio.play({ sound, channel, volumeDb, kind, loop, pitch: { rate, jitter }, place }) → channel | null
   // place: { body: ref, dx, dy } (смещение — мировые единицы) | { world: { x, y } } | { pan: −1…1 }
 engine.audio.set(channel, { volumeDb?, place?, loop? }) · stop(channel, { fadeMs: 80 }) · onEnded(fn(channel))
 engine.audio.setMasterVolume(db) · setKindVolume(kind, db) · stats
@@ -430,6 +430,8 @@ engine.bodiesInScreenRect(x, y, w, h) → [id]  // ноды и комнаты п
 engine.swayNode(ref, { angleDeg, periodMs, count, pauseMs, ease: 'cubic' | 'sine', visibleOnly }) → хэндл | −1
 engine.stopSway(ref, now)
 ```
+- **Высота** меняется вместе со скоростью. `pitch.rate` — положительный множитель скорости (по умолчанию 1),
+  `pitch.jitter` — случайное отклонение от него в долях (по умолчанию 0). Скорость выбирается один раз при старте.
 - **Громкость** (дБ): звук + вид + общая + близость + край. Близость — закон обратного расстояния по экранному размеру тела:
   `20·lg(размер / audioRefPx)`, потолок 0 дБ (ближе опорного не громче); точка мира — `audioRefWorld × зум`. За краем видимой
   части (с `setViewInsets`) — `−20·lg(1 + audioEdgeK·d)`, d — в долях диагонали, и плавное окно в тишину к краю звукового

@@ -230,8 +230,9 @@
     }
     const s = slot;
     this.ch[s] = ch; this.snd[s] = o.sound; this.kind[s] = kind; this.loop[s] = loop ? 1 : 0; this.vol[s] = vol;
+    const rate = Number.isFinite(o.pitch?.rate) && o.pitch.rate > 0 ? o.pitch.rate : 1;
     const j = o.pitch && o.pitch.jitter > 0 ? +o.pitch.jitter : 0;
-    this.rate[s] = j ? 1 + (Math.random() * 2 - 1) * j : 1;
+    this.rate[s] = j ? rate * (1 + (Math.random() * 2 - 1) * j) : rate;
     this.pk[s] = pk; this.bi[s] = bi; this.bg[s] = bg; this.px[s] = px; this.py[s] = py;
     this.tot[s] = tot; this.pan[s] = pan0; this.amp[s] = dbToAmp(vol + sp); this.off[s] = 0;
     this._byCh.set(ch, s);
