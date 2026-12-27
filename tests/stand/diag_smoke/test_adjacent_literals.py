@@ -9,12 +9,12 @@ from tests.stand.diag_smoke._support import SmokeStandCase
 
 class AdjacentLiteralsSmokeTest(SmokeStandCase):
     async def test_report_and_file_repair(self):
-        source = 'value = ("Отчёт "  # заголовок\n         f"{6 * 7:0{3}d}: " "готов")\nprint(value)'
+        source = 'value = ("Отчёт "  # заголовок\n         f"{6 * 7:0{3}d}: " "готов")\npublish_result(value)'
         bad = source.replace('"Отчёт "', 'b"report "')
         path = 'concat_probe.py'
         calls = [
             'tool: load_skill\nskill_name: files',
-            'tool: calculate\nexpression: |-\n  ' + source.replace('\n', '\n  '),
+            'tool: calculate\nexpression: |-\n  ' + source.replace('publish_result(', 'print(').replace('\n', '\n  '),
             'tool: run_python\nscript: |-\n  ' + source.replace('\n', '\n  '),
             'tool: write_file\npath: ' + path + '\ntext: |-\n  ' + bad.replace('\n', '\n  '),
             'tool: run_python_file\npath: ' + path,
@@ -41,5 +41,6 @@ class AdjacentLiteralsSmokeTest(SmokeStandCase):
         keep = os.environ.get('FMAOS_SMOKE_KEEP')
         if keep:
             shutil.copytree(run, Path(keep) / run.name)
+        self.assertIn('**Outcome:** passed', answer, answer)
         self.assertIn('CONCAT PASS', answer)
         self.assertEqual((run / 'workdir' / path).read_text().splitlines(), source.splitlines())

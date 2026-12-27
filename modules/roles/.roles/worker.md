@@ -853,9 +853,20 @@ tools:
                       - assert: str.length_in_range
                         min: 0
                         max: 0
-                      - assert: str.value_in
-                        values: ["patch", " patch"]
-                        case_sensitive: false
+                      - assert: str.norm.trimmed
+                        inner:
+                          assert: str.value_in
+                          values: ["patch", "publish_result"]
+                          case_sensitive: false
+      attachments:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
       paths:
         constraint: |
           assert: path.each_access
@@ -964,7 +975,7 @@ When external MCP tools would help with this file or data task, call `load_skill
 # Your own hands
 
 After loading the matching skills, use `calculate` for an expression; `run_python_file` for a script
-(libraries come with skills; declared `paths` only inside the working folder); `run_shell_command` with the `patch` command. The shell description lists any commands already enabled by the installation. Skills
+(libraries come with skills; declared `paths` only inside the working folder); `run_shell_command` with `patch` and `publish_result`. Plain echo is a local preview. To share a file, include publish_result in commands and run publish_result --file PATH. Use --input 1 for the first selected attachment. The shell description lists any commands already enabled by the installation. Skills
 widen these doors with their libraries (`packages`) and commands (`commands`) — everything else is refused.
 These tools are also available when no skill matches the task.
 Load `files` for script editing. Use `write_file` once for a new .py in your writable temporary folder and pass its path to `run_python_file`.

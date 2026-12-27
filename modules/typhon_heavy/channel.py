@@ -257,11 +257,16 @@ async def _perform(operation, args, effects):
     return value
 
 
-async def serve(request, effects=None):
+async def serve(request, effects=None, output=None):
     """Обработчик запроса ядра (`on_core_request` библиотеки): байты запроса → байты ответа."""
     operation, *args = kernel_deserialize_value_non_atomic(request)
     try:
-        value = await _perform(operation, args, effects)
+        if operation == 'output':
+            if output is None:
+                raise PermissionError(EACCES, PERMISSION_DENIED)
+            value = output.receive(*args)
+        else:
+            value = await _perform(operation, args, effects)
     except OSError as error:
         number = _error_number(error) or EACCES
         answer = ('error', number, _standard_text(number))

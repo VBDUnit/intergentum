@@ -133,6 +133,22 @@ class ResearchRolesTest(AccessStandCase):
     def value(self, sample):
         return sample.replace('@workdir', self.workspace) if isinstance(sample, str) else sample
 
+    async def test_shell_grants_exclude_inputs_even_for_valid_lines(self):
+        for stem in ('tiny', 'large.searcher'):
+            with self.subTest(role=stem), as_module('tester'):
+                agent = self.agent()
+                call = self.kernel.modules.kernel_call_module_function_async
+                await call('roles', 'roles_set', agent, 'universal_access.research.' + stem)
+                item = self.attach(agent, b'', 'sample', 'bin')
+                base = dict(commands='curl', line='curl https://example.org')
+                # effective_arguments omits an empty optional list with no grant. A zero-byte object still counts.
+                for extra, permitted in (({}, True), ({'attachments': (item,)}, False),
+                                         ({'attachments': ()}, True), ({'line': 'echo --input 1'}, False),
+                                         ({'commands': 'publish_result'}, False)):
+                    verdict = await call('recognizer', 'recognizer_check_tool_call_async',
+                                         agent, 'run_shell_command', {**base, **extra})
+                    self.assertIs(verdict['allowed'], permitted, (stem, extra, verdict))
+
     async def test_roles_are_the_generator_output(self):
         made = generator()
         files = role_files()

@@ -164,6 +164,7 @@ class Declaration:
     differences: tuple[str, ...] = ()
     flags: tuple[Flag, ...] = ()
     result_codes: frozenset[int] = frozenset({0})
+    negative_codes: frozenset[int] = frozenset()
     #: Подсказка типа на выходе. `None` - команда о типе ничего не говорит,
     #: и подсказка предыдущего звена едет дальше как есть.
     #:
@@ -278,6 +279,7 @@ def command(
     differences: tuple[str, ...] | list[str] | str = (),
     flags: tuple[Flag, ...] | list[Flag] = (),
     result_codes: tuple[int, ...] | list[int] = (0,),
+    negative_codes: tuple[int, ...] | list[int] = (),
     hint: str | None = None,
     hint_when: dict[str, str] | None = None,
     numeric_shorthand: str | None = None,
@@ -303,6 +305,7 @@ def command(
             differences=_как_перечень(differences),
             flags=tuple(flags),
             result_codes=tuple(result_codes),
+            negative_codes=tuple(negative_codes),
             hint=hint,
             hint_when=dict(hint_when or {}),
             numeric_shorthand=numeric_shorthand,
@@ -334,6 +337,7 @@ def _build(
     differences: tuple[str, ...] = (),
     flags: tuple[Flag, ...],
     result_codes: tuple[int, ...],
+    negative_codes: tuple[int, ...],
     hint: str | None,
     hint_when: dict[str, str],
     numeric_shorthand: str | None = None,
@@ -347,6 +351,9 @@ def _build(
 
     _check_flags(flags)
     _check_codes(result_codes)
+    _check_codes(negative_codes)
+    if 0 in negative_codes or not set(negative_codes).issubset(result_codes):
+        raise DeclarationError("negative_codes must be nonzero members of result_codes")
 
     found_main: Callable[..., Any] | None = None
     hosts: dict[str, Callable[..., Any]] = {}
@@ -396,6 +403,7 @@ def _build(
         differences=differences,
         flags=flags,
         result_codes=frozenset(result_codes),
+        negative_codes=frozenset(negative_codes),
         hint=hint,
         hint_when=hint_when,
         numeric_shorthand=numeric_shorthand,

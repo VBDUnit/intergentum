@@ -223,6 +223,31 @@ def looks_binary(data: bytes) -> bool:
     return b"\0" in data[:8192]
 
 
+class OutputCommand:
+    """Explicit run-scoped I/O. Only the trusted handler sees the actual inputs."""
+
+    @host("output", system=True)
+    async def output(self, system, request):
+        if system.output is None:
+            return {"error": "Output is unavailable in this run."}
+        return await system.output(system, request)
+
+    async def transfer(self, ctx, kind, **fields):
+        if not ctx.output_enabled:
+            raise CommandFailure(1, "Output is unavailable in this run.\n")
+        ctx.raise_if_cancelled()
+        answer = await ctx.channel.call("output", {"kind": kind, **fields})
+        if "error" in answer:
+            raise CommandFailure(1, answer["error"] + "\n")
+        return answer
+
+    @staticmethod
+    def position(value):
+        if not value or len(value) > 10 or not value.isascii() or not value.isdecimal() or int(value) < 1:
+            raise CommandFailure(1, "--input expects a position starting at 1.\n")
+        return int(value)
+
+
 # --- база для читающих файлы ----------------------------------------------
 
 
@@ -351,6 +376,7 @@ class ReadsFiles:
                 out.append((item["path"], item["bytes"]))
                 continue
             self._ошибок += 1
+            ctx.mark_incomplete()
             if silent:
                 continue
             if беда == "missing":

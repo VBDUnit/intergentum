@@ -18,7 +18,7 @@ Windows и macOS, ссылки — после разыменования) сто
 Равные повторы и эквивалентные буквальные поддеревья сворачиваются до передачи воркеру. Конфликты режимов
 отклоняются с позициями обеих записей. Библиотека проверяет полученный набор. Пустой набор законен."""
 from kernel.acts import names as act_names
-from kernel.entities.chunks import BinaryChunk
+from kernel.entities.chunks import BinaryChunk, TextChunk
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.tools import NotInToolBodyError
 from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
@@ -85,25 +85,35 @@ def feed_directories():
 
 
 class AttachmentProjectionError(ValueError):
-    """The selected inputs no longer correspond to the files in the call's first message."""
+    """The selected inputs no longer correspond to the call's first message."""
 
 
-def projected_inputs(attachments):
-    """Pair original references with the actual Files placement. Kernel naming collisions preserve the body."""
-    sources = [chunk for chunk in attachments or () if isinstance(chunk, BinaryChunk)]
-    if not sources:
-        return ()
+def checked_input_filenames(attachments):
+    """Check selected IDs in this call and get one Files name per distinct binary input."""
     ctx = state.CTX
+    texts = {chunk.id for chunk in attachments if isinstance(chunk, TextChunk)}
+    if texts:
+        # Text inputs have no Files projection. Check only this call, without resolving a lost ID in an ancestor.
+        activity = ctx.kernel_get_current_activity_atomic()
+        messages = ctx.kernel_get_feed_messages_non_atomic(activity.id, max_count=1)
+        present = {chunk.id for message in messages for chunk in message.chunks_non_atomic()
+                   if isinstance(chunk, TextChunk) and chunk.identifier_generated}
+        if not texts.issubset(present):
+            raise AttachmentProjectionError('Selected inputs no longer match the text attachments of this call')
+    sources = {chunk.id: chunk for chunk in attachments if isinstance(chunk, BinaryChunk)}
+    if not sources:
+        return {}
     if not ctx.kernel_module_exists_atomic(FILES_MODULE) or not any(
             fn.name == 'feed_input_files' and fn.function_class == FUNCTION_NON_ATOMIC
             for fn in ctx.kernel_get_module_public_functions_atomic(FILES_MODULE)):
-        raise AttachmentProjectionError('Files cannot report the selected attachment filenames.')
+        raise AttachmentProjectionError('Files cannot report the selected attachment filenames')
     files = ctx.kernel_call_module_function_non_atomic(FILES_MODULE, 'feed_input_files')
-    if len(files) != len(sources) or any(original.body_token != placed.body_token or
-                                         original.extension != placed.extension
-                                         for original, (placed, _) in zip(sources, files)):
-        raise AttachmentProjectionError('Selected inputs no longer match their placement in the attachment directory.')
-    return tuple((original, placed, name) for original, (placed, name) in zip(sources, files))
+    placed = {chunk.id: (chunk, name) for chunk, name in files}
+    if (len(placed) != len(files) or placed.keys() != sources.keys()
+            or any(chunk.body_token != sources[key].body_token or chunk.extension != sources[key].extension
+                   for key, (chunk, _) in placed.items())):
+        raise AttachmentProjectionError('Selected inputs no longer match their placement in the attachment directory')
+    return {chunk.attachment_reference: placed[key][1] for key, chunk in sources.items()}
 
 
 def _declared(paths_text, base_dir, fold=False):

@@ -72,6 +72,8 @@ Use `run_python` for a one-off probe. When you expect to revise a script, load `
 - Paths only inside the working folder or the allowed feed directories. Curves, modifiers, mesh cleanup → load `threed-detailing`;
   finishes and textures → `threed-materials`; lights and world → `threed-lighting`; framing → `threed-camera`; final images → `threed-rendering`.
 
+In the shell, `echo --input 1` previews the first selected attachment. To share a file, include `publish_result` in `commands` and run `publish_result --file PATH`.
+
 ```tool-grants
 tools:
   - tool: scene_new
@@ -1386,8 +1388,17 @@ tools:
               - assert: str.norm.trimmed
                 inner:
                   assert: str.value_in
-                  values: ["", "blender"]
+                  values: ["", "publish_result", "blender"]
                   case_sensitive: true
+      attachments:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
       paths:
         constraint: |
           assert: path.each_access
@@ -1491,8 +1502,8 @@ thin or hidden feature (a frame corner, a hole, a joint), use a targeted view fo
 Use small groups with a version you can return to. Request `describe_package(package="ThreeD")`, then its relevant
 section before choosing the `bpy`, `cadquery`, `trimesh` or `m3d` facade.
 - Give `run_python_file` the scene attachment and `packages="ThreeD"`. Resume the scene with `m3d.load(path, replace=True)` when the
-  chosen facade supports the planned edits on loaded objects. For a scene in your feed, pass its full ID in `attachments`,
-  for example `m3d.load(feed_attachments_dir + "/" + attachment_filenames[source], replace=True)`, with that ID also in `inputs.source`. At the end of the batch
+  chosen facade supports the planned edits on loaded objects. For a scene in your feed, pass its full ID in `attachments`
+  and call `m3d.load(attachments[0]["path"], replace=True)`. At the end of the batch
   save the scene with `m3d.save(feed_attachments_dir + "/checkpoint.m3d")`, then print the bounded summary from
   `m3d.report()`. For the full journal use `m3d.report(max_bytes=0)` and write it to a file. Inspect the automatic overview of the attached checkpoint. Request another view only for a question it leaves open.
 - If a procedural batch takes time, print a short marker after each major group. Save a usable scene before

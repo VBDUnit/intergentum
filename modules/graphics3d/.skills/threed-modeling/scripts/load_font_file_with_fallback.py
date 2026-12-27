@@ -21,10 +21,10 @@ try:
 except ValueError as error:
     # Missing, unreadable or unsupported file. Both built-ins ship with micro3d:
     # serif is STIX Two Text; choose "sans" for Noto Sans. Neither needs a disk path.
-    print("Could not load the requested font:", error)
+    publish_result("Could not load the requested font:", error)
     face = bpy.data.fonts["serif"]
 
 # One loaded face can be assigned to several labels. Its bytes travel with the saved M3D.
 label.data.font = face
-print("Applied font:", label.data.font.name)
+publish_result("Applied font:", label.data.font.name)
 m3d.save(destination + "/load_font_file_with_fallback.m3d")

@@ -51,7 +51,8 @@ class ArchivePathsTest(RecognizerStandCase):
             activity = self.acts.kernel_find_activity_atomic(payload.activity_id)
             if getattr(activity, 'tool_name', None) in (HEAVY, SHELL):
                 messages = self.acts.kernel_get_feed_snapshot_non_atomic(payload.activity_id).messages
-                self.completed.append(self.text_of(messages[-1]))
+                local = ''.join(self.text_of(m) for m in messages[:-1] if self.meta_of(m).get('no_forward'))
+                self.completed.append(local + self.text_of(messages[-1]))
 
         self.subscribe(self.kernel, 'before_kernel_delete_activity_atomic', capture, module='grab-paths')
 
@@ -248,6 +249,13 @@ class ArchivePathsTest(RecognizerStandCase):
         self.assertIn('frame0001.png', answer)
         self.assertIn('False', answer)
 
+        answer = await self.execute(HEAVY, packages='Archives', script=listing,
+                                    context='An omitted path uses the permitted workspace by default')
+        self.assertIn('frame0001.png', answer)
+        self.assertIn('True', answer)
+        scripts = importlib.import_module('modules.typhon_heavy.state').SETTINGS.scripts
+        self.addCleanup(setattr, scripts, 'auto_working_dir', scripts.auto_working_dir)
+        scripts.auto_working_dir = False
         answer = await self.execute(HEAVY, packages='Archives', script='# no paths\n' + listing,
                                     context='Archives with no declared disk paths')
         self.assertIn('No disk paths were declared in paths.', answer)

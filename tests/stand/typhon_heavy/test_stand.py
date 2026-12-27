@@ -13,6 +13,7 @@ import importlib
 import os
 import unittest
 
+from kernel.entities.chunks import TextChunk
 from kernel.render import TEMPLATE_ONLY
 from tests._support.frames import as_module
 
@@ -47,11 +48,23 @@ class RegistrationsTest(HeavyStandCase):
 
 
 class RunTest(HeavyStandCase):
+    async def test_selected_inputs_without_files(self):
+        _, answer = await self.call(script='attachments')
+        self.assertEqual(self.script_output(answer, 'value'), ['[]'])
+        item = TextChunk('one\ntwo')
+        _, answer = await self.call(script='[item["text"] for item in attachments]', attachments=(item, item))
+        self.assertEqual(self.script_output(answer, 'value'), [repr([item.text, item.text])])
+        with as_module('tester'):
+            binary = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(b'')
+        _, answer = await self.call(script='print("unexpected")', attachments=(item, binary))
+        self.assertIn('Files cannot report', self.text_of(answer))
+        self.assertFalse(self.script_output(answer, 'stdout'))
+
     async def test_value_and_print(self):
         messages, answer = await self.call(script='print("HELLO")\nx = 40\nx + 2')
         text = self.text_of(answer)
         self.assertIn('42', text)
-        self.assertIn('HELLO', text, 'печать продублирована в ответ')
+        self.assertNotIn('HELLO', text)
         self.assertIn('forbidden', text, 'напоминание о разрешённой части языка: «запрещено всё, кроме …»')
         self.assertEqual(self.meta_of(answer, 'import'), MODULE)
         streamed = [m for m in messages[1:-1] if 'HELLO' in self.text_of(m)]
@@ -59,19 +72,23 @@ class RunTest(HeavyStandCase):
         self.assertTrue(all(self.meta_of(m, 'import') == MODULE for m in streamed))
         self.assert_no_warnings(self.kernel)
 
-    async def test_script_output_value_and_stdout_chunks(self):
-        # Письмо сессии графов 02.11: ровно один чанк `script_output = value` с ровно значением; вывод — `stdout`;
-        # оформление — без метки; текст агенту (чанки через перевод строки) — прежний.
-        _, answer = await self.call(script='print("HELLO")\n"a\\nb"')
+    async def test_program_text_reaches_the_recipient_before_its_own_length_check(self):
+        for expression, expected in (('""', ['']), ('None', []), ('"Ж" * 10000', ['Ж' * 10000]),
+                                     ('"Ж" * 16000', ['Ж' * 16000]), ('"Ж" * 16001', ['Ж' * 16001])):
+            for script in (expression, f'exit({expression})'):
+                with self.subTest(script=script):
+                    _, answer = await self.call(script=script)
+                    self.assertEqual(self.script_output(answer, 'value'), expected)
+
+    async def test_script_output_value_is_independent_of_print(self):
+        messages, answer = await self.call(script='print("HELLO")\n"a\\nb"')
         self.assertEqual(self.script_output(answer, 'value'), ['a\nb'])
-        self.assertEqual(self.script_output(answer, 'stdout'), ['HELLO\n'])
-        texts = importlib.import_module(f'modules.{MODULE}.texts')
-        joined = self.text_of(answer)
-        self.assertTrue(joined.startswith(texts.text('value_header') + '\na\nb\n\n' + texts.text('output_header')
-                                          + '\nHELLO\n\n\n'), joined)
+        self.assertEqual(self.script_output(answer, 'stdout'), [])
+        self.assertEqual([c.text for c in self.local_prints(messages)], ['HELLO\n'])
+        self.assertNotIn('HELLO', self.text_of(answer))
         for chunk in answer.chunks:
-            if chunk.text not in ('a\nb', 'HELLO\n'):
-                self.assertFalse(chunk.meta.pairs(), f'у оформления метки нет: {chunk.text!r}')
+            if chunk.text != 'a\nb':
+                self.assertFalse(chunk.meta.pairs())
         _, answer = await self.call(script='x = [1, "y"]\nx')
         self.assertEqual(self.script_output(answer, 'value'), ["[1, 'y']"])
         for script in ('x = 1', 'b"\\x00"', '1 / 0'):
@@ -79,10 +96,13 @@ class RunTest(HeavyStandCase):
             self.assertEqual(self.script_output(answer, 'value'), [], script)
             self.assertEqual(self.script_output(answer, 'stdout'), [], script)
 
-    async def test_trimmed_output_is_tagged_and_the_mark_is_apart(self):
+    async def test_large_print_is_a_complete_local_text_file(self):
         self.module_state.SETTINGS.limits.max_console_chars = 10
-        _, answer = await self.call(script='print("x" * 50)\n1')
-        self.assertEqual(self.script_output(answer, 'stdout'), ['x' * 10])
+        messages, answer = await self.call(script='print("x" * 50)\n1')
+        chunk, = self.local_prints(messages)
+        self.assertEqual((chunk.type_hint, chunk.extension), ('text/plain', 'txt'))
+        self.assertEqual(bytes(chunk.try_read(0, chunk.size)), b'x' * 50 + b'\n')
+        self.assertEqual(self.script_output(answer, 'stdout'), [])
         self.assertEqual(self.script_output(answer, 'value'), ['1'])
 
     async def test_inputs_arrive_as_variables_unspoiled(self):
@@ -137,9 +157,9 @@ class RunTest(HeavyStandCase):
                   'taken = set((r, c) for (r, c) in cells)\n'
                   'print("%s-%d rows, %5.2f filled" % ("grid", high - low, len(taken) / 4))\n'
                   '"%(n)d cells" % {"n": len(taken)}')
-        _, answer = await self.call(script=script)
+        messages, answer = await self.call(script=script)
         text = self.text_of(answer)
-        self.assertIn('grid-2 rows,  0.75 filled', text, text)
+        self.assertEqual([c.text for c in self.local_prints(messages)], ['grid-2 rows,  0.75 filled\n'])
         self.assertIn('3 cells', text, text)
         self.assertNotIn('Error while running', text, text)
 

@@ -111,7 +111,9 @@ class CurlSmokeTest(SmokeStandCase):
         # A curl grant for this smoke role only. Production role policies are independent.
         role = (Path(ROOT) / 'modules/roles/.roles/worker.md').read_text(encoding='utf-8')
         role = role.replace('name: worker\n', 'name: curl_tester\n', 1)
-        role = role.replace('values: ["patch", " patch"]', 'values: ["curl"]')
+        shell_commands = 'values: ["patch", "publish_result"]'
+        self.assertEqual(role.count(shell_commands), 1)
+        role = role.replace(shell_commands, 'values: ["curl"]')
         scenario = self.scenario('shell_curl', 'name = "shell_curl"\ntimeout_sec = 120\n'
                                  '[root]\nkind = "agent"\nrole = "curl_tester"\n'
                                  '[expect]\nlast_answer_contains = "CURL DONE"\n',

@@ -12,5 +12,5 @@ target = "part"
 print(m3d.stack(target))
 for face in m3d.faces(target):
     if "extrude.end" in face["tags"]:
-        print("get_object_info: scene=<source attachment>, object_name=", target, "face=", face["name"])
+        publish_result("get_object_info: scene=<source attachment>, object_name=", target, "face=", face["name"])
 # Query that basis, then pass the SAME source and face to cad_hole with verified local centres.

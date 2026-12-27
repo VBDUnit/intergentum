@@ -47,6 +47,8 @@ After a refused edit retry from its input. If `scene (3).m3d` rendered successfu
 This skill grants ThreeD for `run_python_file` and `describe_package`, and `blender` for `run_shell_command`. Run the saved script with `packages="ThreeD"` and the inputs, attachments and paths it uses. Load `threed-looking` for a GPU camera preview with scene lighting (`markup=false`). Compare a suspect GPU result with scanline at the same view. Load `threed-rendering` for a separate `render_scene` call on the saved revision.
 Its feed shows progress.
 
+In the shell, `echo --input 1` previews the first selected attachment. To share a file, include `publish_result` in `commands` and run `publish_result --file PATH`.
+
 ```tool-grants
 tools:
   - tool: list_dir
@@ -268,8 +270,17 @@ tools:
               - assert: str.norm.trimmed
                 inner:
                   assert: str.value_in
-                  values: ["", "blender"]
+                  values: ["", "publish_result", "blender"]
                   case_sensitive: true
+      attachments:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
       paths:
         constraint: |
           assert: path.each_access

@@ -13,9 +13,9 @@ label = bpy.data.objects["Raised lettering"]
 try:
     face = bpy.data.fonts["DejaVu Sans"]
 except ValueError as error:
-    print("Installed family unavailable:", error)
+    publish_result("Installed family unavailable:", error)
     face = bpy.data.fonts["sans"]  # Bundled Noto Sans. "serif" gives STIX Two Text.
 
 label.data.font = face
-print("Applied font:", face.name)
+publish_result("Applied font:", face.name)
 m3d.save(destination + "/select_installed_font_family.m3d")

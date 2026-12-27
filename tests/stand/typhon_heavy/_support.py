@@ -103,6 +103,14 @@ class HeavyStandCase(ToolsAsyncContractCase):
         chunks = message.chunks if hasattr(message, 'chunks') else message.chunks_non_atomic()
         return '\n'.join(chunk.text for chunk in chunks if hasattr(chunk, 'text'))
 
+    def local_prints(self, messages):
+        return [chunk for message in messages if self.meta_of(message, 'no_forward')
+                for chunk in message.chunks]
+
+    def local_text(self, messages):
+        """Текст обычной печати в собственной ленте тула, без диагностики и публикаций."""
+        return ''.join(chunk.text for chunk in self.local_prints(messages) if hasattr(chunk, 'text'))
+
     @staticmethod
     def script_output(message, kind):
         """Тексты чанков сообщения с глобальной меткой `script_output` = `kind` (письмо сессии графов 02.11)."""

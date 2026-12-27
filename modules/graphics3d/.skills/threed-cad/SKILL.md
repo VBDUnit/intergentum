@@ -44,7 +44,7 @@ If the defect predates this batch, find the last revision where the affected fea
 
 Before placing a feature on an unfamiliar or changed planar face, request get_object_info with the same face tag or selector. Use its part-local origin and axes to project the intended point. Group same-face points in one workplane operation. Keep editable CAD history when choosing a scripting operation.
 
-For a tool-built part, pass the full ID of the exact revision in `attachments` and read it in a ThreeD script with `m3d.load(feed_attachments_dir + "/" + attachment_filenames[id], replace=True)`, where `id` is that full ID. For a disk copy, load its permitted disk path. After inspecting or changing the scene, save a new .m3d and continue its named part with CAD tools. A fresh cq.Workplane starts a new construction.
+For a tool-built part, pass the full ID of the exact revision in `attachments` and read it in a ThreeD script with `m3d.load(attachments[0]["path"], replace=True)`, where the scene is the first attachment. For a disk copy, load its permitted disk path. After inspecting or changing the scene, save a new .m3d and continue its named part with CAD tools. A fresh cq.Workplane starts a new construction.
 
 For a bore entering a curved surface, choose a construction plane perpendicular to the bore axis. Check that the cutter spans both outside surfaces and that its section is at the specified station. General solid subtraction can be expensive; verify the result before relying on it.
 
@@ -87,6 +87,8 @@ Write your script once with `write_file` in the temporary folder your role permi
 
 Read `references/inputs.md` for resuming a saved part, entity fields, face queries, and worked examples of straight and circular bevels,
 custom angles and Boolean refusals. Use the folder reported by `load_skill` to form the path for `read_file`.
+
+In the shell, `echo --input 1` previews the first selected attachment. To share a file, include `publish_result` in `commands` and run `publish_result --file PATH`.
 
 ```tool-grants
 tools:
@@ -990,8 +992,17 @@ tools:
               - assert: str.norm.trimmed
                 inner:
                   assert: str.value_in
-                  values: ["", "blender"]
+                  values: ["", "publish_result", "blender"]
                   case_sensitive: true
+      attachments:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
       paths:
         constraint: |
           assert: path.each_access

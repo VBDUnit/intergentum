@@ -20,17 +20,11 @@
 10.11), с лексемой скрипта на месте ошибки (`texts.script_error`); оператору — точная причина оповещением, текст
 скрипта в оповещение не идёт (только длина и хеш, арх §14а Redaction). Остаток запаса и трасса в ленту не идут.
 
-Вывод `print` пишется в ленту тула по мере поступления сообщениями с меткой `import` и дублируется в конец ответа с
-потолком `[limits].max_console_chars` (арх II.8.4). Ответ — с меткой `import` целиком (арх §15) и напоминанием о
-природе языка из банка вариантов (арх §7 «Напоминание»).
-
-**Метка `script_output`** (письмо сессии графов 02.11; правило всех модулей исполнения кода): значение скрипта —
-отдельным чанком `value` (ровно значение; байты — без метки), вывод `print` в ответе — чанком `stdout` (обрезанный
-потолком); заголовки, пометка обрезки и напоминание — в чанках без метки. Текст агенту прежний: сборка инференса
-склеивает чанки переводом строки, оформление отдаёт ему свой. **`inputs`** — YAML-словарь «имя: значение», ключи —
+Вывод `print` остаётся в собственной ленте. В общую группу ответа идут законченные части `publish_result`.
+`script_output = value` принадлежит только программному значению скрипта. При отмене без публикации сохраняется
+одна последняя отметка выполнения. **`inputs`** — YAML-словарь «имя: значение», ключи —
 переменные скрипта; разбор — как у `calculate` TyphonLight (дверь YAML ядра, схема `core`)."""
 import asyncio
-import codecs
 import hashlib
 import keyword
 from collections import deque
@@ -42,6 +36,7 @@ from kernel.notifications import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
 from kernel.tools import ToolArgument
 from modules.typhon_heavy import access, channel, state, texts
 from modules.typhon_heavy.handlers import stopped as stop_delivery
+from modules.typhon_heavy.output import OutputReceiver
 from modules.typhon_heavy.lib import typhon_heavy as lib
 from modules.typhon_heavy.lib.path_access import ParseError
 from modules.typhon_heavy.lib.path_access.tree import DeclarationError
@@ -62,6 +57,24 @@ PACKAGES_SEPARATOR = ';'
 STOPPED_KINDS = frozenset((lib.ErrorKind.BURNOUT, lib.ErrorKind.TIMEOUT, lib.ErrorKind.WORKER_CRASHED))
 BROKEN_KINDS = frozenset((lib.ErrorKind.PROTOCOL_VIOLATION, lib.ErrorKind.INTERNAL))
 
+ATTACHMENT_HELP = (
+    'Pass full IDs in attachments. In the script, attachments is a list in the same order, including repeats. '
+    'Each item has "id" and either "path" for a file or "text" for a text input. '
+    'Read text with attachments[0]["text"]. '
+    '{{#if feed_files}}If the first input is a file, use open(attachments[0]["path"], "rb"). '
+    'attachment_filenames maps each distinct binary ID to its filename under feed_attachments_dir. {{/if}}'
+)
+
+OUTPUT_HELP = (
+    'Use print(...) for local progress. Use publish_result("Report", data, sep="\\n", end="") for the caller. '
+    'Bytes stay binary. Direct package objects can export themselves when their type supports it. '
+    'Use publish_result(attachment=0) for the first selected input. '
+    '{{#if script_files}}Use publish_result(file=path) to send a readable file. A positional path is text. {{/if}}'
+    '{{#if feed_files}}Use feed_attachments_dir + "/temp/name.bin" for a private draft during this run. '
+    'For a persistent file, write to an explicitly chosen, permitted disk path. {{/if}}'
+    'Completed parts survive later errors. The last expression or exit(value) returns the program value. '
+)
+
 _DESCRIPTION = (
     'For the rare short, one-off check that needs no saved file, you can run code inline here. '
     'For scripts, save a .py file and use run_python_file. Everything is forbidden except: values (int, float, Decimal, str, bytes, bool, None, '
@@ -70,9 +83,8 @@ _DESCRIPTION = (
     '`getattr(obj, name[, default])` for declared readable members, '
     '`try/except/else/finally`, `raise`, `assert`, the built-in functions, `math`, `re` (regular expressions), '
     '`tre` (compatibility), `import` of what is here, `with`, '
-    '`del`, `print` and `exit(value)`{{#if script_files}}, open() and os for files{{/if}}. The value of the last '
-    'expression is returned; `print` output is returned too. In long scripts, use `print` for brief progress '
-    'updates and important intermediate results. Print at the end of a stage or before a long operation. '
+    '`del`, `print`, `publish_result` and `exit(value)`{{#if script_files}}, open() and os for files{{/if}}. '
+    + OUTPUT_HELP +
     'Avoid printing on every iteration of a hot loop. If an inline script needs revision, save it in your writable '
     'temporary folder, edit it with apply_diff and rerun it with run_python_file. If you need to process many files or pages, '
     'split them into small batches and process each batch in a separate run of the saved script. '
@@ -85,10 +97,8 @@ _DESCRIPTION = (
     'Read a declared value with `getattr(obj, name, default)`. Call methods with `obj.method(...)`. '
     'Declare the packages you use in `packages`. {{#if system_font_dir}}System fonts in {{system_font_dir}} are available for reading without a paths entry. {{/if}}Omit `paths` for permitted working-folder access when enabled. '
     'Write one path per line, ending in `r`, `w`, or `rw`. Keep spaces inside path names. '
-    '{{#if feed_files}}In attachments pass full attachment IDs. In the script, attachment_filenames maps each '
-    'selected binary attachment ID to its actual filename, in selection order. For a single input use '
-    'list(attachment_filenames.values())[0]. Open feed_attachments_dir + "/" + filename. '
-    'Save deliverables in feed_attachments_dir and drafts in its temp/ subfolder. '
+    + ATTACHMENT_HELP +
+    '{{#if feed_files}}Save deliverables in feed_attachments_dir and drafts in its temp/ subfolder. '
     'output_dir is an alias for feed_attachments_dir. For a workspace input use its permitted disk path. '
     '{{/if}}Input data — the inputs argument (a YAML mapping): '
     'its keys arrive as variables. Import is allowed in module-level blocks, but not inside def (including '
@@ -144,7 +154,7 @@ ADDITIONAL_MESSAGES = (
     '`getattr(obj, name[, default])` for declared readable members, '
     '`try/except/else/finally`, `raise`, `assert`, the built-in functions, `math`, `import re` (or `tre` for '
     'compatibility), `import` of what is here (the modules of the declared packages included), `with`, `del`, '
-    '`print` and `exit(value)`. In each declared package, everything is forbidden except what its description lists.',
+    '`print` (local), `publish_result` (for the caller) and `exit(value)`. In each declared package, everything is forbidden except what its description lists.',
     'When paths is omitted, the installation can enable working-folder access within your tool rights.',
 
 )
@@ -158,7 +168,8 @@ ARGUMENTS = (
     _argument('script', 'text', 'код скрипта на Python', 'the Python script code'),
     _argument('packages', 'text', 'пакеты, которые использует скрипт, через `;`',
               'packages the script uses, separated by `;`', optional=True),
-    _argument('attachments', 'chunks', 'вложения своей ленты, нужные скрипту', 'attachments of your feed the script needs',
+    _argument('attachments', 'chunks', 'полные ID в порядке входов, повторы сохраняются в списке attachments',
+              'Full attachment IDs in order. The script receives attachments with repeats.',
               optional=True),
     _argument('paths', 'text', 'Декларации от рабочей папки: путь и режим r, w или rw. Разделяй записи переводом строки, '
               'запятой или точкой с запятой после режима. Пример: project r; project/out rw. '
@@ -206,7 +217,8 @@ def _compose(segments):
     groups = []
     for segment in segments:
         text, kind = (segment, None) if isinstance(segment, str) else segment
-        if not text:
+        # An empty program value is still a result. Only unmarked formatting can be discarded.
+        if kind is None and not text:
             continue
         if kind is None and groups and groups[-1][1] is None:
             groups[-1][0] += text
@@ -263,17 +275,10 @@ def _describe_source(script):
 
 
 class _Output:
-    """Вывод `print`: в ленту тула по мере поступления, в ответ — голова с пометкой обрезки (полный — в ленте).
-    Библиотека отдаёт печать кадрами байт UTF-8; кадр может разрезать символ — декодер инкрементальный, битое —
-    заменой. Зовётся библиотекой синхронно, из сборщика потока ошибок воркера."""
+    """Последняя строка для диагностики отмены. Промежуточный журнал не хранится."""
 
-    def __init__(self, activity, limit, stop_limit):
-        self._activity = activity
+    def __init__(self, limit, stop_limit):
         self._limit = max(limit, 0)
-        self._decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
-        self._kept = []
-        self._size = 0
-        self.trimmed = False
         self._stop_limit = min(self._limit, max(stop_limit, 0))
         # Один дополнительный символ нужен, чтобы отличить CRLF на границе кадров от обрезки строки.
         self._tail = deque(maxlen=self._stop_limit + 1)
@@ -281,29 +286,9 @@ class _Output:
         self._tail_overflow = False
         self._last_line = None
 
-    def __call__(self, data):
-        piece = self._decoder.decode(bytes(data))
-        if not piece:
+    def record(self, piece):
+        if not self._stop_limit:
             return
-        self._activity.feed.add_message_atomic(_imported([piece]))
-        if self._stop_limit:
-            self._record_tail(piece)
-        room = self._limit - self._size
-        if len(piece) > room:
-            self.trimmed = True
-            piece = piece[:max(room, 0)]
-        if piece:
-            self._kept.append(piece)
-            self._size += len(piece)
-
-    def block(self):
-        """Блок вывода отрезками для `_compose`: заголовок, вывод (`script_output = stdout`), пометка обрезки."""
-        if not self._kept and not self.trimmed:
-            return []
-        return [texts.text('output_header') + '\n', (''.join(self._kept), SCRIPT_STDOUT),
-                texts.text('output_trimmed') if self.trimmed else '']
-
-    def _record_tail(self, piece):
         start = 0
         capacity = self._tail.maxlen
         while start < len(piece):
@@ -427,10 +412,33 @@ def _answer_segments(script, result):
 FEED_VARIABLES = ('feed_attachments_dir', 'output_dir', 'attachment_filenames')
 
 
-def _name_taken(values, declared, projected):
-    aliases = {alias for package in declared for alias, _ in package.entries}
-    reserved = FEED_VARIABLES if projected else ('output_dir',)
-    collision = next((name for name in reserved if name in values or projected and name in aliases), None)
+def _attachment_inputs(selected, directories):
+    names = access.checked_input_filenames(selected)
+    if names and len(directories) < 2:
+        raise access.AttachmentProjectionError('Files cannot provide the selected attachment directory')
+    # Typhon preserves shared containers across processes. Send one record per ID, even for long text.
+    records = {}
+    ordered = []
+    for chunk in selected:
+        if chunk.id not in records:
+            ref = chunk.attachment_reference
+            if isinstance(chunk, TextChunk):
+                records[chunk.id] = {'id': ref, 'text': chunk.text}
+            else:
+                records[chunk.id] = {'id': ref, 'path': directories[1] + '/' + names[ref]}
+        ordered.append(records[chunk.id])
+    values = {'attachments': ordered} if selected else {}
+    if len(directories) > 1:
+        values.update(output_dir=directories[1], feed_attachments_dir=directories[1], attachment_filenames=names)
+    return values
+
+
+def _name_taken(values, aliases, projected, selected):
+    reserved = FEED_VARIABLES if projected else ()
+    if selected:
+        reserved += ('attachments',)
+    collision = next((name for name in reserved if name in values or name in aliases),
+                     'output_dir' if 'output_dir' in values else None)
     if collision is not None:
         return texts.text('feed_name_taken', name=collision)
     name = next((name for name in values if name in aliases), None)
@@ -446,7 +454,8 @@ async def run_python(script, packages=None, attachments=None, paths=None, inputs
     if refusal is not None:
         return _imported([refusal])
     directories = access.feed_directories()
-    taken = _name_taken(values_in or (), declared, len(directories) > 1)
+    aliases = {alias for package in declared for alias, _ in package.entries}
+    taken = _name_taken(values_in or (), aliases, len(directories) > 1, bool(attachments))
     if taken is not None:
         return _imported([texts.text('refused', reason=taken)])
     if attachments and len(attachments) > limits.max_attachments:
@@ -474,23 +483,19 @@ async def run_python(script, packages=None, attachments=None, paths=None, inputs
     # (`Font` у Pillow и у Documents), и без имени пакета это ошибка настройки до старта.
     values = [lib.create(type_name, as_=alias, facade=package.name)
               for package in declared for alias, type_name in package.entries]
-    if len(directories) > 1:
-        # A saved script receives the caller's references even if the intermediate activity renamed a copy.
-        sources = dict(parent.arguments).get('attachments') if wrapped else attachments
-        try:
-            files = access.projected_inputs(sources)
-        except access.AttachmentProjectionError as error:
-            return _imported([texts.text('refused', reason=str(error))])
-        names = {}
-        for original, _, filename in files:
-            names.setdefault(original.attachment_reference, filename)
-        values_in = dict(values_in or {}, output_dir=directories[1], feed_attachments_dir=directories[1],
-                         attachment_filenames=names)
-    output = _Output(activity, limits.max_console_chars, limits.max_stop_console_chars)
+    try:
+        values_in = dict(values_in or {}, **_attachment_inputs(attachments or (), directories))
+    except access.AttachmentProjectionError as error:
+        return _imported([texts.text('refused', reason=str(error))])
+    # With no selected inputs, keep any existing user variable or package of this name.
+    if 'attachments' not in aliases:
+        values_in.setdefault('attachments', [])
+    progress = _Output(limits.max_console_chars, limits.max_stop_console_chars)
+    output = OutputReceiver(activity, attachments, limits.max_console_chars, _imported, progress.record)
     file_effects = channel.FileEffects()
 
     async def core_request(request):
-        return await channel.serve(request, file_effects)
+        return await channel.serve(request, file_effects, output)
 
     try:
         result = await lib.run_async(
@@ -500,9 +505,9 @@ async def run_python(script, packages=None, attachments=None, paths=None, inputs
             link_mode=state.SETTINGS.links.mode if rules else 'deny',
             link_exceptions=access.link_exceptions() if rules else None,
             script_files=bool(rules) and state.SETTINGS.scripts.files,
-            on_core_request=core_request if rules else None, timeout=None, on_output=output)
+            on_core_request=core_request if rules else None, timeout=None)
     except asyncio.CancelledError:
-        segments = output.stop_block()
+        segments = [] if output.published else progress.stop_block()
         group = 'Last script output' if segments else 'File changes'
         if file_effects.possible:
             segments += ['\n\n' if segments else '', texts.text('file_effects')]
@@ -515,6 +520,8 @@ async def run_python(script, packages=None, attachments=None, paths=None, inputs
             raise
         _report_host_setup(_describe_source(script), error)
         return _imported([texts.host_setup_error(None)])
+    finally:
+        output.close()
     if not result.ok:
         _report(script, result)
     _report_files(result)
@@ -529,11 +536,7 @@ async def run_python(script, packages=None, attachments=None, paths=None, inputs
             and result.files_touched.get('denied')
             and not (paths or '').strip() and any(package.name == 'Archives' for package in declared)):
         segments += ['\n\n', texts.text('archives_no_paths')]
-    # Прежний ответ — блоки «значение», «вывод», «напоминание» через пустую строку; теперь те же отрезки, разложенные
-    # по чанкам (`_compose`): агент видит тот же текст, значение и вывод — в своих помеченных чанках.
-    for block in (output.block(), [texts.variant('reminder')]):
-        if block:
-            segments += ['\n\n'] + block
+    segments += ['\n\n', texts.variant('reminder')]
     return _imported(_compose(segments), stopped=stopped)
 
 

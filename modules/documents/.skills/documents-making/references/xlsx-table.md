@@ -30,7 +30,7 @@ book.save(path)
 check = load_workbook(path)["Stock"]
 assert check.tables["Inventory"].ref == "A1:B2"
 assert check.data_validations.dataValidation[0].sqref == "B2:B20"
-print("checked", check["B2"].value)
+publish_result("checked", check["B2"].value)
 ```
 
 Use unique text headers and a table name unique across the workbook. To extend this table

@@ -201,7 +201,7 @@ w.merge(0, {source!r}, pages=[0], import_outline=False)
 w.write({output!r})
 pages = PdfReader({output!r}).pages
 assert len(pages) == 2 and pages[0].extract_text() != pages[1].extract_text()
-print("verified selection")
+publish_result("verified selection")
 """
         world.write_bytes(script_path, script.encode())
         chunks = await self._checked(agent, 'run_python_file', (
@@ -227,7 +227,7 @@ qr = qrcode.QRCode()
 qr.add_data("report-123456789012345", optimize=5)
 qr.make_image().save({code!r})
 assert decode({code!r})[0].data == b"report-123456789012345"
-print("verified assets")
+publish_result("verified assets")
 """
         world.write_bytes(source, script.encode())
         chunks = await self._checked(agent, 'run_python_file', (
@@ -258,7 +258,7 @@ shape = Presentation({target!r}).slides[0].shapes[-1]
 font = shape.text_frame.paragraphs[0].runs[0].font
 assert shape.width.pt == 100 and font.size.emu == 203200
 assert str(font.color.rgb) == "112233" and font.italic and font.name == "Arial"
-print("checked geometry")
+publish_result("checked geometry")
 """
         world.write_bytes(source, script.encode())
         chunks = await self._checked(agent, 'run_python_file', (('path', source), ('packages', 'Documents'),
@@ -420,9 +420,11 @@ doc.save(source_path)
         ref = Path(self.catalog().find('documents-making').folder) / 'references' / 'office-lines.md'
 
         async def run(script):
-            result = await self._checked(agent, 'run_python', (('script', script), ('packages', 'Documents'),
-                                         ('context', 'Edit diagram and verify after saving'),
-                                         ('paths', self.workspace + ' rw')))
+            with as_module('tester'):
+                call = self.kernel.kernel_generate_tool_call_text_atomic('run_python', (
+                    ('script', script), ('packages', 'Documents'), ('context', 'Edit diagram and verify after saving'),
+                    ('paths', self.workspace + ' rw')))
+            result, = await self._say(agent, call, 'run_python')
             return ''.join(c.text for c in result)
 
         paths = [os.path.join(self.workspace, 'diagram.' + ext) for ext in ('pptx', 'docx', 'xlsx')]
@@ -441,7 +443,7 @@ for shapes in [doc.add_drawing_canvas(4000000,3000000), book.active.drawing_shap
     shapes.add_connector('bentConnector3', 0, 0, 2000000, 1500000)
 doc.save({paths[1]!r})
 book.save({paths[2]!r})
-print("Created")
+"Created"
 """)
         self.assertIn('Created', result)
         for source, title in zip(paths, ('PowerPoint', 'Word', 'Excel'), strict=True):
@@ -471,7 +473,7 @@ d = Document({source!r})
 r = d.paragraphs[0].runs[0]
 r.element.get_or_add_rPr().append(OxmlElement('w:b'))
 d.save({target!r})
-print("Saved")
+"Saved"
 """
         result = await self._checked(writer, 'run_python', (('script', script), ('packages', 'Documents'),
                                      ('context', 'Emphasize the existing text'), ('paths', source + ' r\n' + target + ' w')))
@@ -481,7 +483,7 @@ print("Saved")
         script = f"""import docx.oxml.ns
 d = docx.Document({target!r})
 r = d.paragraphs[0].runs[0]
-print(r.text, r.bold, r.element.find(docx.oxml.ns.qn('w:rPr')).partname)
+' '.join([r.text, str(r.bold), r.element.find(docx.oxml.ns.qn('w:rPr')).partname])
 """
         result = await self._checked(reviewer, 'run_python', (('script', script), ('packages', 'Documents'),
                                      ('context', 'Verify saved Word formatting'), ('paths', target + ' r')))
@@ -645,7 +647,7 @@ print(r.text, r.bold, r.element.find(docx.oxml.ns.qn('w:rPr')).partname)
         await self._load(agent, 'documents-reading')
         path = os.path.join(self.workspace, 'Файл с пробелом.txt')
         world.write_bytes(path, b'readable')
-        args = (('script', f'print(open({path!r}).read())'), ('context', 'Read the file'), ('packages', 'Documents'))
+        args = (('script', f'open({path!r}).read()'), ('context', 'Read the file'), ('packages', 'Documents'))
         answer = await self._checked(agent, 'run_python', args + (('paths', path + ' r\r\n'),))
         self.assertIn('readable', ''.join(chunk.text for chunk in answer))
         refused = await self._checked(agent, 'run_python', args + (('paths', path + ' rw'),))

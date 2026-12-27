@@ -29,4 +29,4 @@ print("Window", distance_m, "m to target,", window.data.size * unit, "m wide,", 
 # Check that the casting is on the emitting side, then look for the gradient across it from Gallery.
 revision = destination + "/light_a_room_scale_window.m3d"
 m3d.save(revision)
-print(f'analyze_model(scene={revision!r}, camera="Gallery", object_name="Leaning casting")')
+publish_result(f'analyze_model(scene={revision!r}, camera="Gallery", object_name="Leaning casting")')

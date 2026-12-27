@@ -37,7 +37,7 @@ def agent(request):
     if step == 0:
         return "SMOKESTEP 0\ntool: load_skill\nskill_name: archives-basics\n"
     if step == 1:
-        return "SMOKESTEP 1\ntool: run_python\nscript: |\n  print(\"C\" + \"WD<\" + os.getcwd() + \">\")\n"
+        return "SMOKESTEP 1\ntool: run_python\nscript: |\n  publish_result(\"C\" + \"WD<\" + os.getcwd() + \">\")\n"
     if step == 2:
         return "SMOKESTEP 2\ntool: load_skill\nskill_name: video-audio-basics\n"
     if step == 3:
@@ -55,7 +55,7 @@ def agent(request):
             '        n += 1',
             '        if saved == 4:',
             '            break',
-            'print("OK-" + "av", saved, sorted(os.listdir("frames"))[0])'])
+            'publish_result("OK-" + "av", saved, sorted(os.listdir("frames"))[0])'])
     if step == 4:
         return python(4, cwd, "OpenCV", [
             'import cv2',
@@ -69,7 +69,7 @@ def agent(request):
             '        shots.append(cv2.resize(frame, (160, 120)))',
             'cap.release()',
             'cv2.imwrite("sheet.png", cv2.hconcat(shots))',
-            'print("OK-" + "cv", total > 0, len(shots))'])
+            'publish_result("OK-" + "cv", total > 0, len(shots))'])
     if step == 5:
         return "SMOKESTEP 5\ntool: video_storyboard\npath: clip.mp4\ndest: storyboard.png\ncount: 6\n"
     if step == 6:
@@ -82,7 +82,7 @@ def agent(request):
             'part = part.fade_in(50).fade_out(50)',
             'part.export("cut.wav", format="wav")',
             'part.export("cut.mp3", format="mp3")',
-            'print("OK-" + "pydub", seg.frame_rate, len(part))'])
+            'publish_result("OK-" + "pydub", seg.frame_rate, len(part))'])
     if step == 8:
         return shell(8, cwd, "sox, soxi", "soxi voice.flac && sox voice.flac short.wav trim 0 0.5")
     if step == 9:
@@ -103,7 +103,7 @@ def agent(request):
             '    t.add("sheet.png", arcname="sheet.png")',
             'with tarfile.open("media.tar.gz") as t:',
             '    members = t.getnames()',
-            'print("OK-" + "zip", len(names), os.path.exists("unpacked/cut.wav"), sorted(members))'])
+            'publish_result("OK-" + "zip", len(names), os.path.exists("unpacked/cut.wav"), sorted(members))'])
     if step == 10:
         return shell(10, cwd, "unzip, tar", "unzip -l media.zip && tar -tzf media.tar.gz")
     return report(request)

@@ -41,7 +41,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .lexer import LexError
 
@@ -63,6 +63,15 @@ ENCODING = "utf-8"
 
 
 @dataclass(frozen=True)
+class LinkStatus:
+    """Outcome of one command, independent of whether it produced any bytes."""
+
+    command: str
+    code: int
+    kind: str  # success, negative, error, fatal
+
+
+@dataclass(frozen=True)
 class Stream:
     """Байты плюс необязательная подсказка типа.
 
@@ -72,11 +81,26 @@ class Stream:
 
     data: bytes = b""
     hint: str | None = None
+    present: bool = True
+    producer: LinkStatus | None = None
+    fault: LinkStatus | None = None
+
+    @property
+    def complete(self) -> bool:
+        return self.fault is None
+
+    def after(self, source: "Stream", status: LinkStatus) -> "Stream":
+        """Retain the first failed producer through any number of later filters."""
+        failure = status if status.kind in ("error", "fatal") else None
+        return replace(self, producer=status, fault=source.fault or self.fault or failure)
+
+    def redirected(self) -> "Stream":
+        return replace(self, data=b"", hint=None, present=False)
 
     @staticmethod
     def nothing() -> "Stream":
         """Пустой поток - им начинается конвейер."""
-        return Stream(b"")
+        return Stream(present=False)
 
     def with_hint(self, hint: str | None, said: bool) -> "Stream":
         """Перенести подсказку по правилу §1.3.
@@ -85,7 +109,7 @@ class Stream:
         прежняя подсказка едет дальше; сказала - заменяет; сказала «не знаю»
         (`hint=None` при `said=True`) - снимает.
         """
-        return Stream(self.data, hint if said else self.hint)
+        return replace(self, hint=hint) if said else self
 
 
 def join(first: Stream, second: Stream) -> Stream:
@@ -96,7 +120,9 @@ def join(first: Stream, second: Stream) -> Stream:
     Прежде такая склейка требовала, чтобы оба были текстом, и отказывала на
     картинке.
     """
-    return Stream(first.data + second.data, first.hint or second.hint)
+    return Stream(first.data + second.data, first.hint or second.hint,
+                  first.present or second.present, second.producer or first.producer,
+                  first.fault or second.fault)
 
 
 def as_bytes(value: object) -> bytes:

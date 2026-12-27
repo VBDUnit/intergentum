@@ -239,7 +239,7 @@ def feed_attachment(path, caller=None):
         return None
     place = feed.place_of(clean, path)
     current = caller if caller is not None else feed.current_activity()
-    if place is None or place.name is None or place.activity not in feed.visible_activities(current):
+    if place is None or place.name is None or not feed.visible(place, current):
         return None
     matches = state.CTX.kernel_collect_messages_ascending_atomic(
         place.activity, MessagePredicate(kind=KIND_NON_EMPTY), SearchOptions(stop_at_start=True, backwards=False))

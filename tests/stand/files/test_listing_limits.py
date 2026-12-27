@@ -263,7 +263,7 @@ class ListingLimitsTest(FilesStandCase):
         value = self.kernel.kernel_load_yaml_non_atomic(await self.call(
             'list_dir', path=self.emitter_feed, format='yaml', max_lines='2'))
         self.assertNotIn('refused', value)
-        self.assertEqual([row['name'] for row in value['entries']], ['temp', 'alpha.txt'])
+        self.assertEqual([row['name'] for row in value['entries']], ['alpha.txt', 'beta.txt'])
         self.assertEqual(value['total_files'], 2)
-        self.assertEqual(value['entries'][1]['size'], 1)
+        self.assertEqual([row['size'] for row in value['entries']], [1, 2])
         self.assert_no_warnings(self.kernel)

@@ -152,6 +152,19 @@ def to_typhon(serotonin, native, level=0, memo=None):
     _reject(native)
 
 
+def snapshot_exporter(serotonin, value, registry):
+    """Resolve the live object before looking up its type's explicit opt-in."""
+    serotonin.stress(1)
+    if registry is None:
+        raise TyphonError(ErrorKind.TYPE, "cannot return this object here",
+                          debug="объект пакета нельзя вернуть: нет реестра, чтобы его развернуть")
+    obj, _name = registry.resolve(serotonin, registry.номер_своего(value))
+    export = getattr(type(obj), "TYPHON_RETURNABLE", None)
+    if export is None:
+        return None
+    return lambda: export(obj, serotonin)
+
+
 def from_typhon(serotonin, value, level=0, memo=None, registry=None):
     """Пересобрать наше значение в нативное питоновское для выдачи наружу — ЗЕРКАЛО to_typhon.
 
@@ -287,12 +300,7 @@ def from_typhon(serotonin, value, level=0, memo=None, registry=None):
     # причине.
     from . import DANGER_handles as _handles
     if _handles.is_handle(value):
-        if registry is None:
-            raise TyphonError(
-                ErrorKind.TYPE,
-                "cannot return this object here", debug="объект пакета нельзя вернуть: нет реестра, чтобы его развернуть")
-        объект, _имя = registry.resolve(serotonin, registry.номер_своего(value))
-        экспорт = getattr(type(объект), "TYPHON_RETURNABLE", None)
+        экспорт = snapshot_exporter(serotonin, value, registry)
         if экспорт is None:
             raise TyphonError(
                 ErrorKind.TYPE,
@@ -310,7 +318,7 @@ def from_typhon(serotonin, value, level=0, memo=None, registry=None):
                 debug="объект пакета не возвращается: автор фасада может объявить "
                       "TYPHON_RETURNABLE на типе, чтобы отдавать снимок")
         serotonin.stress(depth_cost(level))
-        снимок = экспорт(объект, serotonin)
+        снимок = экспорт()
         memo[key] = снимок
         return снимок
 

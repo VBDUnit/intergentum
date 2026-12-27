@@ -37,17 +37,19 @@ For a black metal surface test a broad reflected panel before changing the base 
 
 Use `set_material` for a surface finish, `set_material_nodes` for a node graph or `set_texture` for a texture. In ThreeD, inspect `node.inputs.keys()` and `node.outputs.keys()` for an unfamiliar node, and use `node.bl_idname` for a Blender class ID. `node.type` gives the short enum, such as `BSDF_PRINCIPLED`. ThreeD restores the effective material from .m3d. Use the supported scalar properties on that material, or inspect a complex graph with its native tools.
 
-When a script edits a Principled finish, locate the required node explicitly and let a missing assignment or wrong value stop the check. For example, on a saved result with a matte finish, bind the subject's name as `subject`.
+When a script edits a Principled finish, locate the required node explicitly and let a missing assignment or wrong value stop the check. For example, pass the saved scene ID in `attachments` and the object's name as `subject` in `inputs`.
 
 ```python
 import bpy
-m3d.load(feed_attachments_dir + "/" + attachment_filenames[source], replace=True)
+m3d.load(attachments[0]["path"], replace=True)
 finish = bpy.data.objects[subject].active_material
 assert finish is not None, "subject has no active material"
 assert abs(finish.roughness - 0.6) < 0.001, "saved roughness differs from the intended finish"
 ```
 
 In the script that authors the graph, find the Principled node by `type == "BSDF_PRINCIPLED"` and check its required sockets before saving. On reload, verify the effective material as above.
+
+In the shell, `echo --input 1` previews the first selected attachment. To share a file, include `publish_result` in `commands` and run `publish_result --file PATH`.
 
 ```tool-grants
 tools:
@@ -565,8 +567,17 @@ tools:
               - assert: str.norm.trimmed
                 inner:
                   assert: str.value_in
-                  values: ["", "blender"]
+                  values: ["", "publish_result", "blender"]
                   case_sensitive: true
+      attachments:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
       paths:
         constraint: |
           assert: path.each_access

@@ -18,6 +18,8 @@ Write your script once with `write_file` in the temporary folder your role permi
 - `run_python_file` with `packages: "Pillow"` uses the documented project facade. Ask `describe_package` for the package overview and relevant section before scripting.
 - `run_shell_command` can use enabled commands from `apngasm`, `apngdis` and `convert`.
 
+In the shell, `echo --input 1` previews the first selected attachment. To share a file, include `publish_result` in `commands` and run `publish_result --file PATH`.
+
 ```tool-grants
 tools:
   - tool: image_animate
@@ -304,8 +306,17 @@ tools:
               - assert: str.norm.trimmed
                 inner:
                   assert: str.value_in
-                  values: ["", "apngasm", "apngdis", "convert"]
+                  values: ["", "publish_result", "apngasm", "apngdis", "convert"]
                   case_sensitive: true
+      attachments:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
       paths:
         constraint: |
           assert: path.each_access

@@ -65,6 +65,8 @@ Write your script once with `write_file` in the temporary folder your role permi
   facade may return the same damaged text. Compare a specific page with its render when text and layout disagree.
 - `run_shell_command` with `commands: zbarimg` — read QR codes and barcodes from a picture.
 
+In the shell, `echo --input 1` previews the first selected attachment. To share a file, include `publish_result` in `commands` and run `publish_result --file PATH`.
+
 ```tool-grants
 tools:
   - tool: read_document
@@ -1627,8 +1629,17 @@ tools:
               - assert: str.norm.trimmed
                 inner:
                   assert: str.value_in
-                  values: ["", "pdftotext", "pdfinfo", "markitdown", "pdftoppm", "pdftocairo", "pdfimages", "zbarimg", "cat", "head", "tail", "grep", "wc"]
+                  values: ["", "publish_result", "pdftotext", "pdfinfo", "markitdown", "pdftoppm", "pdftocairo", "pdfimages", "zbarimg", "cat", "head", "tail", "grep", "wc"]
                   case_sensitive: true
+      attachments:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
       paths:
         constraint: |
           assert: path.each_access

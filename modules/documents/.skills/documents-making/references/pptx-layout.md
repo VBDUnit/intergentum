@@ -77,7 +77,7 @@ When sizes conflict with an explicit table width or height, the writer fits the 
 ## Slide with an image
 
 Use `run_python_file` with `packages="Documents"` to insert an attached PNG. Call `describe_package(package="Documents")`
-and read its PPTX section before using the package. Pass the full PNG ID in `attachments` and as `image_id` in `inputs`. For a local input file, declare its path for reading in
+and read its PPTX section before using the package. Pass the full PNG ID in `attachments`. For a local input file, declare its path for reading in
 `paths`. The layout below uses a 2:1 image. Adapt the placement to the real image and pass only the width to keep
 its aspect ratio.
 
@@ -92,7 +92,7 @@ slide = presentation.slides.add_slide(presentation.slide_layouts[6])
 title = slide.shapes.add_textbox(Pt(48), Pt(24), Pt(864), Pt(60))
 title.text = "Delivery routes"
 title.text_frame.paragraphs[0].font.size = Pt(30)
-slide.shapes.add_picture(feed_attachments_dir + "/" + attachment_filenames[image_id], Pt(48), Pt(104), width=Pt(560))
+slide.shapes.add_picture(attachments[0]["path"], Pt(48), Pt(104), width=Pt(560))
 caption = slide.shapes.add_textbox(Pt(48), Pt(396), Pt(560), Pt(38))
 caption.text = "North route, planned stops"
 caption.text_frame.paragraphs[0].font.size = Pt(17)

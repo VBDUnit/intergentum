@@ -14,6 +14,8 @@ Use source to check structure and exact attributes. Use a raster preview to chec
 - `image_render_vector` renders one SVG, EMF or WMF input. Supply the attachment in `image` or inline SVG in `svg`.
 - `run_shell_command` with `rsvg-convert` or `convert` renders from files within the available path permissions.
 
+In the shell, `echo --input 1` previews the first selected attachment. To share a file, include `publish_result` in `commands` and run `publish_result --file PATH`.
+
 ```tool-grants
 tools:
   - tool: image_render_vector
@@ -117,8 +119,17 @@ tools:
               - assert: str.norm.trimmed
                 inner:
                   assert: str.value_in
-                  values: ["", "rsvg-convert", "convert"]
+                  values: ["", "publish_result", "rsvg-convert", "convert"]
                   case_sensitive: true
+      attachments:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
       paths:
         constraint: |
           assert: path.each_access

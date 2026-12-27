@@ -90,6 +90,8 @@ content: <full attachment ID>
   `soffice --headless --convert-to pdf` for Office files,
   and `pdfunite`, `pdfseparate`, and `qpdf` for PDF page operations. Use `--help` for supported forms.
 
+In the shell, `echo --input 1` previews the first selected attachment. To share a file, include `publish_result` in `commands` and run `publish_result --file PATH`.
+
 ```tool-grants
 tools:
   - tool: read_document
@@ -2469,8 +2471,17 @@ tools:
               - assert: str.norm.trimmed
                 inner:
                   assert: str.value_in
-                  values: ["", "qrencode", "pdfunite", "pdfseparate", "qpdf", "pandoc", "libreoffice", "soffice"]
+                  values: ["", "publish_result", "qrencode", "pdfunite", "pdfseparate", "qpdf", "pandoc", "libreoffice", "soffice"]
                   case_sensitive: true
+      attachments:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
       paths:
         constraint: |
           assert: path.each_access
@@ -2524,12 +2535,11 @@ For Word, PowerPoint or Excel read the corresponding example in `references/docx
 ## Revise a saved version
 
 For example, to update two cells in an existing workbook, pass its full ID in `attachments` and
-`Documents` in `packages` on your `run_python_file` call. In the script obtain its filename from `attachment_filenames` and open it under `feed_attachments_dir`, and choose the sheet and addresses from the workbook:
+`Documents` in `packages` on your `run_python_file` call. Open the first attachment directly. Choose the sheet and addresses from the workbook.
 
 ```python
 from openpyxl import load_workbook
-filename = list(attachment_filenames.values())[0]
-book = load_workbook(feed_attachments_dir + "/" + filename)
+book = load_workbook(attachments[0]["path"])
 sheet = book["Sales"]
 print("Opened Sales")
 sheet["B7"] = 125

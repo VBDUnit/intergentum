@@ -78,6 +78,15 @@ class FeedPointsTest(ShellStandCase):
         await self.wait_gone(self.kernel, launched[0])
         return self.text_of(feeds['feed'][-1])
 
+    async def test_two_snapshots_of_one_private_draft(self):
+        answer = await self.call('cd "$OUTPUT_DIR/temp" && echo -n one > draft.dat && '
+                                 'publish_result --file draft.dat && echo -n two > draft.dat && '
+                                 'publish_result --file draft.dat', 'cd,echo,publish_result')
+        self.assertIn('[exit code: 0]', self.text_of(answer))
+        snapshots = [c for m in self.messages if self.meta_of(m, 'forward_group') for c in m.chunks]
+        self.assertEqual([bytes(c.try_read(0, c.size)) for c in snapshots], [b'one', b'two'])
+        self.assertNotEqual(snapshots[0].id, snapshots[1].id)
+
     async def test_every_run_sees_its_feed(self):
         self.attach(self.root, 'note', 'txt', b'hello\n')
         for attempt in range(3):

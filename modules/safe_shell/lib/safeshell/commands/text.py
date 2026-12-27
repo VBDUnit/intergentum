@@ -7,18 +7,19 @@
 потому что в настоящей оболочке так работает.
 
 `head` и `tail` принимают имена файлов (§2.2), поэтому наследуют общую основу.
-`echo` и `uniq` работают только с тем, что пришло по конвейеру, - у них один
-главный метод и никакой хостовой стороны.
+`echo` может читать выбранный вход и печатать локально через приёмник прогона.
 """
 
 from __future__ import annotations
 
 from ..declaration import Flag, command, main
+from ..executor import CommandFailure
 from ..streams import ENCODING
 
 from .messages import CommandMessage
 
 from .base import (
+    OutputCommand,
     ReadsFiles,
     counted_from,
     counted_with_sign,
@@ -38,6 +39,8 @@ from .base import (
     result_codes=(0,),
     description="Write the given words.",
     flags=[
+        Flag("--input", param="selected", takes_value=True,
+             description="Copy one selected input by position (first is 1), without a newline"),
         Flag("-n", param="no_newline",
              description="Do not add a trailing newline"),
         Flag("-e", param="escapes",
@@ -46,16 +49,39 @@ from .base import (
              description="Take \\n and \\t literally (the default)"),
     ],
 )
-class Echo:
+class Echo(OutputCommand):
     @main
     async def run(
         self,
         ctx,
         *words,
+        selected: str | None = None,
         no_newline: bool = False,
         escapes: bool = False,
         no_escapes: bool = False,
     ):
+        if selected is not None:
+            if words or no_newline or escapes or no_escapes:
+                raise CommandFailure(1, "Use echo --input N without words or text options.\n")
+            position = self.position(selected)
+            if ctx.terminal_output:
+                await self.transfer(ctx, "input", position=position)
+            else:
+                from io import BytesIO
+                with BytesIO() as data:
+                    part = await self.transfer(ctx, "read", position=position, offset=0)
+                    size = part["size"]
+                    ctx.set_hint(part.get("hint"))
+                    while True:
+                        chunk = part["data"]
+                        data.write(chunk)
+                        if data.tell() == size:
+                            break
+                        if not chunk or data.tell() > size:
+                            raise CommandFailure(1, "Incomplete input.\n")
+                        part = await self.transfer(ctx, "read", position=position, offset=data.tell())
+                    ctx.write(data.getvalue())
+            return 0
         text = " ".join(words)
         # `-E` сильнее `-e`, если написали оба, - как в настоящей.
         if escapes and not no_escapes:
@@ -63,7 +89,11 @@ class Echo:
         # ⚠ Слова приходят из СТРОКИ КОМАНДЫ, то есть текстом, и здесь
         # кодируются в байты. Это не конверсия видов, а стык двух слоёв:
         # строка текстовая по природе, данные байтовые.
-        ctx.write(text if no_newline else text + "\n")
+        text = text if no_newline else text + "\n"
+        if ctx.output_enabled and ctx.terminal_output:
+            await self.transfer(ctx, "text", text=text)
+        else:
+            ctx.write(text)
         return 0
 
 
@@ -335,6 +365,7 @@ class Tail(ReadsFiles):
 @command(
     "sort",
     result_codes=(0, 1, 2),
+    negative_codes=(1,),
     description="Sort the input lines.",
     differences=[
         "compares bytes, not the locale collating order",

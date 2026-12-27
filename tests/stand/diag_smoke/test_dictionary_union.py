@@ -13,12 +13,12 @@ class DictionaryUnionSmokeTest(SmokeStandCase):
                   "settings = defaults | {'width': 4}\n"
                   "alias = settings\n"
                   "alias |= [('width', 8), ('edge', 1)]\n"
-                  "print(','.join(settings), settings['width'], alias['edge'], defaults['width'])")
+                  "publish_result(','.join(settings), settings['width'], alias['edge'], defaults['width'])")
         bad = source.replace("defaults | {'width': 4}", "defaults | [('width', 4)]")
         path = 'merge_settings.py'
         calls = [
             'tool: load_skill\nskill_name: files',
-            'tool: calculate\nexpression: |-\n  ' + source.replace('\n', '\n  '),
+            'tool: calculate\nexpression: |-\n  ' + source.replace('publish_result(', 'print(').replace('\n', '\n  '),
             'tool: run_python\nscript: |-\n  ' + source.replace('\n', '\n  '),
             'tool: write_file\npath: ' + path + '\ntext: |-\n  ' + bad.replace('\n', '\n  '),
             'tool: run_python_file\npath: ' + path,
@@ -45,5 +45,6 @@ class DictionaryUnionSmokeTest(SmokeStandCase):
         keep = os.environ.get('FMAOS_SMOKE_KEEP')
         if keep:
             shutil.copytree(run, Path(keep) / run.name)
+        self.assertIn('**Outcome:** passed', answer, answer)
         self.assertIn('MERGE PASS', answer)
         self.assertEqual((run / 'workdir' / path).read_text().splitlines(), source.splitlines())

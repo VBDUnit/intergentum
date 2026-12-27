@@ -509,6 +509,7 @@ class WorkerLoop:
             extra=None,
             variables=dict(message["params"].get("variables", {})),
             location=message["params"].get("location", ""),
+            output_enabled=message["params"].get("output_enabled", False),
         )
         try:
             # Пределы разбора - хоста, те же, что у его `inspect`. Сборка

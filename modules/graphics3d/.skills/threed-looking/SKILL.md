@@ -66,6 +66,8 @@ Write your script once with `write_file` in the temporary folder your role permi
 A scene is a `.m3d` attachment or a file path in the working folder. For a `.sat` exchange file, use the `.m3d`
 and report returned by `import_model` from `threed-modeling`. If your role only reviews, ask for these two inputs.
 
+In the shell, `echo --input 1` previews the first selected attachment. To share a file, include `publish_result` in `commands` and run `publish_result --file PATH`.
+
 ```tool-grants
 tools:
   - tool: get_scene_info
@@ -688,8 +690,17 @@ tools:
               - assert: str.norm.trimmed
                 inner:
                   assert: str.value_in
-                  values: ["", "blender"]
+                  values: ["", "publish_result", "blender"]
                   case_sensitive: true
+      attachments:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
       paths:
         constraint: |
           assert: path.each_access
@@ -725,11 +736,11 @@ deny: []
 
 ## Workflow
 
-**Short script.** For an inventory question, read the existing scene once and report just the relevant objects. Save the example as a .py file and pass its path to `run_python_file` with `packages: ThreeD`. Attach the checked .m3d and bind `source` in `inputs` to its full attachment ID.
+**Short script.** For an inventory question, read the existing scene once and report just the relevant objects. Save the example as a .py file and pass its path to `run_python_file` with `packages: ThreeD`. Pass the checked .m3d ID in `attachments`.
 
 ```python
 import bpy
-m3d.load(feed_attachments_dir + "/" + attachment_filenames[source], replace=True)
+m3d.load(attachments[0]["path"], replace=True)
 for obj in bpy.data.objects:
     if obj.type == "CAMERA":
         print(obj.name, obj.data.lens)

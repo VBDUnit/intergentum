@@ -21,6 +21,11 @@ class CadSkillStand(SkillsStandCase):
     COPIES = COPIES + ('graphics3d', 'basic_tools', 'typhon_light', 'typhon_heavy', 'safe_shell', 'forwarding', 'images')
     TABLE = {name: {'critical': True} for name in COPIES}
 
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        heavy = importlib.import_module('modules.typhon_heavy.state')
+        self.assertTrue(await self.wait_for(lambda: heavy.CATALOG is not None, seconds=60))
+
     async def call_from_feed(self, agent, tool, **arguments):
         with as_module('tester'):
             text = self.kernel.kernel_generate_tool_call_text_atomic(tool, tuple(arguments.items()))
@@ -58,15 +63,15 @@ def pair():
     horizontal = cq.Workplane("XZ").circle(2).extrude(16, both=True)
     return stock.cut(vertical), horizontal
 a, b = pair()
-print(cq.exporters.export(b.cut(a), {str(sat)!r}))
+publish_result(cq.exporters.export(b.cut(a), {str(sat)!r}))
 a, b = pair()
 piece = a.intersect(b)
-print("measured", piece.val().isValid(), round(piece.val().Volume()))
+publish_result("measured", piece.val().isValid(), round(piece.val().Volume()))
 try:
     cq.exporters.export(piece, {str(sat)!r})
 except ValueError as error:
-    print("refused", str(error))
-print("retained", round(piece.val().Volume()))
+    publish_result("refused", str(error))
+publish_result("retained", round(piece.val().Volume()))
 """, encoding='utf-8')
         answer = await self.call_from_feed(worker, 'run_python_file', path=str(path), packages='ThreeD',
                                            paths=f'{self.workspace} rw')
@@ -313,7 +318,7 @@ assert bg.type == "BACKGROUND"
 bg.inputs[0].default_value = (0.25, 0.1, 0.08, 1)
 m3d.set_postprocess([dict(effect="saturation", s=0.5)])
 m3d.save(destination)
-print("saved look")
+publish_result("saved look")
 '''
         await self.call_from_feed(artist, 'write_file', path=path, text=script)
         args = dict(path=path, packages='ThreeD', inputs=f'source: {before}\ndestination: {destination}',
@@ -404,13 +409,13 @@ label.data.font = bpy.data.fonts["serif"]
 try:
     label.m3d_params.set(family="Absent Family 707F1")
 except ValueError:
-    print("kept", label.data.font.name)
+    publish_result("kept", label.data.font.name)
 try:
     chosen = bpy.data.fonts["Absent Family 707F1"]
 except ValueError:
     chosen = bpy.data.fonts["sans"]
 label.data.font = chosen
-print("applied", label.data.font.name)
+publish_result("applied", label.data.font.name)
 """
         result = await self.call_from_feed(worker, 'run_python', packages='ThreeD', script=probe)
         answer = '\n'.join(c.text for c in result.chunks if isinstance(c, TextChunk))
@@ -555,7 +560,7 @@ m3d.save(source)
                     if 'm3d.load(comparison' in code:
                         inputs.append(f'comparison: {workspace / "shape_a_metal_highlight.m3d"}')
                     runnable = workspace / path.name
-                    runnable.write_text(code+'\nprint("example finished")', encoding='utf-8')
+                    runnable.write_text(code+'\npublish_result("example finished")', encoding='utf-8')
                     result = await self.call_from_feed(worker, 'run_python_file', packages='ThreeD', path=str(runnable),
                                                        inputs='\n'.join(inputs), paths=f'{workspace} rw')
                     self.assertIn('example finished', text(result))

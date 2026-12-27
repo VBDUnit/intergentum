@@ -125,7 +125,7 @@ def research_curl(save=False):
         'line': all_(length(1, URL_MAX + PATH_MAX + 128), LINE_CLEAN,
                      node('safe_shell.line_is_single_listed', allowed=['curl']),
                      node('safe_shell.line_has_no_constructs'), line),
-        'commands': values(['curl']), 'paths': paths, 'context': CONTEXT,
+        'commands': values(['curl']), 'attachments': None, 'paths': paths, 'context': CONTEXT,
     })
 
 
@@ -229,6 +229,9 @@ def section(rights):
     for tool, arguments in rights:
         lines += [f'  - tool: {tool}', '    arguments:']
         for name, tree in arguments.items():
+            if tree is None:
+                lines += [f'      {name}:', '        grant: none']
+                continue
             lines += [f'      {name}:', '        constraint: |']
             lines += ['          ' + line for line in dump(tree).splitlines()]
     return '\n'.join(lines) + '\n'
@@ -237,7 +240,7 @@ def section(rights):
 def trees():
     """`(роль, тул, аргумент, текст дерева)` — для стенда прав."""
     return [(stem, tool, name, dump(tree)) for stem, rights in RIGHTS.items() for tool, arguments in rights
-            for name, tree in arguments.items()]
+            for name, tree in arguments.items() if tree is not None]
 
 
 def render(text, rights):

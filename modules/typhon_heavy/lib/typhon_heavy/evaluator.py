@@ -319,6 +319,8 @@ class Evaluator:
         # Файлы скрипта (флаг `script_files`): `DANGER_files.ФайлыПрогона` или None. Ставит
         # `__run_internal`; None — `open` и `os` у скрипта не существуют.
         self.script_fs = None
+        # Optional ordered output supplied by the host for this run only.
+        self.output_parts = None
         # Прозвища `import` (`from math import sqrt`, `import math as m`): имя → (модуль, член
         # или None). Живут прогон, наружу не уезжают.
         self._прозвища = {}
@@ -1831,7 +1833,7 @@ def _собрать_fs(serotonin, options):
     путь_ядра = options.get("core_module")
     правила = options.get("fs_rules")
     if not путь_ядра or not правила:
-        return None, None
+        return None, None, None
 
     # Загрузчик — воркерный файл (`external-environment`): загружается лениво, только когда
     # прогону действительно нужна файловая система.
@@ -1886,7 +1888,7 @@ def _собрать_fs(serotonin, options):
             from .values import DANGER_files as _файлы
             sfs_скрипта = собрать_milieu(core=слой,
                                          organism=_файлы.ОрганизмСкрипта(serotonin)).sfs
-        return sfs_фасадов, sfs_скрипта
+        return sfs_фасадов, sfs_скрипта, getattr(ядро, "output_part", None)
     except TyphonError:
         raise
     except Exception as e:                                       # noqa: BLE001
@@ -1948,7 +1950,7 @@ def __run_internal(source, serotonin, inputs=None, creates=None, options=None,
     options = options or {}
     множитель = options.get("multiplier", 1.0)
     потолок = options.get("cortisol_cap")
-    sfs_фасадов, sfs_скрипта = _собрать_fs(serotonin, options)
+    sfs_фасадов, sfs_скрипта, output_part = _собрать_fs(serotonin, options)
     milieu = _milieu.Milieu(serotonin,
                             cortisol_cap=_потолок_кортизола(потолок, множитель),
                             sfs=sfs_фасадов)
@@ -1965,6 +1967,9 @@ def __run_internal(source, serotonin, inputs=None, creates=None, options=None,
     # ⚠ Куда лить печать по ходу. Ставит воркер (у него есть stderr); при внутрипроцессном
     # прогоне None — тогда вывод только копится в результате.
     ev.output_sink = output_sink
+    if output_part is not None:
+        from .output_parts import OutputParts
+        ev.output_parts = OutputParts(ev, output_part)
     # `del` (0.10.0): по умолчанию ВКЛЮЧЁН — решение пользователя; выключается флагом запуска.
     ev.allow_del = options.get("allow_del", True)
     # ⚠ Файлы скрипта: None, когда флаг `script_files` выключен или файловой системы у
@@ -2074,6 +2079,7 @@ def __run_internal(source, serotonin, inputs=None, creates=None, options=None,
         # даже на выгоревшем серотонине, и закрытие само исключений наружу не бросает.
         if ev.script_fs is not None:
             ev.script_fs.закрыть_всё()
+        ev.output_parts = None
         # Реестры прогона уходят из контекста протокола — последними: снос выше ещё мог
         # печатать или сравнивать объекты.
         _протокол.снять(жетон_протокола)

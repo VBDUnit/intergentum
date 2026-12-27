@@ -30,7 +30,8 @@ class RegistrationsTest(ShellStandCase):
                          (MODULE, 'shell', True, True, 600))
         self.assertEqual(meta['auto_export_mark'], ('external_code', 'filesystem'))
         self.assertEqual(meta['auto_import_mark'], ('external_code', 'filesystem'))
-        self.assertEqual([a.name for a in tool.arguments], ['line', 'commands', 'paths', 'context'])
+        self.assertEqual([a.name for a in tool.arguments], ['line', 'commands', 'paths', 'context', 'attachments'])
+        self.assertEqual(tool.arguments[-1].kind, 'chunks')
         self.assertIn('$OUTPUT_DIR', tool.description['en'].split('{{#lod}}')[-1])
         assertions = {a.name: a for a in self.kernel.rules.kernel_get_assertions_atomic() if a.owner == MODULE}
         self.assertEqual(set(assertions), ASSERTIONS)
@@ -97,12 +98,13 @@ class RunTest(ShellStandCase):
         work = self.work
         answer = await self.call(f"echo 'a b' «ёлочки» \"q\" && wc -l < {work}/nope.txt", 'echo, wc',
                                  paths=f'{work} rw')
-        self.assertEqual(self.script_output(answer, 'stdout'), ['a b «ёлочки» q\n'])
+        self.assertEqual(self.local_stdout(), ['a b «ёлочки» q\n'])
+        self.assertEqual(self.script_output(answer, 'stdout'), [])
         stderr = self.script_output(answer, 'stderr')
         self.assertEqual(len(stderr), 1)
         self.assertIn('No such file or directory', stderr[0])
         self.assertEqual(self.text_of(answer),
-                         f'a b «ёлочки» q\n\n[stderr]\n{stderr[0]}\n[exit code: 1]')
+                         f'[stderr]\n{stderr[0]}\n[exit code: 1]')
         for chunk in answer.chunks:
             if chunk.text not in ('a b «ёлочки» q\n', stderr[0]):
                 self.assertFalse(chunk.meta.pairs(), f'у оформления метки нет: {chunk.text!r}')
@@ -119,7 +121,8 @@ class RunTest(ShellStandCase):
         self.assertIn('cd, dir, pwd — ', self.text_of(result))
         skipped = await self.call('echo done || ls', 'echo')
         self.assertNotIn(' — ', self.text_of(skipped))
-        self.assertEqual(self.script_output(skipped, 'stdout'), ['done\n'])
+        self.assertEqual(self.local_stdout(), ['done\n'])
+        self.assertEqual(self.script_output(skipped, 'stdout'), [])
 
     async def test_baseline_mkdir_obeys_access(self):
         allowed = await self.call(f'cd "{self.work}" && mkdir -p a/b && ls a', '', paths=f'{self.work} rw')
@@ -131,12 +134,13 @@ class RunTest(ShellStandCase):
     async def test_chain_gives_the_output_of_every_link(self):
         """SafeShell 0.3.1: вывод каждого выполненного конвейера цепочки — по порядку, как в bash; код — последнего."""
         text = self.text_of(await self.call('echo a && echo b; echo c', 'echo'))
-        self.assertIn('a\nb\nc\n', text)
+        self.assertEqual(self.local_stdout(), ['a\n', 'b\n', 'c\n'])
         self.assertIn('[exit code: 0]', text)
 
     async def test_baseline_echo_with_only_patch_requested(self):
         message = await self.call('echo hello', 'patch')
-        self.assertEqual(self.script_output(message, 'stdout'), ['hello\n'])
+        self.assertEqual(self.local_stdout(), ['hello\n'])
+        self.assertEqual(self.script_output(message, 'stdout'), [])
         blocked = await self.call('echo hello | wc -c', 'patch')
         self.assertNotIn('[exit code: 0]', self.text_of(blocked))
 

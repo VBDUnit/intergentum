@@ -19,6 +19,15 @@ def call(step, tool, arguments):
         body = body + pair + "\n"
     return body
 
+def attachment(request, extension):
+    for line in reversed(request.splitlines()):
+        if "attach_" in line:
+            ref = "attach_" + line.split("attach_")[-1]
+            end = ref.rfind(extension)
+            if end >= 0:
+                return ref[:end + len(extension)]
+    return ""
+
 def python(step, cwd, lines):
     body = "SMOKESTEP " + str(step) + "\ntool: run_python\npackages: ThreeD\npaths: " + cwd + " rw\nscript: |\n"
     for line in lines:
@@ -40,20 +49,21 @@ def agent(request):
     if step == 0:
         return call(0, "load_skill", ["skill_name: threed-modeling"])
     if step == 1:
-        return "SMOKESTEP 1\ntool: run_python\nscript: |\n  print(\"C\" + \"WD<\" + os.getcwd() + \">\")\n"
+        return "SMOKESTEP 1\ntool: run_python\nscript: |\n  publish_result(\"C\" + \"WD<\" + os.getcwd() + \">\")\n"
     if step == 2:
         return call(2, "scene_new", ["name: desk", "unit: 0.01"])
+    scene = "scene: " + attachment(request, ".m3d")
     if step == 3:
-        return call(3, "create_object", ["scene: desk.m3d", "type: CUBE", "name: top", "location: [0, 0, 1]",
+        return call(3, "create_object", [scene, "type: CUBE", "name: top", "location: [0, 0, 1]",
                                          "parameters: |", "  size: 2"])
     if step == 4:
-        return call(4, "extrude_faces", ["scene: desk (2).m3d", "object_name: top", "faces: 1", "amount: 0.5"])
+        return call(4, "extrude_faces", [scene, "object_name: top", "faces: 1", "amount: 0.5"])
     if step == 5:
-        return call(5, "analyze_model", ["scene: desk (3).m3d"])
+        return call(5, "analyze_model", [scene])
     if step == 6:
-        return call(6, "get_viewport_screenshot", ["scene: desk (3).m3d", "max_size: 256"])
+        return call(6, "get_viewport_screenshot", [scene, "max_size: 256"])
     if step == 7:
-        return call(7, "render_preview", ["scene: desk (3).m3d", "objects: top", "views: front, top", "size: 96"])
+        return call(7, "render_preview", [scene, "objects: top", "views: front, top", "size: 96"])
     if step == 8:
         return python(8, cwd, [
             'import cadquery as cq',
@@ -62,7 +72,7 @@ def agent(request):
             '        .edges("|Z").chamfer(1))',
             'cq.exporters.export(part, "part.stl")',
             'print(m3d.check())',
-            'print("OK-" + "cq", os.path.getsize("part.stl") > 0)'])
+            'publish_result("OK-" + "cq", os.path.getsize("part.stl") > 0)'])
     if step == 9:
         return python(9, cwd, [
             'import bpy',
@@ -82,7 +92,7 @@ def agent(request):
             'scene.render.filepath = "bpy_scene.png"',
             'bpy.ops.render.render(write_still=True)',
             'm3d.save("bpy_scene.m3d")',
-            'print("OK-" + "bpy", os.path.getsize("bpy_scene.png") > 0)'])
+            'publish_result("OK-" + "bpy", os.path.getsize("bpy_scene.png") > 0)'])
     if step == 10:
         return ("SMOKESTEP 10\ntool: run_shell_command\ncommands: blender\npaths: " + cwd +
                 " rw\nline: blender --version\n")

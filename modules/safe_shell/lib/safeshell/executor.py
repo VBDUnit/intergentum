@@ -53,7 +53,7 @@ from .parser import (
 )
 from .paths import Style
 from .registry import Registry
-from .streams import ENCODING, Stream, StreamError, as_bytes, join
+from .streams import ENCODING, LinkStatus, Stream, StreamError, as_bytes, join
 
 DEFAULT_MAX_EXPANSION = 16 * 1024 * 1024
 
@@ -141,6 +141,7 @@ class RunParameters:
     limits: Limits | None = None
     #: Стиль путей хоста: Windows (`C:/…`) или POSIX. Хост присылает всегда.
     windows: bool | None = None
+    output_enabled: bool = False
 
 
 class Context:
@@ -167,6 +168,8 @@ class Context:
         windows: bool | None = None,
     ) -> None:
         self.input = incoming
+        self.output_enabled = False
+        self.terminal_output = False
         #: Стиль путей хоста - для `resolve`. Хост присылает его с прогоном; без
         #: него - POSIX (ОС процесса здесь не спрашивается).
         self._стиль = Style(bool(windows))
@@ -174,6 +177,7 @@ class Context:
         self._state = state
         self._cancel = cancelled
         self._out: bytes | None = None
+        self.incomplete = False
         self._hint: str | None = None
         self._hint_said = False
         self._diagnostic: list[bytes] = []
@@ -197,6 +201,10 @@ class Context:
     def write(self, value: Any) -> None:
         """Отдать выход. Принимает байты или строку - строка кодируется."""
         self._out = as_bytes(value)
+
+    def mark_incomplete(self) -> None:
+        """A source failed, even if the command can still answer the question."""
+        self.incomplete = True
 
     def write_error(self, value: Any) -> None:
         """Диагностический выход - тоже байты (§1.2 байтового ТЗ).
@@ -296,7 +304,7 @@ class Context:
         исполнителя молча.
         """
         return LinkOutcome(
-            stream=Stream(self._out if self._out is not None else b"", self._hint),
+            stream=Stream(self._out or b"", self._hint, present=self._out is not None),
             hint_said=self._hint_said,
             diagnostic=list(self._diagnostic),
             variables=dict(self._variable_changes),
@@ -395,6 +403,7 @@ class Executor:
         self.executed: set[str] = set()
         self.allowed = frozenset(parameters.allowed_commands)
         self.parameters = parameters
+        self._substitutions = 0
         self.cancel = cancel or CancelFlag()
         self.diagnostic: list[bytes] = []
         #: Подробности падений - для вызывающего, не для агента.
@@ -558,6 +567,12 @@ class Executor:
                 value = Stream.nothing()
                 break
             context = self.make_context(value, state, item.command.name)
+            context.output_enabled = self.parameters.output_enabled
+            context.terminal_output = (
+                self._substitutions == 0 and index == len(prepared) - 1
+                and not any(r.kind in (RedirectKind.OUT, RedirectKind.APPEND, RedirectKind.ALL_OUT)
+                            for r, _ in item.targets)
+            )
             if item.parsed is not None:
                 context.written = list(item.parsed.written)
             self.executed.add(item.command.name)
@@ -575,7 +590,18 @@ class Executor:
             # сказанный заранее.
             сказала = outcome.hint_said or item.hint_said
             подсказка = outcome.hint if outcome.hint_said else item.hint
-            value = Stream(produced.data, подсказка if сказала else value.hint)
+            if item.failed:
+                kind = "fatal"
+            elif context.incomplete:
+                kind = "error"
+            elif code == 0:
+                kind = "success"
+            elif code in item.declaration.negative_codes:
+                kind = "negative"
+            else:
+                kind = "error"
+            status = LinkStatus(item.declaration.name, code, kind)
+            value = produced.with_hint(подсказка if сказала else value.hint, True).after(value, status)
             if code != 0 and item.failed:
                 # §6.5: сбой обрывает конвейер. В оболочке второе звено получило
                 # бы пустой вход и честно отработало - наружу ушёл бы молчаливый
@@ -731,7 +757,11 @@ class Executor:
         from .parser import Parser
 
         inner = Parser(list(tokens), self.parameters.limits).parse()
-        value, _ = await self._run_program(inner, state)
+        self._substitutions += 1
+        try:
+            value, _ = await self._run_program(inner, state)
+        finally:
+            self._substitutions -= 1
         if value is None or not value.data:
             return ""
         # ⚠ ЕДИНСТВЕННОЕ место, где движок трогает содержимое байтов.
@@ -788,7 +818,8 @@ class Executor:
         for redirect, target in item.targets:
             if redirect.kind is RedirectKind.IN:
                 if target == DEV_NULL:
-                    return Stream.nothing()
+                    # Explicit input at EOF is a valid, empty stream.
+                    return Stream()
                 if self.services.read is None:
                     raise StreamError(
                         MessageId.NO_READER, item.command.pos
@@ -832,13 +863,14 @@ class Executor:
         except Cancelled:
             raise
         except CommandFailure as failure:
+            context.mark_incomplete()
             # §5.2: команда сообщает код И текст. Текст обязан дойти до
             # вызывающего - иначе агент получит голое число, а всё, что автор
             # написал по правилам §9.4, не увидит никто.
             if failure.text:
                 context.write_error(failure.text)
             item.failed = failure.code not in item.declaration.result_codes
-            return failure.code, Stream.nothing()
+            return failure.code, context.taken().stream
         except LexError:
             raise
         except Exception as ошибка:  # noqa: BLE001 - §6.4: прочее - 125
@@ -858,7 +890,8 @@ class Executor:
                 # настоящих `grep`, `sed`, `sort`, `ls` это 2, у прочих 1.
                 код = getattr(item.declaration.cls, "missing_file_code", 1)
                 item.failed = код not in item.declaration.result_codes
-                return код, Stream.nothing()
+                context.mark_incomplete()
+                return код, context.taken().stream
             # ⚠ Подробность падения сохраняется ДЛЯ ВЫЗЫВАЮЩЕГО, но НЕ в
             # диагностику.
             #
@@ -924,7 +957,7 @@ class Executor:
                 operator=">" if redirect.kind is RedirectKind.OUT else ">>",
                 state=state,
             )
-            value = Stream.nothing()
+            value = value.redirected()
             item.diagnostic_taken = True
         return value
 
@@ -1224,8 +1257,8 @@ def _склеить(части: list[Stream | None]) -> Stream | None:
     if len(есть) == 1:
         return есть[0]
     непустые = [ч for ч in есть if ч.data]
-    if not непустые:
-        return Stream(b"", есть[-1].hint)
     подсказки = {ч.hint for ч in непустые}
     подсказка = подсказки.pop() if len(подсказки) == 1 else None
-    return Stream(b"".join(ч.data for ч in непустые), подсказка)
+    return Stream(b"".join(ч.data for ч in непустые), подсказка if непустые else есть[-1].hint,
+                  any(ч.present for ч in есть), есть[-1].producer,
+                  next((ч.fault for ч in есть if ч.fault), None))

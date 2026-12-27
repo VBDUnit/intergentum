@@ -12,12 +12,12 @@ class FunctionSignatureSmokeTest(SmokeStandCase):
         source = ('def draw(x, *points, width=2, color, **options):\n'
                   '    value = (x + sum(points)) * width + len(options)\n'
                   '    return f"{color}-{value}"\n'
-                  'print(draw(1,color="red"), draw(1,2,3,color="blue",width=4,edge=True))')
+                  'publish_result(draw(1,color="red"), draw(1,2,3,color="blue",width=4,edge=True))')
         bad = source.replace('1,color="red"', '1')
         path = 'signature_probe.py'
         calls = [
             'tool: load_skill\nskill_name: files',
-            'tool: calculate\nexpression: |-\n  ' + source.replace('\n', '\n  '),
+            'tool: calculate\nexpression: |-\n  ' + source.replace('publish_result(', 'print(').replace('\n', '\n  '),
             'tool: run_python\nscript: |-\n  ' + source.replace('\n', '\n  '),
             'tool: write_file\npath: ' + path + '\ntext: |-\n  ' + bad.replace('\n', '\n  '),
             'tool: run_python_file\npath: ' + path,
@@ -44,5 +44,6 @@ class FunctionSignatureSmokeTest(SmokeStandCase):
         keep = os.environ.get('FMAOS_SMOKE_KEEP')
         if keep:
             shutil.copytree(run, Path(keep) / run.name)
+        self.assertIn('**Outcome:** passed', answer, answer)
         self.assertIn('SIGNATURE PASS', answer)
         self.assertEqual((run / 'workdir' / path).read_text().splitlines(), source.splitlines())

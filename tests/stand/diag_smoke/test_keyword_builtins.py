@@ -12,12 +12,12 @@ class KeywordBuiltinsSmokeTest(SmokeStandCase):
         source = (r'words = b"b,a,\xff".decode(errors="replace").split(",")' + "\n"
                   "words.sort(reverse=True)\n"
                   "pairs = list(enumerate(iterable=words, start=7))\n"
-                  "print(pairs[1][0], pairs[1][1], min([], default=42), pairs[0][1])")
+                  "publish_result(pairs[1][0], pairs[1][1], min([], default=42), pairs[0][1])")
         bad = source.replace('decode(errors=', 'decode("ascii", encoding="utf-8", errors=')
         path = 'keyword_probe.py'
         calls = [
             'tool: load_skill\nskill_name: files',
-            'tool: calculate\nexpression: |-\n  ' + source.replace('\n', '\n  '),
+            'tool: calculate\nexpression: |-\n  ' + source.replace('publish_result(', 'print(').replace('\n', '\n  '),
             'tool: run_python\nscript: |-\n  ' + source.replace('\n', '\n  '),
             'tool: write_file\npath: ' + path + '\ntext: |-\n  ' + bad.replace('\n', '\n  '),
             'tool: run_python_file\npath: ' + path,
@@ -44,5 +44,6 @@ class KeywordBuiltinsSmokeTest(SmokeStandCase):
         keep = os.environ.get('FMAOS_SMOKE_KEEP')
         if keep:
             shutil.copytree(run, Path(keep) / run.name)
+        self.assertIn('**Outcome:** passed', answer, answer)
         self.assertIn('KEYWORD PASS', answer)
         self.assertEqual((run / 'workdir' / path).read_text().splitlines(), source.splitlines())

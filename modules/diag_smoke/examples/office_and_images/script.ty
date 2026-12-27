@@ -47,7 +47,7 @@ def agent(request):
     if step == 0:
         return skill(0, "documents-making")
     if step == 1:
-        return "SMOKESTEP 1\ntool: run_python\nscript: |\n  print(\"C\" + \"WD<\" + os.getcwd() + \">\")\n"
+        return "SMOKESTEP 1\ntool: run_python\nscript: |\n  publish_result(\"C\" + \"WD<\" + os.getcwd() + \">\")\n"
     if step == 2:
         return skill(2, "documents-reading")
     if step == 3:
@@ -60,7 +60,7 @@ def agent(request):
             '    f.write("\\n".join(lines) + "\\n")',
             'with open("readme.md") as f:',
             '    text = f.read()',
-            'print("OK-" + "notes", len(text.splitlines()), sorted(os.listdir(".")))'])
+            'publish_result("OK-" + "notes", len(text.splitlines()), sorted(os.listdir(".")))'])
     if step == 5:
         return python(5, cwd, "Documents", [
             'import os',
@@ -96,7 +96,7 @@ def agent(request):
             '        doc.add_paragraph(s)',
             'doc.save("readme_py.docx")',
             'back = [p.text for p in Document("readme_py.docx").paragraphs]',
-            'print("OK-" + "docx", os.path.getsize("readme_py.docx") > 0, back[0], len(back))'])
+            'publish_result("OK-" + "docx", os.path.getsize("readme_py.docx") > 0, back[0], len(back))'])
     if step == 6:
         return python(6, cwd, "Documents", [
             'from openpyxl import Workbook, load_workbook',
@@ -115,7 +115,7 @@ def agent(request):
             'ws["B3"] = ws["B3"].value * 10',
             'wb.save("smoke.xlsx")',
             'rows = [list(r) for r in load_workbook("smoke.xlsx")["Data"].iter_rows(values_only=True)]',
-            'print("OK-" + "xlsx", rows)'])
+            'publish_result("OK-" + "xlsx", rows)'])
     if step == 7:
         return python(7, cwd, "Documents", [
             'from pptx import Presentation',
@@ -127,14 +127,14 @@ def agent(request):
             'slide.shapes.title.text = "Results"',
             'prs.save("smoke.pptx")',
             'titles = [s.shapes.title.text for s in Presentation("smoke.pptx").slides]',
-            'print("OK-" + "pptx", titles)'])
+            'publish_result("OK-" + "pptx", titles)'])
     if step == 8:
         return python(8, cwd, "Documents", [
             'import pypdf',
             'doctools.to_pdf("readme_py.docx", "smoke.pdf")',
             'reader = pypdf.PdfReader("smoke.pdf")',
             'text = reader.pages[0].extract_text()',
-            'print("OK-" + "pdf", len(reader.pages), "Intergentum" in text)'])
+            'publish_result("OK-" + "pdf", len(reader.pages), "Intergentum" in text)'])
     if step == 9:
         return python(9, cwd, "Pillow", [
             'import math',
@@ -150,7 +150,7 @@ def agent(request):
             'd.text((20, 20), "Земля", font=f, fill="#ffffff")',
             'd.text((20, 90), "Earth", font=f, fill="#8fd3ff")',
             'img.save("label.png")',
-            'print("OK-" + "label", img.size, img.mode, f.getlength("Earth") > 0, len(f.getbbox("Земля")))'])
+            'publish_result("OK-" + "label", img.size, img.mode, f.getlength("Earth") > 0, len(f.getbbox("Земля")))'])
     if step == 10:
         return python(10, cwd, "Pillow", [
             'import math',
@@ -168,7 +168,7 @@ def agent(request):
             'frames[0].save("orbit.gif", save_all=True, append_images=frames[1:], duration=80, loop=0)',
             'with Image.open("orbit.gif") as g:',
             '    n = g.n_frames',
-            'print("OK-" + "gif", n)'])
+            'publish_result("OK-" + "gif", n)'])
     if step == 11:
         return python(11, cwd, "Pillow", [
             'from PIL import Image',
@@ -178,7 +178,7 @@ def agent(request):
             'im.thumbnail((120, 120))',
             'with open("thumb.jpg", "wb") as out:',
             '    im.save(out, "JPEG", quality=85)',
-            'print("OK-" + "thumb", im.size)'])
+            'publish_result("OK-" + "thumb", im.size)'])
     if step == 12:
         return shell(12, cwd, "convert, identify",
                      "convert -size 200x100 xc:orange -fill navy -draw 'circle 100,50 100,90' smoke_shell.png && identify smoke_shell.png")

@@ -4,7 +4,7 @@ def agent(request):
     if step == 0:
         return prefix + "tool: load_skill\nskill_name: files"
     if step == 1:
-        return prefix + 'tool: write_file\npath: probe.py\ntext: |\n  value = 40\n  print("PROBE-" + str(value + 2))'
+        return prefix + 'tool: write_file\npath: probe.py\ntext: |\n  value = 40\n  publish_result("PROBE-" + str(value + 2))'
     if step == 2 or step == 5:
         return prefix + "tool: run_python_file\npath: probe.py"
     if step == 3:

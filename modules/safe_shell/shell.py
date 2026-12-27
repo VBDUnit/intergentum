@@ -194,13 +194,13 @@ def open_host():
     return host
 
 
-async def run_line(line, allowed, rules, place, output_dir=None):
+async def run_line(line, allowed, rules, place, output_dir=None, *, output=None):
     """Исполнить строку на хосте модуля с правилами этого прогона → `RunOutcome` библиотеки; смерть процесса —
     `WorkerDied` вызывающему."""
     host = state.HOST
     try:
         variables = {'OUTPUT_DIR': output_dir} if output_dir else None
         return await host.run(line, allowed, variables=variables, location=place, rules=rules, base=place,
-                              allow_closed_base=output_dir is None)
+                              allow_closed_base=output_dir is None, output=output)
     finally:
         report_faults(host)

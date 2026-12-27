@@ -42,6 +42,10 @@ commands_per_line = 256
 #@ unit = "B"
 #@ default = 1048576
 copy_window_bytes = 1048576
+#@ title = { ru = "Предел показа текста", en = "Text display limit" }
+#@ help = { ru = "Символов за запуск отдельно для echo и publish_result. Если текст не помещается, он целиком сохраняется в файле UTF-8.", en = "Characters per run, counted separately for echo and publish_result. Text that does not fit is sent in full as a UTF-8 file." }
+#@ default = 20000
+max_console_chars = 20000
 
 [links]
 #@ title = { ru = "Ссылки в путях команд", en = "Links in command paths" }

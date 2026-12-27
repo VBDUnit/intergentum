@@ -12,12 +12,12 @@ class SliceAssignmentSmokeTest(SmokeStandCase):
         source = ("a = [0,1,2,3]\n"
                   "a[1:3] = range(4,7)\n"
                   "a[::2] = [8,9,10]\n"
-                  "print(a)")
+                  "publish_result(a)")
         bad = source.replace("[8,9,10]", "[8,9]")
         path = 'slice_report.py'
         calls = [
             'tool: load_skill\nskill_name: files',
-            'tool: calculate\nexpression: |-\n  ' + source.replace('\n', '\n  '),
+            'tool: calculate\nexpression: |-\n  ' + source.replace('publish_result(', 'print(').replace('\n', '\n  '),
             'tool: run_python\nscript: |-\n  ' + source.replace('\n', '\n  '),
             'tool: write_file\npath: ' + path + '\ntext: |-\n  ' + bad.replace('\n', '\n  '),
             'tool: run_python_file\npath: ' + path,
@@ -44,6 +44,7 @@ class SliceAssignmentSmokeTest(SmokeStandCase):
         keep = os.environ.get('FMAOS_SMOKE_KEEP')
         if keep:
             shutil.copytree(run, Path(keep) / run.name)
+        self.assertIn('**Outcome:** passed', answer, answer)
         self.assertIn('SLICE PASS', answer)
         self.assertEqual((run / 'workdir' / path).read_text().splitlines(), source.splitlines())
 
@@ -57,10 +58,10 @@ class SliceAssignmentSmokeTest(SmokeStandCase):
     else:
         return ("ready " f"{prefix}:{max(out, default=0)}")
     return "invalid"
-print(report([3,5,7,9], prefix='slice', width=4))"""
+publish_result(report([3,5,7,9], prefix='slice', width=4))"""
         calls = [
             'tool: load_skill\nskill_name: files',
-            'tool: calculate\nexpression: |-\n  ' + source.replace('\n', '\n  '),
+            'tool: calculate\nexpression: |-\n  ' + source.replace('publish_result(', 'print(').replace('\n', '\n  '),
             'tool: run_python\nscript: |-\n  ' + source.replace('\n', '\n  '),
             'tool: write_file\npath: combined.py\ntext: |-\n  ' + source.replace('\n', '\n  '),
             'tool: run_python_file\npath: combined.py',
@@ -83,5 +84,6 @@ print(report([3,5,7,9], prefix='slice', width=4))"""
         keep = os.environ.get('FMAOS_SMOKE_KEEP')
         if keep:
             shutil.copytree(run, Path(keep) / run.name)
+        self.assertIn('**Outcome:** passed', answer, answer)
         self.assertIn('REPORT PASS', answer)
         self.assertEqual((run / 'workdir' / 'combined.py').read_text().splitlines(), source.splitlines())

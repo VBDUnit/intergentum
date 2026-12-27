@@ -9,6 +9,7 @@ from pathlib import Path
 
 from kernel.entities.chunks import BinaryChunk, TextChunk
 from kernel.entities.message import Message
+from kernel.entities.meta import AREA_GLOBAL
 from kernel.lib.yaml import load
 from tests._support import world
 from tests._support.waiting import CHILD_DEADLINE
@@ -120,7 +121,9 @@ class PythonScriptingStand(SkillsStandCase):
                         for tool in SCRIPT_TOOLS.intersection(previous) - {'describe_package', 'run_shell_command'}:
                             rendered = await rights.rerender_async(roles_state.CTX, previous[tool], lang, lod=lod)
                             description = rendered['description']
-                            self.assertIn('In long scripts, use `print`', description)
+                            if tool == 'calculate':
+                                self.assertIn('In long scripts, use `print`', description)
+                                self.assertNotIn('publish_result', description)
                             self.assertIn('Call methods with `obj.method(...)`', description)
                             self.assertIn('Use `import re` at module level', description)
                             self.assertIn('f(*items, **options)', description)
@@ -128,6 +131,14 @@ class PythonScriptingStand(SkillsStandCase):
                                           description)
                             if tool == 'run_python':
                                 self.assertIn('output_dir is an alias for feed_attachments_dir', description)
+                        for tool in ('run_python', 'run_python_file'):
+                            rendered = await rights.rerender_async(roles_state.CTX, previous[tool], lang, lod=lod)
+                            self.assertIn('attachments[0]["path"]', rendered['description'])
+                            self.assertIn('including repeats', rendered['description'])
+                            self.assertIn('print(...) for local progress', rendered['description'])
+                            self.assertIn('publish_result(attachment=0)', rendered['description'])
+                            self.assertIn('publish_result(file=path)', rendered['description'])
+                            self.assertNotIn('output is returned too', rendered['description'])
                         offered = await rights.rerender_async(roles_state.CTX, previous['load_skill'], lang, lod=lod)
                         self.assertIn(SKILL, offered['description'])
                         if lod >= 0.5:
@@ -147,8 +158,7 @@ class PythonScriptingStand(SkillsStandCase):
                 self.assertEqual(read['path'], save['path'])
                 await self.run_example(agent, save, path=path)
                 selected = self.attach(agent, 'counts', 'txt', b'7\n8\n')
-                answer = await self.run_example(agent, read, path=path, attachments=selected.attachment_reference,
-                                                inputs=f'source: {selected.attachment_reference}')
+                answer = await self.run_example(agent, read, path=path, attachments=selected.attachment_reference)
                 self.assertIn('rows read 2', self.text(answer))
                 self.assertIn('15', self.text(answer))
                 if name == 'reviewer':
@@ -179,7 +189,7 @@ mesh.from_pydata([(-1, -1, 0), (1, -1, 0), (0, 1, 0)], [], [(0, 1, 2)])
 panel = bpy.data.objects.new("Panel", mesh)
 bpy.context.collection.objects.link(panel)
 panel.data.materials.append(bpy.data.materials.new("Slate"))
-print("panel checked", len(panel.data.polygons), panel.data.materials[0].name)
+publish_result(f"panel checked {len(panel.data.polygons)} {panel.data.materials[0].name}")
 bpy.ops.object.camera_add(location=(0, 0, 4))
 bpy.context.object.name = "Panel camera"
 bpy.context.scene.camera = bpy.context.object
@@ -250,8 +260,7 @@ m3d.render(renderer="projection", size=(160, 120), path=feed_attachments_dir + "
         self.addCleanup((folder / 'clip 1.mp4').unlink)
         selected = self.attach(agent, 'clip 1', 'mp4', source, 'video/mp4')
         await self.run_example(agent, save_frame)
-        calls = ((disk, {}), (feed, {'attachments': selected.attachment_reference,
-                                    'inputs': f'input_path: {selected.attachment_reference}\nfrom_feed: true'}))
+        calls = ((disk, {}), (feed, {'attachments': selected.attachment_reference}))
         for call, overrides in calls:
             answer = await self.run_example(agent, call, **overrides)
             self.assertIn('frame saved', self.text(answer))
@@ -329,7 +338,7 @@ m3d.render(renderer="projection", size=(160, 120), path=feed_attachments_dir + "
         agent = self.agent()
         source = Path(self.workspace, 'folder_probe.py')
         self.addCleanup(source.unlink, missing_ok=True)
-        source.write_text('import os\nprint("files", sorted(os.listdir(".")))\n'
+        source.write_text('import os\npublish_result("files", sorted(os.listdir(".")))\n'
                           'with open("attempt.txt", "w") as f:\n    f.write("changed")')
         attempt = Path(self.workspace, 'attempt.txt')
         self.addCleanup(attempt.unlink, missing_ok=True)
@@ -359,7 +368,7 @@ m3d.render(renderer="projection", size=(160, 120), path=feed_attachments_dir + "
         config = importlib.import_module('modules.typhon_heavy.state').SETTINGS.scripts
         self.addCleanup(setattr, config, 'auto_working_dir', config.auto_working_dir)
         config.auto_working_dir = False
-        result = await self.call_from_feed(agent, 'run_python', script='import os\nprint(os.listdir("."))')
+        result = await self.call_from_feed(agent, 'run_python', script='import os\nos.listdir(".")')
         self.assertIn('FileNotFoundError', self.text(result))
 
     async def test_auto_paths_reviewer_and_explicit_scope(self):
@@ -368,14 +377,14 @@ m3d.render(renderer="projection", size=(160, 120), path=feed_attachments_dir + "
         self.allow_loud('typhon_heavy.paths_denied')
         source = Path(self.workspace, 'folder_probe.py')
         self.addCleanup(source.unlink, missing_ok=True)
-        source.write_text('import os\nprint(sorted(os.listdir(".")))\n'
+        source.write_text('import os\npublish_result(sorted(os.listdir(".")))\n'
                           'with open("attempt.txt", "w") as f:\n    f.write("changed")')
         for tool, args in [('run_python_file', {'path': source.name}), ('run_python', {'script': source.read_text()})]:
             reply = self.text(await self.call_from_feed(agent, tool, **args))
             self.assertIn(source.name, reply)
             self.assertFalse(Path(self.workspace, 'attempt.txt').exists(), reply)
         for paths in (source.name + ' r', ''):
-            reply = self.text(await self.call_from_feed(agent, 'run_python', script='import os\nprint(os.listdir("."))',
+            reply = self.text(await self.call_from_feed(agent, 'run_python', script='import os\nos.listdir(".")',
                                                        paths=paths))
             self.assertNotIn(source.name, reply)
             self.assertIn('Error', reply)
@@ -388,25 +397,26 @@ m3d.render(renderer="projection", size=(160, 120), path=feed_attachments_dir + "
             self.addCleanup(shutil.rmtree, folder)
             (folder / 'marker').write_text(name)
         runs = [self.call_from_feed(agent, 'run_python',
-                                    script=f'import os\nos.chdir("{name}")\nprint("marker", open("marker").read())')
+                                    script=f'import os\nos.chdir("{name}")\n"marker " + open("marker").read()')
                 for agent, name in zip(agents, ('cwd_one', 'cwd_two'))]
         first, second = await asyncio.gather(*runs)
         self.assertIn('marker cwd_one', self.text(first))
         self.assertIn('marker cwd_two', self.text(second))
         for agent in agents:
-            reply = await self.call_from_feed(agent, 'run_python', script='import os\nprint(os.listdir("."))')
+            reply = await self.call_from_feed(agent, 'run_python', script='import os\nos.listdir(".")')
             self.assertIn('cwd_one', self.text(reply))
             self.assertIn('cwd_two', self.text(reply))
 
     async def test_stock_font_read_grants_follow_the_tool_switch(self):
         agent = await self.role('worker')
         source = Path(self.workspace, 'font-check.py')
-        source.write_text('print("font-check-ok")')
+        source.write_text('"font-check-ok"')
         self.addCleanup(source.unlink, missing_ok=True)
         for module, section, tool, args in (
-                ('typhon_heavy', 'scripts', 'run_python', {'script': 'print("font-check-ok")'}),
+                ('typhon_heavy', 'scripts', 'run_python', {'script': '"font-check-ok"'}),
                 ('typhon_heavy', 'scripts', 'run_python_file', {'path': source.name}),
-                ('safe_shell', 'paths', 'run_shell_command', {'line': 'echo font-check-ok'})):
+                ('safe_shell', 'paths', 'run_shell_command', {
+                    'commands': 'publish_result', 'line': 'publish_result --text font-check-ok'})):
             state = importlib.import_module('modules.' + module + '.state')
             gate = state.FONTS
             if gate is None:
@@ -448,21 +458,21 @@ m3d.render(renderer="projection", size=(160, 120), path=feed_attachments_dir + "
     async def test_two_reviewers_edit_and_run_only_their_own_scripts(self):
         first, second = await self.role('reviewer'), await self.role('reviewer')
         paths = []
-        diff = '<<<<<<< SEARCH\nprint(41)\n=======\nprint(42)\n>>>>>>> REPLACE'
+        diff = '<<<<<<< SEARCH\npublish_result(41)\n=======\npublish_result(42)\n>>>>>>> REPLACE'
         for agent in (first, second):
             await self.load_skill(agent, 'files-read')
             path = f'temp/{agent.value}/probe.py'
             paths.append(path)
-            reply = await self.call_from_feed(agent, 'write_file', path=path, text='print(41)')
+            reply = await self.call_from_feed(agent, 'write_file', path=path, text='publish_result(41)')
             file = Path(self.workspace, path)
             self.assertTrue(file.is_file(), self.text(reply))
             await self.call_from_feed(agent, 'apply_diff', path=path, diff=diff)
-            self.assertEqual(file.read_text().strip(), 'print(42)')
+            self.assertEqual(file.read_text().strip(), 'publish_result(42)')
             reply = await self.call_from_feed(agent, 'run_python_file', path=path)
             self.assertIn('42', self.text(reply))
 
         material = Path(self.workspace, 'material.py')
-        material.write_text('print(41)')
+        material.write_text('publish_result(41)')
         folder = Path(self.workspace, paths[0]).parent
         for wrong in (paths[1], 'material.py', f'temp/{first.value}/nested/script.py',
                       f'temp/{first.value}/text.txt'):
@@ -472,7 +482,7 @@ m3d.render(renderer="projection", size=(160, 120), path=feed_attachments_dir + "
         world.hard_link(material, folder / 'linked.py')
         for tool, field in [('write_file', {'text': 'changed'}), ('apply_diff', {'diff': diff})]:
             await self.call_from_feed(first, tool, path=f'temp/{first.value}/linked.py', **field)
-        self.assertEqual(material.read_text(), 'print(41)')
+        self.assertEqual(material.read_text(), 'publish_result(41)')
 
     async def test_reviewer_symbolic_links_resolve_before_write_permission(self):
         reviewer = await self.role('reviewer')
@@ -497,6 +507,151 @@ m3d.render(renderer="projection", size=(160, 120), path=feed_attachments_dir + "
             self.assertFalse(verdict['allowed'])
         self.assertEqual(material.read_text(), 'original')
 
+    async def test_selected_shell_input_with_each_material_grant(self):
+        grants = {
+            'worker': (None, 'archives-basics'),
+            'documents.editor': ('documents-making', 'documents-reading'),
+            'graphics3d.artist': ('threed-cad', 'threed-camera', 'threed-detailing', 'threed-diagnostics',
+                                  'threed-lighting', 'threed-looking', 'threed-materials', 'threed-modeling',
+                                  'threed-rendering'),
+            'images.artist': ('images-animation', 'images-basics', 'images-vector'),
+            'video_audio.editor': ('video-audio-basics',),
+        }
+        source = (b'<svg xmlns="http://www.w3.org/2000/svg" width="12" height="8">'
+                  b'<rect width="12" height="8" fill="red"/></svg>')
+        for role, skills in grants.items():
+            for skill in skills:
+                with self.subTest(role=role, skill=skill):
+                    agent = await self.role(role)
+                    if skill:
+                        await self.load_skill(agent, skill)
+                    item = self.attach(agent, 'original', 'svg', source, 'image/svg+xml')
+                    controls = dict(line='publish_result --input 1', commands='publish_result')
+                    if skill == 'images-vector':
+                        controls = dict(line='echo --input 1 | rsvg-convert | publish_result --name result.png',
+                                        commands='rsvg-convert,publish_result')
+                    answer = await self.call_from_feed(agent, 'run_shell_command',
+                                                       attachments=item.attachment_reference, **controls)
+                    files = [c for c in answer.chunks if isinstance(c, BinaryChunk)]
+                    self.assertEqual(len(files), 1, self.text(answer))
+                    self.assertNotEqual(files[0].id, item.id)
+                    data = bytes(await files[0].read_all_async())
+                    if skill == 'images-vector':
+                        self.assertEqual(data[:8], b'\x89PNG\r\n\x1a\n')
+                        self.assertEqual((int.from_bytes(data[16:20], 'big'), int.from_bytes(data[20:24], 'big')),
+                                         (12, 8))
+                    else:
+                        self.assertEqual(data, source)
+
+    async def test_shell_publications_with_composed_rights_in_both_orders(self):
+        for order in (('files', 'archives-basics'), ('archives-basics', 'files')):
+            worker = await self.role('worker')
+            item = self.attach(worker, 'sample', 'bin', b'\x00ok')
+            for name in order:
+                await self.load_skill(worker, name)
+            send = dict(commands='publish_result', attachments=item.attachment_reference)
+            result = await self.call_from_feed(
+                worker, 'run_shell_command', line='echo PRIVATE; publish_result --input 1; '
+                'echo --input 1 | publish_result --name copy.dat; publish_result --text DONE', **send)
+            message = self.text(result)
+            self.assertIn('DONE', message)
+            self.assertNotIn('PRIVATE', message)
+            files = [c for c in result.chunks if isinstance(c, BinaryChunk)]
+            self.assertEqual(len(files), 2, message)
+            self.assertEqual(len({item.id, *(c.id for c in files)}), 3)
+            self.assertEqual([bytes(c.try_read(0, c.size)) for c in files], [b'\x00ok'] * 2)
+            for denied in ('curl', 'patch,curl', 'publish_result,curl'):
+                self.assertFalse(self.allowed(worker, 'run_shell_command', {'commands': denied, 'line': 'curl'}))
+
+    async def test_shell_cancellation_between_windows_keeps_only_the_confirmed_result(self):
+        from unittest.mock import patch
+        output = importlib.import_module('modules.safe_shell.output')
+        worker = await self.role('worker')
+        sample = Path(self.workspace, 'big.bin')
+        sample.write_bytes(b'X' * (2 << 20))
+        self.addCleanup(sample.unlink, missing_ok=True)
+        midway, release = asyncio.Event(), asyncio.Event()
+        owners = []
+        original = output.Output._handle
+
+        async def hold(receiver, system, request):
+            result = await original(receiver, system, request)
+            if request['kind'] == 'next' and not owners:
+                owners.append(receiver.activity.id)
+                midway.set()
+                await release.wait()
+            return result
+
+        with patch.object(output.Output, '_handle', hold):
+            run = asyncio.create_task(self.call_from_feed(
+                worker, 'run_shell_command', commands='publish_result', paths='big.bin r',
+                line=f'echo PRIVATE; publish_result --text FINISHED; publish_result --file "{sample.as_posix()}"'))
+            try:
+                self.assertTrue(await self.wait_for(lambda: midway.is_set() or run.done(), 18))
+                if owners:
+                    with as_module('tester'):
+                        await self.acts.kernel_delete_activity_async(owners[0])
+            finally:
+                release.set()
+            answer = await run
+        self.assertTrue(owners, self.text(answer))
+        self.assertNotIn('PRIVATE', self.text(answer))
+        self.assertEqual(self.text(answer).count('FINISHED'), 1, self.text(answer))
+        self.assertFalse(any(isinstance(c, BinaryChunk) for c in answer.chunks))
+        again = await self.call_from_feed(worker, 'run_shell_command', commands='publish_result',
+                                          line='publish_result --text NEXT')
+        self.assertIn('NEXT', self.text(again))
+
+    async def test_real_publications_survive_both_runners_and_stopping(self):
+        agent = await self.role('worker')
+        await self.load_skill(agent, 'files')
+        source = Path(self.workspace, 'twice.py')
+        self.addCleanup(source.unlink, missing_ok=True)
+        item = self.attach(agent, 'original', 'bin', b'bytes', 'application/octet-stream')
+        state = {}
+
+        def sent(event):
+            if event.message.meta.try_get(AREA_GLOBAL, 'forward_group') != (True, 'Script results'):
+                return
+            state['inner'] = event.activity_id
+            state['ids'].extend(c.id for c in event.message.chunks_non_atomic())
+
+        self.subscribe(self.kernel, 'after_kernel_add_message_atomic', sent, module='observe-output')
+        for wrapper in (False, True):
+            for outcome, end in (('normal', 'exit("RESULT")'), ('error', '1 / 0'),
+                                 ('stop', 'while True:\n    pass')):
+                with self.subTest(wrapper=wrapper, outcome=outcome):
+                    state.clear()
+                    state['ids'] = []
+                    script = ('print("LOCAL ONLY")\npublish_result(attachment=0)\n'
+                              'publish_result(attachment=0)\n' + end)
+                    args = {'attachments': item.attachment_reference}
+                    if wrapper:
+                        source.write_text(script, encoding='utf8')
+                        args['path'] = source.name
+                    else:
+                        args['script'] = script
+                    tool = 'run_python_file' if wrapper else 'run_python'
+                    run = asyncio.create_task(self.call_from_feed(agent, tool, **args))
+                    if outcome == 'stop':
+                        self.assertTrue(await self.wait_for(lambda: len(state['ids']) == 2 or run.done(), 12))
+                        if not run.done():
+                            with as_module('tester'):
+                                await self.acts.kernel_delete_activity_async(state['inner'])
+                    result = await run
+                    message = self.text(result)
+                    self.assertNotIn('LOCAL ONLY', message)
+                    if outcome == 'error':
+                        self.assertIn('division by zero', message)
+                    files = [c for c in result.chunks if isinstance(c, BinaryChunk)]
+                    self.assertEqual(len(files), 2, message)
+                    self.assertEqual([c.id for c in files], state['ids'])
+                    self.assertEqual(len({item.id, *state['ids']}), 3)
+                    self.assertEqual([c.body_token for c in files], [item.body_token] * 2)
+                    self.assertEqual([c.text for c in result.chunks
+                                      if c.meta.try_get(AREA_GLOBAL, 'script_output') == (True, 'value')],
+                                     ['RESULT'] if outcome == 'normal' else [])
+
     async def test_saved_script_without_prior_feed_entries_preserves_caller_references(self):
         worker = await self.role('worker')
         await self.load_skill(worker, 'files')
@@ -504,21 +659,74 @@ m3d.render(renderer="projection", size=(160, 120), path=feed_attachments_dir + "
             files = [self.acts.kernel_create_binary_chunk_from_bytes_atomic(
                 data, extension='bin', id_tail='sample')
                 for data in (b'one', b'two')]
-        refs = [file.attachment_reference for file in files]
+            copy = self.acts.kernel_copy_chunk_atomic(files[0])
+            note = TextChunk('read me\n', id_tail='note')
+        selected = (*files, files[0], note, copy, note)
+        refs = [file.attachment_reference for file in (*files, copy)]
         script = Path(self.workspace, 'selected.py')
         self.addCleanup(script.unlink, missing_ok=True)
         script.write_text(
-            f'print(list(attachment_filenames) == {refs!r})\n'
-            'for filename in attachment_filenames.values():\n'
-            '    with open(feed_attachments_dir + "/" + filename, "rb") as f:\n'
-            '        print(filename, f.read().decode())', encoding='utf-8')
+            f'assert [item["id"] for item in attachments] == {[item.attachment_reference for item in selected]!r}\n'
+            f'assert list(attachment_filenames) == {refs!r}\n'
+            'for item in attachments:\n'
+            '    if "text" in item:\n'
+            '        publish_result(item["text"].rstrip("\\n"), end="")\n'
+            '    else:\n'
+            '        with open(item["path"], "rb") as f:\n'
+            '            publish_result(attachment_filenames[item["id"]], f.read().decode(), end="")', encoding='utf-8')
         endings = self.collect(self.kernel, 'before_kernel_delete_activity_atomic', module='observe-inputs')
         tool = self.launch(self.kernel, worker, 'run_python_file',
-                           (('path', str(script)), ('attachments', tuple(files))))
+                           (('path', str(script)), ('attachments', selected)))
         await self.wait_gone(self.kernel, tool)
         answer = next(event.last_message for event in endings if event.activity_id == tool)
         text = ''.join(c.text for c in answer.chunks_non_atomic() if hasattr(c, 'text'))
-        self.assertIn('True\nsample.bin one\nsample (2).bin two', text)
+        self.assertIn('sample.bin one\nsample (2).bin two\nsample.bin one\nread me\nsample (3).bin one\nread me', text)
+
+    async def test_published_files_round_trip_through_five_real_facades(self):
+        worker = self.agent()
+        skills = ('files', 'images-basics', 'archives-basics', 'video-audio-basics', 'threed-looking', 'documents-reading')
+        await self.grant(worker, {'tool': 'load_skill', 'arguments': {'skill_name': {
+            'constraint': 'assert: str.value_in\nvalues: [' + ', '.join(skills) + ']'}}})
+        for skill in skills:
+            await self.load_skill(worker, skill)
+        source = """from PIL import Image
+from pydub import AudioSegment
+import bpy, openpyxl, zipfile
+d = feed_attachments_dir + "/temp/"
+book = openpyxl.Workbook()
+book.active["A1"] = 125
+book.save(d + "book.xlsx")
+Image.new("RGB", (4, 3), (3, 5, 7)).save(d + "pic.png")
+AudioSegment.silent(duration=100, frame_rate=8000).export(d + "sound.wav", format="wav")
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cube_add()
+bpy.context.object.name = "Solid"
+m3d.save(d + "scene.m3d")
+z = zipfile.ZipFile(d + "data.zip", "w")
+z.writestr("a.txt", "hello")
+z.close()
+for name in ["book.xlsx", "pic.png", "sound.wav", "scene.m3d", "data.zip"]:
+    publish_result(file=d + name)
+"""
+        packages = 'Pillow; Archives; Pydub; ThreeD; Documents'
+        answer = await self.call_from_feed(worker, 'run_python', script=source, packages=packages)
+        items = [c for c in answer.chunks if isinstance(c, BinaryChunk)]
+        self.assertEqual([x.extension for x in items], ['xlsx', 'png', 'wav', 'm3d', 'zip'], self.text(answer))
+        verify = """from PIL import Image
+from pydub import AudioSegment
+import bpy, openpyxl, zipfile
+paths = [a["path"] for a in attachments]
+assert openpyxl.load_workbook(paths[0]).active["A1"].value == 125
+assert Image.open(paths[1]).getpixel((0, 0))[:3] == (3, 5, 7)
+assert len(AudioSegment.from_wav(paths[2])) == 100
+m3d.load(paths[3], replace=True)
+assert len(bpy.data.objects["Solid"].data.vertices) == 8
+assert zipfile.ZipFile(paths[4]).read("a.txt") == b"hello"
+publish_result("five checked")
+"""
+        answer = await self.call_from_feed(worker, 'run_python', script=verify, packages=packages,
+                                           attachments=tuple(items))
+        self.assertIn('five checked', self.text(answer))
 
     async def test_saved_script_combines_packages_and_returns_the_result_file(self):
         # This checks package composition independently of any one production role.
@@ -534,7 +742,7 @@ with open(os.path.join(output_dir, attachment_filenames[palette_id]), "rb") as p
     color = tuple(palette.read())
 image = Image.new("RGB", (2, 1), color)
 image.save(os.path.join(output_dir, "saved-result.png"))
-print("saved-result", image.size)
+publish_result("saved-result " + str(image.size))
 """
         script = Path(self.workspace, 'saved-facades.py')
         script.write_text(source, encoding='utf-8')

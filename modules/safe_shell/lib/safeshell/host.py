@@ -56,6 +56,7 @@ class SystemContext:
     command: str
     run: int
     link: int
+    output: Any = None
 
 
 class _ВКонтексте:
@@ -530,8 +531,11 @@ class _Connection:
                 if system_call or system_teardown:
                     if self.host.module_context is None:
                         raise OSError("This command needs a system host.")
+                    run = message["run"]
+                    output, names = self.host._outputs.get(run, (None, ()))
                     system = SystemContext(self.host.module_context, access, self.host.door.wait_for,
-                                           declaration.name, message["run"], message["link"])
+                                           declaration.name, run, message["link"],
+                                           output if declaration.name in names else None)
                     if system_teardown:
                         self._teardown_contexts[(system.run, system.link)] = system
                     if system_call:
@@ -905,6 +909,7 @@ class Host:
         #: хоть одновременно на разных, правил друг друга не видят. Прогон
         #: закончился - запись снимается.
         self._доступ_прогонов: dict[int, tuple[Any, str | None]] = {}
+        self._outputs: dict[int, tuple[Any, frozenset[str]]] = {}
         self.pool_size = pool_size
         #: Наибольшая отсрочка после отмены, прежде чем снимать процесс.
         #:
@@ -1217,6 +1222,7 @@ class Host:
         rules: list[tuple[str, str]] | None = None,
         base: str | None = None,
         allow_closed_base: bool = False,
+        output: Any = None,
     ) -> RunOutcome:
         """Исполнить строку.
 
@@ -1237,6 +1243,9 @@ class Host:
         # ⚠ ДО взятия процесса: неверные правила не должны ни занять процесс,
         # ни уйти в него.
         доступ = self._доступ_прогона(rules, base, allow_closed_base=allow_closed_base)
+        if output is not None and self.module_context is None:
+            raise ValueError("output requires a system host")
+        allowed = frozenset(allowed_commands)
         # ⚠ Контекст ВЫЗЫВАЮЩЕГО - «кто действует». Всё, что хозяин сделает от
         # имени этого прогона (обращения команд, их завершение), пойдёт в нём,
         # а не в контексте чтения канала (письмо сессии модулей, 13.11).
@@ -1247,6 +1256,8 @@ class Host:
         run_id = self._next_run
         ящик = connection.expect(run_id, контекст)
         self._доступ_прогонов[run_id] = доступ
+        if output is not None:
+            self._outputs[run_id] = (output, allowed)
         #: Дошёл ли ответ на прогон. Не дошёл (отмена вызывающим, срок,
         #: смерть) - процесс в строй не возвращается.
         доеден = False
@@ -1257,7 +1268,8 @@ class Host:
                     "id": run_id,
                     "text": text,
                     "params": {
-                        "allowed": sorted(allowed_commands),
+                        "allowed": sorted(allowed),
+                        "output_enabled": output is not None,
                         "variables": dict(variables or {}),
                         "location": location,
                         # Пределы разбора хоста - чтобы рабочий процесс
@@ -1312,6 +1324,7 @@ class Host:
             # Прогон кончился - его правила забыты: поздний обмен от него
             # получит закрытый доступ, а не чужие или хоста.
             self._доступ_прогонов.pop(run_id, None)
+            self._outputs.pop(run_id, None)
             if not доеден and not connection.retired:
                 # ⚠ Прогон не доеден - процесс в строй НЕ возвращается.
                 #

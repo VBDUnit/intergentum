@@ -23,5 +23,5 @@ print("Sun", sun.data.energy, "W/m², angular diameter", math.degrees(sun.data.a
 # A SUN covers the whole site. Check where the entrance casts its shadow from Street.
 revision = destination + "/set_sun_direction_for_an_exterior.m3d"
 m3d.save(revision)
-print(f'get_viewport_screenshot(scene={revision!r}, camera="Street", markup="false", max_size="480")')
+publish_result(f'get_viewport_screenshot(scene={revision!r}, camera="Street", markup="false", max_size="480")')
 # Check a disputed cast shadow with a small render_scene frame on the delivery engine.

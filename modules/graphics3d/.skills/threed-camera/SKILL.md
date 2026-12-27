@@ -50,6 +50,8 @@ Write your script once with `write_file` in the temporary folder your role permi
 
 Open the verified scene in the saved script to set the camera pose, target and lens. Load `threed-looking` to preview the named camera with `get_viewport_screenshot` from the saved edit.
 
+In the shell, `echo --input 1` previews the first selected attachment. To share a file, include `publish_result` in `commands` and run `publish_result --file PATH`.
+
 ```tool-grants
 tools:
   - tool: list_dir
@@ -271,8 +273,17 @@ tools:
               - assert: str.norm.trimmed
                 inner:
                   assert: str.value_in
-                  values: ["", "blender"]
+                  values: ["", "publish_result", "blender"]
                   case_sensitive: true
+      attachments:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
       paths:
         constraint: |
           assert: path.each_access
@@ -308,11 +319,11 @@ deny: []
 
 ## Workflow
 
-**Short script.** For a saved scene with a subject centred at the origin, make a top-view candidate. Save the example as a .py file and pass its path to `run_python_file` with `packages: ThreeD`. Attach the checked .m3d and bind `source` in `inputs` to its full attachment ID.
+**Short script.** For a saved scene with a subject centred at the origin, make a top-view candidate. Save the example as a .py file and pass its path to `run_python_file` with `packages: ThreeD`. Pass the checked .m3d ID in `attachments`.
 
 ```python
 import bpy
-m3d.load(feed_attachments_dir + "/" + attachment_filenames[source], replace=True)
+m3d.load(attachments[0]["path"], replace=True)
 bpy.ops.object.camera_add(location=(0, 0, 8))
 cam = bpy.context.object
 cam.name = "Top candidate"

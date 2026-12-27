@@ -32,4 +32,4 @@ hero.constraints.new(type="TRACK_TO").target = subject
 revision = destination + "/frame_subject_without_floor.m3d"
 m3d.save(revision)
 render = bpy.context.scene.render
-print(f'analyze_model(scene={revision!r}, camera={hero.name!r}, object_name={subject.name!r}, resolution_x="{render.resolution_x}", resolution_y="{render.resolution_y}")')
+publish_result(f'analyze_model(scene={revision!r}, camera={hero.name!r}, object_name={subject.name!r}, resolution_x="{render.resolution_x}", resolution_y="{render.resolution_y}")')

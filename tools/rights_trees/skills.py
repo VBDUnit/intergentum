@@ -195,11 +195,14 @@ def door_calculate():
                           'context': length(1, CONTEXT_CHARS)})
 
 
+SELECTED_INPUTS = ('assert: chunk.each_asserts\nmin: 1\nmax: 16\ninner:\n'
+                   '  assert: chunk.size_in_range\n  min: 0\n  max: 2147483647')
+
+
 def door_python(facades, modes):
     packages = listed(';', facades, case_sensitive=False) if facades else 'assert: const.false'
     return ('run_python', {'script': length(1, SCRIPT_CHARS), 'packages': packages,
-                           'attachments': 'assert: chunk.each_asserts\nmin: 1\nmax: 16\ninner:\n'
-                                          '  assert: chunk.size_in_range\n  min: 0\n  max: 2147483647',
+                           'attachments': SELECTED_INPUTS,
                            'paths': paths_lines(modes, 'typhon_heavy'), 'inputs': length(0, INPUTS_CHARS),
                            'context': length(1, CONTEXT_CHARS)})
 
@@ -225,10 +228,11 @@ def door_package_docs(facades):
 
 
 def door_shell(commands, modes):
-    listed_name = 'assert: str.norm.trimmed\ninner:\n' + ind(values(('', *commands), True), 2)
+    listed_name = 'assert: str.norm.trimmed\ninner:\n' + ind(values(('', 'publish_result', *commands), True), 2)
     names = 'assert: str.split_each\nseparators: [","]\ninner:\n' + ind(
         any_('assert: safe_shell.command_is_baseline', listed_name), 2)
-    return ('run_shell_command', {'line': length(1, LINE_CHARS), 'commands': names, 'paths': paths_lines(modes, 'safe_shell'),
+    return ('run_shell_command', {'line': length(1, LINE_CHARS), 'commands': names,
+                                  'attachments': SELECTED_INPUTS, 'paths': paths_lines(modes, 'safe_shell'),
                                   'context': length(1, CONTEXT_CHARS)})
 
 

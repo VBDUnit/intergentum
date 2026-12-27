@@ -98,7 +98,7 @@ class FeedStand(FilesStandCase):
         value, error, _feed = await self.in_tool(scenario)
         self.assertIsNone(error, repr(error))
         names, data, window, size, exists, asynchronous = value
-        self.assertEqual(names, ['image.png', 'report.txt', 'temp'])
+        self.assertEqual(names, ['image.png', 'report.txt'])
         self.assertEqual(data, b'hello feed')
         self.assertEqual(window, b'feed')
         self.assertEqual(size, 10)

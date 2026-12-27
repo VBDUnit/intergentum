@@ -63,6 +63,8 @@ Write your script once with `write_file` in the temporary folder your role permi
   tracing — minutes), `render_ascii` (the scene as characters).
 - Use `m3d.svg()` in ThreeD for vector line drawings. See **SVG line drawings** below for edge selection and occlusion.
 
+In the shell, `echo --input 1` previews the first selected attachment. To share a file, include `publish_result` in `commands` and run `publish_result --file PATH`.
+
 ```tool-grants
 tools:
   - tool: set_material_nodes
@@ -689,8 +691,17 @@ tools:
               - assert: str.norm.trimmed
                 inner:
                   assert: str.value_in
-                  values: ["", "blender"]
+                  values: ["", "publish_result", "blender"]
                   case_sensitive: true
+      attachments:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
       paths:
         constraint: |
           assert: path.each_access
@@ -726,11 +737,11 @@ deny: []
 
 ## Workflow
 
-**Short script.** Prepare one output composition from a checked scene with a named camera. Save the example as a .py file and pass its path to `run_python_file` with `packages: ThreeD`. Attach the checked .m3d and bind `source` in `inputs` to its full attachment ID.
+**Short script.** Prepare one output composition from a checked scene with a named camera. Save the example as a .py file and pass its path to `run_python_file` with `packages: ThreeD`. Pass the checked .m3d ID in `attachments`.
 
 ```python
 import bpy
-m3d.load(feed_attachments_dir + "/" + attachment_filenames[source], replace=True)
+m3d.load(attachments[0]["path"], replace=True)
 scene = bpy.context.scene
 scene.camera = bpy.data.objects["Cam"]
 m3d.save(feed_attachments_dir + "/render-ready.m3d")

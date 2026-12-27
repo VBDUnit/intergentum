@@ -29,6 +29,8 @@ Write your script once with `write_file` in the temporary folder your role permi
 - `run_shell_command` with `commands:` from convert, identify, compare, composite, montage, apngasm, apngdis, jp2a,
   rsvg-convert — ImageMagick 6 command lines; see `images-choosing-a-door` for which door when.
 
+In the shell, `echo --input 1` previews the first selected attachment. To share a file, include `publish_result` in `commands` and run `publish_result --file PATH`.
+
 ```tool-grants
 tools:
   - tool: image_info
@@ -2048,8 +2050,17 @@ tools:
               - assert: str.norm.trimmed
                 inner:
                   assert: str.value_in
-                  values: ["", "convert", "identify", "compare", "composite", "apngasm", "apngdis", "jp2a", "montage", "rsvg-convert", "image-scopes"]
+                  values: ["", "publish_result", "convert", "identify", "compare", "composite", "apngasm", "apngdis", "jp2a", "montage", "rsvg-convert", "image-scopes"]
                   case_sensitive: true
+      attachments:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
       paths:
         constraint: |
           assert: path.each_access
@@ -2101,7 +2112,7 @@ For worked brush and mask examples, size limits, labels or markup, open `referen
 
 ### Run a raster edit
 
-Load `files`. For example, to crop an edge, save and run this script with the original attachment. Substitute the source name and the requested crop amount.
+Load `files`. For example, to crop an edge, save and run this script with the original attachment. Use the full image ID and the requested crop amount.
 
 ~~~yaml
 tool: write_file
@@ -2109,7 +2120,7 @@ path: temp/crop.py
 text: |
   import os
   from PIL import Image
-  with Image.open(os.path.join(feed_attachments_dir, list(attachment_filenames.values())[0])) as source:
+  with Image.open(attachments[0]["path"]) as source:
       width, height = source.size
       source.crop((10, 0, width, height)).save(os.path.join(feed_attachments_dir, "cropped.png"))
 ~~~

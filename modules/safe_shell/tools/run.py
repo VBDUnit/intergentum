@@ -19,6 +19,7 @@ from modules.safe_shell.lib.path_access import ParseError
 from modules.safe_shell.lib.path_access.tree import DeclarationError
 from modules.safe_shell.lib.safeshell.host import WorkerDied
 from modules.safe_shell.lib.safeshell.parser import inspect
+from modules.safe_shell.output import MAX_INPUTS, Output
 from modules.safe_shell.progress import CURRENT, RunProgress
 
 NAME = 'run_shell_command'
@@ -41,6 +42,8 @@ DESCRIPTION = {
     'ru': 'Выполнить строку в командной оболочке. Запрещено всё, кроме команд из перечня ниже, и в каждой команде '
           'запрещено всё, кроме сказанного в её описании. Вернёт вывод, диагностику и код завершения. В аргументе '
           'commands перечисли дополнительные команды. Уже включены (их можно опустить в commands): {{baseline_commands}}.\n'
+          'echo без трубы или перенаправления печатает локально. echo --input 1 берёт первое выбранное вложение. '
+          'Для передачи результата включи publish_result в commands, если он разрешён. '
           'Доступные команды ({{command_count}}):\n{{commands}}\n'
           '{{#lod}} Правила синтаксиса: {{syntax_notes}}{{#or}} {{syntax_notes}}{{#or}}{{/lod}}\n'
           'Читай вложения вызвавшего агента из /mnt/attachments_in_feed_as_files/<id агента>/. '
@@ -51,6 +54,9 @@ DESCRIPTION = {
           'code. Use commands for additional commands. Already enabled (omit these from commands): {{baseline_commands}}.\n'
           'Omit paths for permitted working-folder access when enabled. To select specific paths, use e.g. FLUX3_Klein r; FLUX3_Klein/jpg_512 rw. '
           'If a file is unavailable, check the name, declared access and command location. '
+          'Plain echo previews locally. echo --input 1 copies the first selected input without a newline. '
+          'If allowed, list publish_result in commands to share results. Use publish_result --file report.zip '
+          'or pipe bytes to publish_result --name report.zip. '
           'Available commands ({{command_count}}):\n{{commands}}\n'
           '{{#lod}} Syntax rules: {{syntax_notes}}{{#or}} {{syntax_notes}}{{#or}}{{/lod}}\n'
           'Read the calling agent’s attachments under /mnt/attachments_in_feed_as_files/<agent id>/. '
@@ -77,6 +83,10 @@ ARGUMENTS = (
               'Quote operands with spaces separately in the shell line. Its starting directory can differ.', optional=True),
     _argument('context', 'зачем — что хотим узнать (для сжатия больших ответов)',
               'why — what we want to learn (used to compress large answers)', optional=True),
+    ToolArgument('attachments', 'chunks', {
+        'ru': 'От 1 до 16 выбранных входов в порядке --input 1, --input 2 и далее.',
+        'en': 'Select 1–16 text or binary inputs in order. Use --input 1 for the first, --input 2 for the second.',
+    }, optional=True),
 )
 
 
@@ -145,13 +155,16 @@ def _report_worker_died(used, error):
                                    {'commands': list(used), 'detail': str(error)})
 
 
-async def run_shell_command(line, commands=None, paths=None, context=None):
+async def run_shell_command(line, commands=None, paths=None, context=None, attachments=None):
     requested = _allowed(commands)
     baseline = frozenset(state.SETTINGS.commands.always_available)
     used = inspect(line, state.HOST.limits).command_names
+    if attachments is not None and not 1 <= len(attachments) <= MAX_INPUTS:
+        return _answer([texts.text('input_count')], None, used)
+    activity = state.CTX.kernel_get_current_activity_atomic()
     if paths is None and state.SETTINGS.paths.auto_working_dir:
-        caller = state.CTX.kernel_get_current_activity_atomic().emitter_id
-        args = dict(line=line, commands=commands, context=context)
+        caller = activity.emitter_id
+        args = dict(line=line, commands=commands, context=context, attachments=attachments)
         paths = await shell.automatic_paths(((caller, NAME, args),))
     directories = shell.feed_directories()
     try:
@@ -165,12 +178,14 @@ async def run_shell_command(line, commands=None, paths=None, context=None):
         return _answer([refusal], None, used)
     try:
         progress = RunProgress(state.CTX, used)
+        output = Output(activity, attachments, state.SETTINGS.limits)
         token = CURRENT.set(progress)
         watcher = state.CTX.kernel_spawn_task_non_atomic(progress.watch, name='safe_shell progress')
         try:
-            outcome = await shell.run_line(line, requested | baseline, rules, place,
+            outcome = await shell.run_line(line, requested | baseline, rules, place, output=output,
                                            output_dir=directories[1] if len(directories) > 1 else None)
         finally:
+            output.close()
             progress.closed = True
             watcher.cancel()
             CURRENT.reset(token)

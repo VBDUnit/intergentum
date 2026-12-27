@@ -21,6 +21,8 @@ DEFAULT_LANGUAGE = 'en'
 VARIANT_KEYS = ('aborted', 'worker_died', 'baseline_used')
 
 FIXED = {
+    'input_count': {'ru': 'Передай от 1 до 16 вложений или опусти attachments.',
+                    'en': 'Provide 1 to 16 inputs or omit attachments.'},
     'progress_decode_audio': {'ru': 'декодировано {done} с звука', 'en': 'decoded {done} s of audio'},
     'progress_encode_audio': {'ru': 'закодировано {done} с звука', 'en': 'encoded {done} s of audio'},
     'progress_frames': {'ru': 'обработано кадров: {done}', 'en': 'processed frames: {done}'},

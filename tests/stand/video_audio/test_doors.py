@@ -170,8 +170,8 @@ class FacadeDoorTest(HeavyStandCase):
         script = ('import av\n'
                   f'with av.open("{self.work}/unknown.mkv") as container:\n'
                   '    print(container.spectrogram_text(start=0.2, end=0.7, rows=4))')
-        _, answer = await self.call(script=script, packages='PyAV', paths=f'{self.work} r')
-        self.assertIn('0:00.20-0:00.70 (of unknown length)', self.text_of(answer))
+        messages, answer = await self.call(script=script, packages='PyAV', paths=f'{self.work} r')
+        self.assertIn('0:00.20-0:00.70 (of unknown length)', self.local_text(messages), self.text_of(answer))
 
     async def test_av_refuses_a_missing_audio_track(self):
         await self.catalog_ready()
@@ -194,8 +194,8 @@ class FacadeDoorTest(HeavyStandCase):
                   'a[1:2] = 90\n'
                   'a[::2, 1:3] = 77\n'
                   'print(a[0,0], a[0,1], a[1,0], a[2,2], a[2,3])')
-        _, answer = await self.call(script=script, packages='OpenCV')
-        self.assertIn('0 77 90 77 11', self.text_of(answer))
+        messages, answer = await self.call(script=script, packages='OpenCV')
+        self.assertIn('0 77 90 77 11', self.local_text(messages), self.text_of(answer))
 
     async def test_cv2_mask_arithmetic_preserves_shape_and_rounds_the_sum(self):
         await self.catalog_ready()
@@ -219,8 +219,8 @@ class FacadeDoorTest(HeavyStandCase):
             'print(chain[0, 0], chain[0, 1], combined[0, 3], shifted[0, 0], shifted[0, 3])\n'
             'print(bgr[0, 1])'
         )
-        _, answer = await self.call(script=script, packages='OpenCV', paths=f'{self.work} r')
-        output = self.text_of(answer)
+        messages, answer = await self.call(script=script, packages='OpenCV', paths=f'{self.work} r')
+        output = self.local_text(messages)
         self.assertIn('(4, 4) (4, 4) (4, 4) (4, 4, 3)', output)
         self.assertIn('1 3 255 2 255', output)
         self.assertIn('[3, 3, 3]', output)

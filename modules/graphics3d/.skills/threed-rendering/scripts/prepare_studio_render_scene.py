@@ -51,4 +51,4 @@ bpy.context.scene.camera = hero
 # Inspect the subject and key from Hero before building a more elaborate rig.
 revision = destination + "/prepare_studio_render_scene.m3d"
 m3d.save(revision)
-print(f'analyze_model(scene={revision!r}, camera={hero.name!r}, object_name={subject.name!r})')
+publish_result(f'analyze_model(scene={revision!r}, camera={hero.name!r}, object_name={subject.name!r})')

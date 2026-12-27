@@ -218,8 +218,8 @@ with Image.open("{self.work}/jpeg.jpg") as rot:
     scope, readings = rot.color_scope("histogram-r", rect="2x2+0+6")
     print(readings["rect"])
 """
-            _, answer = await self.call(script=script, packages='Pillow', paths=f'{self.work} rw')
-            text = self.text_of(answer)
+            messages, answer = await self.call(script=script, packages='Pillow', paths=f'{self.work} rw')
+            text = self.local_text(messages)
             self.assertEqual(text.count('1 2 2'), len(SCOPES), text)
             self.assertIn('first 0 6', text)
             self.assertIn('[0, 6, 2, 2]', text)

@@ -48,7 +48,7 @@ Run `image-scopes --help` for flags. It prints the summary to stdout. For a save
 ```python
 from PIL import Image
 
-with Image.open(feed_attachments_dir + "/" + list(attachment_filenames.values())[0]) as img:
+with Image.open(attachments[0]["path"]) as img:
     scope, readings = img.color_scope("card-rgb", rect="80x60+20+40", sampling="full")
     scope.save(feed_attachments_dir + "/draft-scopes.png")
     print(readings["levels"]["R"])

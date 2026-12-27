@@ -98,14 +98,16 @@ def current_activity():
     return None
 
 
-def visible_activities(current):
-    """Доступные живые ленты, в порядке «своя, эмиттер»."""
+def visible_activities(current, *, draft=False):
+    """Вложения доступны в своей ленте и ленте эмиттера. Черновики видны только владельцу."""
     if not isinstance(current, ACTIVITY_IDS):
         return ()
     try:
         caller = state.CTX.kernel_get_activity_atomic(current)
     except ActivityNotFoundError:
         return ()
+    if draft:
+        return (current,)
     emitter_id = caller.emitter_id
     if isinstance(emitter_id, ACTIVITY_IDS):
         try:
@@ -118,8 +120,12 @@ def visible_activities(current):
     return (current,)
 
 
-def activity_of(place):
-    if place.invalid or place.activity not in visible_activities(current_activity()):
+def visible(place, current):
+    return not place.invalid and place.activity in visible_activities(current, draft=place.draft)
+
+
+def activity_of(place, *, current=None):
+    if not visible(place, current if current is not None else current_activity()):
         raise os_errors.not_found(place.path)
     return place.activity
 
@@ -230,12 +236,7 @@ def _reserved(place, activity):
 
 
 def require(place, *, current=None):
-    if current is None:
-        activity = activity_of(place)
-    else:
-        if place.invalid or place.activity not in visible_activities(current):
-            raise os_errors.not_found(place.path)
-        activity = place.activity
+    activity = activity_of(place, current=current)
     if place.name is None:
         raise os_errors.is_dir(place.path)
     found = find(place, activity)
@@ -262,7 +263,9 @@ def entries(place, raise_external_touched):
     if place.name is not None:
         found = find(place, activity)
         raise (os_errors.not_dir(place.path) if found is not None else os_errors.not_found(place.path))
-    out = [] if place.draft else [DirEntry(DRAFT_DIR, True, False, 0)]
+    out = []
+    if not place.draft and activity == current_activity():
+        out.append(DirEntry(DRAFT_DIR, True, False, 0))
     seen = set()
     for found in visible_files(place, activity):
         if found.name in seen:

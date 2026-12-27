@@ -329,16 +329,12 @@ print("step", i, "of", total)
 print("a", "b", sep="-", end="")
 ```
 
-Output appears live, while the script runs, and all of it also comes back with the result.
-`print` takes only `sep` and `end`.
+If publication is enabled, print stays local. Use `publish_result("Report", data, end="")`
+to share a result or `publish_result(attachment=0)` to share the first selected input.
+Bytes stay binary. With file access use `publish_result(file=path)`.
 
-⚠ **PRINT SPARINGLY — a large total volume of output slows the whole run down.** It is the
-total that matters, not the number of calls: a print inside a tight loop weighs on the run in
-a way a print at the end of a phase does not.
-
-Measured here: printing a short line on every iteration of a 20 000-step loop makes the run
-more than twice as heavy as the same loop without it. Print at phase boundaries, not on
-every step."""
+⚠ **PRINT SPARINGLY** at phase boundaries. Printing each step made a simple
+20 000-step sum more than twice as heavy."""
 
 
 # ⚠ РАЗДЕЛ WITH — всегда: `with` работает с объектами пакетов при любом флаге. Файлы в нём

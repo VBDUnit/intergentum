@@ -112,7 +112,7 @@ class ExecutorsSeeFeedPoints(ToolsAsyncContractCase):
                                       'probe.write(output_dir + "/heavy.txt", data.upper())\n'
                                       f'repr(sorted(probe.names("{self.input_feed}")))')
         text = self.text_of(feed)
-        self.assertIn("['report.txt', 'temp']", text)
+        self.assertIn("['report.txt']", text)
         self.assertIn('heavy.txt', self.results(feed), text)
         self.assertEqual(bytes(self.results(feed)['heavy.txt'].try_read(0, 16)), b'ATTACHED PAYLOAD')
         self.assert_no_warnings(self.kernel)

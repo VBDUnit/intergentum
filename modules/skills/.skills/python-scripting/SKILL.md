@@ -30,13 +30,19 @@ Copy this checklist and tick items as you go.
 - [ ] Choose the input and result. Use `calculate` for standalone computation. Use `run_python_file`
   for a package or file operation. Start with one file, object or frame.
 - [ ] Find the exact input. For disk use the actual path and the smallest needed access mode. For
-  an attachment, pass its full ID in `attachments` and open `feed_attachments_dir + "/" + attachment_filenames[id]`.
+  an attachment, pass its full ID in `attachments`. Use `attachments[0]["path"]` for a file or
+  `attachments[0]["text"]` for text supplied directly.
   Files exposes your live feed and the live feed of your emitter in the same room. Prefer the copy
   visible in your own feed and supply its name in the call.
 - [ ] For a package, load the matching skill and read the package overview and relevant section
   with `describe_package`. Set `packages`, use top-level `paths` for an explicit disk scope, and use the documented
   `import` inside the script. Supply the fields again on the next call.
-- [ ] Check a small result. Print briefly before expensive work and after a stage completes. Save
+- [ ] In `run_python_file` and `run_python`, use `print(...)` for local progress.
+  Use `publish_result("Report", data, sep="\\n", end="")` for results you need in the reply.
+  Use `publish_result(file=path)` for a readable file or `publish_result(attachment=0)`
+  for the first selected input. A positional filename is plain text. A direct bytes argument
+  stays binary. The last expression or `exit(value)` supplies the program value.
+- [ ] Check a small result. Save
   a checkpoint before the next expensive stage. For a render, check a small frame first, then
   change resolution or quality one at a time. Run each expensive variant from the same checkpoint.
 - [ ] Resume from the delivered attachment by its full ID or from a permitted disk
@@ -66,17 +72,20 @@ assert collect(*["alpha", "beta", "beta"]) == ("alpha", ("beta", "beta"))
 assert re.search(r"\d+", "edge 12").group() == "12"
 ```
 
-A short script that reads one text attachment. Copy the input attachment ID into both attachment fields in the example.
+A short script that reads numbers from a text file or a text input. Pass its full ID once in `attachments`.
 Load your file skill. Use your writable temporary folder in both calls and replace agent_example with your activity ID.
 
 ~~~yaml
 tool: write_file
 path: temp/agent_example/counts.py
 text: |
-  import os
-  with open(os.path.join(feed_attachments_dir, attachment_filenames[source])) as stream:
-      rows = stream.read().splitlines()
-  print("rows read", len(rows))
+  item = attachments[0]
+  if "path" in item:
+      with open(item["path"]) as stream:
+          rows = stream.read().splitlines()
+  else:
+      rows = item["text"].splitlines()
+  publish_result(f"rows read {len(rows)}")
   sum(int(row) for row in rows if row.strip())
 ~~~
 
@@ -84,7 +93,6 @@ text: |
 tool: run_python_file
 path: temp/agent_example/counts.py
 attachments: <counts attachment ID>
-inputs: "source: <counts attachment ID>"
 ~~~
 
 ## Verify
@@ -93,7 +101,10 @@ inputs: "source: <counts attachment ID>"
 - With Files available, a file like `feed_attachments_dir + "/checkpoint.m3d"` is delivered to the caller. Use
   `feed_attachments_dir + "/temp/preview.png"` for an editable draft. Copy the full ID of a
   delivered file before using it again. The previous tool feed can disappear when its call ends.
-- The script receives `attachment_filenames`, mapping selected IDs to their actual filenames. `output_dir` is an alias for `feed_attachments_dir`.
+- Loop over `attachments` to process every input in order, including repeats. Each item has `"id"`
+  and either `"path"` or `"text"`. The same ID refers to the same item. Two files can share a name.
+  `attachment_filenames` maps each distinct binary ID to its filename under `feed_attachments_dir`.
+  `output_dir` is an alias for `feed_attachments_dir`.
 
 ## Edge cases
 

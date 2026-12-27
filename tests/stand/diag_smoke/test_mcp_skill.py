@@ -43,7 +43,7 @@ def agent(request):
     if step == 3:
         return "MCPSTEP 3\ntool: smoke_subtract\nleft: 10\nright: 4"
     if step == 4:
-        return "MCPSTEP 4\ntool: run_python\nscript: |\n  print(\"C\" + \"WD<\" + os.getcwd() + \">\")\n"
+        return "MCPSTEP 4\ntool: run_python\nscript: |\n  publish_result(\"C\" + \"WD<\" + os.getcwd() + \">\")\n"
     cwd = cwd_of(request)
     if not cwd:
         return "MCP SMOKE FAILED: working directory missing"

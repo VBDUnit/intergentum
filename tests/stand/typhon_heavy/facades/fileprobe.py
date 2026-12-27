@@ -39,6 +39,21 @@ class FileProbe:
         return sorted(self.milieu.sfs.listdir(path))
 
 
+def _snapshot(obj, serotonin):
+    if obj.mode == 'unpaid':
+        return b'bad'
+    serotonin.stress(1)
+    if obj.mode == 'refuse':
+        raise _kit.FacadeRefusal('value', 'choose another format')
+    if obj.mode == 'fail':
+        raise RuntimeError('private detail')
+    if obj.mode == 'invalid':
+        return b'bad', 'image/png', '../unsafe'
+    if obj.mode == 'mapping':
+        return {'size': 7}
+    return b'PNGDATA', 'image/png', 'png'
+
+
 @typhon_type
 class Image:
     """Класс с тем же именем, что у класса пакета Pillow: прогон с обоими пакетами проверяет, что тело тула называет
@@ -48,6 +63,15 @@ class Image:
     def __init__(self, milieu):
         self.milieu = milieu
         self._typhon_handle = None
+
+        self.mode = 'image'
+
+    TYPHON_RETURNABLE = staticmethod(_snapshot)
+
+    @typhon_visible('Select an export scenario.')
+    def as_mode(self, mode: str) -> None:
+        self.milieu.organism.stress(1)
+        self.mode = mode
 
     @typhon_visible('Return a fixed word.')
     def word(self) -> str:

@@ -64,6 +64,8 @@ Write your script once with `write_file` in the temporary folder your role permi
 - `run_shell_command` — archive commands from zip, unzip, tar, 7z and unrar. List every command used in the line
   in `commands`.
 
+In the shell, `echo --input 1` previews the first selected attachment. To share a file, include `publish_result` in `commands` and run `publish_result --file PATH`.
+
 ```tool-grants
 tools:
   - tool: archive_list
@@ -666,8 +668,17 @@ tools:
               - assert: str.norm.trimmed
                 inner:
                   assert: str.value_in
-                  values: ["", "zip", "unzip", "tar", "7z", "unrar"]
+                  values: ["", "publish_result", "zip", "unzip", "tar", "7z", "unrar"]
                   case_sensitive: true
+      attachments:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
       paths:
         constraint: |
           assert: path.each_access
@@ -713,7 +724,7 @@ To open an extracted attachment, use the tools for its own type. Inspect an arch
 
 ## Scripts and commands: where files can go
 
-- For a saved script, pass full IDs in attachments and open each input using `feed_attachments_dir + "/" + attachment_filenames[id]`. The root and its `temp/` contain flat files.
+- For a saved script, pass full file IDs in `attachments`. Use `for item in attachments:` and open each `item["path"]` in order. The root and its `temp/` contain flat files.
   Use a permitted working directory for archive trees, or return members as attachments.
 - The working folder is open to `run_python_file` and `run_shell_command` only when you list it in `paths` (its full path
   or a subfolder, with a mode). Without it `os.listdir(".")` and relative names fail even though `os.getcwd()` prints
@@ -728,7 +739,7 @@ path: temp/list_members.py
 text: |-
   import zipfile
   with zipfile.ZipFile("zip сиквенсы/Пролёт.zip") as z:
-      print(z.namelist())
+      publish_result(z.namelist())
 ~~~
 
 ~~~yaml

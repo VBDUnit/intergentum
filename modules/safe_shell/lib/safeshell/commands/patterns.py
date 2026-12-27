@@ -96,6 +96,7 @@ def _matches(budget, program: regex.Program, line: str) -> bool:
     # `grep p f | wc -l` при отсутствии совпадений давал бы отказ вместо
     # честного нуля - на этом спотыкались известные обвязки.
     result_codes=(0, 1, 2),
+    negative_codes=(1,),
     flags=[
         Flag("-i", "--ignore-case", param="ignore_case", description="Ignore case"),
         Flag("-n", "--line-number", param="numbered",

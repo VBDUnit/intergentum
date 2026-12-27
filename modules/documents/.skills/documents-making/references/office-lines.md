@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Edit a shape outline or connector
 
-Use `run_python` with package `Documents`. Request `describe_package` for section `office_lines` to see the properties. Set `source` to the current file path and `output` to a new path in the same format. Grant read access to the source and read/write to the output so you can reopen it.
+Save one example in a .py file and use `run_python_file` with `packages: Documents`. Request `describe_package` for section `office_lines` to see the properties. Set `source` to the current file path and `output` to a new path in the same format. Grant read access to the source and read/write to the output so you can reopen it.
 
 Find the target before editing. The examples assume the first drawing object is the connector. On a slide inspect `shape_id` and `name`, then use the matching index. For a group use its child in `group.shapes`. On a Word canvas or Excel worksheet inspect `shape_id` and `preset`. Use the table or cell API for cell borders. A table or chart frame cannot take a shape outline.
 
@@ -23,7 +23,7 @@ line.tail_end = "triangle"
 deck.save(output)
 check = Presentation(output).slides[0].shapes[0].line
 assert check.dash_style == MSO_LINE.DASH and check.compound == "dbl"
-print("Verified", check.width.pt, check.tail_end)
+publish_result("Verified", check.width.pt, check.tail_end)
 ```
 
 ## Word
@@ -40,7 +40,7 @@ line.join = "round"
 doc.save(output)
 check = Document(output).drawing_canvases[0][0].line
 assert check.join == "round" and check.width.pt == 3
-print("Verified", check.width.pt, check.join)
+publish_result("Verified", check.width.pt, check.join)
 ```
 
 ## Excel
@@ -56,7 +56,7 @@ line.tail_width = "lg"
 book.save(output)
 check = load_workbook(output).active.drawing_shapes[0].line
 assert check.custom_dash == [(2, 1), (1, 1)] and check.tail_width == "lg"
-print("Verified", check.custom_dash, check.tail_width)
+publish_result("Verified", check.custom_dash, check.tail_width)
 ```
 
 ## Choose what changes

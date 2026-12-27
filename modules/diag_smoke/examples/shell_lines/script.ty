@@ -41,15 +41,18 @@ def agent(request):
     if step == 0:
         return "SMOKESTEP 0\ntool: load_skill\nskill_name: images-basics\n"
     if step == 1:
-        return "SMOKESTEP 1\ntool: run_python\nscript: |\n  print(\"C\" + \"WD<\" + os.getcwd() + \">\")\n"
+        return "SMOKESTEP 1\ntool: run_python\nscript: |\n  publish_result(\"C\" + \"WD<\" + os.getcwd() + \">\")\n"
     if step < 2 + len(LINES):
         item = LINES[step - 2]
         return shell(step, cwd + " rw", item[0], item[1])
     if step == 2 + len(LINES):
-        return shell(step, "", "convert", "convert -size 640x360 xc:white \"$OUTPUT_DIR/temp/white.png\"")
+        return shell(step, "", "convert,publish_result",
+                     "convert -size 640x360 xc:white \"$OUTPUT_DIR/temp/white.png\" && " +
+                     "publish_result --file \"$OUTPUT_DIR/temp/white.png\"")
     if step == 3 + len(LINES):
         return ("SMOKESTEP " + str(step) + "\ntool: run_python\npackages: Pillow\nscript: |\n" +
-                "  from PIL import Image\n  Image.new(\"RGB\", (8, 8)).save(output_dir + \"/x.png\")\n")
+                "  from PIL import Image\n  path = feed_attachments_dir + \"/temp/x.png\"\n" +
+                "  Image.new(\"RGB\", (8, 8)).save(path)\n  publish_result(file=path)\n")
     return report(request)
 
 def human(conversation):

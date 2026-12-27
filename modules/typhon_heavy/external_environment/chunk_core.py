@@ -105,6 +105,10 @@ class ChunkCore:
             self._inline = config['inline']
         return self._window, self._inline
 
+    def output_part(self, action, *args):
+        """One acknowledged output request, sharing the run's ordinary core channel."""
+        return self._ask('output', action, *args)
+
     # --- пути ---
 
     def normalize(self, path):

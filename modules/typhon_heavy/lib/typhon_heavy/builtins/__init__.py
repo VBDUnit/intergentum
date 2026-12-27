@@ -246,6 +246,8 @@ def _b_print(ev, args, kwargs):
     Поддержаны `sep` и `end`: их пишут инстинктивно, и отсутствие удивляло бы. Всё остальное
     из питоновского `print` (`file`, `flush`) не имеет здесь смысла — потока на выбор нет.
     """
+    if ev.output_parts is not None and "file" not in kwargs:
+        return ev.output_parts.write(False, args, kwargs)
     from ..values import DANGER_render as _render
 
     sep = kwargs.pop("sep", " ")
@@ -272,6 +274,15 @@ def _b_print(ev, args, kwargs):
     текст = sep.join(куски) + end
     ev.emit_output(текст)
     return None
+
+
+def _b_publish_result(ev, args, kwargs):
+    ev.serotonin.stress(1)
+    if ev.output_parts is None:
+        raise _errors.TyphonError(_errors.ErrorKind.VALUE,
+                                  "publish_result() is unavailable in this run", None,
+                                  guest_type="ValueError")
+    return ev.output_parts.write(True, args, kwargs)
 
 
 def _b_repr(ev, args, kwargs):
@@ -1124,6 +1135,7 @@ def _b_reversed(ev, args, kwargs):
 # ═══════════════════════════════════════════════════════════════════════════════════════════════
 _REGISTRY = {
     "len": _b_len, "str": _b_str, "repr": _b_repr, "print": _b_print, "int": _b_int, "float": _b_float,
+    "publish_result": _b_publish_result,
     "bytes": _b_bytes,
     "Decimal": _b_decimal,
     "bool": _b_bool, "chr": _b_chr, "ord": _b_ord, "hex": _b_hex, "oct": _b_oct, "bin": _b_bin,

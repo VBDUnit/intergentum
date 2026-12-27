@@ -55,6 +55,8 @@ Write your script once with `write_file` in the temporary folder your role permi
   `DISSOLVE_DEGENERATE`, `RECALC_NORMALS`, `AUTO_SMOOTH`, `TO_POLY`, `TO_MESH`).
 - Objects and scenes: `separate_object`, `group_objects`, `merge_scenes`; checks: `scene_check_settings`.
 
+In the shell, `echo --input 1` previews the first selected attachment. To share a file, include `publish_result` in `commands` and run `publish_result --file PATH`.
+
 ```tool-grants
 tools:
   - tool: group_objects
@@ -912,8 +914,17 @@ tools:
               - assert: str.norm.trimmed
                 inner:
                   assert: str.value_in
-                  values: ["", "blender"]
+                  values: ["", "publish_result", "blender"]
                   case_sensitive: true
+      attachments:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
       paths:
         constraint: |
           assert: path.each_access
@@ -949,11 +960,11 @@ deny: []
 
 ## Workflow
 
-**Short script.** On a saved mesh named Housing, set up one editable edge treatment. Save the example as a .py file and pass its path to `run_python_file` with `packages: ThreeD`. Attach the checked .m3d and bind `source` in `inputs` to its full attachment ID.
+**Short script.** On a saved mesh named Housing, set up one editable edge treatment. Save the example as a .py file and pass its path to `run_python_file` with `packages: ThreeD`. Pass the checked .m3d ID in `attachments`.
 
 ```python
 import bpy
-m3d.load(feed_attachments_dir + "/" + attachment_filenames[source], replace=True)
+m3d.load(attachments[0]["path"], replace=True)
 bevel = bpy.data.objects["Housing"].modifiers.new("Edge finish", "BEVEL")
 bevel.width = 0.1
 bevel.segments = 1

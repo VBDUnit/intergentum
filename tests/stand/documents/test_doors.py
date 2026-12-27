@@ -187,8 +187,8 @@ class _DocumentsFacadeCase(HeavyStandCase):
 
     async def run_script(self, script, packages):
         await self.catalog_ready()
-        _, answer = await self.call(script=script, packages=packages, paths=f'{self.work} rw')
-        return self.text_of(answer)
+        messages, answer = await self.call(script=script, packages=packages, paths=f'{self.work} rw')
+        return self.local_text(messages) + self.text_of(answer)
 
 
 class FacadeDoorTest(_DocumentsFacadeCase):

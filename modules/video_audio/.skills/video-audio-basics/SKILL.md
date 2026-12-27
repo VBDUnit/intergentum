@@ -27,6 +27,8 @@ If you lack script editing tools, load `files` first. Write your script once wit
 - `run_shell_command` with `commands:` from ffmpeg, ffprobe, sox, soxi — file and track information, frames,
   sound and spectrograms. Use `video_subtitles` for subtitle cues.
 
+In the shell, `echo --input 1` previews the first selected attachment. To share a file, include `publish_result` in `commands` and run `publish_result --file PATH`.
+
 ```tool-grants
 tools:
   - tool: audio_info
@@ -2179,8 +2181,17 @@ tools:
               - assert: str.norm.trimmed
                 inner:
                   assert: str.value_in
-                  values: ["", "ffmpeg", "ffprobe", "sox", "soxi"]
+                  values: ["", "publish_result", "ffmpeg", "ffprobe", "sox", "soxi"]
                   case_sensitive: true
+      attachments:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
       paths:
         constraint: |
           assert: path.each_access
@@ -2281,8 +2292,7 @@ path: temp/read_frame.py
 text: |
   import cv2
 
-  import os
-  path = os.path.join(feed_attachments_dir, attachment_filenames[input_path]) if from_feed else input_path
+  path = attachments[0]["path"] if attachments else input_path
   cap = cv2.VideoCapture(path)
   try:
       if not cap.isOpened():
@@ -2293,7 +2303,7 @@ text: |
           raise ValueError("Video opened but did not yield a frame.")
       if not cv2.imwrite(feed_attachments_dir + "/frame.png", frame):
           raise ValueError("Frame could not be saved.")
-      print("frame saved")
+      publish_result("frame saved")
   finally:
       cap.release()
 ~~~
@@ -2305,20 +2315,15 @@ packages: OpenCV
 paths: media/clip 1.mp4 r
 inputs: |-
   input_path: media/clip 1.mp4
-  from_feed: false
 ~~~
 
-For a clip from the feed, use these fields with the same script. Copy the clip's current visible
-name into both `attachments` and `input_path`.
+For a clip from the feed, run the same script with the full clip ID in `attachments`.
 
 ~~~yaml
 tool: run_python_file
 path: temp/read_frame.py
 packages: OpenCV
 attachments: <video attachment ID>
-inputs: |-
-  input_path: <video attachment ID>
-  from_feed: true
 ~~~
 
 ## Content from outside

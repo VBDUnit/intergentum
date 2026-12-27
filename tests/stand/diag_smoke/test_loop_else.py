@@ -16,12 +16,12 @@ class LoopElseSmokeTest(SmokeStandCase):
                   "        return 0\n"
                   "    return value * 10\n"
                   "while False: pass\n"
-                  "else: print(lookup(4), lookup(5))")
+                  "else: publish_result(lookup(4), lookup(5))")
         bad = source.replace("        return 0", "        continue")
         path = 'loop_probe.py'
         calls = [
             'tool: load_skill\nskill_name: files',
-            'tool: calculate\nexpression: |-\n  ' + source.replace('\n', '\n  '),
+            'tool: calculate\nexpression: |-\n  ' + source.replace('publish_result(', 'print(').replace('\n', '\n  '),
             'tool: run_python\nscript: |-\n  ' + source.replace('\n', '\n  '),
             'tool: write_file\npath: ' + path + '\ntext: |-\n  ' + bad.replace('\n', '\n  '),
             'tool: run_python_file\npath: ' + path,
@@ -48,5 +48,6 @@ class LoopElseSmokeTest(SmokeStandCase):
         keep = os.environ.get('FMAOS_SMOKE_KEEP')
         if keep:
             shutil.copytree(run, Path(keep) / run.name)
+        self.assertIn('**Outcome:** passed', answer, answer)
         self.assertIn('LOOP PASS', answer)
         self.assertEqual((run / 'workdir' / path).read_text().splitlines(), source.splitlines())

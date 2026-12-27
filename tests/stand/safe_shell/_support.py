@@ -68,7 +68,7 @@ class ShellStandCase(ToolsAsyncContractCase):
         with open(os.path.join(self.work, name), 'rb') as f:
             return f.read()
 
-    async def call(self, line, commands, paths=None):
+    async def call(self, line, commands, paths=None, *, attachments=None):
         """Вызвать `run_shell_command` и вернуть финальное сообщение его ленты."""
         feeds = {}
         launched = []
@@ -79,10 +79,13 @@ class ShellStandCase(ToolsAsyncContractCase):
 
         self.subscribe(self.kernel, BEFORE_DELETE, grab, module='grab-shell')
         arguments = [('line', line), ('commands', commands)]
+        if attachments is not None:
+            arguments.append(('attachments', attachments))
         if paths is not None:
             arguments.append(('paths', paths))
         launched.append(self.launch(self.kernel, self.root, 'run_shell_command', tuple(arguments)))
         await self.wait_gone(self.kernel, launched[0])
+        self.messages = feeds['feed']
         return feeds['feed'][-1]
 
     @staticmethod
@@ -94,6 +97,10 @@ class ShellStandCase(ToolsAsyncContractCase):
         """Тексты чанков сообщения с глобальной меткой `script_output` = `kind` (письмо сессии графов 02.11)."""
         return [chunk.text for chunk in message.chunks
                 if chunk.meta.try_get(AREA_GLOBAL, 'script_output') == (True, kind)]
+
+    def local_stdout(self):
+        return [s for m in self.messages if self.meta_of(m, 'no_forward')
+                for s in self.script_output(m, 'stdout')]
 
     @staticmethod
     def meta_of(message, name):

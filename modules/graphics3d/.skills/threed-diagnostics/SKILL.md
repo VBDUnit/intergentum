@@ -56,6 +56,8 @@ Write your script once with `write_file` in the temporary folder your role permi
 
 Use `threed-looking` for `analyze_model`, `get_object_info`, labelled views and ASCII. An existing render can be inspected as an image. For a quick plain view of a saved camera, use `get_viewport_screenshot(scene="<scene attachment ID>", camera="Cam1", markup="false", max_size="480")`. If you have the rendering tools, use a small test with the intended engine for issues involving reflections, glass or shadows. Load `threed-camera` or `threed-lighting` when the task calls for changing the scene.
 
+In the shell, `echo --input 1` previews the first selected attachment. To share a file, include `publish_result` in `commands` and run `publish_result --file PATH`.
+
 ```tool-grants
 tools:
   - tool: list_dir
@@ -277,8 +279,17 @@ tools:
               - assert: str.norm.trimmed
                 inner:
                   assert: str.value_in
-                  values: ["", "blender"]
+                  values: ["", "publish_result", "blender"]
                   case_sensitive: true
+      attachments:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
       paths:
         constraint: |
           assert: path.each_access
@@ -314,11 +325,11 @@ deny: []
 
 ## Workflow
 
-**Short script.** To investigate a suspect crop, read the active camera and output aspect together. Save the example as a .py file and pass its path to `run_python_file` with `packages: ThreeD`. Attach the checked .m3d and bind `source` in `inputs` to its full attachment ID.
+**Short script.** To investigate a suspect crop, read the active camera and output aspect together. Save the example as a .py file and pass its path to `run_python_file` with `packages: ThreeD`. Pass the checked .m3d ID in `attachments`.
 
 ```python
 import bpy
-m3d.load(feed_attachments_dir + "/" + attachment_filenames[source], replace=True)
+m3d.load(attachments[0]["path"], replace=True)
 scene = bpy.context.scene
 print(scene.render.resolution_x, scene.render.resolution_y)
 if scene.camera:

@@ -140,14 +140,14 @@ comp.links.new(ex.outputs[0], comp.nodes["Composite"].inputs["Image"])
 m3d.save(path)
 print("saved")
 '''
-        _, answer = await self.call(script=script,
+        messages, answer = await self.call(script=script,
                                     inputs=f'path: {path}', packages='ThreeD', paths=f'{self.work} rw')
-        self.assertEqual(self.script_output(answer, 'stdout'), ['saved\n'], self.text_of(answer))
+        self.assertEqual([chunk.text for chunk in self.local_prints(messages)], ['saved\n'], self.text_of(answer))
         scene = micro3d.decode_m3d(Path(path).read_bytes()).scene
         self.assertAlmostEqual(scene.environment.strength, 0.8)
         self.assertEqual(scene.postprocess[0].persist_args()['in_white'], 0.5)
 
-        _, answer = await self.call(packages='ThreeD', paths=f'{self.work} r', inputs=f'path: {path}',
+        messages, answer = await self.call(packages='ThreeD', paths=f'{self.work} r', inputs=f'path: {path}',
                                     script='''import bpy
 m3d.load(path, replace=True)
 obj = bpy.data.objects["Cube"]
@@ -160,13 +160,13 @@ assert finish.node_tree.nodes["Principled BSDF"].inputs[0].default_value[2] == 0
 assert m3d.postprocess()[0]["effect"] == "levels"
 print("reopened")
 ''')
-        self.assertEqual(self.script_output(answer, 'stdout'), ['reopened\n'], self.text_of(answer))
+        self.assertEqual([chunk.text for chunk in self.local_prints(messages)], ['reopened\n'], self.text_of(answer))
 
     async def test_transform_apply_bakes_a_mesh_and_preserves_its_world_positions(self):
         from modules.graphics3d.lib import micro3d
 
         await self.catalog_ready()
-        _, answer = await self.call(packages='ThreeD', paths=f'{self.work} rw', inputs=f'folder: {self.work}',
+        messages, answer = await self.call(packages='ThreeD', paths=f'{self.work} rw', inputs=f'folder: {self.work}',
                                     script='''import bpy
 bpy.ops.wm.read_factory_settings(use_empty=True)
 mesh = bpy.data.meshes.new("Mesh")
@@ -185,7 +185,7 @@ bpy.ops.object.transform_apply(location=False, rotation=True, scale=False)
 m3d.save(folder + "/after.m3d")
 print("baked")
 ''')
-        self.assertEqual(self.script_output(answer, 'stdout'), ['baked\n'], self.text_of(answer))
+        self.assertEqual([chunk.text for chunk in self.local_prints(messages)], ['baked\n'], self.text_of(answer))
 
         def loaded(name):
             scene = micro3d.decode_m3d(Path(self.work, name + '.m3d').read_bytes()).scene
@@ -310,8 +310,8 @@ bpy.context.scene.cycles.samples = 3
 bpy.ops.render.render()
 print(m3d.report())
 '''
-        _, answer = await self.call(script=script, packages='ThreeD', seconds=60)
-        output = ''.join(self.script_output(answer, 'stdout'))
+        messages, answer = await self.call(script=script, packages='ThreeD', seconds=60)
+        output = self.local_text(messages)
         for line in ('same camera True', 'collision True True', 'svg ', 'ascii True', 'active Cam', 'same scene True',
                      "views ['camera Cam', 'front', 'camera front']", 'views kept scene True',
                      'unknown view', "view='camera:Cam'", 'progressive rendering needs passes= or seconds=',
@@ -334,8 +334,8 @@ m3d.report()
 m3d.render(renderer="projection", size=(32, 24))
 print(m3d.report())
 """
-        _, answer = await self.call(script=script, packages='ThreeD', seconds=60)
-        output = ''.join(self.script_output(answer, 'stdout'))
+        messages, answer = await self.call(script=script, packages='ThreeD', seconds=60)
+        output = self.local_text(messages)
         self.assertIn('BackPanel: all target bounds are behind the emitting plane', output, self.text_of(answer))
 
     async def test_saved_exposure_matches_backend_render(self):
@@ -365,8 +365,8 @@ for auto, stops, name in [(True, 1, "auto"), (False, -2, "manual")]:
     m3d.render(renderer="pathtrace", size=(32,24), samples=1, path=folder + ".png")
 print("exposure roundtrip")
 '''
-        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
-        self.assertEqual(self.script_output(answer, 'stdout'), ['exposure roundtrip\n'], self.text_of(answer))
+        messages, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        self.assertEqual([chunk.text for chunk in self.local_prints(messages)], ['exposure roundtrip\n'], self.text_of(answer))
         images = []
         for name in ('auto', 'manual'):
             sc = micro3d.decode_m3d(Path(self.work, name + '.m3d').read_bytes()).scene
@@ -414,8 +414,8 @@ except ValueError as error:
 assert scene.cycles.seed == 17
 print("seed agreement")
 '''
-        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
-        self.assertEqual(self.script_output(answer, 'stdout'), ['seed agreement\n'], self.text_of(answer))
+        messages, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        self.assertEqual([chunk.text for chunk in self.local_prints(messages)], ['seed agreement\n'], self.text_of(answer))
 
     async def test_checkpoint_load_replaces_scene_and_preserves_its_settings(self):
         from modules.graphics3d.lib import micro3d
@@ -451,8 +451,8 @@ print(bpy.context.scene.camera.name)
 bpy.ops.mesh.primitive_cube_add()
 m3d.save({str(saved)!r})
 '''
-        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
-        output = ''.join(self.script_output(answer, 'stdout'))
+        messages, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        output = self.local_text(messages)
         self.assertIn('Old world', output, self.text_of(answer))
         self.assertIn('chosen', output, self.text_of(answer))
         self.assertTrue(saved.is_file(), self.text_of(answer))
@@ -504,8 +504,8 @@ first = m3d.snapshot()
 print("same scene:", m3d.snapshot() == first)
 print("repeat snapshot:", m3d.report())
 '''
-        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
-        output = ''.join(self.script_output(answer, 'stdout'))
+        messages, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        output = self.local_text(messages)
         self.assertIn('initial save: no changes', output)
         self.assertIn('same scene: True', output)
         self.assertIn('repeat snapshot: no changes', output)
@@ -625,8 +625,8 @@ capture(folder, "chosen")
 capture(folder, "iso", view="iso")
 m3d.save({str(checkpoint)!r})
 '''
-        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
-        self.assertEqual(self.script_output(answer, 'stdout'), ['chosen\n'], self.text_of(answer))
+        messages, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        self.assertEqual([chunk.text for chunk in self.local_prints(messages)], ['chosen\n'], self.text_of(answer))
         self.assertTrue(checkpoint.is_file(), self.text_of(answer))
         result = micro3d.decode_m3d(checkpoint.read_bytes()).scene
         self.assertEqual(result.active_camera().name, 'chosen')
@@ -659,8 +659,8 @@ try:
 except ValueError as error:
     print(str(error))
 '''
-        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
-        output = ''.join(self.script_output(answer, 'stdout'))
+        messages, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        output = self.local_text(messages)
         self.assertTrue(output.startswith('chosen\n'), self.text_of(answer))
         self.assertIn("unknown view 'missing'", output)
         self.assertIn('omit both for the active camera', output)
@@ -685,8 +685,8 @@ m3d.restore(data, replace=True)
 print(bpy.context.scene.camera.name)
 capture(folder, "restored")
 '''
-        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
-        self.assertEqual(''.join(self.script_output(answer, 'stdout')), 'True\nchosen\n', self.text_of(answer))
+        messages, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        self.assertEqual(self.local_text(messages), 'True\nchosen\n', self.text_of(answer))
         self.assert_same_camera_capture('chosen', 'cleared')
         self.assert_same_camera_capture('cleared', 'restored')
         result = micro3d.decode_m3d(checkpoint.read_bytes()).scene
@@ -696,8 +696,8 @@ capture(folder, "restored")
 print(bpy.context.scene.camera.name)
 capture({self.work!r}, "loaded")
 '''
-        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
-        self.assertEqual(self.script_output(answer, 'stdout'), ['chosen\n'], self.text_of(answer))
+        messages, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        self.assertEqual([chunk.text for chunk in self.local_prints(messages)], ['chosen\n'], self.text_of(answer))
         self.assert_same_camera_capture('cleared', 'loaded')
 
     async def test_camera_after_scene_merge_and_deletion(self):
@@ -731,8 +731,8 @@ bpy.data.objects.remove(away)
 capture(folder, "camera-less")
 capture(folder, "iso", view="iso")
 '''
-        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
-        output = ''.join(self.script_output(answer, 'stdout'))
+        messages, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        output = self.local_text(messages)
         self.assertEqual(output, 'incoming chosen\nscene.camera takes a camera object\nTrue\n'
                          'the object "chosen" was deleted\n', self.text_of(answer))
         self.assert_same_camera_capture('chosen', 'merged')
@@ -777,8 +777,8 @@ try:
 except ValueError as error:
     print(str(error))
 '''
-        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
-        output = ''.join(self.script_output(answer, 'stdout'))
+        messages, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        output = self.local_text(messages)
         self.assertIn("World texture coordinates 'UV'", output, self.text_of(answer))
         self.assertFalse(Path(self.work, 'invalid.m3d').exists())
         for name in ('default', 'generated', 'window'):
@@ -846,8 +846,8 @@ print("POWER", lamp.energy)
 lamp.color = (0.8, 0.9, 1)
 m3d.save({str(saved)!r})
 '''
-        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
-        output = ''.join(self.script_output(answer, 'stdout'))
+        messages, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        output = self.local_text(messages)
         self.assertIn('POWER', output, self.text_of(answer))
         self.assertAlmostEqual(float(output.split('POWER', 1)[1].split()[0]), 6.0)
         self.assertTrue(saved.is_file(), self.text_of(answer))
@@ -867,8 +867,8 @@ print(m3d.report(reset=False, max_bytes=240))
 print(len(m3d.report(max_bytes=0)))
 print(m3d.report())
 '''
-        _, answer = await self.call(script=script, packages='ThreeD')
-        output = ''.join(self.script_output(answer, 'stdout')).rstrip()
+        messages, answer = await self.call(script=script, packages='ThreeD')
+        output = self.local_text(messages).rstrip()
         preview, total, drained = output.rsplit('\n', 2)
         self.assertTrue(preview.startswith('[Earlier report text omitted]'), preview)
         self.assertLessEqual(len(preview.encode('utf-8')), 240)
@@ -898,8 +898,8 @@ try:
 except ValueError as exc:
     print('refused', str(exc))
 """
-        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
-        text = self.text_of(answer)
+        messages, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        text = self.local_text(messages)
         for word in ('refused', 'damaged', 'SELECTOR_EMPTY'):
             self.assertIn(word, text)
         self.assertEqual(source.read_bytes(), data)
@@ -907,7 +907,7 @@ except ValueError as exc:
 
     async def test_export_scopes_and_options_match_the_selected_api(self):
         await self.catalog_ready()
-        _, answer = await self.call(script="""import trimesh
+        messages, answer = await self.call(script="""import trimesh
 a = trimesh.creation.box(extents=[1, 2, 3])
 b = trimesh.creation.box(extents=[1, 1, 1])
 b.apply_translation([10, 0, 0])
@@ -916,12 +916,12 @@ s.add_geometry(a)
 data = s.export(file_type="stl")
 print("selection", len(data))
 print("other", round(b.volume))""", packages='ThreeD')
-        text = self.text_of(answer)
+        text = self.local_text(messages)
         self.assertIn("selection 684", text)
         self.assertIn("other 1", text)
         ply = Path(self.work, 'out.ply')
         stl = Path(self.work, 'out.stl')
-        _, answer = await self.call(script=f"""import bpy
+        messages, answer = await self.call(script=f"""import bpy
 import bmesh
 bpy.ops.wm.read_homefile(use_empty=True)
 bpy.ops.mesh.primitive_cube_add(size=2)
@@ -936,7 +936,7 @@ try:
     bpy.ops.wm.stl_export(filepath={str(stl)!r}, global_scale=2)
 except ValueError as exc:
     print("error", str(exc))""", packages='ThreeD', paths=f'{self.work} rw')
-        text = self.text_of(answer)
+        text = self.local_text(messages)
         self.assertIn("mesh 8", text)
         self.assertIn("error global_scale", text)
         self.assertTrue(ply.read_bytes().startswith(b'ply\nformat ascii '))
@@ -964,9 +964,9 @@ try:
 except ValueError as exc:
     print("refused", str(exc))
 """
-        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
-        self.assertIn('profile True', self.text_of(answer))
-        self.assertIn('refused stl: unsupported', self.text_of(answer))
+        messages, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        self.assertIn('profile True', self.local_text(messages), self.text_of(answer))
+        self.assertIn('refused stl: unsupported', self.local_text(messages), self.text_of(answer))
         self.assertIn(b'\ns 5\n', out.read_bytes())
         self.assertTrue(asset.is_file() and asset.with_suffix('.bin').is_file())
 
@@ -988,8 +988,8 @@ except ValueError as e:
 p = cq.importers.importDXF({str(src)!r}, include=["part"]).extrude(4)
 print("analytic", p.val().isValid(), round(p.val().Volume(), 5))
 """
-        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
-        output = ''.join(self.script_output(answer, 'stdout'))
+        messages, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        output = self.local_text(messages)
         self.assertIn('not closed', output)
         self.assertIn('analytic True 4712.38898', output, self.text_of(answer))
 
@@ -1018,8 +1018,8 @@ print(m3d.import_file({str(src)!r}))
 print(m3d.report())
 print(m3d.export({str(dst)!r}))
 '''
-        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
-        output = ''.join(self.script_output(answer, 'stdout'))
+        messages, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        output = self.local_text(messages)
         self.assertIn("['input']", output)
         self.assertIn('skipped: body #1', output)
         self.assertIn('spline-surface', output)
@@ -1044,8 +1044,8 @@ p[1].use_smooth = True
 assert p[1].use_smooth
 print("ok")
 """
-        _, answer = await self.call(script=script, packages='ThreeD')
-        self.assertEqual(self.script_output(answer, 'stdout'), ['ok\n'], self.text_of(answer))
+        messages, answer = await self.call(script=script, packages='ThreeD')
+        self.assertEqual([chunk.text for chunk in self.local_prints(messages)], ['ok\n'], self.text_of(answer))
 
     async def test_cad_stl_tolerances_reach_the_sampler(self):
         await self.catalog_ready()
@@ -1079,9 +1079,9 @@ plate = plate.rect(14,12).rect(8,6).cutThruAll()
 print("island", round(plate.val().Volume()))
 print("cone", round(cq.Workplane("XY").cone(6,0,4).val().Volume()))
 '''
-        _, answer = await self.call(script=script, packages='ThreeD')
-        text = self.text_of(answer)
-        self.assertNotIn('Error while running', text, text)
+        messages, answer = await self.call(script=script, packages='ThreeD')
+        text = self.local_text(messages)
+        self.assertNotIn('Error while running', self.text_of(answer), text)
         self.assertEqual(text.count('tube True'), 2, text)
         self.assertIn('revolve', text, text)
         self.assertNotIn('bore', text)
@@ -1093,10 +1093,10 @@ print("cone", round(cq.Workplane("XY").cone(6,0,4).val().Volume()))
         folder = Path(ROOT, 'modules', GRAPHICS, '.skills', 'threed-cad', 'scripts')
         for name in ('revolve_stepped_section', 'advanced_sector_with_countersinks'):
             script = (folder / (name + '.py')).read_text(encoding='utf-8')
-            _, answer = await self.call(script=script, packages='ThreeD', inputs=f'destination: {self.work}',
+            messages, answer = await self.call(script=script, packages='ThreeD', inputs=f'destination: {self.work}',
                                         paths=f'{self.work} rw')
-            text = self.text_of(answer)
-            self.assertNotIn('Error while running', text, text)
+            text = self.local_text(messages)
+            self.assertNotIn('Error while running', self.text_of(answer), text)
             self.assertTrue(Path(self.work, name + '.m3d').is_file(), text)
             self.assertIn('Countersink seats 2' if name.startswith('advanced') else 'Revolve', text)
         script = '''import cadquery as cq
@@ -1105,8 +1105,8 @@ print(p.history())
 '''
         _, denied = await self.call(script=script % '', packages='ThreeD')
         self.assertIn('arcTolerance', self.text_of(denied))
-        _, accepted = await self.call(script=script % 'arcTolerance=0.1', packages='ThreeD')
-        self.assertIn('arcs=approximate', self.text_of(accepted))
+        messages, accepted = await self.call(script=script % 'arcTolerance=0.1', packages='ThreeD')
+        self.assertIn('arcs=approximate', self.local_text(messages), self.text_of(accepted))
 
     async def test_default_countersink_reaches_cad(self):
         await self.catalog_ready()
@@ -1115,10 +1115,10 @@ part = cq.Workplane("XY").box(20, 15, 4)
 part = part.faces(">Z").workplane().cskHole(2, 4)
 print(part.history())
 '''
-        _, answer = await self.call(script=script, packages='ThreeD')
-        text = self.text_of(answer)
+        messages, answer = await self.call(script=script, packages='ThreeD')
+        text = self.local_text(messages)
         self.assertIn('csk_hole', text, text)
-        self.assertNotIn('Error while running', text)
+        self.assertNotIn('Error while running', self.text_of(answer))
 
     async def test_coincident_union_reports_refusal_and_keeps_both_parts(self):
         await self.catalog_ready()
@@ -1132,8 +1132,8 @@ except ValueError as error:
     print(str(error))
     print(before == m3d.text(faces=False))
 '''
-        _, answer = await self.call(script=script, packages='ThreeD')
-        output = ''.join(self.script_output(answer, 'stdout'))
+        messages, answer = await self.call(script=script, packages='ThreeD')
+        output = self.local_text(messages)
         self.assertEqual(output.count('NO_EFFECT'), 1, self.text_of(answer))
         self.assertTrue(output.rstrip().endswith('True'), output)
 
@@ -1159,8 +1159,8 @@ sheet = tm.Trimesh(vertices=[[0,0,0],[1,0,0],[0,1,0]], faces=[[0,1,2]])
 r = m3d.measure(sheet)
 print("open", r["volume"], r["closed"], r["area"])
 '''
-        _, answer = await self.call(script=script, packages='ThreeD')
-        output = ''.join(self.script_output(answer, 'stdout'))
+        messages, answer = await self.call(script=script, packages='ThreeD')
+        output = self.local_text(messages)
         for line in ('box formula formula', 'shell boundary False None True', 'consistent True True',
                      'volume True', 'primitive formula False', 'mesh mesh True', 'open None False 0.5'):
             self.assertIn(line, output, self.text_of(answer))
@@ -1182,8 +1182,8 @@ try:
 except ValueError as error:
     print("NO_EFFECT" in str(error), before == m3d.text(faces=False), round(p.val().Volume()))
 '''
-        _, answer = await self.call(script=script, packages='ThreeD', seconds=30)
-        output = ''.join(self.script_output(answer, 'stdout'))
+        messages, answer = await self.call(script=script, packages='ThreeD', seconds=30)
+        output = self.local_text(messages)
         self.assertIn('True 2692500', output, self.text_of(answer))
         self.assertIn('True 2685000', output, self.text_of(answer))
         self.assertIn('True True 2685000', output)
@@ -1201,8 +1201,8 @@ p = p.union(boss)
 print(p.history())
 print("joined", p.val().isValid(), round(p.val().Volume()))
 """
-        _, answer = await self.call(script=script, packages='ThreeD', seconds=30)
-        result = ''.join(self.script_output(answer, 'stdout'))
+        messages, answer = await self.call(script=script, packages='ThreeD', seconds=30)
+        result = self.local_text(messages)
         self.assertIn('joined True 12192', result, self.text_of(answer))
         self.assertIn('Boolean', result)
 
@@ -1228,8 +1228,8 @@ print(p.history())
 print("accepted", p.val().isValid(), round(p.val().Volume()))
 m3d.save({str(dst)!r})
 '''
-                _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw', seconds=40)
-                body = ''.join(self.script_output(answer, 'stdout'))
+                messages, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw', seconds=40)
+                body = self.local_text(messages)
                 self.assertIn('accepted True ' + str(expected), body, self.text_of(answer))
                 self.assertEqual(body.count('Boolean'), 2, body)
                 sc = m.decode_m3d(dst.read_bytes()).scene
@@ -1255,8 +1255,8 @@ except ValueError as error:
     print("volumes", round(p.val().Volume()), round(a.val().Volume()), round(b.val().Volume()))
 print("retry", round(p.intersect([a]).val().Volume()))
 '''
-        _, answer = await self.call(script=script, packages='ThreeD', seconds=30)
-        result = ''.join(self.script_output(answer, 'stdout'))
+        messages, answer = await self.call(script=script, packages='ThreeD', seconds=30)
+        result = self.local_text(messages)
         for marker in ('empty True True', 'volumes 12000 13440 1152', 'retry 7200'):
             self.assertIn(marker, result, self.text_of(answer))
 
@@ -1274,8 +1274,8 @@ second = cq.Workplane("XZ").circle(2).extrude(16, both=True)
 part = stock.cut(first).cut(second)
 print("solid", part.val().isValid(), abs(part.val().Volume() - {expected}) < 10)
 '''
-        _, answer = await self.call(script=script, packages='ThreeD', seconds=30)
-        result = ''.join(self.script_output(answer, 'stdout'))
+        messages, answer = await self.call(script=script, packages='ThreeD', seconds=30)
+        result = self.local_text(messages)
         self.assertIn('solid True True', result, self.text_of(answer))
 
     async def test_cad_explicit_mesh_and_rollback_of_a_group(self):
@@ -1293,8 +1293,8 @@ out = p.cut(a, as_mesh=True)
 print(out.val().isValid(), round(out.val().Volume()))
 print("PolyMesh" in str(m3d.report()))
 '''
-        _, answer = await self.call(script=script, packages='ThreeD', seconds=30)
-        output = ''.join(self.script_output(answer, 'stdout'))
+        messages, answer = await self.call(script=script, packages='ThreeD', seconds=30)
+        output = self.local_text(messages)
         self.assertIn('unchanged True True', output, self.text_of(answer))
         self.assertIn('True 3176', output, self.text_of(answer))
         self.assertTrue(output.rstrip().endswith('True'), output)
@@ -1315,8 +1315,8 @@ try:
 except ValueError as error:
     print(str(error))
 '''
-        _, answer = await self.call(script=script, packages='ThreeD', seconds=30)
-        output = ''.join(self.script_output(answer, 'stdout'))
+        messages, answer = await self.call(script=script, packages='ThreeD', seconds=30)
+        output = self.local_text(messages)
         self.assertIn('2 True True True', output, self.text_of(answer))
         self.assertIn('68 64 8', output, self.text_of(answer))
         self.assertIn('False False', output, self.text_of(answer))
@@ -1332,8 +1332,8 @@ print("before cut")
 body.cut(cutter, as_mesh=True)
 print("after cut")
 '''
-        _, answer = await self.call(script=script, packages='ThreeD', seconds=20)
-        self.assertIn('before cut', ''.join(self.script_output(answer, 'stdout')))
+        messages, answer = await self.call(script=script, packages='ThreeD', seconds=20)
+        self.assertIn('before cut', self.local_text(messages))
         self.assertIs(self.meta_of(answer, 'typhon_heavy.stopped_by_guard'), True, self.text_of(answer))
         notes = self.notifications(self.kernel, code='typhon_heavy.script_stopped')
         self.assertTrue(any(note.payload['kind'] == 'burnout' for note in notes), notes)
@@ -1357,8 +1357,8 @@ print(m3d.restore(parts[0]))
 print(len(bpy.data.objects))
 print(m3d.report())
 '''
-        _, answer = await self.call(script=script, packages='ThreeD', seconds=45)
-        text = ''.join(self.script_output(answer, 'stdout'))
+        messages, answer = await self.call(script=script, packages='ThreeD', seconds=45)
+        text = self.local_text(messages)
         for term in ('Cube.003', 'cameras 0', 'lights 0', 'renamed', 'append (', 'replace ('):
             self.assertIn(term, text, self.text_of(answer))
         self.assertIn("['Cube']\n1\n", text)
@@ -1400,9 +1400,9 @@ except (TypeError, ValueError):
     print("mode rejected")
 print(len(bpy.data.objects))
 '''
-        _, answer = await self.call(script=script, packages='ThreeD', inputs=f'path: {path}',
+        messages, answer = await self.call(script=script, packages='ThreeD', inputs=f'path: {path}',
                                     paths=f'{self.work} r', seconds=45)
-        text = ''.join(self.script_output(answer, 'stdout'))
+        text = self.local_text(messages)
         for term in ('roughness=Noise XYZMap', 'Camera.003', 'Light.003', 'Cube.003',
                      'cameras 3 → 4', 'lights 3 → 4', 'active camera Camera', 'mode rejected\n12'):
             self.assertIn(term, text, self.text_of(answer))
@@ -1415,8 +1415,8 @@ import bpy
 print(len(bpy.data.objects))
 print(m3d.text(faces=False))
 '''
-        _, answer = await self.call(script=script, packages='ThreeD')
-        text = ''.join(self.script_output(answer, 'stdout'))
+        messages, answer = await self.call(script=script, packages='ThreeD')
+        text = self.local_text(messages)
         self.assertTrue(text.startswith('1\n'), self.text_of(answer))
         self.assertNotIn('Light', text)
         self.assertNotIn('Camera', text)

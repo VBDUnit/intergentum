@@ -44,12 +44,12 @@ When changing to a different face, write the axes and the signs of the offsets b
 
 ## Resume a tool-built part in a saved script
 
-Pass the exact scene attachment in `attachments`, and the same full ID as the string input `source`.
+Pass the full scene ID in `attachments` once.
 For a workspace copy, pass its permitted disk path as `source`, omit `attachments`, and load `source` directly.
 
 ```python
 import m3d
-print(m3d.load(feed_attachments_dir + "/" + attachment_filenames[source], replace=True))
+print(m3d.load(attachments[0]["path"], replace=True))
 # Inspect the loaded part or make the script-side edit here.
 m3d.save(feed_attachments_dir + "/checked.m3d")
 ```

@@ -3,7 +3,7 @@
 name = "safeshell"
 version = "0.8.0"
 source_repo = "https://github.com/VBDUnit/microshell"
-source_commit = "96eebd4e6ef79d676a8e91d5c1f8629923283eac"
+source_commit = "cffb29b59aed6c4050790e44656de91807104236"
 status = "ready"
 mirrors = []
 binary_paths = []
