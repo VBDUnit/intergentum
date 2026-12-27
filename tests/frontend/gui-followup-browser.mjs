@@ -630,8 +630,9 @@ async function graphControlsCases() {
   const pointer = (el, type, pointerType, x, y) => el.dispatchEvent(new PointerEvent(type,
     { pointerType, pointerId: 12, isPrimary: true, button: 0, buttons: type === 'pointerdown' ? 1 : 0,
       clientX: x, clientY: y, bubbles: true }));
+  const surface = host.querySelector('.graph-surface'), initialTheme = Theme.get();
   let graphInput = 0;
-  host.querySelector('.graph-surface').addEventListener('pointerdown', () => { graphInput++; }, true);
+  surface.addEventListener('pointerdown', () => { graphInput++; }, true);
   for (const button of [plus, minus]) {
     let captured;
     // Синтетический указатель стенда не зарегистрирован браузером как физический.
@@ -641,6 +642,23 @@ async function graphControlsCases() {
   }
   try {
     await frame();
+    surface.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
+    for (const theme of ['light', 'dark']) {
+      Theme.set(theme);
+      for (const key of ['t', 'е']) {
+        const free = document.dispatchEvent(new KeyboardEvent('keydown', { key, code: 'KeyT', bubbles: true, cancelable: true }));
+        const { name, palette } = graph.engine.getTheme();
+        check(free && Theme.get() === theme && name === theme && surface.dataset.theme === theme
+          && document.documentElement.style.getPropertyValue('--app-bg') === palette.bg,
+          `${key} over the graph leaves the ${theme} theme and application background intact`);
+      }
+    }
+    const space = new KeyboardEvent('keydown', { code: 'Space', key: ' ', bubbles: true, cancelable: true });
+    document.dispatchEvent(space);
+    check(space.defaultPrevented && graph.engine.input.space, 'Space over the graph still enables panning');
+    document.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space', key: ' ', bubbles: true }));
+    check(!graph.engine.input.space, 'releasing Space ends keyboard panning');
+    surface.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
     const firstRight = group.getBoundingClientRect().right;
     inset = 180; panelChanged();
     check(firstRight - group.getBoundingClientRect().right === 60, 'graph zoom follows the visible edge');
@@ -729,7 +747,7 @@ async function graphControlsCases() {
     logo.click();
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     check(card.hidden && document.activeElement === logo, 'Escape cancels opening and restores focus');
-  } finally { graph.onHide(); graph.unmount(); host.remove(); }
+  } finally { Theme.set(initialTheme); graph.onHide(); graph.unmount(); host.remove(); }
 }
 
 async function versionCardCases() {

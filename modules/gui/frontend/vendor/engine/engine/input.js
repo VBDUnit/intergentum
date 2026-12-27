@@ -84,8 +84,7 @@
     this._subs.length = 0;
     this.pointers.clear(); this.camIds = []; this.primaryId = -1; this.primaryRole = null; this.space = false;
   };
-  // КЛАВИАТУРА АДРЕСОВАНА ЭКЗЕМПЛЯРУ, над которым указатель или внутри которого фокус. Иначе при нескольких
-  // движках на странице пробел панорамировал бы все разом, а «t» переключало бы тему каждому.
+  // Пробел для панорамирования получает экземпляр, над которым указатель или внутри которого фокус.
   Input.prototype._keysMine = function (e) {
     const a = document.activeElement;
     const t = e.target;
@@ -170,12 +169,12 @@
     }, { passive: false });
 
     this._on(window, 'keydown', (e) => {
-      if (!self._keysMine(e)) return;
+      if (e.code !== 'Space' || !self._keysMine(e) || self._typing(e.target)) return;
       // фокус внутри слота ноды — клавиши принадлежат контролу, движок их не трогает вообще (контракт §7ж)
       const ae = document.activeElement;
       if (ae && ae.closest && self.host.contains(ae) && ae.closest('[data-intergentum-slot]')) return;
-      if (e.code === 'Space' && !self._typing(e.target)) { if (!self.space) { self.space = true; self._cursor(); } e.preventDefault(); }
-      if ((e.key === 't' || e.key === 'е') && !self._typing(e.target)) { self.e.dom.toggleTheme(); self.e.wakeUpDude(); }
+      if (!self.space) { self.space = true; self._cursor(); }
+      e.preventDefault();
     });
     this._on(window, 'keyup', (e) => { if (e.code === 'Space' && self.space) { self.space = false; self._cursor(); } });
   };
