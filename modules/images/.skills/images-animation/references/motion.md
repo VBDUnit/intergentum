@@ -4,6 +4,29 @@
 
 Start with a small export and a labeled strip of key poses and times. Keep size, framing and timing fixed when comparing two ways to draw the movement.
 
+## Revise a frame in memory
+
+Save this as `temp/animation.py` where your role permits it. Use `run_python_file` with `packages: Pillow`. This example holds each color for 400 ms. The tool preview shows the original pair. Only the revised pair goes to the caller.
+
+~~~python
+from PIL import Image, ImageSequence, ImageDraw
+ink = "green"
+first = Image.new("RGB", (48, 32), "red")
+second = Image.new("RGB", first.size, "blue")
+im = ImageSequence.build([first, second], duration=400, loop=3)
+first.close()
+second.close()
+
+im.seek(1)
+print(im)
+ImageDraw.Draw(im).rectangle((0, 0, 47, 31), fill=ink)
+assert im.tell() == 1 and im.total_duration == 800
+publish_result(im)
+im.close()
+~~~
+
+Check both frames in the returned attachment. To revise the second color, patch `ink` with `apply_diff` and rerun the saved script. Earlier attachments keep their original pixels.
+
 ## Weight
 
 For five equally spaced times in a falling ball, compare vertical center offsets `0, 16, 32, 48, 64` with `0, 4, 16, 36, 64`. The second ball travels farther in each later interval. Draw the final contact with the ball's bottom at the floor. Compare the two versions before adding squash. If the ball squashes, widen it and keep the contact point grounded.

@@ -248,6 +248,68 @@ m3d.render(renderer="projection", size=(160, 120), path=feed_attachments_dir + "
         self.assertEqual((pixels.meta.width, pixels.meta.height), (2, 1))
         self.assertEqual(bytes(pixels.data), bytes([0, 0, 255, 0, 255, 0]))
 
+    async def test_artist_receives_pillow_snapshots_from_both_runners(self):
+        agent = await self.role('images.artist')
+        await self.load_skill(agent, 'files')
+        await self.load_skill(agent, 'images-animation')
+        source = Path(self.workspace, 'temp', 'animation.py')
+        source.parent.mkdir(exist_ok=True)
+        self.addCleanup(source.unlink, missing_ok=True)
+        script = """from PIL import Image, ImageSequence, ImageDraw
+a = Image.new("RGB", (2, 2), "red")
+b = Image.new("RGB", (2, 2), "blue")
+im = ImageSequence.build([a, b], duration=100, loop=3)
+im.seek(1)
+ImageDraw.Draw(im).rectangle((0, 0, 1, 1), fill="green")
+print(im)
+publish_result(im, im.copy(), end="")
+im.paste(b, (0,0))
+publish_result(im, end="")
+assert im.tell() == 1
+im.close()
+"""
+        source.write_text(script, encoding='utf-8')
+        local, sent = [], []
+
+        def observe(event):
+            for message in self.acts.kernel_get_feed_snapshot_non_atomic(event.activity_id).messages:
+                meta = {key.name: value for key, value in message.meta}
+                if meta.get('no_forward'):
+                    local.extend(c for c in message.chunks if isinstance(c, BinaryChunk))
+                if meta.get('forward_group') == 'Script results':
+                    sent.extend(c.id for c in message.chunks if isinstance(c, BinaryChunk))
+
+        self.subscribe(self.kernel, 'before_kernel_delete_activity_atomic', observe, module='observe-images')
+        mi = importlib.import_module('modules.images.lib.microimg')
+        for tool, kwargs in [('run_python', dict(script=script)), ('run_python_file', dict(path='temp/animation.py'))]:
+            with self.subTest(tool=tool):
+                local.clear()
+                sent.clear()
+                result = await self.call_from_feed(agent, tool, packages='Pillow', **kwargs)
+                files = [c for c in result.chunks if isinstance(c, BinaryChunk)]
+                self.assertEqual(len(files), 3, self.text(result))
+                self.assertEqual([c.id for c in files], sent)
+                self.assertEqual(len(local), 1)
+                self.assertEqual(len({c.id for c in local + files}), 4)
+                self.assertEqual([(c.type_hint, c.extension) for c in local + files],
+                                 [('image/' + fmt, 'png') for fmt in ('apng', 'apng', 'png', 'apng')])
+                red, green, blue = (bytes(bgr) * 4 for bgr in [(0, 0, 255), (0, 128, 0), (255, 0, 0)])
+                for item, pixels in zip(local + files, [[red, green], [red, green], [green], [red, blue]]):
+                    anim = mi.decode(bytes(await item.read_all_async()), want_format='bgr8')
+                    self.assertEqual([f.data for f in anim.frames], pixels)
+                    if len(pixels) > 1:
+                        self.assertEqual(anim.meta.loop_count, 3)
+                        self.assertEqual([f.duration_ms for f in anim.frames], [100, 100])
+                reply = await self.call_from_feed(agent, 'run_python', packages='Pillow', attachments=tuple(files),
+                                                  script="""from PIL import Image, ImageSequence
+items = [Image.open(a["path"]) for a in attachments]
+assert [im.n_frames for im in items] == [2, 1, 2]
+assert [im.total_duration for im in items] == [200, 0, 200]
+assert [ImageSequence.Iterator(im)[im.n_frames-1].getpixel((0,0))[:3] for im in items] == [(0,128,0), (0,128,0), (0,0,255)]
+publish_result("reopened")
+""")
+                self.assertIn('reopened', self.text(reply))
+
     async def test_media_editor_runs_video_example(self):
         agent = await self.role('video_audio.editor')
         await self.load_skill(agent, 'files')

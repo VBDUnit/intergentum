@@ -59,6 +59,8 @@ microimg `fill_rect(x,y,w,h)` правый край исключительный
 костыль в двери, а тест `проверка_прозрачности.py`.
 """
 
+from contextlib import contextmanager
+from dataclasses import replace
 import inspect
 import math
 
@@ -187,9 +189,18 @@ def _ширина_по_углам(начало, конец):
     return конец - начало + 1
 
 
-def _байт_буфера(ширина, высота, формат):
-    """Сколько памяти займёт холст — для кортизола."""
-    return ширина * высота * БАЙТ_НА_ПИКСЕЛЬ.get(формат, 4)
+# Запас под метаданные и ссылки кадра, включая маленькие холсты (как у microimg).
+БАЙТ_НА_ОПИСАНИЕ_КАДРА = 1024
+
+
+@contextmanager
+def _резерв(организм, размер):
+    """Временные буферы фасада поверх живых картинок и собственных затрат кодека."""
+    организм.charge(размер)
+    try:
+        yield
+    finally:
+        организм.release(размер)
 
 
 def _перевернуть_строки(ядро):
@@ -937,6 +948,24 @@ def _семейство(имя):
     return "sans", True
 
 
+def _время_кадра(организм, значение):
+    мс = _целое(значение, "duration")
+    организм.stress_magnitude(мс, БИТ_ДЛИТЕЛЬНОСТИ)
+    if мс < 0:
+        _не_то("duration must be a non-negative number of milliseconds")
+    организм.stress(мс)
+    return мс
+
+
+def _число_повторов(организм, значение):
+    число = _целое(значение, "loop")
+    организм.stress_magnitude(число, БИТ_КАДРОВ)
+    if not 0 <= число <= 0xffffffff:
+        _не_то("loop must be between 0 and 4294967295; 0 means repeat forever")
+    организм.stress(число)
+    return число
+
+
 def _кадр_в_холст(кадр):
     return imgcodec.Canvas.from_frame(кадр)
 
@@ -1003,6 +1032,13 @@ def _пометка_exif(кадр):
 
 # ═════════════════════════ типы, видимые из языка ═════════════════════════
 
+def _снимок_png(картинка, serotonin):
+    """Только подготовка файла. Передача и создание вложения принадлежат Heavy."""
+    serotonin.stress(1)
+    данные = картинка.to_png()
+    return данные, "image/apng" if картинка.is_animated else "image/png", "png"
+
+
 @typhon_type
 class Image:
     """Картинка: холст microimg плюс режим, под которым его видит скрипт.
@@ -1016,77 +1052,93 @@ class Image:
         "in place. An image stays alive until close() is called on it, even after the "
         "subroutine that made it has returned: nothing here is collected automatically, "
         "so a loop that makes images without closing them keeps every one. Passing an "
-        "image between subroutines is fine and costs nothing.")
+        "image between subroutines is fine and costs nothing. Use print(im) for a preview "
+        "in the tool feed. Use publish_result(im) to send the caller a PNG or the entire "
+        "animation as APNG. Each call takes a fresh snapshot. You can keep editing the "
+        "original. Use publish_result(im.copy()) for just the displayed frame.")
     TYPHON_QUALNAME = "PIL.Image.Image"
+    TYPHON_RETURNABLE = staticmethod(_снимок_png)
 
-    def __init__(self, milieu, холст=None, режим="RGB", кадры=None, длительности=None,
-                 повторы=0, направление="forward"):
+    def __init__(self, milieu, холст=None, режим="RGB", *, мета=None):
         self.milieu = milieu
         self._typhon_handle = None
-        self._холст = холст
         self._режим = режим
-        self._кадры = кадры or []            # хвост анимации: кадры со второго
-        self._длительности = длительности or []
-        # ⚠ Число повторов и направление ХРАНЯТСЯ здесь, потому что применяются они
-        # только при сборке анимации в `_анимация()`, а задаются гораздо раньше. Не
-        # донеси их дотуда — скрипт задаст «повторить трижды», получит вечный цикл и
-        # ничего об этом не узнает: ошибки нет, картинка есть.
-        self._повторы = повторы
-        self._направление = направление
-        # Пометка EXIF, ещё НЕ применённая к пикселям (автоповорот выключен настройкой).
-        # После выпрямления пометка считается снятой — exif_transpose тогда ничего не делает.
-        self._пометка = None
+        # Один ряд в порядке показа. Только на выбранном месте лежит Canvas,
+        # его метаданные — в _мета. Остальные места занимают неизменяемые Frame.
+        self._кадры = []
+        self._текущий = 0
+        self._мета = мета
+        self._повторы = 0
+        self._направление = imgcodec.PlayDirection.FORWARD
+        self._пометка = None       # EXIF, ещё не применённый к пикселям
         self._заряжено = 0
-        self._заряжено_кадрами = 0
         if холст is not None:
-            self._зарядить_кадры()
-            try:
-                self._зарядить()
-            except BaseException:
-                self._разрядить()
-                raise
+            self._мета = мета or imgcodec.FrameMeta(холст.width, холст.height, холст.pixel_format)
+            размер = len(холст.data) + БАЙТ_НА_ОПИСАНИЕ_КАДРА
+            self.milieu.organism.charge(размер)
+            self._заряжено = размер
+            self._кадры.append(холст)
 
     # ── внутреннее, в языке не существует ──
 
-    def _зарядить_кадры(self):
-        """Кортизол за хвост анимации и запомненный нулевой кадр — отдельным счётчиком.
-
-        ⚠ Раньше хвост не заряжался вовсе: анимация из ста кадров учитывалась как один кадр,
-        и потолок памяти её не видел. Перезаряд целиком при каждом изменении хвоста: сначала
-        новый заряд, потом отпуск старого — упрётся потолок, старый учёт останется верным.
-        """
-        байт = sum(len(к.data) for к in self._кадры)
-        if getattr(self, "_кадр0", None) is not None:
-            байт += len(self._кадр0.data)
-        if байт:
-            self.milieu.organism.charge(байт)
-        if self._заряжено_кадрами:
-            self.milieu.organism.release(self._заряжено_кадрами)
-        self._заряжено_кадрами = байт
-
-    def _зарядить(self):
-        байт = _байт_буфера(self._холст.width, self._холст.height,
-                            self._холст.pixel_format)
-        self.milieu.organism.charge(байт)
-        self._заряжено = байт
-
     def _разрядить(self):
-        """Разряд ровно на столько, сколько зарядили, по собственному счётчику.
-
-        Не пересчёт из размеров: холст мог смениться, и тогда разряд разошёлся бы с
-        зарядом. Непарность не падает, а копится до конца прогона.
-        """
+        self._кадры.clear()
+        self._мета = None
         if self._заряжено:
             self.milieu.organism.release(self._заряжено)
             self._заряжено = 0
-        if self._заряжено_кадрами:
-            self.milieu.organism.release(self._заряжено_кадрами)
-            self._заряжено_кадрами = 0
 
-    def _живой(self):
-        if self._холст is None:
-            _не_то("this image has been closed")
-        return self._холст
+    def _живой(self, номер=None):
+        """Единый ряд пикселей. Без индекса всегда отдаём выбранный холст."""
+        if not self._кадры:
+            _не_то("this image has been closed; open or create another image")
+        return self._кадры[self._текущий if номер is None else номер]
+
+    def _номер_кадра(self, значение):
+        self._живой()
+        номер = _целое(значение, "frame")
+        self.milieu.organism.stress_magnitude(номер, БИТ_КАДРОВ)
+        if not 0 <= номер < len(self._кадры):
+            _не_то("no such frame; choose an index from 0 to %d" % (len(self._кадры) - 1))
+        return номер
+
+    def _мета_кадра(self, номер):
+        return self._мета if номер == self._текущий else self._кадры[номер].meta
+
+    def _кадр(self, номер):
+        """Снимок по индексу. Вызывающий заранее резервирует копию только для Canvas."""
+        кадр = self._живой(номер)
+        if номер == self._текущий:
+            return imgcodec.Frame(self._мета, bytes(кадр.data))
+        return кадр
+
+    def _копия_кадра(self, номер):
+        """У Frame и Canvas одинаковый доступ к буферу. Отдельная копия сразу в Canvas."""
+        кадр = self._живой(номер)
+        орг = self.milieu.organism
+        орг.stress(1 + len(кадр.data) // 4096)
+        копия = _вызвать(орг, imgcodec.Canvas, кадр.width, кадр.height, кадр.pixel_format,
+                          data=кадр.data)
+        return Image(self.milieu, копия, _режим_формата(кадр.pixel_format), мета=self._мета_кадра(номер))
+
+    def _проверить_кадр(self, кадр):
+        х = self._живой()
+        if (х.width, х.height, х.pixel_format) != (кадр.width, кадр.height, кадр.pixel_format):
+            _не_то("frames must have the same size and mode; resize or convert them first")
+
+    def _добавить(self, картинка, мс):
+        холст = картинка._живой()
+        self._проверить_кадр(холст)
+        орг = self.milieu.organism
+        орг.stress(1 + len(холст.data) // 4096)
+        размер = len(холст.data) + БАЙТ_НА_ОПИСАНИЕ_КАДРА
+        орг.charge(размер)
+        try:
+            self._кадры.append(холст.to_frame(duration_ms=мс))
+        except BaseException:
+            орг.release(размер)
+            raise
+        self._заряжено += размер
 
     def _совместить(self, другая):
         """Привести вклеиваемую картинку к формату приёмника.
@@ -1113,17 +1165,6 @@ class Image:
 
     def _из_кадра(self, кадр, режим=None):
         return Image(self.milieu, _кадр_в_холст(кадр), режим or self._режим)
-
-    def _анимация(self):
-        """Собрать анимацию microimg из холста и хвоста кадров."""
-        if getattr(self, "_текущий", 0):
-            кадры = [self._кадр0]          # после seek() холст — чужой кадр; нулевой запомнен
-        else:
-            кадры = [self._живой().to_frame(
-                duration_ms=self._длительности[0] if self._длительности else -1)]
-        кадры.extend(self._кадры)
-        return imgcodec.build_animation(кадры, loop_count=self._повторы,
-                                        direction=self._направление)
 
     def _размеры(self):
         холст = self._живой()
@@ -1168,10 +1209,12 @@ class Image:
 
     def _масштаб(self, ширина, высота, способ):
         """Новая картинка ширина × высота через публичный resize microimg."""
-        холст = self._живой()
-        кадр = _вызвать(self.milieu.organism, imgcodec.resize, холст.to_frame(), ширина,
-                        высота, способ)
-        return self._новая(_кадр_в_холст(кадр))
+        орг = self.milieu.organism
+        with self._снимок_кадров(все=False) as источник:
+            кадр = _вызвать(орг, imgcodec.resize, источник, ширина, высота, способ)
+        del источник
+        with _резерв(орг, len(кадр.data)):
+            return self._новая(_вызвать(орг, imgcodec.Canvas.from_frame, кадр))
 
     @typhon_visible(
         ("Return a resized copy: size is (width, height). resample is "
@@ -1241,7 +1284,8 @@ class Image:
 
     @typhon_visible(
         ("Shrink this image IN PLACE to fit inside size, keeping its proportions. It never "
-        "enlarges. Returns None: keep using the same image. resample defaults to BOX here."))
+        "enlarges. Use im.copy() to shrink a single frame of an animation. Returns None. "
+        "Keep using the same image. resample defaults to BOX here."))
     def thumbnail(self, size: tuple, resample: int = None, reducing_gap: float = 2.0) -> None:
         self.milieu.organism.stress(1)
         x, y = _пара(size, "size")
@@ -1264,20 +1308,28 @@ class Image:
             y = округлить(x / отношение, lambda n: 0 if n == 0 else abs(отношение - x / n))
         if (x, y) == (ш, в):
             return None
+        if len(self._кадры) > 1:
+            _не_то("thumbnail cannot resize one animation frame; use im.copy() or resize all frames")
         новая = self._масштаб(x, y, self._способ(resample, по_умолчанию=4))
         self._заменить_холст(новая)
         return None
 
     def _заменить_холст(self, другая):
         """Взять пиксели другой картинки себе — для действий Pillow «на месте»."""
-        self.milieu.organism.release(self._заряжено)
-        self._заряжено = 0
-        self._холст = другая._холст
-        self._зарядить()
-        другая._холст = None
-        другая.milieu.organism.release(другая._заряжено)
-        другая._заряжено = 0
-
+        # Оба буфера уже учтены. Заменяем только активное место, сохраняя время кадра.
+        старый = self._живой()
+        новый = другая._живой()
+        try:
+            if len(self._кадры) > 1:
+                self._проверить_кадр(новый)
+            мета = replace(другая._мета, duration_ms=self._мета.duration_ms)
+            разница = len(новый.data) - len(старый.data)
+            self._кадры[self._текущий] = новый
+            self._мета = мета
+            self._заряжено += разница
+            другая._заряжено -= разница
+        finally:
+            другая._разрядить()
 
     @typhon_visible(
         ("orientation::Return a copy rotated by the given angle in degrees, "
@@ -1410,13 +1462,10 @@ class Image:
                         холст.to_frame(), формат)
         return self._из_кадра(кадр, mode)
 
-    @typhon_visible("compose::Return an independent copy of this image.")
+    @typhon_visible("compose::Return the displayed frame as an independent still image.")
     def copy(self) -> "Image":
         self.milieu.organism.stress(1)
-        холст, ширина, высота = self._размеры()
-        цель = imgcodec.Canvas(ширина, высота, холст.pixel_format)
-        _вызвать(self.milieu.organism, цель.graphics).blit(холст, 0, 0)
-        return self._новая(цель)
+        return self._копия_кадра(self._текущий)
 
     @typhon_visible(
         "filters,kernels::Return a filtered copy. Takes a filter from ImageFilter.")
@@ -1461,7 +1510,8 @@ class Image:
     @typhon_visible(
         ("+::Encode the image as PNG and return the bytes. If the image carries extra "
         "frames, an animated PNG is produced. compress runs from 0 to 9: 0 is fastest and "
-        "biggest, 9 slowest and smallest; the pixels come out the same either way."))
+        "biggest, 9 slowest and smallest; the pixels come out the same either way. "
+        "APNG here accepts 1 to 65535 ms per frame."))
     def to_png(self, compress: int = 6) -> bytes:
         self.milieu.organism.stress(1)
         холст = self._живой()
@@ -1476,13 +1526,12 @@ class Image:
         # БИТ_РАЗМЕРА bits) have each been charged separately above, in this exact order,
         # per canon rule 3. I've actually double-checked this and I'm not mistaken.
         self.milieu.organism.stress(ширина * высота // ПИКСЕЛЕЙ_НА_ЕДИНИЦУ + 1)
-        источник = self._анимация() if self._кадры else холст.to_frame()
         уровень = _целое(compress, "compress")
         if уровень < 0 or уровень > 9:
             _не_то("compress must be between 0 and 9")
         self.milieu.organism.stress(уровень)
-        return _вызвать(self.milieu.organism, imgcodec.encode_png, источник,
-                        level=уровень)
+        with self._снимок_кадров() as источник:
+            return self._кодировать_кадры(источник, "PNG", уровень)
 
     @typhon_visible(
         ("Save to a file: fp is a file name or a file opened with 'wb'. The format comes "
@@ -1491,10 +1540,15 @@ class Image:
         "'4:2:2', '4:2:0'); PNG takes compress_level (0-9). save_all=True with "
         "append_images=[...] writes an animation (GIF or animated PNG), with duration in "
         "ms (one number or a list) and loop (0 means forever). Without save_all only the "
-        "frame now shown is saved."))
+        "frame now shown is saved. With save_all=True, omitted duration and loop keep the "
+        "original timing and repeats. Missing frame times default to 100 ms on export. "
+        "APNG here accepts 1 to 65535 ms per frame. GIF "
+        "rounds to 10 ms. Overrides apply to this file only. To deliver a "
+        "specific file, use publish_result(file=path) after saving. For a PNG or APNG "
+        "snapshot in memory, use publish_result(im)."))
     def save(self, fp: object, format: str = None, quality: int = 75, subsampling: object = None,
              compress_level: int = 6, optimize: bool = False, save_all: bool = False,
-             append_images: list = None, duration: object = None, loop: int = 0) -> None:
+             append_images: list = None, duration: object = None, loop: int = None) -> None:
         self.milieu.organism.stress(1)
         if is_script_file(fp):
             имя_файла = script_file_name(fp)
@@ -1532,9 +1586,10 @@ class Image:
         # БИТ_РАЗМЕРА bits) have each been charged separately above, in this exact order,
         # per canon rule 3. I've actually double-checked this and I'm not mistaken.
         self.milieu.organism.stress(ширина * высота // ПИКСЕЛЕЙ_НА_ЕДИНИЦУ + 1)
-        источник = self._что_сохранить(save_all, append_images, duration, loop)
+        if append_images and not save_all:
+            _не_то("append_images needs save_all=True")
         if фмт == "JPEG":
-            if not hasattr(источник, "meta"):
+            if save_all and (len(self._кадры) > 1 or append_images):
                 _не_то("JPEG holds one picture; save an animation as .gif or .png")
             if self._режим == "RGBA":
                 _не_то("cannot write mode RGBA as JPEG: JPEG has no "
@@ -1554,57 +1609,95 @@ class Image:
                 подвыборка = ПОДВЫБОРКА[subsampling]
             else:
                 _не_то("subsampling must be 0, 1, 2, '4:4:4', '4:2:2' or '4:2:0'")
-            данные = _вызвать(self.milieu.organism, imgcodec.encode_jpeg, источник,
-                              quality=кач, subsampling=подвыборка)
-        elif фмт == "PNG":
-            уровень = _целое(compress_level, "compress_level")
-            if уровень < 0 or уровень > 9:
-                _не_то("compress_level must be between 0 and 9")
-            данные = _вызвать(self.milieu.organism, imgcodec.encode_png, источник,
-                              level=уровень)
+            with self._снимок_кадров(все=False) as источник:
+                данные = _вызвать(self.milieu.organism, imgcodec.encode_jpeg, источник,
+                                  quality=кач, subsampling=подвыборка)
         else:
-            if self._режим == "I;16":
-                _не_то("GIF holds 8 bits; convert 'I;16' to 'L' first")
-            данные = _вызвать(self.milieu.organism, imgcodec.encode_gif, источник)
-        данные = bytes(данные)
-        self.milieu.organism.stress(len(данные))
-        _записать_файл(self.milieu, fp, данные)
+            уровень = 6
+            if фмт == "PNG":
+                уровень = _целое(compress_level, "compress_level")
+                if уровень < 0 or уровень > 9:
+                    _не_то("compress_level must be between 0 and 9")
+            with self._снимок_кадров(save_all, append_images, duration, loop) as источник:
+                данные = self._кодировать_кадры(источник, фмт, уровень)
+        del источник
+        with _резерв(self.milieu.organism, len(данные)):
+            self.milieu.organism.stress(len(данные))
+            _записать_файл(self.milieu, fp, данные)
         return None
 
-    def _что_сохранить(self, save_all, append_images, duration, loop):
-        """Кадр или анимация — по правилам Pillow."""
+    @contextmanager
+    def _снимок_кадров(self, все=True, добавить=None, время=None, повторы=None):
+        """Снимок без перемотки. Переопределения существуют только во время записи."""
+        орг = self.milieu.organism
         холст = self._живой()
-        if not save_all:
-            if append_images:
-                _не_то("append_images needs save_all=True")
-            return холст.to_frame()
-        свои = list(self._анимация().frames) if self._кадры else [холст.to_frame()]
-        чужие = []
-        for к in append_images or []:
+        if добавить is None:
+            добавить = ()
+        if not isinstance(добавить, (list, tuple)):
+            _не_тот_тип("append_images must be a list of images")
+        число = (len(self._кадры) if все else 1) + len(добавить)
+        орг.stress_magnitude(число, БИТ_КАДРОВ)
+        орг.stress(число)
+        размер = len(холст.data)
+        for к in добавить:
             if not isinstance(к, Image):
                 _не_тот_тип("append_images must be a list of images")
-            if к.size != self.size or к._режим != self._режим:
-                _не_то("every appended frame must have the same size and mode as the first")
-            чужие.append(к._живой().to_frame())
-        кадры = свои + чужие
-        self.milieu.organism.stress(len(кадры))
-        if len(кадры) == 1:
-            return кадры[0]
-        if duration is None:
-            длительности = [к.duration_ms if к.duration_ms and к.duration_ms > 0 else 100
-                            for к in кадры]
-        elif isinstance(duration, (list, tuple)):
-            if len(duration) != len(кадры):
-                _не_то("duration must be one number or one per frame (%d)" % len(кадры))
-            длительности = [_целое(д, "duration") for д in duration]
-        else:
-            длительности = [_целое(duration, "duration")] * len(кадры)
-        повторы = 1 if loop is None else _целое(loop, "loop")
-        if повторы < 0:
-            _не_то("loop must not be negative; 0 means repeat forever")
-        # Длительность у кадра microimg задаётся при снятии с холста.
-        кадры = [_кадр_в_холст(к).to_frame(duration_ms=д) for к, д in zip(кадры, длительности)]
-        return imgcodec.build_animation(кадры, loop_count=повторы)
+            новый = к._живой()
+            self._проверить_кадр(новый)
+            размер += len(новый.data)
+        орг.stress(1 + размер // 4096)
+        with _резерв(орг, размер + число * БАЙТ_НА_ОПИСАНИЕ_КАДРА):
+            if число == 1:
+                yield self._кадр(self._текущий)
+                return
+            цикл = self._повторы if повторы is None else _число_повторов(орг, повторы)
+            кадры = [self._кадр(и) for и in range(len(self._кадры))]
+            кадры.extend(к._кадр(к._текущий) for к in добавить)
+            if isinstance(время, (list, tuple)):
+                if len(время) != число:
+                    _не_то("duration must be one number or one per frame (%d)" % число)
+                времена = [_время_кадра(орг, д) for д in время]
+            elif время is not None:
+                времена = [_время_кадра(орг, время)] * число
+            else:
+                времена = None
+            for и, кадр in enumerate(кадры):
+                мс = времена[и] if времена is not None else кадр.duration_ms
+                if мс < 0:
+                    мс = 100
+                if мс != кадр.duration_ms:
+                    кадры[и] = imgcodec.Frame(replace(кадр.meta, duration_ms=мс), кадр.data)
+            yield imgcodec.build_animation(кадры, loop_count=цикл, direction=self._направление)
+
+    def _кодировать_кадры(self, источник, формат, уровень=6):
+        орг = self.milieu.organism
+        анимация = isinstance(источник, imgcodec.Animation)
+        кадры = источник.frames if анимация else (источник,)
+        орг.stress(len(кадры))
+        for кадр in кадры:
+            self._проверить_кадр(кадр)
+        if формат == "GIF":
+            if self._режим == "I;16":
+                _не_то("GIF holds 8 bits per channel; convert 'I;16' to 'L' first")
+            if анимация and источник.meta.loop_count > 65535:
+                _не_то("GIF loop count must fit in 16 bits; use PNG or a smaller loop count")
+            if any((к.duration_ms + 5) // 10 > 65535 for к in кадры):
+                _не_то("GIF frame delay must fit in 65535 hundredths of a second")
+            # Поток LZW считает кодек. При сборке файла рядом с ним живёт
+            # результат join (до двух байт на индекс, палитра и заголовки).
+            размер = sum(2 * (len(к.data) // к.meta.bytes_per_pixel) + 32 for к in кадры)
+            with _резерв(орг, размер + 1024):
+                return _вызвать(орг, imgcodec.encode_gif, источник)
+        if анимация and any(not 1 <= к.duration_ms <= 65535 for к in кадры):
+            _не_то("APNG here needs 1 to 65535 ms per frame; set a delay with "
+                   "im.save(path, save_all=True, duration=100) or use GIF")
+        # microimg учитывает фильтр и его копию. Сжатые части и объединённый
+        # файл живут одновременно. Берём запас до сжатия, включая фильтр на строку,
+        # служебные поля и возможное расширение zlib на несжимаемых данных.
+        сырьё = sum(len(к.data) + к.height for к in кадры)
+        файл = сырьё + сырьё // 100 + 128 * len(кадры) + 128
+        with _резерв(орг, 2 * файл + len(кадры[-1].data)):
+            return _вызвать(орг, imgcodec.encode_png, источник, level=уровень)
 
     @typhon_visible(
         ("+::Encode the image as JPEG and return the bytes. Quality runs from 1 to 100; "
@@ -1640,9 +1733,6 @@ class Image:
     @typhon_release
     def close(self) -> None:
         self.milieu.organism.stress(1)
-        self._холст = None
-        self._кадры = []
-        self._кадр0 = None
         self._разрядить()
 
     # ── группа channels ──
@@ -1740,15 +1830,8 @@ class Image:
                     width: int = None, height: int = None, tone_layout: str = None,
                     channel_layout: str = None, histogram_layout: str = None, language: str = "en") -> list:
         организм = self.milieu.organism
-        холст = self._живой()
-        # Hold the frame snapshot while measuring and the chart while making
-        # its editable facade surface. The animation's other frames are already held.
-        копия = len(холст.data) if not self._кадры or not getattr(self, "_текущий", 0) else 0
-        размер = копия + 64 * len(self._кадры)
-        организм.stress(1 + размер // 4096 + len(self._кадры) // 8)
-        организм.charge(размер)
-        try:
-            источник = self._анимация() if self._кадры else холст.to_frame()
+        организм.stress(1)
+        with self._снимок_кадров() as источник:
             итог = _вызвать(организм, imgcodec.color_scope, источник, preset, frame=frame,
                            rect=rect, sampling=sampling, scales=scales, captions=captions,
                            width=width, height=height, tone_layout=tone_layout,
@@ -1760,8 +1843,6 @@ class Image:
                 return [картинка, итог.stats]
             finally:
                 организм.release(размер_выхода)
-        finally:
-            организм.release(размер)
 
     @typhon_visible(
         ("analysis,+::How many pixels are fully transparent, and therefore invisible "
@@ -1874,66 +1955,70 @@ class Image:
     @property
     def is_animated(self) -> bool:
         self.milieu.organism.stress(1)
-        return bool(self._кадры)
+        self._живой()
+        return len(self._кадры) > 1
 
     @typhon_visible("animation::How many frames this image carries.")
     @property
     def n_frames(self) -> int:
         self.milieu.organism.stress(1)
-        return len(self._кадры) + 1
+        self._живой()
+        return len(self._кадры)
 
     @typhon_visible(
         ("Switch this image to another frame: counting from zero, the image itself now "
         "shows that frame; returns None. Loop with for i in range(img.n_frames): "
         "img.seek(i). img.tell() says which frame is shown."))
     def seek(self, frame: int) -> None:
-        self.milieu.organism.stress(1)
-        и = _целое(frame, "frame")
-        self.milieu.organism.stress_magnitude(и, БИТ_КАДРОВ)
-        self.milieu.organism.stress(и)
-        if и < 0 or и > len(self._кадры):
-            _не_то("no such frame: this image has %d" % (len(self._кадры) + 1))
-        текущий = getattr(self, "_текущий", 0)
-        if и == текущий:
+        орг = self.milieu.organism
+        орг.stress(1)
+        и = self._номер_кадра(frame)
+        if и == self._текущий:
             return None
-        if текущий == 0:
-            self._кадр0 = self._живой().to_frame(
-                duration_ms=self._длительности[0] if self._длительности else -1)
-            self._зарядить_кадры()
-        кадр = self._кадр0 if и == 0 else self._кадры[и - 1]
-        self._заменить_холст(Image(self.milieu, _кадр_в_холст(кадр), self._режим))
-        self._текущий = и
+
+        # Временный пик — снимок уходящего плюс новый Canvas (его заряжает microimg).
+        # До успеха обеих операций ничего не меняем. После обмена суммарный объём тот же.
+        холст = self._живой()
+        кадр = self._кадр(и)
+        орг.stress(1 + len(холст.data) // 4096 + len(кадр.data) // 4096)
+        with _резерв(орг, len(холст.data)):
+            снимок = self._кадр(self._текущий)
+            новый = _вызвать(орг, imgcodec.Canvas.from_frame, кадр)
+            self._кадры[self._текущий] = снимок
+            self._кадры[и] = новый
+            self._мета = кадр.meta
+            self._режим = _режим_формата(кадр.pixel_format)
+            self._текущий = и
         return None
 
     @typhon_visible("animation::Which frame this image shows now.")
     def tell(self) -> int:
         self.milieu.organism.stress(1)
-        return getattr(self, "_текущий", 0)
+        self._живой()
+        return self._текущий
 
     @typhon_visible(
         ("animation,+::Attach another image as the next frame, with how long it should stay"
-        " on screen in milliseconds. Modifies this image in place."))
+        " on screen in milliseconds. The first append also sets the initial frame time "
+        "if unknown. Frames must match in size and mode. Modifies this image in place."))
     def append_frame(self, image: "Image", duration: int = 100) -> None:
         self.milieu.organism.stress(1)
         if not isinstance(image, Image):
             _не_тот_тип("append_frame() expects an image")
-        д = _целое(duration, "duration")
-        self.milieu.organism.stress_magnitude(д, БИТ_ДЛИТЕЛЬНОСТИ)
-        self.milieu.organism.stress(д)
-        self.milieu.organism.stress_magnitude(len(self._кадры), БИТ_КАДРОВ)
-        self.milieu.organism.stress(len(self._кадры))
-        if not self._длительности:
-            self._длительности = [д]
-        self._кадры.append(image._живой().to_frame(duration_ms=д))
-        self._зарядить_кадры()
+        д = _время_кадра(self.milieu.organism, duration)
+        self._добавить(image, д)
+        if len(self._кадры) == 2 and self._мета.duration_ms < 0:
+            self._мета = replace(self._мета, duration_ms=д)
 
-    @typhon_visible("animation,+::Total playing time of all frames, in milliseconds.")
+    @typhon_visible("animation,+::Total known frame time in milliseconds. A still image returns 0.")
     @property
     def total_duration(self) -> int:
         self.milieu.organism.stress(1)
-        if not self._кадры:
+        self._живой()
+        if len(self._кадры) == 1:
             return 0
-        return sum(к.duration_ms for к in self._кадры if к.duration_ms > 0)
+        self.milieu.organism.stress(len(self._кадры))
+        return sum(max(0, self._мета_кадра(и).duration_ms) for и in range(len(self._кадры)))
 
     # ── расширения сверх образца ──
 
@@ -2085,10 +2170,10 @@ class Image:
     def __repr__(self):
         """Как печатает Pillow, без адреса в памяти."""
         self.milieu.organism.stress(1)
-        if self._холст is None:
+        if not self._кадры:
             return "<PIL.Image.Image image mode=%s>" % self._режим
         return "<PIL.Image.Image image mode=%s size=%dx%d>" % (
-            self._режим, self._холст.width, self._холст.height)
+            self._режим, self._мета.width, self._мета.height)
 
     @typhon_str
     def __str__(self):
@@ -2209,10 +2294,8 @@ class Image:
         self.milieu.organism.stress(холст.width)
         self.milieu.organism.stress_magnitude(холст.height, БИТ_РАЗМЕРА)
         self.milieu.organism.stress(холст.height)
-        if холст.pixel_format == "gray16":
-            _не_то("GIF holds 8 bits per channel; convert 'I;16' to 'L' first")
-        источник = self._анимация() if self._кадры else холст.to_frame()
-        return bytes(_вызвать(self.milieu.organism, imgcodec.encode_gif, источник))
+        with self._снимок_кадров() as источник:
+            return self._кодировать_кадры(источник, "GIF")
 
     @typhon_visible(
         ("pixels::Return the raw pixel bytes: row by row, channels in the mode's own order "
@@ -3033,10 +3116,15 @@ class PilImageModule:
         # БИТ_РАЗМЕРА bits) have each been charged separately above, in this exact order,
         # per canon rule 3. I've actually double-checked this and I'm not mistaken.
         self.milieu.organism.stress(ширина * высота // ПИКСЕЛЕЙ_НА_ЕДИНИЦУ + 1)
-        холст = imgcodec.Canvas(ширина, высота, формат)
-        _вызвать(self.milieu.organism, холст.graphics).fill(
-            imgcodec.SolidBrush(_цвет(холст, color)))
-        return Image(self.milieu, холст, mode)
+        холст = _вызвать(self.milieu.organism, imgcodec.Canvas, ширина, высота, формат)
+        картинка = Image(self.milieu, холст, mode)
+        try:
+            _вызвать(self.milieu.organism, холст.graphics).fill(
+                imgcodec.SolidBrush(_цвет(холст, color)))
+            return картинка
+        except BaseException:
+            картинка._разрядить()
+            raise
 
     @typhon_visible(
         ("Open an image: from a file name, Image.open('photo.jpg'), from a file opened with"
@@ -3081,23 +3169,45 @@ class PilImageModule:
                 _не_то("this is not a pixel format open() can decode; if it is SVG or a "
                        "Windows metafile (WMF, EMF), use open_vector instead")
             raise
-        кадры = list(анимация.frames)
-        длительность = кадры[0].duration_ms
-        # Широкие форматы — как у Pillow: 48-битный цвет открывается 8-битным RGB, 16-битный
-        # серый — режимом I;16. Без приведения кадр с данными bgr16 звался бы «RGBA».
-        цель = ШИРОКИЙ_В_ФОРМАТ.get(кадры[0].pixel_format)
-        if цель:
-            кадры = [_вызвать(self.milieu.organism, imgcodec.convert, к, цель) for к in кадры]
-        пометка = _пометка_exif(кадры[0])
-        if пометка and _автоповорот():
-            кадры = [_вызвать(self.milieu.organism, imgcodec.upright, к, пометка)
-                     for к in кадры]
-            пометка = None
-        первый = кадры[0]
-        картинка = Image(self.milieu, _кадр_в_холст(первый),
-                         _режим_формата(первый.pixel_format),
-                         кадры=кадры[1:],
-                         длительности=[длительность])
+        # decode вернул готовые буферы и отпустил собственный временный заряд.
+        # Берём их на баланс до любых преобразований. Выпрямление не меняет объём,
+        # приведение широкого формата его уменьшает.
+        орг = self.milieu.organism
+        орг.stress(len(анимация.frames))
+        объём = sum(len(к.data) + БАЙТ_НА_ОПИСАНИЕ_КАДРА for к in анимация.frames)
+        картинка = Image(self.milieu)
+        орг.charge(объём)
+        try:
+            картинка._повторы = анимация.meta.loop_count
+            картинка._направление = анимация.meta.direction
+            # APNG декодируется в составные холсты BGRA даже для серого PNG.
+            # Сохраняем I;16, только если все готовые кадры непрозрачны.
+            детали = анимация.meta.format_details
+            серый16 = (формат is None and детали.get("subtype") == "apng"
+                       and детали.get("color_type") == 0 and детали.get("bit_depth") == 16
+                       and _вызвать(орг, imgcodec.channel_stats, анимация)["a"][0] == 65535)
+            кадры = list(анимация.frames)
+            del анимация
+            пометка = _пометка_exif(кадры[0])
+            повернуть = пометка and _автоповорот()
+            for и in range(len(кадры)):
+                цель = "gray16" if серый16 else ШИРОКИЙ_В_ФОРМАТ.get(кадры[и].pixel_format)
+                if цель:
+                    кадры[и] = _вызвать(орг, imgcodec.convert, кадры[и], цель)
+                if повернуть:
+                    кадры[и] = _вызвать(орг, imgcodec.upright, кадры[и], пометка)
+            if повернуть:
+                пометка = None
+            картинка._мета = кадры[0].meta
+            картинка._режим = _режим_формата(кадры[0].pixel_format)
+            кадры[0] = _вызвать(орг, imgcodec.Canvas.from_frame, кадры[0])
+            картинка._кадры = кадры
+            картинка._заряжено = sum(len(к.data) + БАЙТ_НА_ОПИСАНИЕ_КАДРА for к in кадры)
+        except BaseException:
+            орг.release(объём)
+            raise
+        if объём > картинка._заряжено:
+            орг.release(объём - картинка._заряжено)
         картинка._пометка = пометка
         return картинка
 
@@ -4289,22 +4399,11 @@ class Iterator:
         im._живой()
         self._картинка = im
 
-    def _кадр(self, номер):
-        """Кадр номер `номер` отдельной картинкой. Нулевой — копия основной."""
-        картинка = self._картинка
-        if номер == 0:
-            return картинка.copy()
-        кадр = картинка._кадры[номер - 1]
-        return Image(self.milieu, _кадр_в_холст(кадр), _режим_формата(кадр.pixel_format))
-
     @typhon_getitem
     def __getitem__(self, ix):
         self.milieu.organism.stress(1)
-        номер = _целое(ix, "frame index")
-        всего = 1 + len(self._картинка._кадры)
-        if номер < 0 or номер >= всего:
-            raise IndexError(ix)
-        return self._кадр(номер)
+        номер = self._картинка._номер_кадра(ix)
+        return self._картинка._копия_кадра(номер)
 
     @typhon_iter
     def __iter__(self):
@@ -4317,9 +4416,9 @@ class Iterator:
     def _следующий(self):
         """Шаг перебора в языке: кадр или STOP."""
         self.milieu.organism.stress(1)
-        if self._номер > len(self._картинка._кадры):
+        if self._номер >= self._картинка.n_frames:
             return STOP
-        кадр = self._кадр(self._номер)
+        кадр = self._картинка._копия_кадра(self._номер)
         self._номер += 1
         return кадр
 
@@ -4355,11 +4454,15 @@ class PilImageSequenceModule:
             _не_тот_тип("frames() expects an image")
         self.milieu.organism.stress_magnitude(image.n_frames, БИТ_КАДРОВ)
         self.milieu.organism.stress(image.n_frames)
-        итог = [image.copy()]
-        for кадр in image._кадры:
-            итог.append(Image(self.milieu, _кадр_в_холст(кадр),
-                              _режим_формата(кадр.pixel_format)))
-        return итог
+        итог = []
+        try:
+            for номер in range(image.n_frames):
+                итог.append(image._копия_кадра(номер))
+            return итог
+        except BaseException:
+            for кадр in итог:
+                кадр._разрядить()
+            raise
 
     @typhon_visible(
         ("animation,+::Build one animated image from a list of images. Every image must "
@@ -4367,7 +4470,11 @@ class PilImageSequenceModule:
         "screen in milliseconds; loop is how many times to repeat, 0 meaning forever; "
         "direction is 'forward' or 'pingpong'; ping-pong plays the frames through and then"
         " back again, which it does by adding the middle frames a second time in reverse, "
-        "so the result has more frames and a bigger file. Encode with to_png()."))
+        "so the result has more frames and a bigger file. Example: "
+        "im = ImageSequence.build([a, b], duration=100, loop=3). Use print(im) for a "
+        "local preview. Edit in place after im.seek(1), then publish_result(im) for the "
+        "whole APNG or publish_result(im.copy()) for frame 1 as PNG. Neither moves the "
+        "cursor. Use im.save(path, save_all=True) to write all frames to PNG or GIF."))
     def build(self, images: list, duration: int = 100, loop: int = 0,
               direction: str = "forward") -> "Image":
         self.milieu.organism.stress(1)
@@ -4375,45 +4482,32 @@ class PilImageSequenceModule:
             _не_тот_тип("build() expects a non-empty list of images")
         self.milieu.organism.stress_magnitude(len(images), БИТ_КАДРОВ)
         self.milieu.organism.stress(len(images))
-        д = _целое(duration, "duration")
-        self.milieu.organism.stress_magnitude(д, БИТ_ДЛИТЕЛЬНОСТИ)
-        self.milieu.organism.stress(д)
-        повторы = _целое(loop, "loop")
-        self.milieu.organism.stress_magnitude(повторы, БИТ_КАДРОВ)
-        self.milieu.organism.stress(повторы)
-        if повторы < 0:
-            _не_то("loop must not be negative; 0 means repeat forever")
+        д = _время_кадра(self.milieu.organism, duration)
+        повторы = _число_повторов(self.milieu.organism, loop)
         if direction not in ("forward", "pingpong"):
             _не_то("direction must be 'forward' or 'pingpong'")
         for к in images:
             if not isinstance(к, Image):
                 _не_тот_тип("every element must be an image")
         первая = images[0]
-        основа = первая._живой()
-        for к in images[1:]:
-            х = к._живой()
-            if (х.width, х.height, х.pixel_format) != (основа.width, основа.height,
-                                                       основа.pixel_format):
-                _не_то("every frame must have the same width, height and mode")
-        хвост = [к._живой().to_frame(duration_ms=д) for к in images[1:]]
-        if direction == "pingpong":
-            # ⚠ У APNG нет понятия направления: `direction` библиотеки живёт в памяти, а
-            # кодировщик его теряет — проверено, в файле снова FORWARD. Значит либо не
-            # предлагать параметр вовсе, либо ОВЕЩЕСТВИТЬ его. Овеществляю: середина
-            # добавляется второй раз в обратном порядке, и файл действительно играет
-            # туда-обратно. Это перестановка кадров, а не работа над пикселями.
-            обратно = хвост[:-1][::-1] if len(хвост) > 1 else []
-            if обратно:
-                self.milieu.organism.stress(len(обратно))
-                хвост = хвост + обратно
-                self.milieu.trace(
-                    "ping-pong is stored as frames repeated in reverse, so the file has "
-                    "more frames", detail=str(len(хвост) + 1))
-        холст = первая._живой()
-        цель = imgcodec.Canvas(холст.width, холст.height, холст.pixel_format)
-        _вызвать(self.milieu.organism, цель.graphics).blit(холст, 0, 0)
-        return Image(self.milieu, цель, первая._режим, кадры=хвост, длительности=[д],
-                     повторы=повторы)
+        for к in images:
+            первая._проверить_кадр(к._живой())
+        итог = первая.copy()
+        try:
+            итог._мета = replace(итог._мета, duration_ms=д)
+            итог._повторы = повторы
+            for и in range(1, len(images)):
+                итог._добавить(images[и], д)
+            # У APNG нет направления. Материализуем обратный ход ровно один раз.
+            if direction == "pingpong" and len(images) > 2:
+                for и in range(len(images) - 2, 0, -1):
+                    итог._добавить(images[и], д)
+                self.milieu.trace("ping-pong is stored as frames repeated in reverse",
+                                  detail=str(len(итог._кадры)))
+            return итог
+        except BaseException:
+            итог._разрядить()
+            raise
 
 
 

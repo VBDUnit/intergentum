@@ -2118,11 +2118,12 @@ Load `files`. For example, to crop an edge, save and run this script with the or
 tool: write_file
 path: temp/crop.py
 text: |
-  import os
   from PIL import Image
   with Image.open(attachments[0]["path"]) as source:
       width, height = source.size
-      source.crop((10, 0, width, height)).save(os.path.join(feed_attachments_dir, "cropped.png"))
+      cropped = source.crop((10, 0, width, height))
+      publish_result(cropped)
+      cropped.close()
 ~~~
 
 ~~~yaml
@@ -2133,6 +2134,8 @@ attachments: <source attachment ID>
 ~~~
 
 Check the returned image with `image_info`. For a revised crop, patch the same script and run it with the original attachment.
+
+Use `print(im)` to preview in the tool feed. Pass the image itself to `publish_result(im)` for a PNG snapshot. You can keep editing it. An animation travels as APNG unless you send the current frame with `publish_result(im.copy())`. To preserve a specific encoding such as JPEG, save to a permitted path and use `publish_result(file=path)`.
 
 ## What can be read and what can be written
 

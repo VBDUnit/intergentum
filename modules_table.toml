@@ -1709,7 +1709,7 @@ critical = false
 
 [images.files]
 ".compress/images.compress.toml" = "83132ba4d6aac2bd13d8cf865b099150"
-".facades/_pillowfacade.py" = "f8f33b987a5fa1e341419f36b80a2ddb"
+".facades/_pillowfacade.py" = "e803d4a1f01d4a13e0dd6192e8cfe9fc"
 ".facades/pillow.py" = "5710d945ca82697089ef16b10b6ca961"
 ".gui/about.toml" = "c67c17e62dedb1845098eb7f22b27b0e"
 ".gui/announcements/images.toml" = "b91134e5af8536d13ba479286c3571e5"
@@ -1718,11 +1718,11 @@ critical = false
 ".inference_politics/images.toml" = "cea3c55373fb6e9c4362e8120930a991"
 ".roles/artist.md" = "9a0d514b204ddb905559ba2c0e7ed640"
 ".safe_shell/images.py" = "d26d29e1a3380f6bafb79d3641cc1f5d"
-".skills/images-animation/references/motion.md" = "6b5366e9693ffd300770c3cd1057f422"
-".skills/images-animation/SKILL.md" = "bad2e40181692d27fe89cd0ac5e33606"
+".skills/images-animation/references/motion.md" = "149591a637f166b466bc426abf232242"
+".skills/images-animation/SKILL.md" = "5097580e9fd5ed2b3fc7edd846fda10f"
 ".skills/images-basics/references/drawing.md" = "7b1b55af568b269ee2e7bfa6431e4f28"
 ".skills/images-basics/references/recipes.md" = "18485533ad8f1eca4e008ec437b64a39"
-".skills/images-basics/SKILL.md" = "ccf068ecbebb3e8307c2424359a1fee3"
+".skills/images-basics/SKILL.md" = "b2f11a4e76a25fa4f42c714faf0db9de"
 ".skills/images-choosing-a-door/SKILL.md" = "065cb75239d5e374e551ac66f459ed95"
 ".skills/images-color-diagnostics/SKILL.md" = "cc946883d3439adb78053c94f5dbd5d0"
 ".skills/images-looking/SKILL.md" = "feecf85681c6e9b7fd6b0931996365eb"

@@ -7,7 +7,7 @@ description: Stages motion with key poses and timing, and assembles or inspects 
 
 # Animation
 
-To draw or revise a frame, edit it in a saved Pillow script, even for one changed pose. Use `image_animate` to assemble the frames and `image_frames` to check the event at its delivery size and speed.
+To draw or revise a frame, edit it in a saved Pillow script, even for one changed pose. Use `image_animate` to assemble separate attachments. For a sequence already in memory, edit and publish it directly in Pillow. Use `image_frames` to inspect key poses.
 
 ## Tools you get and their limits
 
@@ -357,7 +357,9 @@ deny: []
 3. Assemble the frames. For equal intervals, use `image_animate` with the PNG attachments in order, such as `duration="100", direction="forward", loop="0"`. Extend a hold by repeating the pose as separate frames when using this route. For different durations, use the granted Pillow facade and its documented `Image.save` with `save_all=True`, `append_images` and a duration list in milliseconds.
 4. Reopen the output. Check frame order, elapsed duration, dimensions and any required transparency. Use `image_frames` for a still inspection. Review playback at delivery speed when accessible, then adjust the poses or timing and verify again.
 
-For exercises on acceleration, a bird's peck or the seam of a loop, use `read_file` to open `references/motion.md` inside the folder from the load reply before laying out the frames. The workflow above works if the reference is unavailable.
+In a saved Pillow script, call `im.seek(i)` and draw on `im` to change frame i. The frames returned by `ImageSequence.Iterator(im)` and `ImageSequence.frames(im)` are independent copies. Use `print(im)` for a local preview and `publish_result(im)` to send the full APNG to the caller. Use `publish_result(im.copy())` to send just the displayed frame. For a requested GIF, save with `save_all=True` and send that file with `publish_result(file=path)`.
+
+For a runnable frame edit or exercises on acceleration, a bird's peck or the seam of a loop, open `references/motion.md` with `read_file` in the folder from the load reply.
 
 ## Verify
 
