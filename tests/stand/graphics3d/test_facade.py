@@ -52,7 +52,7 @@ def module_set():
     return _SET[0]
 
 
-class FacadeStand(HeavyStandCase):
+class ThreeDStand(HeavyStandCase):
     async def asyncSetUp(self):
         await super(HeavyStandCase, self).asyncSetUp()
         self.kernel = self.make_tools_kernel(launch=LaunchConfiguration(settings_dir=self.tmp_dir('settings-')))
@@ -62,6 +62,8 @@ class FacadeStand(HeavyStandCase):
         self.module_state = importlib.import_module(f'modules.{HEAVY}.state')
         self.work = os.path.realpath(self.tmp_dir())
 
+
+class FacadeStand(ThreeDStand):
     async def test_catalog_has_three_d_with_mask_sections(self):
         catalog = await self.catalog_ready()
         package = catalog.find('ThreeD')

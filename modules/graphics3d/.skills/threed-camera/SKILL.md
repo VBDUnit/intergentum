@@ -329,7 +329,7 @@ cam = bpy.context.object
 cam.name = "Top candidate"
 cam.data.lens = 45
 bpy.context.scene.camera = cam
-m3d.save(feed_attachments_dir + "/top.m3d")
+publish_result(bpy.context.scene)
 ```
 
 **Separate tool.** With `threed-looking` loaded, call `get_viewport_screenshot(scene="<new scene attachment ID>", camera="Top candidate", level="OBJECT", markup="false", hardware="true", layout="frames", max_size="320", resolution_x="320", resolution_y="240")`. Decide whether the opening and rim fit before changing the lens again.

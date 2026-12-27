@@ -968,7 +968,7 @@ m3d.load(attachments[0]["path"], replace=True)
 bevel = bpy.data.objects["Housing"].modifiers.new("Edge finish", "BEVEL")
 bevel.width = 0.1
 bevel.segments = 1
-m3d.save(feed_attachments_dir + "/edges.m3d")
+publish_result(bpy.context.scene)
 ```
 
 **Separate tool.** Inspect the changed silhouette with `render_preview(scene="<scene attachment ID>", objects="Housing", views="iso", level="SURFACE")`. Use the actual object scale to choose the bevel width. Choose newly created edges only after checking this revision.

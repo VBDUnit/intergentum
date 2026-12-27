@@ -43,6 +43,59 @@ class CadSkillStand(SkillsStandCase):
         self.assertTrue(await self.wait_for(answer, CHILD_DEADLINE), tool)
         return answer()
 
+    async def test_stock_artist_receives_snapshots_without_preview_or_intermediate_files(self):
+        self.allow_loud('roles.grouping_overflow')
+        self.register(self.kernel, 'finish_task', arguments=(A('answer'), A('attachments', 'chunks', optional=True)))
+        artist = self.agent()
+        await self.call_module_async('roles', 'roles_set', artist, 'graphics3d.artist')
+        for name in ('threed-modeling', 'images-basics', 'files'):
+            loaded = await self.call_from_feed(artist, 'load_skill', skill_name=name)
+            self.assertIn(f'Skill {name} loaded.', loaded.chunks[0].text)
+        m = importlib.import_module('modules.graphics3d.lib.micro3d')
+        path = Path(self.workspace, 'temp', 'model.py')
+        path.parent.mkdir(exist_ok=True)
+        script = '''from PIL import Image
+import bpy
+import cadquery as cq
+s = bpy.context.scene
+s.render.engine = "BLENDER_WORKBENCH"
+s.render.resolution_x = 48
+s.render.resolution_y = 32
+s.render.resolution_percentage = 100
+face = cq.Workplane("XY").box(1,2,3).faces(">Z").val()
+photo = Image.new("RGB",(2,1),(4,77,32))
+print("LOCAL-PREVIEW", s)
+bpy.ops.render.render()
+publish_result(s, face, bpy.data.images["Render Result"], photo, sep="", end="")
+'''
+        path.write_text(script, encoding='utf-8')
+        seen = set()
+        for tool, args in [('run_python_file', {'path': 'temp/model.py'}), ('run_python', {'script': script})]:
+            answer = await self.call_from_feed(artist, tool, packages='ThreeD; Pillow', **args)
+            text = ''.join(c.text for c in answer.chunks if isinstance(c, TextChunk))
+            self.assertNotIn('LOCAL-PREVIEW', text)
+            self.assertIn('argument 2, Shape', text)
+            items = list(answer.chunks)
+            i = next(i for i, c in enumerate(items) if 'argument 2, Shape' in getattr(c, 'text', ''))
+            model, frame = items[i-1], items[i+1]
+            self.assertEqual(model.type_hint, 'model/x-m3d')
+            self.assertEqual(frame.type_hint, 'image/png')
+            self.assertTrue(m.decode_m3d(bytes(await model.read_all_async())).scene.root.children)
+            self.assertEqual(m.decode_image(bytes(await frame.read_all_async())).width, 48)
+            # У Pillow своя политика выдачи. Если она разрешает PNG, это своя картинка.
+            files = [c for c in items if isinstance(c, BinaryChunk)]
+            self.assertEqual(files[:2], [model, frame])
+            if len(files) > 2:
+                self.assertEqual(len(files), 3)
+                self.assertEqual(m.decode_image(bytes(await files[2].read_all_async())).width, 2)
+            else:
+                self.assertIn('PIL.Image', text)
+            for c in files:
+                self.assertNotIn(c.id, seen)
+                seen.add(c.id)
+        self.assertEqual(list(path.parent.iterdir()), [path])
+
+
     async def test_artist_runs_boolean_file_and_sees_incomplete_exchange(self):
         from modules.graphics3d.lib import micro3d
 

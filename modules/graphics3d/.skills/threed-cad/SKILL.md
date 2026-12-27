@@ -1046,9 +1046,12 @@ import bpy
 import cadquery as cq
 bpy.ops.wm.read_factory_settings(use_empty=True)
 plate = cq.Workplane("XY").rect(30, 20).extrude(6)
-print(plate.report())
-m3d.save(feed_attachments_dir + "/base.m3d")
+publish_result(plate, plate.report())
 ```
+
+Pass a current whole solid or a nonempty assembly directly to `publish_result` for M3D. To keep an earlier version,
+publish before editing. Use `selection.findSolid()` only when you want the entire parent solid.
+For the shared scene use `publish_result(bpy.context.scene)`.
 
 **Separate tool.** Use the returned part name in `get_object_info(scene="<scene attachment ID>", object_name="part", face="extrude.end")`; substitute the actual planar tag from the report. Project the hole centres into the returned face frame, then pass the same-face points to the workplane in the saved script. For an uncertain composite outline, request the sketch report and SVG from `cad_sketch` before extruding. Resolve gaps and intersections on that profile first.
 

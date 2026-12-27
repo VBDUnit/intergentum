@@ -1457,7 +1457,7 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 for x in (-2, 2):
     bpy.ops.mesh.primitive_cube_add(size=1, location=(x, 0, 1))
     bpy.context.object.scale = (1, 1, 2)
-m3d.save(feed_attachments_dir + "/supports.m3d")
+publish_result(bpy.context.scene)
 ```
 
 **Separate tool.** Check the pair in one front view with `get_viewport_screenshot(scene="<scene attachment ID>", views="front", markup="true")`. Check the gap and both feet before building anything that rests on them.
@@ -1504,8 +1504,10 @@ section before choosing the `bpy`, `cadquery`, `trimesh` or `m3d` facade.
 - Give `run_python_file` the scene attachment and `packages="ThreeD"`. Resume the scene with `m3d.load(path, replace=True)` when the
   chosen facade supports the planned edits on loaded objects. For a scene in your feed, pass its full ID in `attachments`
   and call `m3d.load(attachments[0]["path"], replace=True)`. At the end of the batch
-  save the scene with `m3d.save(feed_attachments_dir + "/checkpoint.m3d")`, then print the bounded summary from
-  `m3d.report()`. For the full journal use `m3d.report(max_bytes=0)` and write it to a file. Inspect the automatic overview of the attached checkpoint. Request another view only for a question it leaves open.
+  call `publish_result(bpy.context.scene, m3d.report())` to send the shared scene and a bounded summary.
+  `print(scene)` stays in the tool. Pass objects directly. Each publication creates a new attachment.
+  Use `publish_result(obj)` for one live object without children, or `publish_result(group)` for a nonempty
+  `trimesh.Scene` with all its members still present. Use explicit export for a named file or exchange format. For the full journal use `m3d.report(max_bytes=0)` and write it to a file. Inspect the automatic overview of the attached checkpoint. Request another view only for a question it leaves open.
 - If a procedural batch takes time, print a short marker after each major group. Save a usable scene before
   starting an expensive next group. Building, smoothing and assigning materials to many separate objects can
   repeatedly trigger contact checks even in a script that never renders. Keep objects separate where you need

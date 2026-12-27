@@ -65,6 +65,7 @@ def _усыновить(сам, готовый):
             сам.__dict__[к] = з
 
 import math
+from copy import copy
 
 from contextlib import ExitStack, contextmanager
 import warnings
@@ -97,10 +98,14 @@ from micro3d.render.scene_post import (
     scene_post_spec as _настройки_эффекта,
 )
 from micro3d.core import host as _дверь_либы
+from micro3d.core.persist import persist_args_of as _поля_записи
+from micro3d.materials.graph import Node as _УзелГрафа
+from micro3d.mesh.geometry import _KernelGeometry
 from micro3d.scene.factory import _op_replace as _заменить_меш
 from micro3d.scene.modify import mesh_boolean_result as _результат_мешей
 from micro3d.core.linalg import _mat4_inverse
 from micro3d.core.persist import persist_args_of as _сохраняемые_аргументы
+from micro3d.io.m3d import _selection as _точная_выборка
 from micro3d.image import png as _png_либы
 from micro3d.image import exr as _exr_либы
 from micro3d.image import hdr as _hdr_либы
@@ -337,6 +342,7 @@ class _Мир:
 
     def __init__(self):
         self.учёт = _Учёт()
+        self.съёмка = False
         self.сцена = _Сцена(self.учёт)
         self.сцена.check.on_render = False          # проверку перед кадром даём сами — по-английски
         # контейнер масок — общей либой: в нём таблица осей сцены (умолчание процесса)
@@ -661,28 +667,45 @@ def _ресурсы(milieu, главный):
 
 def _png(milieu, кадр):
     """Кадр (Framebuffer, ElementBuffer или коллаж) → PNG байтами."""
-    rgba = кадр.to_rgba8()
-    with _процесс(milieu) as запас:
+    with _процесс(milieu) as запас, запас.scope():
+        # RGBA8 и его копия, выход zlib и сборка PNG. Строки с фильтром учитывает кодек.
+        размер = кадр.width * кадр.height * 4
+        запас.stress_amount(размер / 8192)
+        # Выход deflate может быть чуть длиннее несжатых строк. Уровень 6,
+        # стандартные окно и таблица zlib требуют ещё около 256 КиБ состояния.
+        строки = размер + кадр.height
+        предел = строки + (строки >> 12) + (строки >> 14) + (строки >> 25) + 13
+        запас.charge(2 * размер + 2 * предел + 272 * 1024)
+        rgba = кадр.to_rgba8()
         return bytes(_png_либы.encode_png(кадр.width, кадр.height, 4, rgba, запас))
+
+
+def _линейный_цвет(кадр, формат):
+    """Плоскость RGBA самого кадра или его готового элемента color, без перехода через PNG."""
+    if isinstance(кадр, _m.Framebuffer):
+        return кадр.color
+    if isinstance(кадр, _m.ElementBuffer):
+        э = кадр.element
+        if э.name == "color" and э.typecode == "f" and э.comps == 4:
+            return кадр.data
+    _отказ("this picture has no linear colour to save as %s; save it as PNG" % формат)
 
 
 def _exr(milieu, кадр):
     """Линейный кадр → .exr (half, zip)."""
     w, h = кадр.width, кадр.height
-    цвет = кадр.color if hasattr(кадр, "color") else None
-    if цвет is None:
-        _отказ("this picture has no linear colour to save as EXR; save it as PNG")
-    каналы = {"R": цвет[0::4], "G": цвет[1::4], "B": цвет[2::4], "A": цвет[3::4]}
-    with _процесс(milieu) as запас:
+    цвет = _линейный_цвет(кадр, "EXR")
+    with _процесс(milieu) as запас, запас.scope():
+        запас.stress_amount(w * h / 512)
+        запас.charge(16 * w * h)
+        каналы = {"R": цвет[0::4], "G": цвет[1::4], "B": цвет[2::4], "A": цвет[3::4]}
         return bytes(_exr_либы.encode_exr(w, h, каналы, запас))
 
 
 def _hdr(milieu, кадр):
     w, h = кадр.width, кадр.height
-    цвет = кадр.color if hasattr(кадр, "color") else None
-    if цвет is None:
-        _отказ("this picture has no linear colour to save as HDR; save it as PNG")
-    with _процесс(milieu) as запас:
+    цвет = _линейный_цвет(кадр, "HDR")
+    with _процесс(milieu) as запас, запас.scope():
         return bytes(_hdr_либы.encode_hdr(w, h, 4, цвет, запас))
 
 
@@ -1533,7 +1556,9 @@ class M3dModule:
         return имена
 
     @typhon_visible(
-        "The whole scene as .m3d bytes — keep it to undo later with m3d.restore(bytes).")
+        "The whole scene as .m3d bytes for m3d.restore(bytes). For a local preview use "
+        "print(bpy.context.scene). To send an attachment use publish_result(bpy.context.scene)."
+        " Pass objects directly. Containers and formatted strings print as text.")
     def snapshot(self, text: bool = False) -> bytes:
         self.milieu.organism.stress(1)
         мир = self._мир()
@@ -1730,6 +1755,311 @@ def _опции_файла(путь, опции):
         else:
             options[key] = _строка(value, key)
     return options
+
+
+# ═════════════════════ выдача значения скрипта ═════════════════════
+
+def _снимок_кадра(изображение, serotonin):
+    serotonin.stress(1)
+    milieu = изображение.milieu
+    с = _мир(milieu).bpy
+    к = изображение._к
+    if (с is None or к is None or к.кадр is None or с.картинки.get("Render Result") is not к
+            or к.кадр is not с.последний_кадр):
+        _отказ("Use bpy.data.images['Render Result'] after a successful bpy.ops.render.render(). "
+               "For a loaded image publish its original bytes explicitly.")
+    return _png(milieu, к.кадр), "image/png", "png"
+
+
+def _целое_cq(объект):
+    т = объект._т
+    if т is None or т.узел is None:
+        _отказ("No solid is available. Build one with box(), extrude() or revolve() before publishing.")
+    if not объект._целое:
+        _отказ("This step selects elements or holds an unfinished sketch. Complete it first. "
+               "For the entire parent solid use part.findSolid() explicitly.")
+    if объект._версия != т.версия:
+        # В архиве фич нет позы, родителя и материала на момент сохранения.
+        _отказ("This is an earlier CadQuery version. Publish it before editing, or keep "
+               "m3d.snapshot() at that step and restore it explicitly.")
+    тело = т.узел.payload
+    if isinstance(тело, _m.MultiObject):
+        if len(тело.bodies) != 1:
+            _отказ("This part contains several bodies. Publish the assembly or bpy.context.scene.")
+        тело = тело.bodies[0]
+    if т.тело is not None and т.тело is not тело:
+        _отказ("The scene object no longer holds this CAD solid. Publish its current bpy object "
+               "or rebuild the solid.")
+    return т.узел
+
+
+def _узел_сетки(меш):
+    # _тм_узел_живой восстанавливает использованный операнд. При чтении это недопустимо.
+    узел = меш._узел
+    if узел is None:
+        _отказ("Publish the mesh before using it as an operand, or keep a separate mesh.copy().")
+    if меш._cq is not None and _целое_cq(меш._cq) is not узел:
+        _отказ("This mesh no longer refers to its original solid. Publish the current mesh.")
+    return узел
+
+
+def _состав_снимка(obj, сцена, h):
+    """None — весь мир. Иначе только явно выбранные узлы, даже у родителя с детьми."""
+    if isinstance(obj, Scene):
+        if obj._исходная() is not сцена:
+            _отказ("The scene was replaced. Use the current bpy.context.scene.")
+        return None
+    if isinstance(obj, (Workplane, Shape)):
+        return [_целое_cq(obj)]
+    if isinstance(obj, Object):
+        return [obj._узел]
+    if isinstance(obj, Assembly):
+        корень = obj._узел
+        if корень is None or not корень.children:
+            _отказ("Add parts to a live cq.Assembly before publishing it.")
+        if корень._scene is not сцена or корень.parent is None:
+            _отказ("This assembly was removed. Use a current assembly after deletion or restore.")
+        ветка = list(сцена.iter_nodes(корень))
+        if not any(n.payload is not None and not isinstance(n.payload, _m.Empty) for n in ветка):
+            _отказ("Add parts to the assembly. It only contains empty groups.")
+        return ветка
+    if isinstance(obj, Trimesh):
+        return [_узел_сетки(obj)]
+    if isinstance(obj, TrimeshScene):
+        if not obj._меши:
+            _отказ("Use add_geometry(mesh) before publishing a trimesh.Scene.")
+        h.stress_amount(len(obj._меши))
+        h.charge(96 * len(obj._меши))
+        выбор = [_узел_сетки(m) for m in obj._меши.values()]
+        if len(set(выбор)) != len(выбор):
+            _отказ("Several geometry entries refer to one node. Use mesh.copy() for distinct instances.")
+        return выбор
+    raise TypeError("unknown ThreeD snapshot type")
+
+
+def _проверить_состояние(с, узел):
+    if с is None:
+        return
+    if с.режим == "EDIT" and (узел.id == с.активный or узел.id in с.выделенные):
+        _отказ("Finish the mesh edit explicitly with bpy.ops.object.mode_set(mode='OBJECT') "
+               "before publishing.")
+    if с.доп_моды.get(узел.id):
+        _отказ("This object has pending modifiers outside the saved stack. Apply or remove "
+               "them explicitly before publishing.")
+
+
+def _материалы_снимка(milieu, с, сцена, узел, кэш, h):
+    if с is None or not с.dirty or с.назначения.get(узел.id) is not узел.material:
+        return
+    слоты = с.слоты.get(узел.id, ())
+    h.stress_amount(len(слоты))
+    if not any(имя in с.dirty for имя in слоты if имя):
+        return
+    h.charge(64 * len(слоты))
+    for имя in слоты:
+        if имя and имя not in кэш:
+            h.stress()
+            h.charge(1024)
+            кэш[имя] = _собрать_материал(milieu, имя, запомнить=False)
+    _блендер.assign_materials(сцена, узел, [кэш.get(имя) for имя in слоты])
+
+
+def _связь_снимка(связь, копии):
+    if связь is None:
+        return None
+    if not isinstance(связь, _m.LookAtConstraint):
+        _отказ("Use an explicit scene export for this constraint.")
+    if связь.target not in копии or (связь.up_node is not None and связь.up_node not in копии):
+        _отказ("A constraint needs another object. Publish the containing assembly or bpy.context.scene.")
+    return _m.LookAtConstraint(копии[связь.target], up=связь.up, up_node=копии.get(связь.up_node))
+
+
+def _резерв_кодека(сцена, h):
+    """Резерв одной промежуточной копии array.tobytes() до входа в кодек.
+
+    Сам кодек учитывает накопительный буфер и контейнер. Копии исходных массивов
+    появляются по одной. У генераторов записываются параметры, без кэш-меша.
+    Обходим разделяемый граф материалов по тем же полям, что M3D, без запекания.
+    За тот же проход собираем используемые семейства шрифтов во вложенных телах.
+    """
+    видели = set()
+    максимум = 0
+
+    def учесть(v):
+        nonlocal максимум
+        if isinstance(v, _array.array):
+            максимум = max(максимум, len(v) * v.itemsize)
+            return
+        if not isinstance(v, (_m.Material, _m.Texture, _m.Environment, _УзелГрафа,
+                              _m.Image, dict, list, tuple)) or id(v) in видели:
+            return
+        h.stress()
+        h.charge(128)
+        видели.add(id(v))
+        with h.descend():
+            if isinstance(v, (dict, list, tuple)):
+                поля = v.values() if isinstance(v, dict) else v
+                h.stress_amount(len(v) / 64)
+                for поле in поля:
+                    учесть(поле)
+            else:
+                аргументы, настройки = _поля_записи(v)
+                for поле in аргументы.values():
+                    учесть(поле)
+                for поле in настройки.values():
+                    учесть(поле)
+
+    учесть(сцена.environment)
+    семейства = set()
+    for узел in сцена.iter_nodes():
+        h.stress()
+        учесть(узел.material)
+        стек = [узел.payload]
+        while стек:
+            h.stress()
+            тело = стек.pop()
+            if isinstance(тело, _m.ModifiedObject):
+                стек.append(тело.base)
+            elif isinstance(тело, _m.MultiObject):
+                h.charge(8 * len(тело.bodies))
+                стек.extend(тело.bodies)
+            elif isinstance(тело, _m.Text) and тело.fonts is сцена._fonts:
+                семейства.add(тело.family)
+            elif isinstance(тело, _KernelGeometry):
+                for буфер in тело._kernel_buffers():
+                    учесть(буфер)
+    h.charge(максимум)
+    return семейства
+
+
+class _СценаСнимка(_m.Scene):
+    """Проекция только для чтения кодеком. У неё свой граф, камера и реестр имён.
+
+    Геометрия остаётся общей на время синхронного чтения. Не присоединяем её как
+    новую деталь через add: это запустило бы on_added, on_axes и учёт резидентности.
+    """
+
+    __slots__ = ("_шрифты_выдачи",)
+
+    @property
+    def fonts(self):
+        # Кодек узнаёт ссылки на общую библиотеку по _fonts, а явные ресурсы
+        # получает через fonts. В частичном снимке нужны только используемые.
+        return self._шрифты_выдачи
+
+    def _шрифты(self, нужные, все, h):
+        шрифты = self._fonts
+        self._шрифты_выдачи = шрифты
+        if not шрифты._sources:
+            return
+        h.stress_amount(len(шрифты._sources))
+        h.charge(256 * len(шрифты._sources))
+        if not все:
+            self._шрифты_выдачи = copy(шрифты)
+            self._шрифты_выдачи._sources = {k: v for k, v in шрифты._sources.items() if k in нужные}
+        for вид, источник, номер in self.fonts._sources.values():
+            if вид != "bytes":
+                _отказ("Embed the font with bpy.data.fonts.load() before publishing.")
+            h.charge(len(источник))
+            h.stress_amount(len(источник) / 4096)
+
+    def записать(self, milieu, мир, узлы, рамки, все, h):
+        источник = мир.сцена
+        с = мир.bpy
+        self._active_camera = источник._active_camera
+        self._шрифты_выдачи = self._fonts = источник.fonts
+        if все:
+            self._check, self._surfaces = источник.check, источник.surfaces
+            self.auto_exposure = источник.auto_exposure
+            self.exposure_compensation = источник.exposure_compensation
+            self.environment = источник.environment
+            self.set_postprocess(источник.postprocess)
+            if с is not None:
+                _освежить_мир(milieu, self)
+                _сохранить_композитор(milieu, мир, self)
+        копии = {источник.root: self.root}
+        имена, кэш = {}, {}
+        try:
+            for nd in узлы:
+                h.stress()
+                h.charge(2048 + 8 * len(nd.name))
+                новый = copy(nd)
+                новый._scene = self
+                новый.parent = копии[nd.parent]
+                новый.children = []
+                новый.parent.children.append(новый)
+                копии[nd] = новый
+                if nd in рамки:
+                    новый._payload = _m.Empty(nd.name)
+                    новый.material = None
+                else:
+                    _проверить_состояние(с, nd)
+                    _материалы_снимка(milieu, с, self, новый, кэш, h)
+                    состояние = источник._names._nodes.get(nd.id)
+                    if состояние is not None and состояние.names:
+                        h.charge(64 * len(состояние.names))
+                        h.stress_amount(len(состояние.names) / 64)
+                        имена[новый] = источник._names.node_names(nd)
+            self.node_count = len(копии)
+            # Пустая рамка предка сохраняет позу, но не может быть получателем
+            # света вместо исходной геометрии. Кодек проверяет только наличие ID.
+            доступны = {nd.id for nd in узлы if nd not in рамки}
+            for nd in узлы:
+                h.stress()
+                копии[nd]._constraint = _связь_снимка(nd._constraint, копии)
+                тело = копии[nd].payload
+                for поле in getattr(type(тело), "persist_node_ids", ()):
+                    ссылки = getattr(тело, поле) or ()
+                    h.stress_amount(len(ссылки))
+                    h.charge(32 * len(ссылки))
+                    if any(i not in доступны for i in ссылки):
+                        _отказ("A reference needs another object. Publish the shared bpy.context.scene "
+                               "with all targets or update the links first.")
+            семейства = _резерв_кодека(self, h)
+            self._шрифты(семейства, все, h)
+            if все:
+                n = len(источник._names._materials)
+                h.stress_amount(n / 64)
+                h.charge(96 * n)
+            метки = источник._names.material_shorts() if все else {}
+            self._names.restore(источник._names.counter, метки, имена, h)
+            отчёт = _m.Report()
+            данные = _m.encode_m3d(self, report=отчёт)
+            if отчёт.skipped:
+                _отказ("A reference would be lost. Publish all related objects together "
+                       "or use an explicit export and inspect its report.")
+            return данные
+        finally:
+            # Ни циклы временных узлов, ни реестр не удерживают заимствованные тела.
+            for копия in копии.values():
+                копия.children.clear()
+                копия.parent = копия._scene = копия._constraint = None
+
+
+def _снимок_модели(obj, serotonin):
+    serotonin.stress(1)
+    milieu = obj.milieu
+    мир = _мир(milieu)
+    сцена = мир.сцена
+    with _процесс(milieu) as h, h.scope():
+        h.stress_amount(сцена.node_count)
+        h.charge(4096 + 256 * сцена.node_count)
+        выбор = _состав_снимка(obj, сцена, h)
+        узлы = [nd for nd in сцена.iter_nodes() if nd is not сцена.root]
+        рамки = set()
+        if выбор is not None:
+            try:
+                узлы, рамки = _точная_выборка(сцена, узлы, выбор, h)
+            except _m.MalformedError:
+                _отказ("The object is no longer in this scene. Fetch it again after deletion or restore.")
+        снимок = _СценаСнимка(unit=сцена.unit, up=сцена.up, _h=h)
+        with снимок._process(shared=h):
+            мир.съёмка = True
+            try:
+                данные = снимок.записать(milieu, мир, узлы, рамки, выбор is None, h)
+            finally:
+                мир.съёмка = False
+        return данные, "model/x-m3d", "m3d"
 
 
 @contextmanager
@@ -2792,7 +3122,11 @@ class Workplane:
     """Объект CadQuery: тело + рабочая плоскость + выбор + ожидающий эскиз."""
 
     TYPHON_QUALNAME = "cadquery.cq.Workplane"
+    TYPHON_RETURNABLE = staticmethod(_снимок_модели)
     TYPHON_DESCRIPTION = (
+        "publish_result(part) sends one current complete solid as M3D. Finish sketches first. "
+        "For the parent of a selection use part.findSolid(). Publish before the next edit to "
+        "keep an earlier version. "
         "cadquery.Workplane: chain calls — cq.Workplane('XY').box(80, 60, "
         "10).faces('>Z').workplane().hole(5).edges('|Z').chamfer(1). Every call returns a "
         "new object; obj cannot bind an existing scene node. The part is in the scene at once, so m3d.report() lists its faces "
@@ -2806,6 +3140,7 @@ class Workplane:
         self._typhon_handle = None
         self._т = None                # _ТелоCQ
         self._версия = 0
+        self._целое = False          # результат шага, отдельно от ссылки на родительское тело
         self._пл = _ПлCQ((0, 0, 0), (1, 0, 0), (0, 0, 1))
         self._грань = None            # (запрос грани, смещение по нормали) — плоскость на грани
         self._точки = None            # стек точек в координатах плоскости
@@ -2827,6 +3162,9 @@ class Workplane:
     def _новый(self, **поля):
         w = Workplane(self.milieu)
         w._т = self._т
+        # Только шаг построения или явный выбор тела возвращает деталь.
+        # Перенос метки без смены стека сохраняет выбор.
+        w._целое = self._целое if not поля else False
         w._версия = self._версия
         w._пл = self._пл
         w._грань = self._грань
@@ -2920,7 +3258,7 @@ class Workplane:
                 т.снимки[т.версия] = снимок
                 мир.учёт.сохранить(т, len(снимок[1]))
         т.версия += 1
-        w = self._новый(т=т, версия=т.версия, эскиз=[], цепь=None, построение=[],
+        w = self._новый(т=т, версия=т.версия, целое=True, эскиз=[], цепь=None, построение=[],
                         выбор=None, точки=None)
         return w
 
@@ -3492,7 +3830,7 @@ class Workplane:
     @typhon_visible("Select the solid itself, as CadQuery's solids.")
     def solids(self, selector: str = None) -> "Workplane":
         self.milieu.organism.stress(1)
-        return self._новый(выбор=None)
+        return self._новый(выбор=None, целое=True)
 
     @typhon_visible("Keep the first selected item, as CadQuery's first.")
     def first(self) -> "Workplane":
@@ -3798,7 +4136,7 @@ class Workplane:
                 _поза_из_плоскости(мир, т.узел, пл, p, True)
                 тела.append(т)
         _делать(self.milieu, создать)
-        нов = self._новый(т=тела[0], версия=0, эскиз=[], точки=None, выбор=None)
+        нов = self._новый(т=тела[0], версия=0, целое=True, эскиз=[], точки=None, выбор=None)
         for т in тела[1:]:
             нов = нов._слить(т, "union")
         if combine is not False and self._т is not None and \
@@ -4249,7 +4587,7 @@ class Workplane:
                                                                    else -lo[1])
             _поза_из_плоскости(мир, т.узел, self._пл, (точка[0] + dx, точка[1] + dy), False)
         _делать(self.milieu, создать)
-        нов = self._новый(т=т, версия=0, эскиз=[], точки=None, выбор=None)
+        нов = self._новый(т=т, версия=0, целое=True, эскиз=[], точки=None, выбор=None)
         if combine is True and self._т is not None and (self._т.тело is not None or
                                                          self._т.poly):
             return self._слить_указатель(нов, "union")
@@ -4320,6 +4658,8 @@ class Workplane:
         ф = Shape(self.milieu)
         ф._т = т
         ф._источник = self
+        ф._версия = self._версия
+        ф._целое = тело or self._целое
         в = self._выбор
         if not тело and в is not None and в.элементы and в.что in ("faces", "edges", "vertices"):
             # выбранные грани, рёбра, вершины — их габарит, а не всего тела (как в CadQuery)
@@ -4521,7 +4861,10 @@ class Shape:
     """Форма CadQuery (val()): габарит и экспорт."""
 
     TYPHON_QUALNAME = "cadquery.occ_impl.shapes.Shape"
+    TYPHON_RETURNABLE = staticmethod(_снимок_модели)
     TYPHON_DESCRIPTION = (
+        "publish_result(shape) sends a current whole solid as M3D. For the solid behind a face, "
+        "edge or vertex, call part.findSolid() explicitly. "
         "A CadQuery shape (from .val()): BoundingBox(), Volume(), Area(), measurements() "
         "for both values and their method, Center(), "
         "exportStl(path), isValid().")
@@ -4531,6 +4874,8 @@ class Shape:
         self._typhon_handle = None
         self._т = None
         self._источник = None
+        self._целое = False
+        self._версия = 0
         self._точки = None            # выбранные грани/рёбра: их точки в мире масок
 
     @typhon_visible("The axis-aligned bounding box (xmin…zmax, xlen, ylen, zlen, center).")
@@ -5038,7 +5383,10 @@ class Assembly:
     """cq.Assembly: группа узлов, цвета, положения."""
 
     TYPHON_QUALNAME = "cadquery.assembly.Assembly"
+    TYPHON_RETURNABLE = staticmethod(_снимок_модели)
     TYPHON_DESCRIPTION = (
+        "publish_result(assembly) sends the nonempty assembly subtree with part poses as M3D. "
+        "Add parts first. For external links publish bpy.context.scene. "
         "cadquery.Assembly(name='robot'), .add(part, name='arm', loc=cq.Location((x, y, z)), "
         "color=cq.Color('red')), .save('robot.glb'). Parts keep their face names.")
 
@@ -7544,8 +7892,12 @@ class Object:
         self.milieu.organism.stress(1)
         return "bpy.data.objects[%r]" % self.name
 
+    TYPHON_RETURNABLE = staticmethod(_снимок_модели)
     TYPHON_DESCRIPTION = (
-        "A Blender object: name, type ('MESH', 'LIGHT', 'CAMERA', 'EMPTY', 'FONT'), "
+        "publish_result(obj) sends one live object as M3D with parent frames only. Children are "
+        "excluded. Finish mesh edits and resolve pending modifiers. For external targets "
+        "publish bpy.context.scene. "
+        "A Blender object: name, type ('MESH', 'CURVE', 'LIGHT', 'CAMERA', 'EMPTY', 'FONT'), "
         "location, rotation_euler (radians), scale, dimensions — writable, also by "
         "component: obj.location.z = 1; data (mesh, light or camera data), modifiers, "
         "constraints, active_material, data.materials, parent, select_set(True), "
@@ -8580,7 +8932,7 @@ def _проекция(дерево, у):
     return тип(**_преобразование_проекции(м, тип.dims))
 
 
-def _собрать_материал(milieu, имя):
+def _собрать_материал(milieu, имя, *, запомнить=True):
     с = _bpy(_мир(milieu))
     з = с.материалы.get(имя)
     if з is None:
@@ -8595,19 +8947,18 @@ def _собрать_материал(milieu, имя):
                                   base_color=_лин_цвет(з.diffuse_color), metallic=float(з.metallic),
                                   roughness=float(з.roughness), alpha=з.diffuse_color[3],
                                   alpha_mode=_РЕЖИМ_АЛЬФЫ.get(з.blend_method))
+    else:
+        дерево = з.дерево
+        выход = None
+        for у in дерево.узлы:
+            if у.тип == "ShaderNodeOutputMaterial":
+                выход = у
+        корень = дерево.источник(выход.входы["Surface"]) if выход is not None else None
+        мат = _материал_из_шейдера(дерево, корень.узел if корень is not None else None, имя,
+                                   milieu, з)
+    if запомнить:
         з.собранный = мат
         с.материалы_либы[id(мат)] = з
-        return мат
-    дерево = з.дерево
-    выход = None
-    for у in дерево.узлы:
-        if у.тип == "ShaderNodeOutputMaterial":
-            выход = у
-    корень = дерево.источник(выход.входы["Surface"]) if выход is not None else None
-    мат = _материал_из_шейдера(дерево, корень.узел if корень is not None else None, имя,
-                               milieu, з)
-    з.собранный = мат
-    с.материалы_либы[id(мат)] = з
     return мат
 
 
@@ -9406,6 +9757,8 @@ class _КартинкаBpy:
 
     def картинка(self, milieu):
         if self._картинка is None:
+            if _мир(milieu).съёмка:
+                _отказ("Load each texture with bpy.data.images.load() before publishing.")
             if self.данные is None:
                 self.данные = _прочитать_файл(milieu, self.путь)
             with _процесс(milieu) as h:
@@ -9424,7 +9777,11 @@ class Image:
         self.milieu.organism.stress(1)
         return "bpy.data.images[%r]" % self.name
 
+    TYPHON_RETURNABLE = staticmethod(_снимок_кадра)
     TYPHON_DESCRIPTION = (
+        "publish_result(bpy.data.images['Render Result']) sends the last completed frame as PNG "
+        "without rendering. For a texture, publish its original bytes explicitly. Use "
+        "save_render for other formats. "
         "A Blender image (bpy.data.images.load(path)): name, filepath, size, "
         "colorspace_settings.name ('sRGB' or 'Non-Color' — use Non-Color for normal and "
         "roughness maps); 'Render Result' has save_render(filepath).")
@@ -9528,7 +9885,7 @@ class _МирBpy:
         self.use_nodes = True
 
 
-def _освежить_мир(milieu):
+def _освежить_мир(milieu, сцена=None):
     мир = _мир(milieu)
     с = _bpy(мир)
     if с.мир_сцены is None:
@@ -9539,6 +9896,9 @@ def _освежить_мир(milieu):
     if w.по_умолчанию and not w.use_nodes and tuple(w.color[:3]) == \
             tuple(_блендер.BLENDER_WORLD_COLOR):
         return                    # мир не задан — лайтбокс (как у тула clear_world)
+    if сцена is not None:
+        _применить_мир(сцена, w, not с.рендер.get("film_transparent", False), milieu)
+        return
     _делать(milieu, _применить_мир, мир.сцена, w, not с.рендер.get("film_transparent", False), milieu,
             менять=False)
 
@@ -10822,7 +11182,11 @@ class Scene:
         self.milieu.organism.stress(1)
         return "bpy.data.scenes[%r]" % self.name
 
+    TYPHON_RETURNABLE = staticmethod(_снимок_модели)
     TYPHON_DESCRIPTION = (
+        "print(scene) previews the entire shared M3D scene locally. publish_result(scene) sends "
+        "it to the caller, including objects from every mask. Finish edits first. After "
+        "restore, fetch bpy.context.scene again. "
         "The scene: render, cycles, eevee, view_settings, display.shading, m3d (settings "
         "groups); camera (writable), world (writable), objects (a collection), collection "
         "(objects.link), frame_set(n), use_nodes and node_tree (compositor: Glare, Denoise, "
@@ -10832,6 +11196,7 @@ class Scene:
     def __init__(self, milieu):
         self.milieu = milieu
         self._typhon_handle = None
+        self._исходная = weakref.ref(_мир(milieu).сцена)
 
     def _мир(self):
         return _войти_bpy(self.milieu)
@@ -11299,13 +11664,16 @@ def _цепочка_композитора(с):
     return звенья
 
 
-def _сохранить_композитор(milieu, мир):
+def _сохранить_композитор(milieu, мир, сцена=None):
     с = мир.bpy
     if с is not None and с.рендер["use_nodes"]:
         цепь = _цепочка_композитора(с)
         if any(isinstance(звено, _m.Resample) for звено in цепь):
             _отказ("compositor Scale changes output size; set resolution on the render request to save the scene")
-        _делать(milieu, мир.сцена.set_postprocess, цепь, менять=False)
+        if сцена is None:
+            _делать(milieu, мир.сцена.set_postprocess, цепь, менять=False)
+        else:
+            сцена.set_postprocess(цепь)
 
 
 def _рендер_bpy(milieu, путь=None):
@@ -11355,10 +11723,17 @@ def _рендер_bpy(milieu, путь=None):
                               if рендерер in ("pathtrace", "raytrace", "progressive") else None,
                               seconds, passes, seed=seed, use_scene_exposure=р["engine"] != "BLENDER_WORKBENCH",
                               use_scene_postprocess=False if р["use_nodes"] else None)
-    с.последний_кадр = кадр
-    rr = с.картинки.get("Render Result") or _КартинкаBpy("Render Result")
-    rr.кадр = кадр
-    с.картинки["Render Result"] = rr
+    # Загруженная текстура может иметь то же имя. Сохранить её запись и все
+    # ссылки на неё. Повторный рендер обновляет только настоящий буфер кадра.
+    имя = "Render Result"
+    rr = с.картинки.get(имя)
+    if rr is None or rr.кадр is None:
+        if rr is not None:
+            milieu.organism.stress(1 + len(с.картинки))
+            rr.имя = _уникальное(с.картинки, имя)
+            с.картинки[rr.имя] = rr
+        rr = с.картинки[имя] = _КартинкаBpy(имя)
+    с.последний_кадр = rr.кадр = кадр
     if путь is not None:
         _сохранить_кадр(milieu, кадр, путь, _формат_файла(р))
     if р["use_freestyle"] and путь is not None:
@@ -13273,7 +13648,10 @@ class Trimesh:
 
     TYPHON_QUALNAME = "trimesh.base.Trimesh"
 
+    TYPHON_RETURNABLE = staticmethod(_снимок_модели)
     TYPHON_DESCRIPTION = (
+        "publish_result(mesh) sends a live mesh as M3D, retaining CAD where present. Publish "
+        "before a Boolean or keep mesh.copy(). Use export for exchange formats. "
         "A triangle mesh (trimesh.Trimesh): vertices, faces, face_normals, bounds, extents, "
         "centroid, apply_translation / apply_scale / apply_transform, union / difference / "
         "intersection, export(path) or export(file_type='stl') → bytes, visual.face_colors, "
@@ -14031,7 +14409,10 @@ class RayMeshIntersector:
 class TrimeshScene:
     """trimesh.Scene."""
 
+    TYPHON_RETURNABLE = staticmethod(_снимок_модели)
     TYPHON_DESCRIPTION = (
+        "publish_result(group) sends exactly its live geometry as M3D. Use add_geometry first "
+        "and mesh.copy() for separate instances. Rebuild the group after removing a member. "
         "A scene of meshes (trimesh.Scene): add_geometry(mesh, node_name=, transform=), "
         "geometry (dict name → mesh), dump(concatenate=True), bounds, extents, export(path), "
         "save_image(resolution=(640, 480)) → PNG bytes (no screen needed), show() refuses.")
@@ -14645,20 +15026,30 @@ _МОДУЛИ_PYTHON = {
     "m3d": "m3d", "cadquery": "cadquery", "bpy": "bpy", "bmesh": "bmesh",
     "mathutils": "mathutils", "trimesh": "trimesh",
 }
+_ВЫДАЧА_CQ = (
+    " publish_result(part) sends M3D for one current solid or a nonempty assembly with its children. "
+    "Finish a sketch first. Call selection.findSolid() only for the whole parent. Publish before editing.")
+_ВЫДАЧА_BPY = (
+    " publish_result(bpy.context.scene) sends all masks as M3D. A live object includes parent frames only. "
+    "Finish mesh edits first. For external links use the whole scene. After a successful render "
+    "publish_result(bpy.data.images['Render Result']) sends PNG without rendering again.")
+_ВЫДАЧА_ТМ = (
+    " publish_result(mesh) sends a live mesh as M3D. A trimesh.Scene sends exactly its geometry. "
+    "Add meshes first and keep a mesh.copy() before consuming an operand.")
+
 _ГРУППЫ = [
-    Group("cq_view", "LOOK at a CadQuery part: render it from any side or with any renderer "
-                     "(m3d.render), line drawing, sizes, load or save files"),
-    Group("cq_edit", "BUILD or CHANGE a part with CadQuery: Workplane sketches, extrude, "
-                     "holes, chamfers, booleans, selectors, export — everything cq"),
+    Group("cq_view", "LOOK at a CadQuery part: m3d.render, line drawings, sizes, load or save files." + _ВЫДАЧА_CQ),
+    Group("cq_edit", "BUILD or CHANGE a part with CadQuery: sketches, extrude, holes, chamfers, "
+                     "booleans, selectors, export." + _ВЫДАЧА_CQ),
     Group("bpy_view", "LOOK at a Blender scene: open a file, place the camera and lights, "
-                      "pick the engine and resolution, render to an image"),
+                      "pick the engine and resolution, render to an image." + _ВЫДАЧА_BPY),
     Group("bpy_edit", "BUILD or CHANGE a Blender scene with bpy: objects, meshes, modifiers, "
                       "materials and nodes, edit mode, bmesh, mathutils, lights, camera, "
-                      "render, export — everything bpy"),
+                      "render, export." + _ВЫДАЧА_BPY),
     Group("trimesh_view", "LOOK at a mesh with trimesh: load it, sizes and bounds, move it, "
-                          "save_image, render with m3d, export"),
+                          "save_image, render with m3d, export." + _ВЫДАЧА_ТМ),
     Group("trimesh_edit", "BUILD or CHANGE meshes with trimesh: primitives, booleans, "
-                          "transforms, colours, repair, rays — everything trimesh"),
+                          "transforms, colours, repair, rays." + _ВЫДАЧА_ТМ),
     Group("check", "More on the mechanical check: check_findings, check_settings, surfaces"),
     Group("files", "Files for any mask: m3d.save / load, export, import_file, formats"),
     Group("settings", "Every render setting by name: scene.render.*, scene.cycles.*, "
@@ -14793,7 +15184,8 @@ _разложить_по_разделам(_ТИПЫ)
         "3D modelling, materials and rendering: CadQuery (`import cadquery as cq`), Blender "
         "4.2 bpy with bmesh and mathutils (`import bpy`), and trimesh (`import trimesh`). "
         "All of them work on ONE scene: a part made with cadquery can be lit and rendered "
-        "with bpy. Additionally available: m3d — the agent loop: after every action "
+        "with bpy. print(scene) previews locally. publish_result(bpy.context.scene) sends M3D "
+        "to the caller. Pass each object directly. m3d — the agent loop: after every action "
         "m3d.report() tells which faces were born, gone or changed, m3d.check() finds "
         "mechanical problems and m3d.views() draws every face in its own colour with its "
         "name on it from 9 sides. Each library has two areas: *_view to only LOOK (open, "

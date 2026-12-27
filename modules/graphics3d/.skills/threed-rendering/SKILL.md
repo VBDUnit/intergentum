@@ -744,8 +744,11 @@ import bpy
 m3d.load(attachments[0]["path"], replace=True)
 scene = bpy.context.scene
 scene.camera = bpy.data.objects["Cam"]
-m3d.save(feed_attachments_dir + "/render-ready.m3d")
+publish_result(scene)
 ```
+
+`publish_result(scene)` sends the shared M3D scene. If a script has already rendered the requested frame successfully,
+`publish_result(scene, bpy.data.images["Render Result"])` sends M3D and PNG together. Publication never starts a render.
 
 **Separate tools.** Use `get_viewport_screenshot` from `threed-looking` on the saved revision and camera, with `markup="false"`, `hardware="true"` and the final aspect. Then call `render_scene(scene="<new scene attachment ID>", camera="Cam", engine="CYCLES", resolution_x="960", resolution_y="540", samples="4")`. Follow progress and inspect the delivered PNG.
 
