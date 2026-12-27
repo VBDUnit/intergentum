@@ -461,7 +461,7 @@ def _kit_отказ():
 
 
 def _вызвать_и_проверить(serotonin, имя_типа, имя_члена, неоплачиваемый, вызов, *,
-                         keep_refusal=False, check_refusal_payment=False):
+                         keep_refusal=False, check_refusal_payment=False, level=0):
     """Замерить, вызвать, проверить оплату. Для снимков проверяем и штатный отказ.
 
     ⚠ **Факт неоплаты не затирает исходное исключение фасада.** Если метод упал, наверх
@@ -470,9 +470,12 @@ def _вызвать_и_проверить(serotonin, имя_типа, имя_ч�
     аварии пропускаем. Остановка защиты всегда имеет приоритет.
     """
     serotonin.check_running()
+    from ..nested import FacadeCall
+    serotonin.stress(1)  # Account for the call frame before observing the facade.
+    call = FacadeCall(level)
     было = serotonin.remaining
     try:
-        результат = вызов()
+        результат = call.invoke(serotonin, вызов)
     except TyphonError as error:
         serotonin.check_running()
         if error.guest_type is None:
@@ -483,7 +486,7 @@ def _вызвать_и_проверить(serotonin, имя_типа, имя_ч�
         if check_refusal_payment:
             # Экспортёр может отказать штатно, но проверка состояния тоже стоит работы.
             # Сбой реализации или остановка защиты выше всегда сохраняют свою причину.
-            _платёж_или_остановка(serotonin, было, имя_типа, имя_члена, неоплачиваемый)
+            _платёж_или_остановка(serotonin, было - call.nested_cost, имя_типа, имя_члена, неоплачиваемый)
             serotonin.stress(max(1, len(отказ.message)))
         if keep_refusal:
             raise
@@ -516,7 +519,9 @@ def _вызвать_и_проверить(serotonin, имя_типа, имя_ч�
         serotonin.mark_terminal(error)
         raise error
     serotonin.check_running()
-    _платёж_или_остановка(serotonin, было, имя_типа, имя_члена, неоплачиваемый)
+    # The observer excludes work performed on behalf of this method by
+    # Milieu.eval/exec. The real meter is never refunded or charged twice here.
+    _платёж_или_остановка(serotonin, было - call.nested_cost, имя_типа, имя_члена, неоплачиваемый)
     return результат
 
 

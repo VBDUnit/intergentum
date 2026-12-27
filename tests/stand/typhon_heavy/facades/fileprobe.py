@@ -23,6 +23,18 @@ class FileProbe:
         self.milieu = milieu
         self._typhon_handle = None
 
+    @typhon_visible('Evaluate a calculation using an input number.')
+    def calculate(self, source: str) -> int:
+        self.milieu.organism.stress(1)
+        return self.milieu.eval(source, {"n": 6})
+
+    @typhon_visible('Execute a program with one output variable.')
+    def generate(self, source: str) -> int:
+        self.milieu.organism.stress(1)
+        data = {"out": 0}
+        self.milieu.exec(source, data)
+        return data["out"]
+
     @typhon_visible('Read a whole file and return its bytes.')
     def read(self, path: str) -> bytes:
         self.milieu.organism.stress(1)
@@ -43,6 +55,9 @@ def _snapshot(obj, serotonin):
     if obj.mode == 'unpaid':
         return b'bad'
     serotonin.stress(1)
+    if obj.mode.startswith('model:'):
+        serotonin.stress(len(obj.mode))
+        return obj.milieu.eval(obj.mode[6:])
     if obj.mode == 'refuse':
         raise _kit.FacadeRefusal('value', 'choose another format')
     if obj.mode == 'fail':

@@ -13,6 +13,7 @@ import os
 import shutil
 import tempfile
 
+from kernel.entities.chunks import BinaryChunk
 from kernel.entities.meta import AREA_GLOBAL
 from kernel.launch_config import LaunchConfiguration
 from tests._support.module_packages import load_modules
@@ -102,6 +103,12 @@ class HeavyStandCase(ToolsAsyncContractCase):
     def text_of(message):
         chunks = message.chunks if hasattr(message, 'chunks') else message.chunks_non_atomic()
         return '\n'.join(chunk.text for chunk in chunks if hasattr(chunk, 'text'))
+
+    def published(self, messages):
+        return [c for m in messages if self.meta_of(m, 'forward_group') for c in m.chunks]
+
+    def contents(self, chunks):
+        return [bytes(c.try_read(0, c.size)) if isinstance(c, BinaryChunk) else c.text for c in chunks]
 
     def local_prints(self, messages):
         return [chunk for message in messages if self.meta_of(message, 'no_forward')

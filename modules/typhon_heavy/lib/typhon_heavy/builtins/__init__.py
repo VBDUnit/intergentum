@@ -237,7 +237,26 @@ def _b_str(ev, args, kwargs):
     return render.to_text(ev.serotonin, args[0])
 
 
+def _write_output(ev, write, args, kwargs):
+    # Arguments have finished evaluating. Do not overwrite an in-flight
+    # channel, header or part, even if a snapshot runs another model.
+    ev.serotonin.stress(1)
+    if ev._writing_output:
+        raise _errors.TyphonError(_errors.ErrorKind.VALUE,
+                                  "Cannot start another output while preparing this message.",
+                                  guest_type="RuntimeError")
+    ev._writing_output = True
+    try:
+        return write(ev, args, kwargs)
+    finally:
+        ev._writing_output = False
+
+
 def _b_print(ev, args, kwargs):
+    return _write_output(ev, _print, args, kwargs)
+
+
+def _print(ev, args, kwargs):
     """`print` — наблюдение за долгой работой, а не отладка.
 
     ⚠ Печатает ТОЧЕЧНО, а не всё подряд: цена накопительная, и вывод в цикле на десять тысяч
@@ -277,7 +296,10 @@ def _b_print(ev, args, kwargs):
 
 
 def _b_publish_result(ev, args, kwargs):
-    ev.serotonin.stress(1)
+    return _write_output(ev, _publish_result, args, kwargs)
+
+
+def _publish_result(ev, args, kwargs):
     if ev.output_parts is None:
         raise _errors.TyphonError(_errors.ErrorKind.VALUE,
                                   "publish_result() is unavailable in this run", None,
@@ -999,41 +1021,31 @@ def _b_exit(ev, args, kwargs):
     raise _Exit(args[0] if args else None)
 
 
-def _run_nested(ev, code, name):
+def _run_nested(ev, code, name, *, model=False):
     if not isinstance(code, str):
         _type_err("%s() arg 1 must be a string" % name)
     try:
         module = parse(ev.serotonin, tokenize(ev.serotonin, code),
-                       allow_del=ev.allow_del)    # стресс за каждый символ кода — в лексере/парсере
+                       allow_del=ev.allow_del, cost_base=ev.depth if ev.in_model else 0)
     except TyphonError as ошибка:
         # ⚠ Строка ошибки разбора здесь — строка АРГУМЕНТА, а не скрипта: «line 1:» при
         # `eval` на пятой строке скрипта уводит искать не там. Называем, чья это строка, а
         # строку скрипта поставит инструкция с вызовом.
-        if ошибка.position is None:
+        if model or ошибка.position is None:
             raise
         message = "in the code passed to %s(), %s" % (name, ошибка.message)
         raise TyphonError(ошибка.kind, message,
                           None, mismatch=ошибка.mismatch, debug=ошибка.debug,
                           guest_type=ошибка.guest_type)
-    # ⚠ Функции из вложенного кода кладутся в ТУ ЖЕ таблицу, что и объявленные в скрипте.
-    #
-    # Без этого `exec("def f(): ...")` разбирался, исполнялся — и функция исчезала: `_exec`
-    # для `FuncDef` пустышка, потому что таблица заполняется ДО прохода по операторам.
-    # Снаружи это выглядело как «функция f не определена» сразу после её объявления.
-    #
-    # Таблица одна на прогон, а не на вызов: вложенных функций в языке нет, и класть их
-    # некуда больше. Заодно это делает `exec` внутри функции способом объявить подпрограмму —
-    # странным, но работающим, и запрещать его отдельно незачем.
-    result = None
-    ev._вложенный_код += 1                              # строки вложенного кода — не строки скрипта
+    if model:
+        # A model owns its tables and source locations. Inline eval/exec
+        # deliberately share those of their enclosing program.
+        return ev._execute_module(module)
+    ev._вложенный_код += 1
     try:
-        ev._собрать_функции(module.body)                # под счётчиком: так функции помечаются вложенными
-        for stmt in module.body:                        # то же серотонин, те же имена, та же глубина
-            value = ev._exec(stmt)
-            result = value if isinstance(stmt, ast.ExprStmt) else None
+        return ev._execute_module(module)
     finally:
         ev._вложенный_код -= 1
-    return result
 
 
 def _b_eval(ev, args, kwargs):

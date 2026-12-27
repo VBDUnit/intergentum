@@ -203,14 +203,14 @@ _SIMPLE_ESCAPES = {
 }
 
 
-def parse(serotonin, tokens, allow_del=False):
+def parse(serotonin, tokens, allow_del=False, *, cost_base=0):
     """Разобрать список токенов в дерево (Module). При запредельной вложенности — чистая ошибка.
 
     `allow_del` (0.10.0) — флаг запуска: с ним `del` разбирается в `ast.Delete`, без него —
     прежний отказ, побайтно как в 0.9.x. По умолчанию ВЫКЛЮЧЕН именно здесь: разбор не знает
     параметров прогона, и вызывающий, забывший флаг, получит старое поведение, а не новое.
     """
-    p = _Parser(serotonin, tokens)
+    p = _Parser(serotonin, tokens, cost_base)
     p._allow_del = allow_del
     try:
         return p.parse_module()
@@ -223,7 +223,8 @@ def parse(serotonin, tokens, allow_del=False):
 
 class _Parser:
 
-    def __init__(self, serotonin, tokens):
+    def __init__(self, serotonin, tokens, cost_base=0):
+        self.cost_base = cost_base  # Cost only. Module-level def still sees depth zero.
         self.serotonin = serotonin
         self.toks = tokens
         self.i = 0
@@ -876,7 +877,7 @@ class _Parser:
     def _parse_suite(self):
         """Тело блока: либо INDENT…DEDENT, либо простые инструкции на той же строке после ':'."""
         self.depth += 1
-        self.serotonin.stress(depth_cost(self.depth))     # экспонента за глубину блоков
+        self.serotonin.stress(depth_cost(self.cost_base + self.depth))     # экспонента за глубину блоков
         try:
             if self._at_type(Tok.NEWLINE):
                 self._advance()
@@ -958,7 +959,7 @@ class _Parser:
 
     def parse_expr(self, min_bp=0):
         self.depth += 1
-        self.serotonin.stress(depth_cost(self.depth))     # экспонента за глубину выражений
+        self.serotonin.stress(depth_cost(self.cost_base + self.depth))     # экспонента за глубину выражений
         try:
             left = self._parse_prefix()
             while True:
@@ -1557,7 +1558,7 @@ class _Parser:
                     parts.append("".join(buf)); buf = []
                 self.depth += 1
                 try:
-                    self.serotonin.stress(depth_cost(self.depth))
+                    self.serotonin.stress(depth_cost(self.cost_base + self.depth))
                     field_parts, i = self._parse_fstring_field(template, i + 1, pos, position_at)
                 finally:
                     self.depth -= 1
@@ -1581,7 +1582,7 @@ class _Parser:
         self.serotonin.stress(len(raw))
         leading = len(raw) - len(raw.lstrip())
         sub_tokens = tokenize(self.serotonin, text, origin=position_at(start + leading))
-        sub = _Parser(self.serotonin, sub_tokens)
+        sub = _Parser(self.serotonin, sub_tokens, self.cost_base)
         sub.depth = self.depth                       # глубину продолжаем, не обнуляем
         sub._allow_del = self._allow_del             # и флаг `del` — тот же
         return sub.parse_single_expression()

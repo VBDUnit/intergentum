@@ -181,6 +181,20 @@ class TyphonError(Exception):
         # формат «[kind] message (line N, col M)» печатал позицию дважды. Как у TyphonLight.
         return self.message
 
+    def in_model(self, write_back):
+        """Keep the original guest value. Leave position for the caller's source."""
+        label = "model execution" if write_back else "model evaluation"
+        method = "exec" if write_back else "eval"
+        at = ""
+        text = self.message
+        if self.position is not None:
+            at = " at line %d, column %d" % (self.position.line, self.position.column)
+            text = text.removeprefix("line %d: " % self.position.line)
+        self.debug = "Milieu.%s%s: %s" % (method, at, self.debug)
+        self.message = "%s%s: %s" % (label, at, text)
+        self.position = None
+        self.args = (self._format(),)
+
     def приписать_позицию(self, position):
         """Поставить позицию ошибке, родившейся без неё, — тем же «line N:» впереди текста.
 

@@ -17,6 +17,8 @@
 «ничего». Точки входа: `evaluate(serotonin, дерево)` и `run_source(serotonin, исходник)`.
 """
 
+from contextlib import contextmanager
+
 from .lang import ast_nodes as ast
 from .lang import tokenize, parse
 from .serotonin import Serotonin
@@ -55,7 +57,7 @@ class _Continue(Exception):
 
 # Сигнал завершения программы (exit/quit): циклами НЕ ловится, доходит до run, который отдаёт его
 # значение как результат прогона. Это же закрывает идею «return на верхнем уровне».
-class _Exit(Exception):
+class _Exit(BaseException):
     def __init__(self, value):
         self.value = value
 
@@ -237,19 +239,29 @@ def _имя_не_найдено(имя, позиция):
     raise TyphonError(ErrorKind.NAME, "name %r is not defined" % имя, позиция, guest_type="NameError")
 
 
+def _program_state(names, input_names, *, model=False):
+    """Only these fields travel together across a model boundary.
+
+    The keys are fixed interpreter fields. Guest names are always inside
+    the names table. Ordinary eval/exec share the current program state.
+    """
+    return dict(
+        names=names if names is not None else {},
+        input_reads={n: 0 for n in (input_names or ())},
+        functions={}, _function_defaults={},
+        _frame=None, _globals=None, _присваиваемые=frozenset(),
+        _active_exceptions=[], _прозвища={},
+        _вложенный_код=0, _функции_вложенного_кода=set(),
+        _model_imports=set() if model else None,
+    )
+
+
 class Evaluator:
     def __init__(self, serotonin, names=None, input_names=None, registry=None,
                  type_registry=None, milieu=None, allowed_types=None):
         self.serotonin = serotonin
-        self.names = names if names is not None else {}   # пространство имён: имя → значение
-                                                          # (входы 5.7 кладутся сюда заранее)
-        # Аудит доступа: счётчик чтений ИМЕНИ каждой входной переменной. Все входы заведены на 0,
-        # поэтому непрочитанный вход видно в результате как 0. Считаются обращения к имени (см. _name);
-        # это не глубина использования данных, а факт обращения. 0 == к данным не прикасались.
-        self.input_reads = {n: 0 for n in (input_names or ())}
+        vars(self).update(_program_state(names, input_names))
         self.depth = 0           # живая глубина обхода (для экспоненты стресса)
-        self._вложенный_код = 0  # глубина `exec`/`eval`: их строки не ставят ошибке позицию
-        self._функции_вложенного_кода = set()   # объявленные в `exec`: их тело — тоже не строки скрипта
         self._id_map = {}        # пер-прогонная карта для id(): тождество объекта → стабильный номер
         self._id_next = 1
         # Реестр экземпляров: скрытая таблица «номер → живой объект», ОДНА НА ПРОГОН.
@@ -284,25 +296,6 @@ class Evaluator:
         # шесть сигнатур, и забытая ветка означала бы дыру.
         if allowed_types is not None:
             self.registry.allowed_types = allowed_types
-        # ⚠ Таблица функций ОДНА на прогон, заполняется ДО исполнения (см. `run`).
-        #
-        # Почему до: скрипт вида «вызов, ниже объявление» обязан работать — имя разрешается
-        # не в момент, когда строка `def` выполнилась. Это снимает класс ошибок «объявил
-        # внизу, позвал вверху», а модели так писать естественно.
-        #
-        # Почему одна: функции только нулевого уровня, вложенных не бывает. Поэтому и
-        # `exec("def f(): ...")` изнутри функции кладёт `f` сюда же.
-        self.functions = {}
-        self._active_exceptions = []
-        self._function_defaults = {}  # только текущий прогон, не изменяем AST
-        # Кадр вызова: словарь локальных имён либо None на верхнем уровне. Стека не заводим —
-        # хватает текущего кадра: при вызове прежний держится в локальной переменной и
-        # восстанавливается в `finally`.
-        self._frame = None
-        # Имена, объявленные `global` в текущем кадре.
-        self._globals = None
-        # Имена, которым тело текущей функции присваивает. Считаются один раз при входе.
-        self._присваиваемые = frozenset()
         # ⚠ Вывод скрипта: и ТЕЧЁТ по ходу, и КОПИТСЯ для результата.
         #
         # Течёт — ради того, зачем print и заведён: увидеть, что скрипт жив, пока он работает.
@@ -321,9 +314,7 @@ class Evaluator:
         self.script_fs = None
         # Optional ordered output supplied by the host for this run only.
         self.output_parts = None
-        # Прозвища `import` (`from math import sqrt`, `import math as m`): имя → (модуль, член
-        # или None). Живут прогон, наружу не уезжают.
-        self._прозвища = {}
+        self._writing_output = False
         # ⚠ 0.11.1: строки «note: import is not needed here» больше нет. Модель написала
         # правильный `import` — заметка её сбивала.
         # Объекты, созданные хозяином на прогон, по имени типа (для модулей фасадов).
@@ -365,13 +356,8 @@ class Evaluator:
     def run(self, module):
         """Выполнить модуль. Результат — значение последней инструкции верхнего уровня, если
         она выражение; иначе «ничего» (None)."""
-        # ⚠ Функции собираются ДО исполнения — отложенное разрешение имён.
-        self._собрать_функции(module.body)
-        result = None
         try:
-            for stmt in module.body:
-                value = self._exec(stmt)
-                result = value if isinstance(stmt, ast.ExprStmt) else None
+            return self._execute_module(module)
         except _Exit as e:
             return e.value                       # exit(value) — досрочный результат
         except (_Break, _Continue):
@@ -379,6 +365,29 @@ class Evaluator:
         return result
 
     # ───────── выполнение инструкций (5.4) ─────────
+
+    def _execute_module(self, module):
+        """One execution path. Only run() consumes the program exit."""
+        self._собрать_функции(module.body)
+        result = None
+        for stmt in module.body:
+            value = self._exec(stmt)
+            result = value if isinstance(stmt, ast.ExprStmt) else None
+        return result
+
+    @property
+    def in_model(self):
+        return self._model_imports is not None
+
+    @contextmanager
+    def _model_scope(self, names):
+        state = _program_state(names, names, model=True)
+        previous = {field: vars(self)[field] for field in state}
+        vars(self).update(state)
+        try:
+            yield
+        finally:
+            vars(self).update(previous)
 
     def _exec(self, stmt, iteration=0):
         # стресс и глубина — как у выражений (одна общая «крутилка»). Тело цикла каждый проход
@@ -669,6 +678,8 @@ class Evaluator:
             if self._frame is not None and target.id not in self._globals:
                 self._frame[target.id] = value
                 return
+            if self.in_model:
+                self._model_imports.discard(target.id)
             self.names[target.id] = value
             return
         if isinstance(target, ast.Subscript):
@@ -984,6 +995,8 @@ class Evaluator:
             self.serotonin.stress(1)
             try:
                 close()
+            except _Exit as control:
+                pending = control
             except TyphonError as error:
                 self._ordinary(error)
                 if isinstance(pending, TyphonError) and error is not pending:
@@ -1031,6 +1044,8 @@ class Evaluator:
         модули = self._модули_прогона()
         for полное, прозвище in node.names:
             значение = _импорт.найти_модуль(self, модули, полное, node.pos)
+            if self.in_model:
+                self._model_imports.add(прозвище or полное.split(".", 1)[0])
             if прозвище is not None:
                 self._связать_имя(прозвище, значение)
                 continue
@@ -1067,6 +1082,8 @@ class Evaluator:
         for имя, прозвище in node.names:
             вид, что = _импорт.член_модуля(self, модуль, node.module, имя, node.pos)
             куда = прозвище if прозвище is not None else имя
+            if self.in_model:
+                self._model_imports.add(куда)
             if вид == "функция":
                 self._прозвища[куда] = (модуль, имя)
                 # Переменная с тем же именем выиграла бы у прозвища (порядок в `_name`):
@@ -1148,9 +1165,13 @@ class Evaluator:
             self._function_defaults.pop(имя, None)
             return
         if имя in self.names:
+            if self.in_model:
+                self._model_imports.discard(имя)
             del self.names[имя]
             return
         if имя in self._прозвища:                                 # `from math import sqrt`
+            if self.in_model:
+                self._model_imports.discard(имя)
             del self._прозвища[имя]
             return
         _имя_не_найдено(имя, узел.pos)
@@ -1391,6 +1412,8 @@ class Evaluator:
     def _namedexpr(self, node):
         # морж target := value ; target — Name. Пишем в пространство имён, возвращаем значение.
         value = self.eval_node(node.value)
+        if self.in_model:
+            self._model_imports.discard(node.target.id)
         self.names[node.target.id] = value
         return value
 
@@ -1627,9 +1650,15 @@ class Evaluator:
         for gen in generators:
             self._collect_target_names(gen.target, names)
         saved = {n: self.names[n] for n in names if n in self.names}
+        # A temporary loop target also shadows the *kind* of a model output.
+        if self.in_model:
+            self.serotonin.stress(len(names))
+            saved_imports = names.intersection(self._model_imports)
         try:
             self._comp_loop(generators, 0, emit)
         finally:
+            if self.in_model:
+                self._model_imports.update(saved_imports)
             for n in names:
                 if n in saved:
                     self.names[n] = saved[n]
@@ -2020,13 +2049,8 @@ def __run_internal(source, serotonin, inputs=None, creates=None, options=None,
         # точка входа.
         ev.registry.set_run_salt(source)
         module = parse(serotonin, tokenize(serotonin, source), allow_del=ev.allow_del)
-        value = ev.run(module)
-        serotonin.check_running()
-        # ⚠ Реестр экземпляров передаётся ЯВНО: в языке объект пакета представлен ХЭНДЛОМ, а
-        # не самим объектом, и без реестра развернуть его не во что. Первая версия проверяла
-        # `isinstance(value, TyphonCustomType)` и не срабатывала никогда — хэндл этим типом
-        # не является.
-        value = convert.program_value(milieu.organism, value, ev.registry)
+        from . import nested
+        value = nested.run_program(ev, module)
         return RunResult(True, value, serotonin.remaining, None, ev.input_reads,
                          milieu.trace_messages(), _журнал_фс(milieu), ev.output)
     except RecursionError:

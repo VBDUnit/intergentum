@@ -3,17 +3,10 @@
 """Реальные рабочие процессы Heavy, включая границу вызова экспортёра."""
 import importlib
 
-from kernel.entities.chunks import BinaryChunk
 from tests.stand.typhon_heavy._support import HeavyStandCase
 
 
 class OutputPartsTest(HeavyStandCase):
-    def published(self, messages):
-        return [c for m in messages if self.meta_of(m, 'forward_group') for c in m.chunks]
-
-    def contents(self, chunks):
-        return [bytes(c.try_read(0, c.size)) if isinstance(c, BinaryChunk) else c.text for c in chunks]
-
     async def test_declared_export_and_guest_tuple_are_different(self):
         await self.catalog_ready()
         script = '''print("preview", stamp, sep=":", end="")

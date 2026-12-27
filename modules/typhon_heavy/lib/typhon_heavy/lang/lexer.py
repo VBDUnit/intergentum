@@ -29,6 +29,7 @@ from ..values.DANGER_parse_numbers import parse_int_digits, parse_float_text
 # Порог гейта по длине идентификатора, подобран по типичным объёмам с запасом: типично 3-15
 # символов, сгенерированное имя — до ~200. Порог 12 бит (4096) выше любого честного имени.
 _ИМЯ_БИТ = 12
+SOURCE_BITS = 25  # Input scan and model workspace use the same size gate.
 
 _DIGITS = "0123456789"
 
@@ -53,6 +54,24 @@ _SIMPLE_ESCAPES = {
 }
 
 
+def _name_start(c):
+    return c.isalpha() or c == "_"
+
+
+def _name_char(c):
+    return c.isalnum() or c == "_"
+
+
+def valid_variable_name(serotonin, text):
+    """The same alphabet and reserved words as a guest variable token."""
+    serotonin.stress(1)
+    if type(text) is not str or not text:
+        return False
+    serotonin.stress_magnitude(len(text), _ИМЯ_БИТ)
+    serotonin.stress(len(text))
+    return _name_start(text[0]) and text not in KEYWORDS and all(_name_char(c) for c in text)
+
+
 def tokenize(serotonin, source, *, origin=None):
     """Разобрать исходный текст в список токенов. Стресс за каждый символ и токен."""
     return _Lexer(serotonin, source, origin).run()
@@ -66,7 +85,7 @@ class _Lexer:
         self.serotonin = serotonin
         # универсальные переводы строк: \r\n и одиночный \r -> \n (важно для Windows-исходников)
         serotonin.stress(1)
-        serotonin.stress_magnitude(len(source), 25)
+        serotonin.stress_magnitude(len(source), SOURCE_BITS)
         serotonin.stress(len(source))  # normalization scans the input before tokenization
         self.s = source.replace("\r\n", "\n").replace("\r", "\n")
         self.n = len(self.s)
@@ -192,7 +211,7 @@ class _Lexer:
     def _read_token(self):
         start = self._pos()
         c = self._peek()
-        if c.isalpha() or c == "_":
+        if _name_start(c):
             self._read_name_or_string(start)
         elif c in "'\"":
             self._read_string(False, False, False, start)
@@ -205,7 +224,7 @@ class _Lexer:
         chars = []
         while True:
             c = self._peek()
-            if c.isalnum() or c == "_":
+            if _name_char(c):
                 chars.append(self._advance())
             else:
                 break

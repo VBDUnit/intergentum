@@ -35,7 +35,7 @@ def _export(ev, value, number):
         return value, None, "bin"
     if handles.is_handle(value):
         try:
-            result = convert.snapshot(s, value, ev.registry, for_output=True)
+            result = convert.snapshot(s, value, ev.registry, for_output=True, level=ev.depth)
         except calls._kit_отказ() as refusal:
             return "[Export error (argument %d, %s): %s]" % (number, value._видимое, refusal.message)
         if result is not convert.NO_SNAPSHOT:

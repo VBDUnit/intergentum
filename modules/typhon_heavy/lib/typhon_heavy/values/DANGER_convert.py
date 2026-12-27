@@ -11,8 +11,8 @@ Decimal, строка, байты, логическое, «ничего», сп�
 не по подклассу), чтобы нельзя было протащить подкласс list/int со своим поведением.
 
 to_typhon — вход: рекурсивно проверяет и ПЕРЕСОБИРАЕТ структуру (отвязывая от внешних
-ссылок), списывая стресс за каждый узел (экспонента по глубине). Цикл во входных данных не
-виснет — стресс по кругу исчерпывает серотонин.
+ссылок), списывая стресс за каждый узел (экспонента по глубине). Общие ссылки и циклы сохраняются,
+включая обратные ссылки на кортеж через список или значение словаря.
 
 from_typhon — выход: пересобирает НАШИ значения в нативные питоновские, сохраняя ссылочную
 топологию (общий объект остаётся общим, циклы конечны — память по id, зеркально to_typhon), и
@@ -23,6 +23,7 @@ from_typhon — выход: пересобирает НАШИ значения �
 import decimal                                          # только для маршалинга выхода Dec -> Decimal
 
 from .DANGER_decimal import Dec
+from .DANGER_index import pay_for_array
 
 from . import DANGER_ops as ops
 from . import DANGER_dictionary as ddict
@@ -49,6 +50,56 @@ def _reject(obj):
     raise TyphonError(
         ErrorKind.TYPE,
         "unsupported type", debug="значение неподдерживаемого типа не допускается на границе языка")
+
+
+class _PendingTuple:
+    """A tuple can point back to itself through a mutable container.
+
+    Register it before visiting its children. Only unfinished tuple references
+    need fixups. Waiting tuples form a DAG because a real cycle must include a
+    mutable object. Keep the usual traversal order, including snapshot calls.
+    """
+    __slots__ = ("key", "items", "missing", "links")
+
+    def __init__(self, serotonin, memo, key, size):
+        pay_for_array(serotonin, size)
+        self.key = key
+        self.items = [None] * size
+        self.missing = 0
+        self.links = []
+        memo[key] = self
+
+    def finish(self, serotonin, memo):
+        serotonin.stress(1)
+        if self.missing:
+            return self
+        ready = [self]
+        while ready:
+            serotonin.stress(1)
+            node = ready.pop()
+            pay_for_array(serotonin, len(node.items))
+            result = memo[node.key] = tuple(node.items)
+            for target, slot in node.links:
+                serotonin.stress(1)
+                if type(target) is _PendingTuple:
+                    target.items[slot] = result
+                    target.missing -= 1
+                    if not target.missing:
+                        ready.append(target)
+                else:
+                    target[slot] = result
+        return memo[self.key]
+
+
+def _slot(serotonin, value, target, slot):
+    """Reserve the position now so a deferred value keeps its insertion order."""
+    if type(value) is _PendingTuple:
+        serotonin.stress(1)
+        value.links.append((target, slot))
+        if type(target) is _PendingTuple:
+            target.missing += 1
+        return None
+    return value
 
 
 def to_typhon(serotonin, native, level=0, memo=None):
@@ -129,7 +180,8 @@ def to_typhon(serotonin, native, level=0, memo=None):
         clone = []
         memo[key] = clone                              # в память ДО наполнения — ловит цикл
         for x in native:
-            clone.append(to_typhon(serotonin, x, deeper, memo))
+            item = to_typhon(serotonin, x, deeper, memo)
+            clone.append(_slot(serotonin, item, clone, len(clone)))
         return clone
     if t is dict:
         clone = ddict.new(serotonin)
@@ -137,7 +189,8 @@ def to_typhon(serotonin, native, level=0, memo=None):
         for k, v in native.items():
             ck = to_typhon(serotonin, k, deeper, memo)
             ops.check_dict_key(serotonin, ck)
-            ddict.__safe__set__(clone, ck, to_typhon(serotonin, v, deeper, memo))
+            item = to_typhon(serotonin, v, deeper, memo)
+            ddict.__safe__set__(clone, ck, _slot(serotonin, item, clone, ck))
         return clone
     if t is set:
         clone = sv.new(serotonin)
@@ -146,9 +199,11 @@ def to_typhon(serotonin, native, level=0, memo=None):
             sv.add(clone, to_typhon(serotonin, x, deeper, memo))   # add сам проверит допустимость элемента
         return clone
     if t is tuple:
-        items = tuple(to_typhon(serotonin, x, deeper, memo) for x in native)
-        memo[key] = items                              # неизменяем: память ПОСЛЕ сборки (повторы — общие)
-        return items
+        pending = _PendingTuple(serotonin, memo, key, len(native))
+        for i, x in enumerate(native):
+            item = to_typhon(serotonin, x, deeper, memo)
+            pending.items[i] = _slot(serotonin, item, pending, i)
+        return pending.finish(serotonin, memo)
     _reject(native)
 
 
@@ -179,7 +234,7 @@ def snapshot(serotonin, value, registry, *, for_output=False, level=0):
     name = value._видимое
     result = calls._вызвать_и_проверить(
         serotonin, name, "TYPHON_RETURNABLE", False, export,
-        keep_refusal=for_output, check_refusal_payment=True)
+        keep_refusal=for_output, check_refusal_payment=True, level=level)
     serotonin.stress(depth_cost(level))
     # Байты неизменяемы. Платит получатель по своему каналу. Рассматривать
     # метаданные можно только у корня явно разрешённого снимка.
@@ -219,7 +274,7 @@ def snapshot_exporter(serotonin, value, registry):
     return lambda: export(obj, serotonin)
 
 
-def program_value(organism, value, registry):
+def program_value(organism, value, registry, *, level=0):
     """Retain the files already collected while subsequent exporters are running."""
     held = 0
 
@@ -229,7 +284,7 @@ def program_value(organism, value, registry):
         held += size
 
     try:
-        return from_typhon(organism.serotonin, value, registry=registry, retain=retain)
+        return from_typhon(organism.serotonin, value, level=level, registry=registry, retain=retain)
     finally:
         # The program value now belongs to the host (or the run failed).
         if held:
@@ -303,14 +358,16 @@ def from_typhon(serotonin, value, level=0, memo=None, registry=None, retain=None
         clone = []
         memo[key] = clone                              # в память ДО наполнения — ловит цикл/общий объект
         for x in value:
-            clone.append(from_typhon(serotonin, x, deeper, memo, registry, retain))
+            item = from_typhon(serotonin, x, deeper, memo, registry, retain)
+            clone.append(_slot(serotonin, item, clone, len(clone)))
         return clone
     if t is ddict.TyphonDict:
         clone = {}
         memo[key] = clone                              # ДО наполнения
         for k, v in ddict.iter_pairs(value):
             nk = from_typhon(serotonin, k, deeper, memo, registry, retain)
-            clone[nk] = from_typhon(serotonin, v, deeper, memo, registry, retain)
+            item = from_typhon(serotonin, v, deeper, memo, registry, retain)
+            clone[nk] = _slot(serotonin, item, clone, nk)
         return clone
     if t is sv.TyphonSet:
         clone = set()
@@ -319,9 +376,11 @@ def from_typhon(serotonin, value, level=0, memo=None, registry=None, retain=None
             clone.add(from_typhon(serotonin, x, deeper, memo, registry, retain))
         return clone
     if t is tuple:
-        items = tuple(from_typhon(serotonin, x, deeper, memo, registry, retain) for x in value)
-        memo[key] = items                              # неизменяем: память ПОСЛЕ сборки (повторы — общие)
-        return items
+        pending = _PendingTuple(serotonin, memo, key, len(value))
+        for i, x in enumerate(value):
+            item = from_typhon(serotonin, x, deeper, memo, registry, retain)
+            pending.items[i] = _slot(serotonin, item, pending, i)
+        return pending.finish(serotonin, memo)
     if isinstance(value, _lazy.LazySeq):
         # ленивое (range/enumerate/zip/reversed) — это рецепт, не данные. На выдачу наружу
         # МАТЕРИАЛИЗУЕМ в нативный список: iter_elements берёт стресс поэлементно, поэтому огромная
@@ -329,7 +388,8 @@ def from_typhon(serotonin, value, level=0, memo=None, registry=None, retain=None
         clone = []
         memo[key] = clone                              # на случай ссылки на тот же ленивый объект
         for x in ops.iter_elements(serotonin, value):
-            clone.append(from_typhon(serotonin, x, deeper, memo, registry, retain))
+            item = from_typhon(serotonin, x, deeper, memo, registry, retain)
+            clone.append(_slot(serotonin, item, clone, len(clone)))
         return clone
     from . import DANGER_regex as _re      # лениво — иначе кольцо импорта (regex → convert недопустим)
     if isinstance(value, _re.Match):

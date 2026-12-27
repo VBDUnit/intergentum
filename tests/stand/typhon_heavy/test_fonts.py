@@ -98,8 +98,10 @@ class FontFolderTest(HeavyStandCase):
                 text = await self.probe(f'probe.read("{self.path("truetype", "Deep.otf")}")')
                 self.assertIn('Error while running', text)
                 self.assertNotIn('deep-font', text)
-                text = await self.probe(f'probe.read("{self.path("Top.ttf")}")')
-                self.assertIn("b'top-font'", text)
+                # A binary return is summarized by its size. Check the actual bytes in the script.
+                script = f'probe.read("{self.path("Top.ttf")}") == b"top-font"'
+                _, answer = await self.call(script=script, packages='FileProbe')
+                self.assertEqual(self.script_output(answer, 'value'), ['True'], self.text_of(answer))
 
     async def test_link_out_of_the_folder_is_refused(self):
         self.use('linux', self.os_world())
