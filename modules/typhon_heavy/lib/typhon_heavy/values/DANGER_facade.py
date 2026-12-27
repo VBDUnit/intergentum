@@ -925,12 +925,16 @@ class TypeRegistry:
         return None
 
     def _заголовок_типа(self, имя_типа):
-        """Заголовок раздела типа в промпте плюс строка протокола объекта (0.10.0)."""
+        """Общие сведения о типе для обзора, раздела и справки по отдельным членам."""
         строки = self._заголовок_типа_без_протокола(имя_типа)
         записи = self.protocol_words_of(имя_типа)
         if записи:
             строки = строки + ["Its objects support: %s."
                                % ", ".join("`%s`" % з for з in записи)]
+        if self._types[имя_типа]["снимок"]:
+            строки.append("When publication is enabled, pass this object directly to "
+                          "`print(obj)` for a local preview or "
+                          "`publish_result(obj)` to send a snapshot to the caller.")
         return строки
 
     def protocol_words_of(self, имя_типа):
@@ -1143,6 +1147,7 @@ class TypeRegistry:
             собранные[ключ] = {
                 "класс": cls,
                 "описание": _описание_типа(cls),
+                "снимок": _поддерживает_снимок(cls),
                 "члены": члены,
                 "неоплачиваемый": bool(DANGER_unpaid),
                 "освобождающий": освобождающий,
@@ -1193,6 +1198,14 @@ class TypeRegistry:
 
 
 # ───────────────────────── проверки ─────────────────────────
+
+def _поддерживает_снимок(cls):
+    """Справка учитывает унаследованный экспортёр, не вызывая дескрипторы фасада."""
+    экспорт = inspect.getattr_static(cls, "TYPHON_RETURNABLE", None)
+    if isinstance(экспорт, (staticmethod, classmethod)):
+        экспорт = экспорт.__func__
+    return callable(экспорт)
+
 
 def _описание_типа(cls):
     """Описание типа для модели. Обязательно, берётся из `TYPHON_DESCRIPTION`.

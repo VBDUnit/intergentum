@@ -116,3 +116,20 @@ publish_result(axes, pixels, sep="", end="")
                     _, answer = await self.call('describe_package', package=package, **args)
                     self.assertIn('publish_result(', self.text_of(answer))
                     self.assertNotIn('TYPHON_RETURNABLE', self.text_of(answer))
+
+    async def test_snapshot_hints_are_specific_to_the_displayed_type(self):
+        await self.catalog_ready()
+        hint = '`print(obj)` for a local preview or `publish_result(obj)`'
+        for package, group, count in [('Pillow', 'pixels', 1), ('Documents', 'docx_more', 1),
+                                      ('Pydub', 'filters', 1), ('ThreeD', 'rare', 4)]:
+            with self.subTest(package=package, section=group):
+                _, answer = await self.call('describe_package', package=package, section=group)
+                self.assertEqual(self.text_of(answer).count(hint), count)
+
+        # Both packages describe numpy.ndarray. Only OpenCV can export it.
+        for package, expected in [('OpenCV', True), ('Matplotlib', False)]:
+            with self.subTest(package=package):
+                _, answer = await self.call('describe_package', package=package)
+                _, heading, rest = self.text_of(answer).partition('## numpy.ndarray\n')
+                self.assertTrue(heading)
+                self.assertEqual(hint in rest.partition('\n## ')[0], expected)
