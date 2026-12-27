@@ -56,13 +56,13 @@
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "b2f0c41ec2105f4b613ce2523c48ac89"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "3058129193195907dcaf84465af6566b"
-"docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "3cf2afedf9337e4b32470c17c486e758"
+"docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "955fdd68cd328b5b4a26ec3becb83411"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "c69d590ed8971d497ee33aceea95c526"
 "docs_ru/canon/architecture/modules/architecture_module_gui.md" = "d92a580e37d08a9c23f3c8b429c08265"
 "docs_ru/canon/architecture/modules/architecture_module_hardware.md" = "275443d57fbaecb65124d52b08e4a1a8"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "366889c7a68871cbae6e1866ea9db710"
-"docs_ru/canon/architecture/modules/architecture_module_images.md" = "3ba68b3f0dfff3fa720a8c29de8795d3"
+"docs_ru/canon/architecture/modules/architecture_module_images.md" = "28128e5766db9e8921a4342a703faedf"
 "docs_ru/canon/architecture/modules/architecture_module_inference.md" = "e24d835a0706e059d45e2b30866f6e19"
 "docs_ru/canon/architecture/modules/architecture_module_inference_effectors.md" = "2a367bcb7e9777766ad5a2ab687fee7c"
 "docs_ru/canon/architecture/modules/architecture_module_interroom.md" = "a3b97bd32d9142fc370293d312bce89e"
@@ -86,7 +86,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_search.md" = "6f8579467f6ed44e931c0464450bc702"
 "docs_ru/canon/architecture/modules/architecture_module_shell_commands.md" = "077b460502eeed54d8829636a7d4c2b9"
 "docs_ru/canon/architecture/modules/architecture_module_skills.md" = "e278f43da1c07694507cf50f9e367eec"
-"docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "6fff8f9d000f04a416b95e30659fe396"
+"docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "b8545e7db84677684677ad58770ec060"
 "docs_ru/canon/architecture/modules/architecture_module_typhon_light.md" = "fd78daeca5f4c2557312870502a0829f"
 "docs_ru/canon/architecture/modules/architecture_module_universal_access.md" = "17634a201d27e462831bee7552cde08a"
 "docs_ru/canon/architecture/modules/architecture_module_video_audio.md" = "066b2a87f99f957dbe9ae4db5944afe7"
@@ -125,7 +125,7 @@
 "docs_ru/canon/concept/modules/concept_module_external_db.md" = "5e82949d14833d17888af3cec54113f2"
 "docs_ru/canon/concept/modules/concept_module_files.md" = "11b02e87b97016275cfe522499574ea6"
 "docs_ru/canon/concept/modules/concept_module_forwarding.md" = "7d9eb52b21c7e3a355ffbf0f306bddf4"
-"docs_ru/canon/concept/modules/concept_module_graphics3d.md" = "aa9190fbfdd0423d37dabc1c85b194a2"
+"docs_ru/canon/concept/modules/concept_module_graphics3d.md" = "48b59fae924cc9f3b95673074618556e"
 "docs_ru/canon/concept/modules/concept_module_graphs.md" = "cfc28090ed936c2f89eba06ac2c69f77"
 "docs_ru/canon/concept/modules/concept_module_gui.md" = "b046df33a164cd776be011895a84802d"
 "docs_ru/canon/concept/modules/concept_module_hardware.md" = "6f0d3e5f46c02a14d1a90086b5bff667"
@@ -1669,4 +1669,9 @@ files = 161
 [[history]]
 date = "2026-12-26"
 verdict = "owner: chunk identity v12-1 (cc778343)"
+files = 161
+
+[[history]]
+date = "2026-12-27"
+verdict = "owner: graphics3d CAD and script snapshots (efc5a186, 946bb721), Pillow animation (860821dd)"
 files = 161
