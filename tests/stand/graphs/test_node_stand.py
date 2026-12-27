@@ -36,6 +36,23 @@ class NodeTest(GraphsStandCase):
                 out.append(letter)
         return out
 
+    async def test_empty_and_overlong_values_do_not_change_the_next_addressee(self):
+        self.code('state').SETTINGS.limits.max_script_output_chars = 4
+        node = await self.start_node('{message}')
+        await self.link(self.a, node)
+        for value, key, fields in (('12345', 'node_too_long', {'limit': 4}),
+                                   ('', 'node_empty_output', {})):
+            if not value:
+                await self.letter(self.a, node, '/script {message:.0}')
+            await self.letter(self.a, node, value or 'ignored')
+            note = self.code('texts').text(key, **fields)
+            self.assertTrue(await self.wait_for(lambda: note in self.texts(self.kernel, node), 10))
+            self.assertFalse(self.letters_to(self.a))
+        await self.letter(self.a, node, '/script {message}')
+        await self.letter(self.a, node, '1234')
+        self.assertTrue(await self.wait_for(lambda: bool(self.letters_to(self.a)), 10))
+        self.assertEqual([msg['text'] for msg in self.letters_to(self.a)], ['1234'])
+
     async def test_one_line_answer_goes_back_to_sender(self):
         node = await self.start_node('эхо: {message}')
         await self.link(self.a, node)

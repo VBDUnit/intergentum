@@ -2026,7 +2026,7 @@ def __run_internal(source, serotonin, inputs=None, creates=None, options=None,
         # не самим объектом, и без реестра развернуть его не во что. Первая версия проверяла
         # `isinstance(value, TyphonCustomType)` и не срабатывала никогда — хэндл этим типом
         # не является.
-        value = convert.from_typhon(serotonin, value, registry=ev.registry)
+        value = convert.program_value(milieu.organism, value, ev.registry)
         return RunResult(True, value, serotonin.remaining, None, ev.input_reads,
                          milieu.trace_messages(), _журнал_фс(milieu), ev.output)
     except RecursionError:

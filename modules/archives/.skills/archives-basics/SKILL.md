@@ -53,6 +53,13 @@ move the result as a whole, load `files` and use `move_file` with a free destina
 
 Write your script once with `write_file` in the temporary folder your role permits (for example, `temp/unpack.py`). Run its path with `run_python_file`, `packages: Archives`, and the inputs, attachments and paths it needs. After an error or feedback on the output, inspect the relevant lines with `read_file_lines`, patch the same .py with `apply_diff` and rerun it on the input for that edit.
 
+For a new archive in memory use `z = zipfile.ZipFile(None, "w")`. After adding a member,
+`print(z)` previews the ZIP in the tool feed and `publish_result(z)` sends a copy. You can then
+add more members. This also works for TAR and TAR.GZ. The completed snapshot must fit the
+configured limit (64 MiB by default). For larger archives, disabled snapshots, TAR.BZ2 or TAR.XZ,
+finish adding members, call `z.getvalue()`, then `publish_result(z)`. For an archive on disk,
+close it and use `publish_result(file=path)` with read access. An archive reader cannot be published.
+
 - `describe_package` — documentation for the same packages allowed in `run_python_file.packages`. Before using a
   package, request its overview, then the relevant named `section` for full API details.
 

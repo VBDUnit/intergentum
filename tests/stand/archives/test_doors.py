@@ -60,7 +60,7 @@ class ShellDoorTest(ShellStandCase):
         self.assertEqual(self.read('out.zip')[:2], b'PK')
 
 
-class FacadeDoorTest(HeavyStandCase):
+class _ArchiveFacadeCase(HeavyStandCase):
     async def asyncSetUp(self):
         await super(HeavyStandCase, self).asyncSetUp()
         self.kernel = self.make_tools_kernel()
@@ -70,6 +70,8 @@ class FacadeDoorTest(HeavyStandCase):
         self.module_state = importlib.import_module(f'modules.{heavy_support.MODULE}.state')
         self.work = os.path.realpath(self.tmp_dir())
 
+
+class FacadeDoorTest(_ArchiveFacadeCase):
     async def test_zipfile_facade_writes_and_reads_back(self):
         await self.catalog_ready()
         path = f'{self.work}/made.zip'

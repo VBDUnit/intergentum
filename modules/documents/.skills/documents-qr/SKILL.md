@@ -10,6 +10,10 @@ If also designing the page, poster or slide around the code, use `documents-desi
 
 Call `generate_qr(data="https://example.org/report")` with the exact destination. The result is an SVG image attachment. Copy its full attach_ reference into a document tool or the script’s `attachments` argument. In document markup, use its displayed filename. In TyphonHeavy, pass the SVG first and open `attachments[0]["path"]`. Pair a link with a short clickable caption so the digital document also works on the device displaying it.
 
+If a saved script already has access to Codes, call `publish_result(qr.make_image())` to send
+the finished image. A raster factory produces PNG and an SVG factory produces SVG.
+Use `print(image)` to preview a finished image locally. The QR builder itself is still editable.
+
 Keep the code square, dark on white and surrounded by a quiet zone at least four modules wide. For a projected slide, prefer one code. Use up to three when the audience needs separate destinations, each with a distinct caption. On a 960 × 540 pt slide start at 96–120 pt per side. Scan the finished slide or print at the intended distance and compare the decoded destination with the caption’s link.
 
 ```tool-grants

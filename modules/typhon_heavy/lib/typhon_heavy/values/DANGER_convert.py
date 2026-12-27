@@ -152,6 +152,60 @@ def to_typhon(serotonin, native, level=0, memo=None):
     _reject(native)
 
 
+def valid_extension(text):
+    return (type(text) is str and 0 < len(text) <= 64 and text.isascii()
+            and all(c.isalnum() or c in "_+-" for c in text))
+
+
+def valid_binary_snapshot(value):
+    if type(value) is not tuple or len(value) != 3:
+        return False
+    data, mime, ext = value
+    return (type(data) is bytes and type(mime) is str and 2 < len(mime) <= 255
+            and mime.isascii() and mime.count("/") == 1 and not mime.startswith("/")
+            and not mime.endswith("/") and all(c.isalnum() or c in "/!#$&^_.+-" for c in mime)
+            and valid_extension(ext))
+
+
+NO_SNAPSHOT = object()
+
+
+def snapshot(serotonin, value, registry, *, for_output=False, level=0):
+    """Общая граница снимка. Никаких решений о ленте, путях или типах пакетов."""
+    from . import DANGER_calls as calls
+    export = snapshot_exporter(serotonin, value, registry)
+    if export is None:
+        return NO_SNAPSHOT
+    name = value._видимое
+    result = calls._вызвать_и_проверить(
+        serotonin, name, "TYPHON_RETURNABLE", False, export,
+        keep_refusal=for_output, check_refusal_payment=True)
+    serotonin.stress(depth_cost(level))
+    # Байты неизменяемы. Платит получатель по своему каналу. Рассматривать
+    # метаданные можно только у корня явно разрешённого снимка.
+    if type(result) is bytes:
+        return result
+    if type(result) is tuple and result and type(result[0]) is bytes:
+        if valid_binary_snapshot(result):
+            return result
+    else:
+        try:
+            # Шлюз проверяет точные типы, ключи, циклы и вложенность. Отделяем
+            # изменяемые данные фасада до освобождения реестра. Двоичные файлы
+            # и их содержимое этим путём не обходятся.
+            checked = to_typhon(serotonin, result, level)
+            if for_output:
+                return checked
+            return from_typhon(serotonin, checked, level)
+        except TyphonError as error:
+            serotonin.check_running()
+            if error.kind not in (ErrorKind.TYPE, ErrorKind.VALUE):
+                raise
+    error = calls._фасад_сломан(name, "TYPHON_RETURNABLE", "invalid snapshot or media metadata")
+    serotonin.mark_terminal(error)
+    raise error
+
+
 def snapshot_exporter(serotonin, value, registry):
     """Resolve the live object before looking up its type's explicit opt-in."""
     serotonin.stress(1)
@@ -165,7 +219,24 @@ def snapshot_exporter(serotonin, value, registry):
     return lambda: export(obj, serotonin)
 
 
-def from_typhon(serotonin, value, level=0, memo=None, registry=None):
+def program_value(organism, value, registry):
+    """Retain the files already collected while subsequent exporters are running."""
+    held = 0
+
+    def retain(size):
+        nonlocal held
+        organism.charge(size)
+        held += size
+
+    try:
+        return from_typhon(organism.serotonin, value, registry=registry, retain=retain)
+    finally:
+        # The program value now belongs to the host (or the run failed).
+        if held:
+            organism.release(held)
+
+
+def from_typhon(serotonin, value, level=0, memo=None, registry=None, retain=None):
     """Пересобрать наше значение в нативное питоновское для выдачи наружу — ЗЕРКАЛО to_typhon.
 
     Сохраняет ссылочную топологию: общий объект остаётся общим (тот же клон), циклы конечны —
@@ -222,8 +293,8 @@ def from_typhon(serotonin, value, level=0, memo=None, registry=None):
         return decimal.Decimal(value.as_tuple())       # наша Dec -> питоновский Decimal
     # контейнеры (и неизвестное) — через память по тождеству
     key = id(value)
-    seen = memo.get(key)
-    if seen is not None:
+    seen = memo.get(key, NO_SNAPSHOT)
+    if seen is not NO_SNAPSHOT:
         serotonin.stress(1)                                 # ребро к уже собранному узлу
         return seen
     serotonin.stress(depth_cost(level))                     # первый визит узла
@@ -232,23 +303,23 @@ def from_typhon(serotonin, value, level=0, memo=None, registry=None):
         clone = []
         memo[key] = clone                              # в память ДО наполнения — ловит цикл/общий объект
         for x in value:
-            clone.append(from_typhon(serotonin, x, deeper, memo, registry))
+            clone.append(from_typhon(serotonin, x, deeper, memo, registry, retain))
         return clone
     if t is ddict.TyphonDict:
         clone = {}
         memo[key] = clone                              # ДО наполнения
         for k, v in ddict.iter_pairs(value):
-            nk = from_typhon(serotonin, k, deeper, memo, registry)
-            clone[nk] = from_typhon(serotonin, v, deeper, memo, registry)
+            nk = from_typhon(serotonin, k, deeper, memo, registry, retain)
+            clone[nk] = from_typhon(serotonin, v, deeper, memo, registry, retain)
         return clone
     if t is sv.TyphonSet:
         clone = set()
         memo[key] = clone                              # ДО наполнения (тот же TyphonSet мог встретиться выше)
         for x in sv.iter_items(value):
-            clone.add(from_typhon(serotonin, x, deeper, memo, registry))
+            clone.add(from_typhon(serotonin, x, deeper, memo, registry, retain))
         return clone
     if t is tuple:
-        items = tuple(from_typhon(serotonin, x, deeper, memo, registry) for x in value)
+        items = tuple(from_typhon(serotonin, x, deeper, memo, registry, retain) for x in value)
         memo[key] = items                              # неизменяем: память ПОСЛЕ сборки (повторы — общие)
         return items
     if isinstance(value, _lazy.LazySeq):
@@ -258,7 +329,7 @@ def from_typhon(serotonin, value, level=0, memo=None, registry=None):
         clone = []
         memo[key] = clone                              # на случай ссылки на тот же ленивый объект
         for x in ops.iter_elements(serotonin, value):
-            clone.append(from_typhon(serotonin, x, deeper, memo, registry))
+            clone.append(from_typhon(serotonin, x, deeper, memo, registry, retain))
         return clone
     from . import DANGER_regex as _re      # лениво — иначе кольцо импорта (regex → convert недопустим)
     if isinstance(value, _re.Match):
@@ -300,8 +371,8 @@ def from_typhon(serotonin, value, level=0, memo=None, registry=None):
     # причине.
     from . import DANGER_handles as _handles
     if _handles.is_handle(value):
-        экспорт = snapshot_exporter(serotonin, value, registry)
-        if экспорт is None:
+        снимок = snapshot(serotonin, value, registry, level=level)
+        if снимок is NO_SNAPSHOT:
             raise TyphonError(
                 ErrorKind.TYPE,
                 # ⚠ Текст для СКРИПТА: без слова «воркер». Причина названа честно: объект
@@ -317,8 +388,11 @@ def from_typhon(serotonin, value, level=0, memo=None, registry=None):
                 % value._видимое,
                 debug="объект пакета не возвращается: автор фасада может объявить "
                       "TYPHON_RETURNABLE на типе, чтобы отдавать снимок")
-        serotonin.stress(depth_cost(level))
-        снимок = экспорт()
+        if retain is not None:
+            if type(снимок) is bytes:
+                retain(len(снимок))
+            elif type(снимок) is tuple and снимок and type(снимок[0]) is bytes:
+                retain(len(снимок[0]))
         memo[key] = снимок
         return снимок
 

@@ -663,6 +663,11 @@ class generator:
         return кусок
 
 
+def _снимок_клипа(obj, serotonin):
+    serotonin.stress(1)
+    return obj.export(format="wav"), "audio/wav", "wav"
+
+
 @typhon_type
 class AudioSegment:
     """Клип звука. Держит `Sound` библиотеки и память, которую тот занимает."""
@@ -673,7 +678,10 @@ class AudioSegment:
         "last 5 s, len(seg) the length; for chunk in seg[::1000] goes through it a second "
         "at a time. a + b joins clips, seg + 6 / seg - 3 changes the volume in dB, seg * 3 "
         "repeats it, sum(clips) joins a list. Every operation returns a new clip and leaves "
-        "the original unchanged.")
+        "the original unchanged."
+        ' publish_result(obj) sends the live clip as WAV, even though export() defaults to MP3.'
+        ' print(obj) previews it locally.')
+    TYPHON_RETURNABLE = staticmethod(_снимок_клипа)
 
     def __init__(self, milieu, звук=None, заряжено=0):
         self.milieu = milieu
@@ -2451,7 +2459,8 @@ def _как_ffprobe(проба, размер):
         "Clips come from AudioSegment (`from pydub import AudioSegment`), silence finding "
         "from pydub.silence, tones from pydub.generators, effects from pydub.effects, "
         "decibel conversions, file facts and chunks from pydub.utils. Long recordings can be "
-        "read and saved chunk by chunk."),
+        "read and saved chunk by chunk."
+        ' Use print(clip) for a preview or publish_result(clip) to send WAV. Use export for other formats.'),
     objects=[PydubAudioSegmentModule, AudioSegment, generator, AudioStream, AudioWriter,
              PydubSilenceModule,
              PydubGeneratorsModule, Generator, PydubUtilsModule,
@@ -2469,7 +2478,8 @@ def _как_ffprobe(проба, размер):
     },
     groups=[
         Group("edit", "Sample-level cuts, repeat, sum, reverse, invert_phase, "
-                      "split_to_mono, sample_width, frame_count"),
+                      "split_to_mono, sample_width, frame_count"
+                      ' Use publish_result(clip) for a WAV of the edited selection.'),
         Group("filters", "More filters: band_pass_filter, eq, graphic_eq, limit"),
         Group("analysis", "What is in the sound: dominant_frequency, detect_dtmf"),
         Group("images", "Raw pixels of the pictures: waveform_pixels, spectrogram_pixels"),

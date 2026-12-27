@@ -124,3 +124,17 @@ class SmokeStandCase(ToolsAsyncContractCase):
         if not os.path.isdir(base):
             return []
         return sorted(os.path.join(base, item) for item in os.listdir(base) if item.startswith(f'{name}_'))
+
+
+def trace_kit():
+    """Read the recorded child system with the recorder's own kit."""
+    import importlib
+    import sys
+    kit = os.path.join(ROOT, 'modules', 'recorder', 'external_environment', 'trace_kit')
+    import kernel.serialization as serialization
+    sys.modules.setdefault('serialization078', serialization)
+    for part in ('format', 'record', 'reader', 'errors'):
+        sys.modules.setdefault(f'serialization078.{part}', importlib.import_module(f'kernel.serialization.{part}'))
+    if kit not in sys.path:
+        sys.path.insert(0, kit)
+    return importlib.import_module('world')

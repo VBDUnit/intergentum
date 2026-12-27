@@ -68,16 +68,8 @@ LONG = ' '.join(STORY_PARAGRAPHS[-3:])          # ~1400 символов: дли
 def notes(recordings):
     """Оповещения дочерней системы из её записи (рекордер пишет и их) — текстом, строка на оповещение. Читалка — набор
     модуля записи из репозитория; её библиотека формата — слой сериализации ядра под тем именем, что в архиве."""
-    import importlib
-    import sys
-    kit = os.path.join(ROOT, 'modules', 'recorder', 'external_environment', 'trace_kit')
-    import kernel.serialization as serialization
-    sys.modules.setdefault('serialization078', serialization)
-    for part in ('format', 'record', 'reader', 'errors'):
-        sys.modules.setdefault(f'serialization078.{part}', importlib.import_module(f'kernel.serialization.{part}'))
-    if kit not in sys.path:
-        sys.path.insert(0, kit)
-    world = importlib.import_module('world')
+    from tests.stand.diag_smoke._support import trace_kit
+    world = trace_kit()
     lines = []
     for name in sorted(os.listdir(recordings)):
         folder = os.path.join(recordings, name)

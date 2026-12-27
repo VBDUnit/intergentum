@@ -22,6 +22,7 @@ archivelib.formats.writer_base — общее для писателей архи
 поток кодека, который пишет сжатые байты сразу, не держа архив в памяти.
 """
 
+from contextlib import contextmanager
 import bz2
 import io as _io
 import lzma
@@ -31,7 +32,7 @@ import zlib
 
 from ..safety import ExtractionPolicy
 from ..safety.path_policy import scan_name
-from ..exceptions import ArchiveError, UnsupportedFeature
+from ..exceptions import ArchiveError, UnsupportedFeature, SnapshotUnavailable
 from ..host import get_host
 from ..veg import KIB_SHIFT
 
@@ -50,6 +51,11 @@ class _RawSink:
 
     def finish(self):
         pass
+
+    def fork(self, fp):
+        tail = _RawSink(fp)
+        tail.written = self.written
+        return tail
 
 
 class _CompressSink:
@@ -84,6 +90,19 @@ class _CompressSink:
             self._crc = zlib.crc32(b, self._crc)
         self.written += len(b)
         self._raw.write(self._c.compress(b))
+
+    def fork(self, fp):
+        # Only the state needed by write/finish. Running __init__ here would
+        # emit another gzip header and reset the CRC and uncompressed offset.
+        if self._codec != "gzip":
+            raise SnapshotUnavailable("finish BZ2 or XZ with getvalue() before taking a snapshot")
+        tail = _CompressSink.__new__(_CompressSink)
+        tail._raw = self._raw.fork(fp)
+        tail._codec = self._codec
+        tail.written = self.written
+        tail._crc = self._crc
+        tail._c = self._c.copy()
+        return tail
 
     def finish(self):
         self._raw.write(self._c.flush())
@@ -222,3 +241,114 @@ class WriterBase:
     def __exit__(self, *exc):
         self.close()
         return False
+
+
+_SNAPSHOT_TOO_LARGE = ("snapshot exceeds the byte limit. Finish adding members first, "
+                       "then request the complete archive with getvalue()")
+
+
+class _SnapshotTail:
+    """Only final records go here. Copy the completed prefix once, after the size check."""
+
+    def __init__(self, creature, remaining):
+        self.creature = creature
+        self.remaining = remaining
+        self.buffer = _io.BytesIO()
+        self.held = 0
+
+    def write(self, data):
+        size = len(data)
+        self.creature.stress(1 + (size >> KIB_SHIFT), "snapshot-tail")
+        if size > self.remaining:
+            raise SnapshotUnavailable(_SNAPSHOT_TOO_LARGE)
+        self.creature.charge(size, "snapshot-tail")
+        self.held += size
+        self.remaining -= size
+        self.buffer.write(data)
+
+    def join(self, source):
+        size = source.tell() + self.buffer.tell()
+        self.creature.stress(1 + (size >> KIB_SHIFT), "snapshot-copy")
+        self.creature.charge(size, "snapshot-copy")
+        self.held += size
+        with source.getbuffer() as prefix, self.buffer.getbuffer() as suffix:
+            return b"".join((prefix, suffix))
+
+    def close(self):
+        self.buffer.close()
+        self.creature.release(self.held)
+
+
+class ArchiveWriter(WriterBase):
+    """ZIP and TAR have a common boundary between members and a reusable end sequence."""
+
+    def __init__(self, dest, creature, policy=None):
+        super().__init__(dest, creature, policy)
+        self._writing = False
+        self._broken = False
+
+    def _ensure_open(self):
+        super()._ensure_open()
+        if self._writing or self._broken:
+            raise ArchiveError("unfinished or failed archive member")
+
+    @contextmanager
+    def _member(self):
+        self._writing = True
+        complete = False
+        try:
+            yield
+            complete = True
+        finally:
+            self._writing = False
+            if not complete:
+                self._broken = True
+
+    def snapshot(self, max_bytes):
+        """Finish a separate in-memory file without closing this writer or flushing its codec."""
+        self._creature.stress(1, "archive-snapshot")
+        if type(max_bytes) is not int or max_bytes < 0:
+            raise ValueError("max_bytes must be a nonnegative integer")
+        if self._closed or not self._to_memory:
+            raise SnapshotUnavailable("snapshot requires an open writer in memory")
+        if self._broken:
+            raise SnapshotUnavailable("a member failed to write. Rebuild the archive")
+        if self._writing:
+            raise SnapshotUnavailable("finish the current archive member before taking a snapshot")
+        remaining = max_bytes - self._fp.tell()
+        if remaining < self._minimum_tail():
+            raise SnapshotUnavailable(_SNAPSHOT_TOO_LARGE)
+        # Fixed scratch for end records. A deflate copy additionally retains
+        # its dictionaries (windowBits 15, memLevel 8) and pending output.
+        workspace = self._end_workspace
+        if isinstance(self._sink, _CompressSink):
+            workspace += 512 << 10
+        held = self._charge_chunk(workspace, "snapshot-finish")
+        try:
+            tail = _SnapshotTail(self._creature, remaining)
+            try:
+                self._finish_archive(self._sink.fork(tail))
+                return tail.join(self._fp)
+            finally:
+                tail.close()
+        finally:
+            self._creature.release(held)
+
+    def close(self):
+        if self._closed:
+            return
+        if self._writing:
+            raise ArchiveError("archive member is still being written")
+        self._closed = True
+        try:
+            if not self._broken:
+                self._broken = True
+                self._finish_archive(self._sink)
+                self._broken = False
+        finally:
+            self._finish_output()
+
+    def getvalue(self):
+        if self._writing or self._broken:
+            raise ArchiveError("incomplete archive")
+        return super().getvalue()

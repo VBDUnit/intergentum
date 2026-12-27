@@ -1361,6 +1361,42 @@ def _открыть_вложенный(milieu, член, pwd, отложить=F
 
 # ═════════════════════════ zipfile ═════════════════════════
 
+_ФОРМАТЫ_СНИМКОВ = {
+    "zip": ("application/zip", "zip"),
+    "tar": ("application/x-tar", "tar"),
+    "tar.gz": ("application/gzip", "tgz"),
+    "tar.bz2": ("application/x-bzip2", "tbz2"),
+    "tar.xz": ("application/x-xz", "txz"),
+}
+
+
+def _предел_снимка():
+    try:
+        import provider_settings
+    except ImportError:
+        return 64 << 20
+    return provider_settings.get("archives").get("create", {}).get("max_snapshot_bytes", 64 << 20)
+
+
+def _снимок_архива(архив, serotonin):
+    serotonin.stress(1)
+    if архив._готово is not None:
+        данные = архив._готово
+    elif архив._w is None:
+        _не_то("a snapshot needs an archive opened for writing in memory, not a reader or closed file")
+    elif архив._куда is not None:
+        _не_то("finish writing the file first, then use publish_result(file=path) with read access")
+    else:
+        предел = _предел_снимка()
+        if предел == 0:
+            _не_то("live snapshots are disabled. Once all members are added, call getvalue() first")
+        try:
+            данные = архив._w.snapshot(предел)
+        except archivelib.SnapshotUnavailable as e:
+            _не_то(str(e))
+    return (данные, *_ФОРМАТЫ_СНИМКОВ[архив._формат_записи])
+
+
 @typhon_type
 class ZipFile(_Читатель):
     """Как `zipfile.ZipFile`: чтение любого архива и запись zip."""
@@ -1376,11 +1412,16 @@ class ZipFile(_Читатель):
         "(to a file name, or None to build it in memory and finish with getvalue()), 'x' "
         "the same but refuses an existing file, 'a' adds to an existing one: "
         "writestr(name, data), write(filename, arcname), mkdir(name). Close it — a with "
-        "block does — since closing is what finishes a zip being written."))
+        "block does — since closing is what finishes a zip being written."
+        ' For an in-memory ZIP writer, print(z) previews a snapshot locally and publish_result(z) sends'
+        ' it without closing z. Above the live snapshot limit, finish with z.getvalue() first. For disk,'
+        ' close the writer and use publish_result(file=path).'))
+    TYPHON_RETURNABLE = staticmethod(_снимок_архива)
 
     def __init__(self, milieu, архив=None, байт=0, пароль=None, писатель=None, куда=None,
                  откуда=None):
         self._начать(milieu, архив, байт, пароль, откуда)
+        self._формат_записи = "zip"
         self._w = писатель
         self._куда = куда
         self._готово = None
@@ -1820,10 +1861,16 @@ class TarFile(_Читатель):
         "getmembers(), getmember(name), extractfile(member), extractall(path); for member "
         "in tar walks the members. Writing (mode 'w', 'w:gz', 'w:bz2', 'w:xz', 'x…' or "
         "'a'): add(name, arcname), addfile(tarinfo, data). Close it — a with block does — "
-        "since closing is what finishes a tar being written."))
+        "since closing is what finishes a tar being written."
+        ' For an in-memory TAR or gzip-compressed TAR writer, print(z) previews a snapshot locally and'
+        ' publish_result(z) sends it without closing z. Above the live snapshot limit, finish with'
+        ' z.getvalue() first. For TAR.BZ2 and TAR.XZ call getvalue() first. Compressed snapshots contain'
+        ' a TAR archive. For disk, close the writer and use publish_result(file=path).'))
+    TYPHON_RETURNABLE = staticmethod(_снимок_архива)
 
-    def __init__(self, milieu, архив=None, байт=0, писатель=None, куда=None):
+    def __init__(self, milieu, архив=None, байт=0, писатель=None, куда=None, формат="tar"):
         self._начать(milieu, архив, байт, None)
+        self._формат_записи = формат
         self._w = писатель
         self._куда = куда
         self._готово = None
@@ -2139,7 +2186,7 @@ class TarfileModule:
                                          level=6 if уровень is None else уровень,
                                          creature=мост)
         _МОСТЫ[id(писатель)] = мост
-        готовый = TarFile(self.milieu, None, 0, писатель, куда)
+        готовый = TarFile(self.milieu, None, 0, писатель, куда, формат)
         for имя, данные, каталог, время in старое:
             готовый._положить(имя, данные, время, каталог=каталог)
         return готовый
@@ -3076,7 +3123,8 @@ Py7zrModule.TYPHON_EXPORTS = {"SevenZipFile": SevenZipFile}
         "(.gz/.bz2/.xz), rar, 7z, cpio and ar; writes zip, tar (.gz/.bz2/.xz) and "
         "gz/bz2/xz. Unpacking is safe by default. "
         "Open archives in a with block, or call close(); an error ends the run, so check "
-        "with is_zipfile() and friends first."),
+        "with is_zipfile() and friends first."
+        ' Use print(z) to preview or publish_result(z) to send an in-memory archive. Finish BZ2 and XZ with getvalue() first.'),
     python_modules={м: м for м in ("zipfile", "tarfile", "rarfile", "py7zr", "gzip", "bz2",
                                      "lzma", "base64", "binascii")},
     objects=[ZipfileModule, TarfileModule, RarfileModule,
@@ -3099,6 +3147,7 @@ Py7zrModule.TYPHON_EXPORTS = {"SevenZipFile": SevenZipFile}
         Group("codecs", "Less common encodings: base32, base32hex, base16, Ascii85, "
                         "standard_ and email forms"),
         Group("members", "More about members and results: kind, links, damaged and skipped "
-                         "members, gzip header name, bzip2/LZMA constants"),
+                         "members, gzip header name, bzip2/LZMA constants"
+                         ' Between entries, publish_result(z) snapshots a ZIP, TAR or TAR.GZ writer in memory without closing it.'),
     ],
 )

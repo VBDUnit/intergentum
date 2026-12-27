@@ -628,10 +628,32 @@ def _raster_format(name, fmt):
     return fmt
 
 
+def _снимок_растра(image, serotonin):
+    serotonin.stress(1)
+    return image.to_png(), "image/png", "png"
+
+
+def _снимок_qr(image, serotonin):
+    serotonin.stress(1)
+    if image._ф in _ФАБРИКИ_SVG:
+        return image._байты("svg"), "image/svg+xml", "svg"
+    return image._байты("png"), "image/png", "png"
+
+
+def _снимок_штрихкода(code, serotonin):
+    serotonin.stress(1)
+    data, fmt = code._байты(code._параметры(None), None)
+    if fmt == "svg":
+        return data, "image/svg+xml", "svg"
+    return data, "image/" + fmt, "jpg" if fmt == "jpeg" else fmt
+
+
 @typhon_type
 class RasterImage:
     TYPHON_DESCRIPTION = ("Local Codes image. Dimensions in pixels. tobytes() returns raw channels; "
-                          "to_png() returns a file. decode(image) accepts a QR raster.")
+                          "to_png() returns a file. decode(image) accepts a QR raster."
+        ' Use print(obj) for a preview or publish_result(obj) to send PNG. The object stays usable.')
+    TYPHON_RETURNABLE = staticmethod(_снимок_растра)
 
     def __init__(self, milieu, frame=None):
         self.milieu = milieu
@@ -726,7 +748,10 @@ class PilImage:
     TYPHON_DESCRIPTION = (
         "A drawn QR code: save('qr.png') or save(f) into a file opened with 'wb' (PNG, JPEG, "
         "GIF; an SVG factory saves SVG), size, pixel_size, box_size, border, width. To "
-        "work on it with Pillow, save it and open the file with Image.open().")
+        "work on it with Pillow, save it and open the file with Image.open()."
+        ' Use print(obj) for a preview or publish_result(obj) to send SVG for an SVG factory and PNG'
+        ' otherwise. The object stays usable.')
+    TYPHON_RETURNABLE = staticmethod(_снимок_qr)
 
     def __init__(self, milieu, код=None, фабрика=None, параметры=None):
         self.milieu = milieu
@@ -1249,7 +1274,10 @@ class Barcode:
         "A barcode: save('name', options=None) writes 'name.svg' (or .png with ImageWriter) "
         "and returns the file name; write(f) writes into a file opened with 'wb'; "
         "get_fullcode() gives the number with its check digit; render() returns SVG "
-        "bytes or an ImageWriter raster.")
+        "bytes or an ImageWriter raster."
+        ' Use print(obj) for a preview or publish_result(obj) to send SVG or the selected ImageWriter'
+        ' format with default options. The object stays usable.')
+    TYPHON_RETURNABLE = staticmethod(_снимок_штрихкода)
 
     def __init__(self, milieu, имя=None, символика=None, код=None, писатель=None):
         self.milieu = milieu
@@ -1760,7 +1788,8 @@ class PyzbarModule:
     description=(
         "QR codes and barcodes: python-qrcode (`qrcode`: make and style QR codes, save "
         "PNG/JPEG/SVG), python-barcode (`barcode`: EAN-13, EAN-8, UPC-A, Code 128), pyzbar "
-        "(`pyzbar`: read QR codes from pictures)."),
+        "(`pyzbar`: read QR codes from pictures)."
+        ' Use publish_result(qrcode.make(data)) or publish_result(barcode_obj). print(obj) previews the chosen format locally.'),
     objects=[QrcodeModule, QRCode, PilImage, RasterImage, ImageFactory, ModuleDrawer, ColorMask,
              BarcodeModule, Barcode, BarcodeWriter,
              PyzbarModule, Decoded, Rect, Point, ZBarSymbol],
@@ -1777,7 +1806,8 @@ class PyzbarModule:
     groups=[
         Group("styles", "Styled QR codes: module shapes (RoundedModuleDrawer, "
                         "CircleModuleDrawer…) and color masks (SolidFillColorMask, "
-                        "RadialGradiantColorMask…) for StyledPilImage"),
+                        "RadialGradiantColorMask…) for StyledPilImage"
+                        ' Use publish_result(qr.make_image()) to send the generated image.'),
         Group("submodules", "Submodules as attributes — qrcode.image.svg, "
                             "qrcode.image.styles.moduledrawers, barcode.writer, pyzbar.pyzbar "
                             "(each is the module itself)"),

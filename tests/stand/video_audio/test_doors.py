@@ -145,7 +145,7 @@ class ShellDoorTest(ShellStandCase):
         self.assertNotIn('astats', known)
 
 
-class FacadeDoorTest(HeavyStandCase):
+class _VideoFacadeCase(HeavyStandCase):
     async def asyncSetUp(self):
         await super(HeavyStandCase, self).asyncSetUp()
         self.kernel = self.make_tools_kernel()
@@ -155,6 +155,7 @@ class FacadeDoorTest(HeavyStandCase):
         self.module_state = importlib.import_module(f'modules.{heavy_support.MODULE}.state')
         self.work = os.path.realpath(self.tmp_dir())
 
+class FacadeDoorTest(_VideoFacadeCase):
     async def test_av_points_standalone_audio_to_pydub(self):
         await self.catalog_ready()
         golden(self.work, 'lecture.mp3')

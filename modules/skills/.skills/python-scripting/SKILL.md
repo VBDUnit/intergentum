@@ -38,6 +38,10 @@ Copy this checklist and tick items as you go.
   with `describe_package`. Set `packages`, use top-level `paths` for an explicit disk scope, and use the documented
   `import` inside the script. Supply the fields again on the next call.
 - [ ] In `run_python_file` and `run_python`, use `print(...)` for local progress.
+  Use `print(obj)` to preview a supported object in the tool feed. Use `publish_result(obj)`
+  to send a snapshot to the caller. Each direct object argument makes a separate file.
+  A list displays as text. You can keep editing the object after a snapshot.
+  Save only the script in `temp/` if the caller needs the result as an attachment.
   Use `publish_result("Report", data, sep="\\n", end="")` for results you need in the reply.
   Use `publish_result(file=path)` for a readable file or `publish_result(attachment=0)`
   for the first selected input. A positional filename is plain text. A direct bytes argument

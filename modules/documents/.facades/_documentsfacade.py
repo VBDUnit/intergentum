@@ -429,6 +429,35 @@ _CT_PNG = "image/png"
 _ПРОЛОГ = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
 
 
+# The main part distinguishes the container subtype even when the path is misleading.
+_OOXML = "application/vnd.openxmlformats-officedocument."
+_ТИПЫ_ОФИСА = {
+    (mime + ".main+xml").casefold(): (mime + ".12" if ext.endswith("m") else mime, ext)
+    for mime, ext in (
+        (_OOXML + "wordprocessingml.document", "docx"),
+        (_OOXML + "wordprocessingml.template", "dotx"),
+        (_OOXML + "spreadsheetml.sheet", "xlsx"),
+        (_OOXML + "spreadsheetml.template", "xltx"),
+        (_OOXML + "presentationml.presentation", "pptx"),
+        (_OOXML + "presentationml.slideshow", "ppsx"),
+        (_OOXML + "presentationml.template", "potx"),
+        ("application/vnd.ms-word.document.macroEnabled", "docm"),
+        ("application/vnd.ms-excel.sheet.macroEnabled", "xlsm"),
+        ("application/vnd.ms-excel.template.macroEnabled", "xltm"),
+        ("application/vnd.ms-powerpoint.presentation.macroEnabled", "pptm"),
+        ("application/vnd.ms-powerpoint.slideshow.macroEnabled", "ppsm"),
+        ("application/vnd.ms-powerpoint.template.macroEnabled", "potm"),
+    )
+}
+_ТИПЫ_ОФИСА["application/vnd.ms-word.template.macroenabledtemplate.main+xml"] = (
+    "application/vnd.ms-word.template.macroEnabled.12", "dotm")
+
+
+def _снимок_офиса(obj, serotonin):
+    serotonin.stress(1)
+    return obj._для_записи().снимок()
+
+
 class _Пакет:
     """Мост фасада к частям, деревьям и отношениям открытого OpenPackage."""
 
@@ -495,13 +524,39 @@ class _Пакет:
     def в_байты(self):
         return _либа(self.пакет.to_bytes)
 
-    def сохранить(self, target):
+    @contextmanager
+    def _содержимое(self):
         data = self.в_байты()
         try:
-            _записать(self.milieu, target, data)
+            yield data
         finally:
-            # The package keeps its parts. Only the serialized result leaves its owner.
+            # Release only the serialization reservation. Heavy takes ownership
+            # of the immutable bytes when the exporter returns.
             self.мост.release(len(data))
+
+    def сохранить(self, target):
+        with self._содержимое() as data:
+            _записать(self.milieu, target, data)
+
+    def снимок(self):
+        package = self.пакет
+        self.мост.stress(1 + len(package.rels_of("")))
+        main = _либа(package.main_document)
+        content = package.content_type_of(main) if main else None
+        self.мост.stress(1 + len(content or ""))
+        mime, ext = _ТИПЫ_ОФИСА.get((content or "").casefold(), (None, None))
+        if not mime:
+            _отказ("Unknown Office document type. Use save() with the correct file extension.")
+        if not ext.endswith("m"):
+            for name in package.parts:
+                self.мост.stress(1 + len(name))
+                kind = package.content_type_of(name) or ""
+                self.мост.stress(1 + len(kind))
+                if (name.casefold().endswith("/vbaproject.bin") or
+                        "vbaproject" in kind.casefold()):
+                    _отказ("A VBA project conflicts with the Office document type. Check the source file.")
+        with self._содержимое() as data:
+            return data, mime, ext
 
     def закрыть(self):
         self.деревья.clear()
@@ -1356,7 +1411,10 @@ class Document:
     TYPHON_DESCRIPTION = (
         ("A Word document: docx.Document() makes a new one, docx.Document('file.docx') "
         "opens one. Paragraphs, runs, tables, pictures, sections, headers and footers, "
-        "styles. Untouched parts of an opened file are saved back as they were."))
+        "styles. Untouched parts of an opened file are saved back as they were."
+        ' Use print(obj) for a preview or publish_result(obj) to send a DOCX snapshot. Templates and'
+        ' macro-enabled files keep their subtype. Editing can continue.'))
+    TYPHON_RETURNABLE = staticmethod(_снимок_офиса)
 
     element = _xml_property(lambda obj: obj, lambda obj: obj._корень())
 
@@ -1633,7 +1691,10 @@ class Document:
     @typhon_visible("Save the document to a .docx file: save('out.docx').")
     def save(self, path_or_stream: object) -> None:
         self.milieu.organism.stress(1)
-        self._живой().сохранить(path_or_stream)
+        self._для_записи().сохранить(path_or_stream)
+
+    def _для_записи(self):
+        return self._живой()
 
     @typhon_visible(
         ("+::Free the memory held by this document. Optional: everything is freed when the "
@@ -4946,7 +5007,10 @@ class Workbook:
         ("An Excel workbook: openpyxl.Workbook() makes a new one with one sheet 'Sheet', "
         "openpyxl.load_workbook('in.xlsx') opens one. active, sheetnames, worksheets, "
         "create_sheet(), remove(), copy_worksheet(), save(). wb['Name'] is a sheet, del "
-        "wb['Name'] removes it, 'Name' in wb checks it, for ws in wb walks the sheets."))
+        "wb['Name'] removes it, 'Name' in wb checks it, for ws in wb walks the sheets."
+        ' Use print(obj) for a preview or publish_result(obj) to send an XLSX snapshot. Templates and'
+        ' macro-enabled files keep their subtype. Editing can continue.'))
+    TYPHON_RETURNABLE = staticmethod(_снимок_офиса)
 
     element = _xml_property(lambda obj: obj, lambda obj: obj._корень())
 
@@ -5294,9 +5358,14 @@ class Workbook:
     @typhon_visible("Save the workbook to an .xlsx file: save('out.xlsx').")
     def save(self, filename: object) -> None:
         self.milieu.organism.stress(1)
+        self._для_записи().сохранить(filename)
+
+    def _для_записи(self):
+        package = self._живой()
         for лист in self._листы.values():
+            self.milieu.organism.stress(1)
             лист._перед_записью()
-        self._живой().сохранить(filename)
+        return package
 
     @typhon_visible(
         "Free the memory held by this workbook. Optional: everything is freed when the "
@@ -11995,7 +12064,10 @@ class Presentation:
         ("A PowerPoint presentation: pptx.Presentation() makes a new 4:3 one with the "
         "eleven standard layouts, pptx.Presentation('in.pptx') opens one. slides, "
         "slide_layouts (in the default template: 0 Title Slide, 1 Title and Content, 5 Title Only, 6 "
-        "Blank…), slide_width, slide_height, core_properties, save()."))
+        "Blank…), slide_width, slide_height, core_properties, save()."
+        ' Use print(obj) for a preview or publish_result(obj) to send a PPTX snapshot. Templates and'
+        ' macro-enabled files keep their subtype. Editing can continue.'))
+    TYPHON_RETURNABLE = staticmethod(_снимок_офиса)
 
     element = _xml_property(lambda obj: obj, lambda obj: obj._корень())
 
@@ -12121,7 +12193,10 @@ class Presentation:
     @typhon_visible("Save to a .pptx file: save('out.pptx').")
     def save(self, file: object) -> None:
         self.milieu.organism.stress(1)
-        self._живой().сохранить(file)
+        self._для_записи().сохранить(file)
+
+    def _для_записи(self):
+        return self._живой()
 
     @typhon_visible(
         ("+::Free the memory held by this presentation. Optional: everything is freed when "
@@ -12479,10 +12554,21 @@ class RectangleObject:
         return (self._п[2], self._п[3])
 
 
+def _снимок_изображения_pdf(image, serotonin):
+    serotonin.stress(1)
+    image._decode()
+    if image._name.endswith(".jpg"):
+        return image._data, "image/jpeg", "jpg"
+    return image._data, "image/png", "png"
+
+
 @typhon_type
 class ImageFile:
     TYPHON_QUALNAME = "pypdf.ImageFile"
-    TYPHON_DESCRIPTION = "An extracted PDF image with a file name and encoded file bytes."
+    TYPHON_DESCRIPTION = (
+        "An extracted PDF image with a file name and encoded file bytes. While the reader is open, "
+        "print(image) previews and publish_result(image) sends the original JPEG or a PNG.")
+    TYPHON_RETURNABLE = staticmethod(_снимок_изображения_pdf)
 
     def __init__(self, milieu, reader=None, key=None, source=None, resources=None):
         self.milieu = milieu
@@ -13198,6 +13284,18 @@ class _PageGroup:
         self.import_outline = enabled
 
 
+def _снимок_pdf(writer, serotonin):
+    serotonin.stress(1)
+    data, warnings = writer._для_записи()
+    if warnings:
+        _отказ("Some PDF bookmark targets are missing. Check the bookmarks or use write() explicitly.")
+    return data, "application/pdf", "pdf"
+
+
+def _снимок_объединения(merger, serotonin):
+    return _снимок_pdf(merger._п, serotonin)
+
+
 @typhon_type
 class PdfWriter:
     TYPHON_QUALNAME = "pypdf.PdfWriter"
@@ -13205,7 +13303,10 @@ class PdfWriter:
         "Writes a PDF: PdfWriter(), or PdfWriter(clone_from='in.pdf') to start with the pages "
         "of a file. add_page(page), insert_page(page, index), add_blank_page(width, height), "
         "append('in.pdf' or reader, pages=None), pages, add_metadata({'/Title': ...}), "
-        "write('out.pdf' or a file opened with 'wb'). Works in a with block.")
+        "write('out.pdf' or a file opened with 'wb'). Works in a with block."
+        ' Use print(obj) for a preview or publish_result(obj) for a PDF snapshot. Add pages first.'
+        ' Missing bookmark targets require review. The writer stays open.')
+    TYPHON_RETURNABLE = staticmethod(_снимок_pdf)
 
     def __init__(self, milieu):
         self.milieu = milieu
@@ -13465,13 +13566,19 @@ class PdfWriter:
                     "See outline_warnings for removed targets.")
     def write(self, stream: object) -> None:
         self.milieu.organism.stress(1)
+        data, warnings = self._для_записи()
+        _записать(self.milieu, stream, data)
+        self._outline_warnings = warnings
+
+    def _для_записи(self):
+        if self._closed:
+            _отказ("this PDF writer is closed")
         if self._encryption_requested:
             _отказ("Cannot write an unencrypted PDF after an encryption request")
         if not self._страницы:
             _отказ("cannot write a PDF without pages")
-        data, warnings = self._байты()
-        _записать(self.milieu, stream, data)
-        self._outline_warnings = warnings
+        self.milieu.organism.stress(1 + len(self._страницы))
+        return self._байты()
 
     @typhon_visible("Free the writer. Optional.")
     @typhon_release
@@ -13498,7 +13605,10 @@ class PdfMerger:
     TYPHON_QUALNAME = "PyPDF2.PdfMerger"
     TYPHON_DESCRIPTION = (
         "Joins PDFs: PdfMerger(), append('a.pdf'), merge(position, 'b.pdf'), "
-        "write('out.pdf'), close(). Works in a with block.")
+        "write('out.pdf'), close(). Works in a with block."
+        ' Use print(obj) for a preview or publish_result(obj) for a PDF snapshot. Add pages first.'
+        ' Missing bookmark targets require review. The writer stays open.')
+    TYPHON_RETURNABLE = staticmethod(_снимок_объединения)
 
     def __init__(self, milieu):
         self.milieu = milieu
@@ -14248,7 +14358,8 @@ _в_группы()
         "python-pptx (`pptx`), pypdf (`pypdf`, also `PyPDF2`), markitdown (`markitdown`). "
         "`doctools` makes DOCX/PDF/PPTX/XLSX from Markdown or HTML (with GOST styles), "
         "reads documents with control over hidden content, converts to PDF and draws pages "
-        "to PNG/SVG. Files are given by name or as a file opened with 'rb'/'wb'."),
+        "to PNG/SVG. Files are given by name or as a file opened with 'rb'/'wb'."
+        ' Send a live document, workbook, presentation or PDF writer with publish_result(obj). Use print(obj) for a local preview.'),
     objects=[RGBColor, Length, OfficeXmlElement, DocxModule, Document, Paragraph, DocxHyperlink, ParagraphFormat, Run, Drawing, RenderedPageBreak, RunFont, ColorFormat,
              Style, Table, Row, Column, TableCell, Section, HeaderFooter, InlineShape,
              CoreProperties, Styles,
@@ -14289,7 +14400,7 @@ _в_группы()
               "doc.sections[0].left_margin = docx.shared.Pt(72), then use p = doc.paragraphs[0] and "
               "p.paragraph_format.keep_with_next = True. For a rule use "
               "p.element.get_or_add_pPr().get_or_add_pBdr().border_side('bottom').set('w:val', 'single'). "
-              "Save to a new path and reopen. See documents-making/references/docx-layout.md "
+              "Use publish_result(doc) for a copy or save to a new path and reopen. See documents-making/references/docx-layout.md "
               "for the tested first-page footer, table and verification script."),
         Group("office_lines", "Word, Excel and PowerPoint shapes and connectors. For edge.line use "
               "line = edge.line, then line.compound = 'dbl', line.dash_style = 'dash', "
@@ -14314,14 +14425,17 @@ _в_группы()
                            "and dv.add('B2:B5'). See conditional_formatting, print_area, "
                            "NamedStyle, Comment and move_range (no formula translation). "
                            "Use openpyxl.chart.Reference for BarChart or LineChart and "
-                           "openpyxl.drawing.image.Image(path) for ws.add_image(image, 'B4')."),
+                           "openpyxl.drawing.image.Image(path) for ws.add_image(image, 'B4')."
+                           ' Use publish_result(wb) after checking validation ranges.'),
         Group("pptx_more", "python-pptx details: shape outline, rotation, groups, text "
                            "frame margins and auto-size, paragraph spacing, table banding "
                            "and merging, click_action, shadow, build_freeform, slide background, masters. "
                            "chart.replace_data(data) updates an embedded chart. For numeric X use "
-                           "XyChartData, series.add_data_point(x,y) and XL_CHART_TYPE.XY_SCATTER."),
+                           "XyChartData, series.add_data_point(x,y) and XL_CHART_TYPE.XY_SCATTER."
+                           ' Use publish_result(prs) to send the presentation and keep editing.'),
         Group("pdf_more", "pypdf details: page boxes, metadata fields, encrypted files, "
-                          "inserting and removing pages, old PyPDF2 names"),
+                          "inserting and removing pages, old PyPDF2 names"
+                          ' Use publish_result(writer) after adding pages or publish_result(image) while its PDF reader is open.'),
         Group("enums", "All members of the enumerations (WD_*, PP_*, MSO_*, XL_*)"),
     ],
 )

@@ -26,6 +26,10 @@ print the selected range and the match count per batch so an empty result can be
 
 Write your script once with `write_file` in the temporary folder your role permits. Run its path with `run_python_file`, `packages: Documents`, and the inputs, attachments and paths it needs. After an error or feedback on the output, inspect the relevant lines with `read_file_lines`, patch the same .py with `apply_diff` and rerun it on the input for that edit.
 
+In an authorized script, call `publish_result(image)` on an extracted PDF image while its reader is open.
+It sends JPEG or PNG. Use `print(image)` for a preview in the tool feed. Pass the image itself, one
+argument per file. For a requested page rendering use the page renderer.
+
 - `describe_package` — documentation for the same packages allowed in `run_python_file.packages`. Use its overview and named sections
   to choose supported imports and methods. The current tool description lists the available built-ins and file helpers.
 

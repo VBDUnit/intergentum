@@ -9,6 +9,7 @@ from .errors import ErrorKind, TyphonError
 from .values import DANGER_convert as convert, DANGER_files as files
 from .values import DANGER_handles as handles, DANGER_render as render
 from .values import DANGER_calls as calls
+from .values.DANGER_convert import valid_extension, valid_binary_snapshot
 
 WINDOW = 1 << 20
 TEXT_WINDOW = WINDOW // 4
@@ -26,21 +27,6 @@ def _limit():
     raise TyphonError(ErrorKind.VALUE, "too much output in this run", None)
 
 
-def valid_extension(text):
-    return (type(text) is str and 0 < len(text) <= 64 and text.isascii()
-            and all(c.isalnum() or c in "_+-" for c in text))
-
-
-def valid_binary_snapshot(value):
-    if type(value) is not tuple or len(value) != 3:
-        return False
-    data, mime, ext = value
-    return (type(data) is bytes and type(mime) is str and 2 < len(mime) <= 255
-            and mime.isascii() and mime.count("/") == 1 and not mime.startswith("/")
-            and not mime.endswith("/") and all(c.isalnum() or c in "/!#$&^_.+-" for c in mime)
-            and valid_extension(ext))
-
-
 def _export(ev, value, number):
     """Only direct handles opt in. Never infer an export from a guest tuple."""
     s = ev.serotonin
@@ -48,33 +34,16 @@ def _export(ev, value, number):
     if type(value) is bytes:
         return value, None, "bin"
     if handles.is_handle(value):
-        export = convert.snapshot_exporter(s, value, ev.registry)
-        if export is not None:
-            name = value._видимое
-            try:
-                result = calls._вызвать_и_проверить(
-                    s, name, "TYPHON_RETURNABLE", False, export, keep_refusal=True)
-            except calls._kit_отказ() as refusal:
-                s.check_running()
-                s.stress(len(refusal.message))
-                return "[Export error (argument %d, %s): %s]" % (number, name, refusal.message)
-            s.stress(1)
-            if valid_binary_snapshot(result):
-                return result
+        try:
+            result = convert.snapshot(s, value, ev.registry, for_output=True)
+        except calls._kit_отказ() as refusal:
+            return "[Export error (argument %d, %s): %s]" % (number, value._видимое, refusal.message)
+        if result is not convert.NO_SNAPSHOT:
             if type(result) is bytes:
                 return result, None, "bin"
-            if not (type(result) is tuple and result and type(result[0]) is bytes):
-                try:
-                    value = convert.to_typhon(s, result)
-                except TyphonError as error:
-                    s.check_running()
-                    if error.kind != ErrorKind.TYPE:
-                        raise
-                else:
-                    return render.to_text(s, value)
-            error = calls._фасад_сломан(name, "TYPHON_RETURNABLE", "invalid snapshot or media metadata")
-            s.mark_terminal(error)
-            raise error
+            if type(result) is tuple and result and type(result[0]) is bytes:
+                return result
+            value = result
     return render.to_text(s, value)
 
 
@@ -245,7 +214,14 @@ class OutputParts:
                 self._text((sep,))
             part = _export(self.ev, value, i)
             if type(part) is tuple:
-                self._binary(*part)
+                # A codec owns its temporary allocation. Hold the returned body
+                # across transfers alongside the transport's window reservation.
+                held = len(part[0]) if handles.is_handle(value) else 0
+                self.organism.charge(held)
+                try:
+                    self._binary(*part)
+                finally:
+                    self.organism.release(held)
             else:
                 if len(args) == 1:
                     return self._text((part, end))

@@ -73,6 +73,7 @@ OUTPUT_HELP = (
     '{{#if feed_files}}Use feed_attachments_dir + "/temp/name.bin" for a private draft during this run. '
     'For a persistent file, write to an explicitly chosen, permitted disk path. {{/if}}'
     'Completed parts survive later errors. The last expression or exit(value) returns the program value. '
+    'Binary values show a size summary. Use publish_result(obj) to deliver a supported object as a file. '
 )
 
 _DESCRIPTION = (
@@ -349,14 +350,52 @@ def _packages(text):
     return tuple(found), None
 
 
+def _binary_size(value, *, inline_limit=0):
+    """Обойти результат до repr. Общие контейнеры, включая циклы, учитывать один раз.
+
+    На этой границе и снимок, и обычный кортеж скрипта уже просто значения.
+    Наличие байтов не даёт разрешения публиковать вложение или угадывать его тип.
+    """
+    # Короткие списки сырых байтов (например, полезная нагрузка QR) раньше
+    # отображались целиком. Для разделяемых поддеревьев их repr может расти
+    # экспоненциально. Тройки с телом показываем кратко независимо от размера.
+    summarize = isinstance(value, (bytes, bytearray))
+    total = None
+    seen = set()
+    stack = [iter((value,))]
+    while stack:
+        try:
+            item = next(stack[-1])
+        except StopIteration:
+            stack.pop()
+            continue
+        if isinstance(item, (bytes, bytearray)):
+            total = (total or 0) + len(item)
+        elif isinstance(item, (list, tuple, dict, set)):
+            if id(item) in seen:
+                summarize = True
+                continue
+            if isinstance(item, tuple) and len(item) == 3 and isinstance(item[0], (bytes, bytearray)):
+                summarize = True
+            seen.add(id(item))
+            if isinstance(item, dict):
+                stack.append(iter(item.values()))
+            stack.append(iter(item))
+    # В repr байт может занять четыре символа (обратная косая, x и две цифры).
+    if not summarize and total is not None and 4 * total < inline_limit:
+        return None
+    return total
+
+
 def _value_segments(value):
-    """Значение отрезками: заголовок «Результат:» и само значение (`script_output = value`: строка как есть, иное —
-    `repr`, как агент видел и прежде). Байты — тем же текстом `repr`, но без метки: узел графа шлёт только текст."""
+    """Только текст программного значения получает метку для узла графа."""
     if value is None:
         return [texts.text('no_value')]
-    if isinstance(value, (bytes, bytearray)):
-        return [texts.text('value_header') + '\n' + repr(value)]
-    return [texts.text('value_header') + '\n', (value if isinstance(value, str) else repr(value), SCRIPT_VALUE)]
+    size = _binary_size(value, inline_limit=state.SETTINGS.limits.max_console_chars)
+    header = texts.text('value_header') + '\n'
+    if size is not None:
+        return [header + texts.text('binary_value', size=size)]
+    return [header, (value if isinstance(value, str) else repr(value), SCRIPT_VALUE)]
 
 
 def _report(script, result):

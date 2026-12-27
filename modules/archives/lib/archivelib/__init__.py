@@ -8,7 +8,7 @@ archivelib — чтение архивов на чистой стандартн�
 RAR 3.x и RAR5 (все методы, фильтры, solid, многотомные, шифрование), 7z
 (copy, LZMA, LZMA2, PPMd, BCJ, BCJ2, AES-256), tar (ustar, GNU, PAX), cpio, ar,
 gzip / bzip2 / xz — внутри tar и одиночным файлом.
-Пишет: ZIP (store, deflate).
+Пишет ZIP (store, deflate), TAR, TAR.GZ, TAR.BZ2, TAR.XZ и потоки gzip, bzip2 и xz.
 Плюс base16/32/64/85 и Ascii85 в обе стороны, разом и потоком.
 
 Каждый процесс (открытие, распаковка, кодирование) сопровождает организм
@@ -23,7 +23,7 @@ serotonin_mult / cortisol_mult.
 """
 
 from .exceptions import (
-    ArchiveError,
+    ArchiveError, SnapshotUnavailable,
     VegetativePanic,
     SerotoninExhausted,
     CortisolCeiling,
@@ -60,7 +60,7 @@ from .formats import open, open_nested, create, sniff
 from .formats import ZipWriter, TarWriter, SingleFileWriter, SevenZipArchive
 from .formats import SingleFileArchive, gzip_stored_name, gzip_stored_mtime
 
-__version__ = "2.2.1"
+__version__ = "2.3.0"
 
 __all__ = [
     # открыть / создать
@@ -90,7 +90,7 @@ __all__ = [
     "VolumeStream", "SingleFileVolume", "Filter", "Passthrough", "Pipeline",
     "CryptoScheme", "kdf_gate",
     # исключения
-    "ArchiveError", "VegetativePanic", "SerotoninExhausted", "CortisolCeiling",
+    "ArchiveError", "SnapshotUnavailable", "VegetativePanic", "SerotoninExhausted", "CortisolCeiling",
     "CorruptArchive", "UnsupportedFeature", "MemberNotFound", "PasswordRequired", "BadPassword",
     "SafetyViolation", "UnsafeMember",
 ]

@@ -46,6 +46,11 @@ default_method = "deflate"
 #@ max = 9
 #@ default = 6
 default_level = 6
+#@ title = { ru = "Предел снимка открытого архива в памяти, байт", en = "Open archive snapshot limit in bytes" }
+#@ help = { ru = "Максимальный размер готовой копии ZIP, TAR или TAR.GZ при выводе объекта из скрипта. Ноль отключает снимки открытых архивов. На архивы после getvalue() этот предел не действует.", en = "Maximum size of the complete ZIP, TAR or TAR.GZ snapshot while a script is still building the archive in memory. Zero disables live snapshots. Finished archives after getvalue() are exempt." }
+#@ min = 0
+#@ default = 67108864
+max_snapshot_bytes = 67108864
 
 [tokens]
 #@ title = { ru = "Цена плашки архива в контексте, токенов", en = "Cost of an archive stub in context, tokens" }

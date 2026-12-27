@@ -15,6 +15,12 @@ For a single audio cut, save a Pydub script, slice the segment in milliseconds a
 
 If you lack script editing tools, load `files` first. Write your script once with `write_file` in the temporary folder your role permits. Run its path with `run_python_file`. Set `packages` to the facade the edit uses (Pydub for the cut above) and supply the input and output paths it needs. After an error or feedback on the output, inspect the relevant lines with `read_file_lines`, patch the same .py with `apply_diff` and rerun it on the input for that edit.
 
+Keep the .py source in `temp/`. Preview a live object with `print(obj)` in the tool feed.
+In PyAV use `publish_result(frame)` for the current video frame as PNG or audio frame as WAV.
+This leaves the decoder in place. In OpenCV pass a pixel array for PNG or an `imencode` buffer
+for the exact encoded file. In Pydub use `publish_result(clip)` for WAV. For MP3 export explicitly,
+then use `publish_result(file=path)` with read access. Pass each output as a separate argument.
+
 - `describe_package` — documentation for the same packages allowed in `run_python_file.packages`. Before using a
   package, request its overview, then the relevant named `section` for full API details.
 

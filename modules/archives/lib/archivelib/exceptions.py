@@ -24,6 +24,10 @@ class ArchiveError(Exception):
     """Корень всех ошибок библиотеки."""
 
 
+class SnapshotUnavailable(ArchiveError):
+    """The writer cannot produce an independent, complete snapshot in this state."""
+
+
 # ---- ресурсная защита: организм испугался ---------------------------------
 
 class VegetativePanic(ArchiveError):

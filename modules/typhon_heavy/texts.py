@@ -28,6 +28,7 @@ VARIANT_KEYS = ('reminder', 'stopped', 'internal', 'aborted')
 
 FIXED = {
     'value_header': {'ru': 'Результат:', 'en': 'Result:'},
+    'binary_value': {'ru': '[Двоичный результат: {size} байт]', 'en': '[Binary result: {size} bytes]'},
     'no_value': {'ru': 'Скрипт выполнен, значения нет.', 'en': 'The script ran; it produced no value.'},
     'file_effects': {'ru': 'Файловые изменения могли сохраниться. Перед повтором проверь, что уже записано, '
                            'перемещено или удалено.',

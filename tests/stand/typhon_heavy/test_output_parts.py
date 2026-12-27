@@ -34,6 +34,58 @@ publish_result(stamp, end="")
         self.assertTrue(all(c.text for c in chunks[9:]))
         self.assertEqual(chunks[-1].text, "{'size': 7}")
 
+    async def test_program_files_only_show_an_untagged_size(self):
+        await self.catalog_ready()
+        for last, size in (('exit(stamp)', 7), ('stamp', 7), ('[stamp, stamp]', 7),
+                           ('{"a": [stamp], "b": b"xx"}', 9), ('b""', 0),
+                           ('b"x" * 1234567', 1234567), ('(b"literal", "image/png", "png")', 7)):
+            with self.subTest(last=last):
+                messages, answer = await self.call(script=last, packages='FileProbe')
+                text = self.text_of(answer)
+                texts = importlib.import_module('modules.typhon_heavy.texts')
+                self.assertEqual(text.split('\n\n', 1)[0], texts.text('value_header') + '\n' +
+                                 texts.text('binary_value', size=size))
+                self.assertNotIn('PNGDATA', text)
+                self.assertFalse(self.script_output(answer, 'value'))
+                self.assertFalse(self.published(messages))
+        _, answer = await self.call(script='stamp.as_mode("mapping")\n[stamp,stamp]', packages='FileProbe')
+        self.assertEqual(self.script_output(answer, 'value'), ["[{'size': 7}, {'size': 7}]"])
+
+    async def test_only_the_program_text_can_be_a_graph_reply(self):
+        from types import SimpleNamespace
+        from modules.graphs.tools.node import _Node, SCRIPT_KIND
+        await self.catalog_ready()
+        node = _Node(None, SimpleNamespace(kind=SCRIPT_KIND), None)
+        for statement, expected in [('exit(stamp)', None), ('exit(None)', None),
+                                    ('exit("")', ''), ('"return to sender"', 'return to sender')]:
+            with self.subTest(statement=statement):
+                script = 'print(stamp, end="")\n' + statement
+                messages, answer = await self.call(script=script, packages='FileProbe')
+                self.assertEqual(self.contents(self.local_prints(messages)), [b'PNGDATA'])
+                self.assertFalse(self.published(messages))
+                self.assertEqual(node.output_of(answer), expected)
+
+    async def test_program_refusal_keeps_the_facade_reason(self):
+        await self.catalog_ready()
+        for expr in ('exit(stamp)', '[stamp]'):
+            messages, answer = await self.call(script='stamp.as_mode("refuse")\n' + expr, packages='FileProbe')
+            self.assertIn('choose another format', self.text_of(answer))
+            self.assertFalse(self.script_output(answer, 'value'))
+            self.assertFalse(self.published(messages))
+
+    def test_summary_handles_cycles_and_binary_keys_before_formatting(self):
+        runner = importlib.import_module('modules.typhon_heavy.tools.run_python')
+        value = []
+        value.append(value)
+        self.assertIsNone(runner._binary_size(value))
+        value.append({b"key": (b"", b"ab")})
+        for _ in range(35):
+            value = [value, value]
+        self.assertEqual(runner._binary_size(value), 5)
+        self.assertEqual(runner._binary_size(value, inline_limit=20000), 5)
+        self.assertIsNone(runner._binary_size([b'abc'], inline_limit=13))
+        self.assertEqual(runner._binary_size([b'abc'], inline_limit=12), 3)
+
     async def test_pure_text_fields_remain_one_record_including_separator_and_ending(self):
         messages, answer = await self.call(script='publish_result("item", 7, True, sep=" / ", end="!\\n")')
         self.assertEqual(self.contents(self.published(messages)), ['item / 7 / True!\n'], self.text_of(answer))

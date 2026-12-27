@@ -570,11 +570,13 @@ def _звук(milieu, функция, *арг, **кв):
         мост.свести()
 
 
-def _в_звук(кадр_звука, частота, формат, шкала=None):
+def _в_звук(кадр_звука, частота, формат, шкала=None, *, state=None):
     """Звуковой кадр microvideo → `Sound` microaudio. Перекладка каналов, без арифметики."""
     дорожки = []
     for канал in кадр_звука.samples:
-        дорожка = _ma.make_track(кадр_звука.sample_count, частота, формат)
+        дорожка = _ma.make_track(кадр_звука.sample_count, частота, формат, state=state)
+        if state is not None:
+            state.stress(len(канал))
         дорожка.samples[:] = канал
         дорожки.append(дорожка)
     return _ma.Sound(дорожки, extra=шкала)
@@ -720,6 +722,11 @@ _ОПИСАНИЕ_ТЕКСТА = (
 ПОРОГ_СПИСКА = 1000     # decode() списком — не больше стольких кадров: дальше курсор
 
 
+def _снимок_видео(obj, serotonin):
+    serotonin.stress(1)
+    return obj.to_png(), "image/png", "png"
+
+
 @typhon_type
 class VideoFrame:
     """Видеокадр, как `av.VideoFrame`. Держит пиксели BGR и заряд за них."""
@@ -728,7 +735,10 @@ class VideoFrame:
     TYPHON_DESCRIPTION = (
         "A decoded video frame: width, height, time, pts, key_frame. Use frame.to_png() for "
         "a picture as bytes, or frame.to_bytes('rgb24') for (width, height, raw pixels); "
-        "numpy arrays and Pillow images are restricted here.")
+        "numpy arrays and Pillow images are restricted here."
+        ' publish_result(obj) sends this live frame as PNG without advancing the stream. print(obj)'
+        ' previews it locally.')
+    TYPHON_RETURNABLE = staticmethod(_снимок_видео)
 
     def __init__(self, milieu, данные=None, ширина=0, высота=0, момент=0.0, шкала=1,
                  ключевой=False, номер=0):
@@ -805,8 +815,14 @@ class VideoFrame:
         self.milieu.organism.stress(1)
         _нужна_картинка()
         данные = self._живой()
-        кадр = _mi.Frame(_mi.FrameMeta(self._ш, self._в, "bgr8"), bytes(данные))
-        return _и_в_файл(self.milieu, path, bytes(_картинка(self.milieu, _mi.encode_png, кадр)))
+        размер = 0 if type(данные) is bytes else len(данные)
+        self.milieu.organism.stress(1 + размер)
+        self.milieu.organism.charge(размер)
+        try:
+            кадр = _mi.Frame(_mi.FrameMeta(self._ш, self._в, "bgr8"), bytes(данные))
+            return _и_в_файл(self.milieu, path, bytes(_картинка(self.milieu, _mi.encode_png, кадр)))
+        finally:
+            self.milieu.organism.release(размер)
 
     @typhon_visible(
         "+::Raw pixels — the replacement for to_ndarray(). Returns (width, height, bytes), "
@@ -853,6 +869,16 @@ class VideoFrame:
             self._заряжено = 0
 
 
+def _кадр_wav(кадр, частота, формат, *, state):
+    звук = _в_звук(кадр, частота, формат, state=state)
+    return _ma.encode(звук, "wav", state=state)
+
+
+def _снимок_звука(obj, serotonin):
+    serotonin.stress(1)
+    return obj.to_wav(), "audio/wav", "wav"
+
+
 @typhon_type
 class AudioFrame:
     """Отрезок звука, как `av.AudioFrame`. Держит отсчёты по каналам и заряд за них."""
@@ -860,7 +886,10 @@ class AudioFrame:
     TYPHON_QUALNAME = "av.audio.frame.AudioFrame"
     TYPHON_DESCRIPTION = (
         "A piece of decoded sound: samples, sample_rate, time; to_wav() gives it as a WAV "
-        "file to open with the audio library.")
+        "file to open with the audio library."
+        ' publish_result(obj) sends this live audio frame as WAV without advancing the stream.'
+        ' print(obj) previews it locally.')
+    TYPHON_RETURNABLE = staticmethod(_снимок_звука)
 
     def __init__(self, milieu, кадр=None, частота=0, формат="s16", момент=0.0):
         self.milieu = milieu
@@ -905,8 +934,8 @@ class AudioFrame:
         self.milieu.organism.stress(1)
         if _ma is None:
             _отказ("sound encoding is restricted here")
-        звук = _в_звук(self._живой(), self._частота, self._формат)
-        return _и_в_файл(self.milieu, path, bytes(_звук(self.milieu, _ma.encode, звук, "wav")))
+        данные = _звук(self.milieu, _кадр_wav, self._живой(), self._частота, self._формат)
+        return _и_в_файл(self.milieu, path, bytes(данные))
 
     @typhon_visible("frames::Restricted here: use to_wav() instead.")
     def to_ndarray(self) -> bytes:
@@ -1707,14 +1736,16 @@ class AvModule:
     description=(
         "PyAV (`av`): reading video files with their sound and subtitles — open, seek "
         "exactly, go through the frames, get sound as WAV, read subtitles, and make contact "
-        "sheets with the sound drawn under each frame."),
+        "sheets with the sound drawn under each frame."
+        ' Use print(frame) for a local preview or publish_result(frame) for one video frame as PNG or one audio frame as WAV.'),
     objects=[AvModule, InputContainer, generator, StreamContainer, Stream, VideoFrame,
              AudioFrame, Subtitle],
     entries={"av": AvModule},
     python_modules={"av": "av"},
     groups=[
         Group("frames", "More about frames and pixels: index, to_ndarray and to_image (both "
-                        "refuse with the replacement), contact_sheet_pixels"),
+                        "refuse with the replacement), contact_sheet_pixels"
+                        ' Use publish_result(frame) before decoding the next frame.'),
         Group("streams", "More about tracks: sample_rate, name, codec_context"),
         Group("subtitles", "More about subtitle lines: ass, is_image"),
     ],

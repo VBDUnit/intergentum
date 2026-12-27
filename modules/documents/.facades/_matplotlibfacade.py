@@ -231,7 +231,6 @@ def _в_масштабе(svg, множитель):
 
 def _записать(прогон, родная, fname, dpi, format, transparent, кв):
     """savefig: формат — по format= или расширению; растр — через microimg."""
-    организм = прогон.milieu.organism
     файл = fname if is_script_file(fname) else None
     if файл is not None:
         fname = script_file_name(файл) or ""
@@ -240,13 +239,19 @@ def _записать(прогон, родная, fname, dpi, format, transparen
                                     "opened with 'wb'")
     if format is not None and not isinstance(format, str):
         raise FacadeRefusal("type", "format must be text, such as 'png'")
-    if dpi is None:
-        dpi = прогон.rc["savefig.dpi"]
     расш = fname.rsplit(".", 1)[-1].lower() if "." in fname.rsplit("/", 1)[-1] else ""
     вид = _ФОРМАТЫ.get((format or расш).lower())
     if вид is None:
         raise FacadeRefusal("value", "this format cannot be saved here; use a name ending "
                                      "in .png, .jpg or .svg, or format='png'")
+    данные = _закодировать(прогон, родная, вид, dpi, transparent, кв)
+    _в_файл(прогон.milieu, файл or fname, данные)
+
+
+def _закодировать(прогон, родная, вид, dpi, transparent, кв):
+    организм = прогон.milieu.organism
+    if dpi is None:
+        dpi = прогон.rc["savefig.dpi"]
     кв = dict(кв)
     качество = 75
     pil = кв.pop("pil_kwargs", None)
@@ -254,13 +259,12 @@ def _записать(прогон, родная, fname, dpi, format, transparen
         качество = pil["quality"]
     if not isinstance(качество, int) or isinstance(качество, bool) or not 1 <= качество <= 100:
         raise FacadeRefusal("value", "JPEG quality must be a whole number from 1 to 100")
-    svg = _метод(организм, родная.savefig, fname or "figure.svg", **кв)
+    svg = _метод(организм, родная.savefig, **кв)
     _оплатить_текст(организм, svg)
     if transparent:
         svg = _ФОН.sub(r"\1none\3", svg, count=1)
     if вид == "svg":
-        _в_файл(прогон.milieu, файл or fname, svg.encode("utf-8"))
-        return None
+        return svg.encode("utf-8")
     if not _РАСТР:
         raise FacadeRefusal("value", "raster output is not available here; save to a "
                                      "'.svg' name, which writes the vector directly")
@@ -293,8 +297,13 @@ def _записать(прогон, родная, fname, dpi, format, transparen
                         сплошной = _img.convert(основа.to_frame(), "bgr8", homeostasis=мост)
                     with _temporary(организм, len(сплошной.data)):
                         данные = _img.encode_jpeg(сплошной, homeostasis=мост, quality=качество)
-    _в_файл(прогон.milieu, файл or fname, bytes(данные))
-    return None
+    return bytes(данные)
+
+
+def _снимок_фигуры(figure, serotonin):
+    serotonin.stress(1)
+    data = _закодировать(figure._прогон, figure._живая(), "png", None, False, {})
+    return data, "image/png", "png"
 
 
 def _в_файл(milieu, куда, данные):
@@ -1468,7 +1477,10 @@ class Figure:
     TYPHON_QUALNAME = "matplotlib.figure.Figure"
     TYPHON_DESCRIPTION = ("A figure: the drawing surface that holds axes. Save it with "
                           "fig.savefig('x.png'); close it with fig.close() or plt.close(fig) "
-                          "when done, or it stays in memory to the end of the script.")
+                          "when done, or it stays in memory to the end of the script."
+        ' Use print(fig) to preview this figure or publish_result(fig) to send it as PNG at savefig.dpi.'
+        ' Both keep the active figure unchanged.')
+    TYPHON_RETURNABLE = staticmethod(_снимок_фигуры)
 
     def __init__(self, milieu, родная=None, прогон=None):
         self.milieu = milieu
@@ -1838,7 +1850,8 @@ Pyplot.TYPHON_EXPORTS = {"BarContainer": BarContainer, "Figure": Figure, "Axes":
     description=("matplotlib.pyplot (`plt`) and seaborn (`sns`): line, scatter, bar, pie "
                  "charts, histograms, 3D, statistics; save as PNG, JPEG or vector SVG. "
                  "Mathematics in any label with $...$. More methods live in the areas listed "
-                 "below; request an area by name to see them."),
+                 "below; request an area by name to see them."
+                 ' Use print(fig) for a local preview or publish_result(fig) for PNG, even if another figure is active.'),
     objects=[Pyplot, Figure, Axes, BarContainer, Annotation, Line2D, Text, Patch, PathCollection,
              AxesImage, ContourSet, HexCollection, Quiver, ErrorbarContainer, Legend, Style, StyleContext, RcParams, ndarray, Seaborn],
     entries={"plt": Pyplot, "sns": Seaborn, "mpl_style": Style},
@@ -1846,7 +1859,8 @@ Pyplot.TYPHON_EXPORTS = {"BarContainer": BarContainer, "Figure": Figure, "Axes":
                     "mpl_toolkits.mplot3d": "plt", "seaborn": "sns"},
     groups=[
         Group("artists", "Edit a plot before saving. For example line, = ax.plot(x, y), then "
-                         "line.set_color('red'). Closing its figure invalidates the result."),
+                         "line.set_color('red'). Closing its figure invalidates the result."
+                         ' Send the edited figure as PNG with publish_result(fig).'),
         Group("fields", "2D fields and images: imshow, contour, contourf, hexbin, quiver, "
                         "heatmap"),
         Group("mpl3d", "3D: plot_surface, plot_wireframe, plot3D, scatter3D, bar3d, "

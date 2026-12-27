@@ -29,7 +29,7 @@ from contextlib import contextmanager
 from ..codec.deflate import make_deflator
 from ..exceptions import ArchiveError
 from .dostime import unix_to_dos
-from .writer_base import WriterBase, _RawSink, as_bytes
+from .writer_base import ArchiveWriter, _RawSink, as_bytes
 
 _W_SIG_LFH = b"PK\x03\x04"
 _W_SIG_CD = b"PK\x01\x02"
@@ -61,7 +61,7 @@ def _dos(mtime):
     return _DOS_MIN if mtime is None else unix_to_dos(mtime)
 
 
-class ZipWriter(WriterBase):
+class ZipWriter(ArchiveWriter):
     """Сессия записи ZIP. Держит Creature и выход. add_file / add_stream /
     add_dir пишут члены сразу; close() дописывает central directory и EOCD."""
 
@@ -86,10 +86,11 @@ class ZipWriter(WriterBase):
         self._creature.stress(1, "zip-add-file")
         # кусок данных и его сжатая копия живут одновременно
         held = self._charge_chunk(len(data), "zip-add-bytes")
-        try:
-            self._write_whole(safe, data, method or self._method, False, mtime)
-        finally:
-            self._creature.release(held)
+        with self._member():
+            try:
+                self._write_whole(safe, data, method or self._method, False, mtime)
+            finally:
+                self._creature.release(held)
 
     def add_stream(self, name, chunks, size=None, mtime=None, method=None):
         """Добавить член name из итератора кусков bytes, не держа его целиком.
@@ -119,48 +120,61 @@ class ZipWriter(WriterBase):
         lfh_offset = self._offset
         extra = struct.pack("<HHQQ", 0x0001, 16, 0, 0) if zip64 else b""
         sizes = _U32 if zip64 else 0
-        self._sink.write(_W_SIG_LFH + struct.pack(
-            "<HHHHHIIIHH", _VERSION_ZIP64 if zip64 else _VERSION, flag,
-            deflator.method, dos_time, dos_date, 0, sizes, sizes,
-            len(name_b), len(extra)))
-        self._sink.write(name_b)
-        self._sink.write(extra)
+        with self._member():
+            self._sink.write(_W_SIG_LFH + struct.pack(
+                "<HHHHHIIIHH", _VERSION_ZIP64 if zip64 else _VERSION, flag,
+                deflator.method, dos_time, dos_date, 0, sizes, sizes,
+                len(name_b), len(extra)))
+            self._sink.write(name_b)
+            self._sink.write(extra)
 
-        crc = 0
-        uncomp = 0
-        comp = 0
-        def write(chunk):
-            nonlocal crc, uncomp, comp
-            chunk = as_bytes(chunk, "chunk")
-            held = self._charge_chunk(len(chunk), "zip-stream-chunk")
+            crc = 0
+            uncomp = 0
+            comp = 0
+            def write(chunk):
+                nonlocal crc, uncomp, comp
+                if not active or self._broken:
+                    raise ArchiveError("archive member is no longer writable")
+                chunk = as_bytes(chunk, "chunk")
+                held = self._charge_chunk(len(chunk), "zip-stream-chunk")
+                # The caller can catch an exception *inside* the with block.
+                # A partially advanced codec, count or output cannot be rolled back.
+                self._broken = True
+                try:
+                    crc = zlib.crc32(chunk, crc)
+                    uncomp += len(chunk)
+                    out = deflator.compress(chunk)
+                    comp += len(out)
+                    self._sink.write(out)
+                    self._broken = False
+                finally:
+                    self._creature.release(held)
+
+            active = True
             try:
-                crc = zlib.crc32(chunk, crc)
-                uncomp += len(chunk)
-                out = deflator.compress(chunk)
-                comp += len(out)
-                self._sink.write(out)
+                yield write
             finally:
-                self._creature.release(held)
+                active = False
+            if self._broken:
+                raise ArchiveError("failed write inside archive member")
+            out = deflator.flush()
+            comp += len(out)
+            self._sink.write(out)
+            crc &= _U32
 
-        yield write
-        out = deflator.flush()
-        comp += len(out)
-        self._sink.write(out)
-        crc &= _U32
-
-        if not zip64 and (uncomp >= _U32 or comp >= _U32):
-            raise ArchiveError(
-                "member {0!r} grew to {1} bytes past the declared size {2}; "
-                "declare size=None for members of 4 GiB and more".format(safe, uncomp, size))
-        if zip64:
-            self._sink.write(_W_SIG_DD + struct.pack("<IQQ", crc, comp, uncomp))
-        else:
-            self._sink.write(_W_SIG_DD + struct.pack("<III", crc, comp, uncomp))
-        self._cd.append(_CDEntry(
-            name=name_b, method=deflator.method, crc=crc, comp_size=comp,
-            uncomp_size=uncomp, lfh_offset=lfh_offset, is_dir=False,
-            needs_zip64=zip64 or lfh_offset >= _U32, flag=flag,
-            dos_date=dos_date, dos_time=dos_time))
+            if not zip64 and (uncomp >= _U32 or comp >= _U32):
+                raise ArchiveError(
+                    "member {0!r} grew to {1} bytes past the declared size {2}; "
+                    "declare size=None for members of 4 GiB and more".format(safe, uncomp, size))
+            if zip64:
+                self._sink.write(_W_SIG_DD + struct.pack("<IQQ", crc, comp, uncomp))
+            else:
+                self._sink.write(_W_SIG_DD + struct.pack("<III", crc, comp, uncomp))
+            self._cd.append(_CDEntry(
+                name=name_b, method=deflator.method, crc=crc, comp_size=comp,
+                uncomp_size=uncomp, lfh_offset=lfh_offset, is_dir=False,
+                needs_zip64=zip64 or lfh_offset >= _U32, flag=flag,
+                dos_date=dos_date, dos_time=dos_time))
 
     def add_dir(self, name, mtime=None):
         """Добавить пустой каталог (имя оканчивается '/')."""
@@ -170,7 +184,8 @@ class ZipWriter(WriterBase):
             return
         self._names.add(safe)
         self._creature.stress(1, "zip-add-dir")
-        self._write_whole(safe, b"", "store", True, mtime)
+        with self._member():
+            self._write_whole(safe, b"", "store", True, mtime)
 
     # ---- запись члена, известного целиком ----
     def _write_whole(self, name, data, method, is_dir, mtime):
@@ -211,12 +226,14 @@ class ZipWriter(WriterBase):
             dos_date=dos_date, dos_time=dos_time))
 
     # ---- финализация: central directory + EOCD ----
-    def close(self):
-        if self._closed:
-            return
-        self._closed = True
-        cd_offset = self._offset
+    _end_workspace = 1024
 
+    def _minimum_tail(self):
+        # Fixed part of a CD entry and the shortest possible EOCD.
+        return 46 * len(self._cd) + 22
+
+    def _finish_archive(self, sink):
+        cd_offset = sink.written
         for e in self._cd:
             self._creature.stress(1, "zip-cd-write")
             extra = b""
@@ -237,30 +254,29 @@ class ZipWriter(WriterBase):
                 version, version, e.flag, e.method, e.dos_time, e.dos_date, e.crc,
                 cd_comp, cd_uncomp, len(e.name), len(extra), 0, 0, 0,
                 ext_attr, cd_lfh)
-            self._sink.write(rec)
-            self._sink.write(e.name)
-            self._sink.write(extra)
+            sink.write(rec)
+            sink.write(e.name)
+            sink.write(extra)
 
-        cd_size = self._offset - cd_offset
+        cd_size = sink.written - cd_offset
         count = len(self._cd)
-        self._write_eocd(cd_offset, cd_size, count)
-        self._finish_output()
+        self._write_eocd(sink, cd_offset, cd_size, count)
 
-    def _write_eocd(self, cd_offset, cd_size, count):
+    def _write_eocd(self, sink, cd_offset, cd_size, count):
         need_zip64 = (count > _U16 or cd_offset > _U32 or cd_size > _U32)
         if need_zip64:
             # zip64 EOCD + locator
-            eocd64_off = self._offset
+            eocd64_off = sink.written
             rec = _W_SIG_EOCD64 + struct.pack(
                 "<QHHIIQQQQ", 44, _VERSION_ZIP64, _VERSION_ZIP64, 0, 0,
                 count, count, cd_size, cd_offset)
-            self._sink.write(rec)
+            sink.write(rec)
             loc = _W_SIG_EOCD64_LOC + struct.pack("<IQI", 0, eocd64_off, 1)
-            self._sink.write(loc)
+            sink.write(loc)
             eocd = _W_SIG_EOCD + struct.pack(
                 "<HHHHIIH", _U16, _U16, _U16, _U16, _U32, _U32, 0)
-            self._sink.write(eocd)
+            sink.write(eocd)
         else:
             eocd = _W_SIG_EOCD + struct.pack(
                 "<HHHHIIH", 0, 0, count, count, cd_size, cd_offset, 0)
-            self._sink.write(eocd)
+            sink.write(eocd)

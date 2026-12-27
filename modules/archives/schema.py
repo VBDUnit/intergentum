@@ -27,6 +27,11 @@ class CreateSettings:
     default_format: str = 'zip'
     default_method: str = 'deflate'
     default_level: int = 6
+    max_snapshot_bytes: int = 64 << 20
+
+    def __post_init__(self):
+        if type(self.max_snapshot_bytes) is not int or self.max_snapshot_bytes < 0:
+            raise ValueError('archives setting create.max_snapshot_bytes must be a nonnegative integer')
 
 
 @dataclasses.dataclass

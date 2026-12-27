@@ -24,7 +24,7 @@ tar по POSIX (ustar): на каждого члена заголовок в 512
 """
 
 from ..exceptions import ArchiveError
-from .writer_base import WriterBase, _RawSink, _CompressSink, as_bytes
+from .writer_base import ArchiveWriter, WriterBase, _RawSink, _CompressSink, as_bytes
 
 _TW_BLOCK = 512
 _TW_RECORD = 10240
@@ -80,13 +80,12 @@ def _tw_header(name_b, prefix_b, size, mtime, mode, typeflag):
     return bytes(h)
 
 
-class TarWriter(WriterBase):
+class TarWriter(ArchiveWriter):
     """Сессия записи tar. codec — None (голый tar) или "gzip" / "bzip2" / "xz"."""
 
     def __init__(self, dest, creature, policy=None, codec=None, level=6):
         super().__init__(dest, creature, policy)
         self._sink = _CompressSink(self._fp, codec, level) if codec else _RawSink(self._fp)
-        self._broken = False
 
     # ---- публичный интерфейс ----
     def add_file(self, name, data, mtime=None, mode=0o644):
@@ -97,12 +96,13 @@ class TarWriter(WriterBase):
         self._claim(safe)
         self._creature.stress(1, "tar-add-file")
         held = self._charge_chunk(len(data), "tar-add-bytes")
-        try:
-            self._write_header(safe, len(data), mtime, mode, _TW_REG)
-            self._sink.write(data)
-            self._pad(len(data))
-        finally:
-            self._creature.release(held)
+        with self._member():
+            try:
+                self._write_header(safe, len(data), mtime, mode, _TW_REG)
+                self._sink.write(data)
+                self._pad(len(data))
+            finally:
+                self._creature.release(held)
 
     def add_stream(self, name, chunks, size=None, mtime=None, mode=0o644):
         """Добавить член name из итератора кусков bytes. size обязателен: tar
@@ -114,20 +114,19 @@ class TarWriter(WriterBase):
         safe = self._safe_name(name)
         self._claim(safe)
         self._creature.stress(1, "tar-add-stream")
-        self._write_header(safe, size, mtime, mode, _TW_REG)
-        done = 0
-        for chunk in self._chunks(chunks, "tar-stream-chunk"):
-            if done + len(chunk) > size:
-                self._broken = True
+        with self._member():
+            self._write_header(safe, size, mtime, mode, _TW_REG)
+            done = 0
+            for chunk in self._chunks(chunks, "tar-stream-chunk"):
+                if done + len(chunk) > size:
+                    raise ArchiveError(
+                        "tar: member {0!r} is longer than the declared size {1}".format(safe, size))
+                self._sink.write(chunk)
+                done += len(chunk)
+            if done != size:
                 raise ArchiveError(
-                    "tar: member {0!r} is longer than the declared size {1}".format(safe, size))
-            self._sink.write(chunk)
-            done += len(chunk)
-        if done != size:
-            self._broken = True
-            raise ArchiveError(
-                "tar: member {0!r} has {1} bytes, declared {2}".format(safe, done, size))
-        self._pad(size)
+                    "tar: member {0!r} has {1} bytes, declared {2}".format(safe, done, size))
+            self._pad(size)
 
     def add_dir(self, name, mtime=None, mode=0o755):
         """Добавить каталог."""
@@ -137,25 +136,22 @@ class TarWriter(WriterBase):
             return
         self._names.add(safe)
         self._creature.stress(1, "tar-add-dir")
-        self._write_header(safe, 0, mtime, mode, _TW_DIR)
+        with self._member():
+            self._write_header(safe, 0, mtime, mode, _TW_DIR)
 
-    def close(self):
-        if self._closed:
-            return
-        self._closed = True
+    _end_workspace = 3 * _TW_RECORD
+
+    def _end_size(self):
+        blocks = 2 * _TW_BLOCK
+        return blocks + (-(self._sink.written + blocks)) % _TW_RECORD
+
+    def _minimum_tail(self):
+        return self._end_size() if isinstance(self._sink, _RawSink) else 8
+
+    def _finish_archive(self, sink):
         self._creature.stress(1, "tar-close")
-        end = b"\x00" * (2 * _TW_BLOCK)
-        total = self._sink.written + len(end)
-        end += b"\x00" * ((-total) % _TW_RECORD)
-        self._sink.write(end)
-        self._sink.finish()
-        self._finish_output()
-
-    # ---- внутреннее ----
-    def _ensure_open(self):
-        super()._ensure_open()
-        if self._broken:
-            raise ArchiveError("tar writer is broken by a previous size mismatch")
+        sink.write(bytes(self._end_size()))
+        sink.finish()
 
     def _pad(self, size):
         rem = size % _TW_BLOCK

@@ -5,7 +5,7 @@
 | cipher | kernel | — | — | — | НЕТ |  |
 | settings_markup | kernel | — | — | — | НЕТ |  |
 | yaml | kernel | — | — | — | НЕТ |  |
-| archivelib | archives | 2.2.1 |  | ready | да |  |
+| archivelib | archives | 2.3.0 |  | ready | да |  |
 | fontgate | documents | 0.4.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | microbarcode | documents | 1.0.0 | поставка microbarcode 1.0.0 (чистка), 27.10 | ready | да |  |
 | microdocx | documents | 1.4.2 | microdoc 1.4.2 (из исходников поставки 10.11.2026) | ready | да |  |
@@ -43,7 +43,7 @@
 | fontgate | typhon_heavy | 0.4.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | milieu_fs | typhon_heavy | 0.13.0 | https://github.com/VBDUnit/TyphonHeavy | ready | да | ДА |
 | path_access | typhon_heavy | 0.4.0 | оригинал — modules/files/lib/path_access | in_progress | да |  |
-| typhon_heavy | typhon_heavy | 0.13.1 | https://github.com/VBDUnit/TyphonHeavy | ready | да |  |
+| typhon_heavy | typhon_heavy | 0.13.2 | https://github.com/VBDUnit/TyphonHeavy | ready | да |  |
 | typhon_light | typhon_light | 0.7.0 | https://github.com/VBDUnit/TyphonLight | ready | да |  |
 | html_to_md | universal_access | 0.5.0 | поставка html_to_md 0.5.0, 06.11 (Result.redirect_url — адрес переадресации) |  | да |  |
 | microaudio | video_audio | 1.5.2 | https://github.com/VBDUnit/microaudio | ready | да |  |

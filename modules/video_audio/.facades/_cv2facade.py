@@ -529,6 +529,64 @@ def _картинка(milieu, функция, *арг, **кв):
 
 # ═════════════════════════ кадр ═════════════════════════
 
+def _закодировать(milieu, img, расширение, params):
+    milieu.organism.stress(1)
+    _нужна_картинка()
+    if not isinstance(img, ndarray):
+        _не_тот_тип("img must be an image from cv2")
+    рас = расширение.lower()
+    if img._к not in (1, 3):
+        _отказ("this is encoded file bytes, not an image; decode it with cv2.imdecode")
+    размер = len(img._живой())
+    milieu.organism.stress(1 + размер)
+    milieu.organism.charge(размер)
+    try:
+        кадр = img._кадр()
+        if рас == ".png":
+            return _картинка(milieu, _mi.encode_png, кадр)
+        if img._б == 2:
+            _отказ("a 16-bit image can only be saved as .png, as in OpenCV")
+        if рас == ".gif":
+            return _картинка(milieu, _mi.encode_gif, кадр)
+        if рас in (".jpg", ".jpeg"):
+            качество = 95
+            if params:
+                if not isinstance(params, (list, tuple)) or len(params) % 2:
+                    _не_тот_тип("params must be a flat list like [cv2.IMWRITE_JPEG_QUALITY, 90]")
+                for i in range(0, len(params), 2):
+                    if params[i] == 1:
+                        качество = max(0, min(100, _целое(params[i + 1], "quality")))
+            return _картинка(milieu, _mi.encode_jpeg, кадр, quality=качество)
+        _отказ("only .png, .jpg and .gif files are allowed here")
+    finally:
+        milieu.organism.release(размер)
+
+
+_ФОРМАТЫ_БУФЕРА = {"png": ("image/png", "png"), "jpeg": ("image/jpeg", "jpg"),
+                  "gif": ("image/gif", "gif")}
+
+
+def _снимок_массива(img, serotonin):
+    serotonin.stress(1)
+    if img._к != 0:
+        return _закодировать(img.milieu, img, ".png", None), "image/png", "png"
+    # Только imencode и его копии: буфер нельзя редактировать как пиксели.
+    размер = len(img._живой())
+    img.milieu.organism.charge(размер)
+    try:
+        данные = img.tobytes()
+        try:
+            формат = _картинка(img.milieu, _mi.probe, данные).source_format
+        except (_mi.MalformedError, _mi.UnsupportedError, _mi.DecodeError):
+            serotonin.check_running()
+            _отказ("the encoded image buffer cannot be read")
+        if формат not in _ФОРМАТЫ_БУФЕРА:
+            _отказ("only PNG, JPEG and GIF buffers from cv2.imencode can be exported")
+        return (данные, *_ФОРМАТЫ_БУФЕРА[формат])
+    finally:
+        img.milieu.organism.release(размер)
+
+
 @typhon_type
 class ndarray:
     """Кадр или картинка, как массив numpy у OpenCV. Держит байты и заряд за них."""
@@ -540,7 +598,10 @@ class ndarray:
         "out a part (a copy), img[y, x] is one pixel as [b, g, r] (a number for grey), "
         "img[y, x, c] one channel; img[y, x] = (0, 0, 255) and img[y0:y1, x0:x1] = (b, g, r) "
         "or another image of that size write into it. Element-wise arithmetic is restricted "
-        "— use cv2.add, cv2.subtract, cv2.addWeighted.")
+        "— use cv2.add, cv2.subtract, cv2.addWeighted."
+        ' publish_result(img) sends a live BGR or grey image as PNG at its original bit depth. For a'
+        ' cv2.imencode buffer it sends the unchanged PNG, JPEG or GIF. print(img) previews it locally.')
+    TYPHON_RETURNABLE = staticmethod(_снимок_массива)
 
     def __init__(self, milieu, данные=None, ширина=0, высота=0, каналы=3, байт=1):
         self.milieu = milieu
@@ -1076,39 +1137,14 @@ class Cv2Module:
 
     # ── файлы ──
 
-    def _закодировать(self, img, расширение, params):
-        _нужна_картинка()
-        if not isinstance(img, ndarray):
-            _не_тот_тип("img must be an image from cv2")
-        рас = расширение.lower()
-        if img._к not in (1, 3):
-            _отказ("this is encoded file bytes, not an image; decode it with cv2.imdecode")
-        кадр = img._кадр()
-        if рас == ".png":
-            return _картинка(self.milieu, _mi.encode_png, кадр)
-        if img._б == 2:
-            _отказ("a 16-bit image can only be saved as .png, as in OpenCV")
-        if рас == ".gif":
-            return _картинка(self.milieu, _mi.encode_gif, кадр)
-        if рас in (".jpg", ".jpeg"):
-            качество = 95
-            if params:
-                if not isinstance(params, (list, tuple)) or len(params) % 2:
-                    _не_тот_тип("params must be a flat list like [cv2.IMWRITE_JPEG_QUALITY, 90]")
-                for i in range(0, len(params), 2):
-                    if params[i] == 1:
-                        качество = max(0, min(100, _целое(params[i + 1], "quality")))
-            return _картинка(self.milieu, _mi.encode_jpeg, кадр, quality=качество)
-        _отказ("only .png, .jpg and .gif files are allowed here")
-
     @typhon_visible(
         ("Save an image to a file: the extension picks the format, .png, .jpg or .gif. "
         "Returns True. The image is taken as BGR; a 16-bit image saves only as .png."))
     def imwrite(self, filename: str, img: "ndarray", params: list = None) -> bool:
         self.milieu.organism.stress(1)
         if not isinstance(filename, str) or "." not in filename:
-            _не_тот_тип("filename must be a file name ending in .png or .jpg")
-        данные = self._закодировать(img, filename[filename.rfind("."):], params)
+            _не_тот_тип("filename must be a file name ending in .png, .jpg or .gif")
+        данные = _закодировать(self.milieu, img, filename[filename.rfind("."):], params)
         self.milieu.organism.stress(len(данные))
         try:
             self.milieu.sfs.write_bytes(filename, bytes(данные))
@@ -1119,12 +1155,12 @@ class Cv2Module:
 
     @typhon_visible(
         ("Encode an image into a file in memory: returns (True, buf); buf.tobytes() gives "
-        "the file's bytes. ext is '.png' or '.jpg'."))
+        "the file's bytes. ext is '.png', '.jpg' or '.gif'."))
     def imencode(self, ext: str, img: "ndarray", params: list = None) -> tuple:
         self.milieu.organism.stress(1)
         if not isinstance(ext, str):
-            _не_тот_тип("ext must be '.png' or '.jpg'")
-        данные = self._закодировать(img, ext, params)
+            _не_тот_тип("ext must be '.png', '.jpg' or '.gif'")
+        данные = _закодировать(self.milieu, img, ext, params)
         return (True, ndarray(self.milieu, bytearray(данные), 0, 0, 0))
 
     def _разобрать(self, данные, flags):
@@ -1137,7 +1173,7 @@ class Cv2Module:
             кадр = self._первый_кадр(данные, доля)
         except FacadeRefusal:
             return None
-        return self._в_мат(кадр, режим in (-1, 2), серый)
+        return self._в_мат(кадр, режим in (-1, 2), None if режим == -1 else серый)
 
     def _первый_кадр(self, данные, доля=1):
         данные = bytes(данные)
@@ -2121,7 +2157,8 @@ Cv2Module.TYPHON_EXPORTS = {"VideoCapture": VideoCapture}
     name="OpenCV",
     description=(
         "OpenCV (`cv2`): reading video frames and working with images — open, read, seek, "
-        "save, draw, join, cut out parts, and make contact sheets of videos."),
+        "save, draw, join, cut out parts, and make contact sheets of videos."
+        ' Use print(img) for a preview or publish_result(img) for PNG. Pass a cv2.imencode buffer to send its own format.'),
     objects=[Cv2Module, VideoCapture, ndarray],
     entries={"cv2": Cv2Module},
     python_modules={"cv2": "cv2"},
@@ -2131,7 +2168,8 @@ Cv2Module.TYPHON_EXPORTS = {"VideoCapture": VideoCapture}
         Group("grabbing", "Two-step reading: grab, retrieve"),
         Group("drawing", "More shapes: ellipse, polylines, fillPoly, fillConvexPoly, getTextSize"),
         Group("imageops", "Image arithmetic and borders: add, subtract, absdiff, multiply, addWeighted, "
-                          "mean, sumElems, copyMakeBorder"),
+                          "mean, sumElems, copyMakeBorder"
+                          ' Use publish_result(img) for a PNG of the edited pixels.'),
         Group("filters", "Blur, edges and thresholds: blur, GaussianBlur, filter2D, Sobel, "
                          "threshold, adaptiveThreshold"),
         Group("channels", "Split and join colour channels: split, merge"),
