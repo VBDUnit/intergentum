@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Add a native Excel table and a list of allowed values
 
-Use `run_python` with `packages: Documents`. This small trial publishes one new workbook.
+Use `run_python` with `packages: Documents`. Use `paths: stock.xlsx rw` for this trial. Choose a fresh file in both the call and the script.
 For an existing file, open the selected version with `load_workbook(source)`, select the
 sheet by name and inspect the headers and `ws.tables` first. Use a fresh output name.
 For a path on disk, declare read access to the source and write access to the output
@@ -25,12 +25,13 @@ dv = DataValidation(type="list", formula1='"Ready,Ordered"', showErrorMessage=Tr
 ws.add_data_validation(dv)
 dv.add("B2:B20")
 print("table range", ws.tables["Inventory"].ref)
-path = feed_attachments_dir + "/stock.xlsx"
+path = "stock.xlsx"
 book.save(path)
 check = load_workbook(path)["Stock"]
 assert check.tables["Inventory"].ref == "A1:B2"
 assert check.data_validations.dataValidation[0].sqref == "B2:B20"
 publish_result("checked", check["B2"].value)
+publish_result(file=path)
 ```
 
 Use unique text headers and a table name unique across the workbook. To extend this table

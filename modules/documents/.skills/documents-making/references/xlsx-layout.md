@@ -4,7 +4,7 @@
 
 Use numeric inputs for each period and keep the change in a separate formula column. The headers identify
 the inputs and the calculated values even in a monochrome print. The total is outside the data rows.
-Run this saved script with `packages="Documents"`. Use a fresh output name for each version.
+Run this saved script with `packages="Documents"`. Use `paths: visits.xlsx rw` for this trial. Choose a fresh file in both the call and the script.
 
 ```python
 from openpyxl import Workbook, load_workbook
@@ -45,10 +45,11 @@ for addr, value in results.items():
         saved = Element("{http://schemas.openxmlformats.org/spreadsheetml/2006/main}v")
         node.append(saved)
     saved.text = str(value)
-path = feed_attachments_dir + "/visits.xlsx"
+path = "visits.xlsx"
 book.save(path)
 assert load_workbook(path).active["D4"].value == "=C4-B4"
 assert load_workbook(path, data_only=True).active["D4"].value == after - before
+publish_result(file=path)
 ```
 
 The last block uses the Documents `office_xml` interface to store initial results for this simple new

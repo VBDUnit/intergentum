@@ -13,6 +13,7 @@ import shutil
 import tempfile
 
 from kernel.launch_config import LaunchConfiguration
+from kernel.serialization.structural.kinds import LABEL_BINARY_CHUNK_BODY_REF, LABEL_BODY
 from tests._support.frames import as_module
 from tests._support.module_packages import load_modules
 from tests.base import ROOT
@@ -138,3 +139,27 @@ def trace_kit():
     if kit not in sys.path:
         sys.path.insert(0, kit)
     return importlib.import_module('world')
+
+
+def body_tokens(folder):
+    """Body numbers are local to each frame. The recording uses stable tokens for files."""
+    kit = trace_kit()
+    found = {}
+    for frame in kit.frames(folder):
+        _, records = kit.records(frame)
+        table = {r.fields[1]: r.fields[2] for r in records if r.label == LABEL_BODY}
+        if not table:
+            continue
+        pending = list(records)
+        while pending:
+            item = pending.pop()
+            if isinstance(item, kit.Record):
+                if item.label == LABEL_BINARY_CHUNK_BODY_REF:
+                    found[item.fields[1]] = table[item.fields[5]]
+                elif item.label != LABEL_BODY:
+                    pending.extend(item.fields)
+            elif isinstance(item, (list, tuple)):
+                pending.extend(item)
+            elif isinstance(item, dict):
+                pending.extend(item.values())
+    return found

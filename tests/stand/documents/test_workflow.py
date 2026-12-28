@@ -122,12 +122,19 @@ class DocumentWorkflowTest(SkillsStandCase):
                 self.assertIn(script, ''.join(c.text for c in read if isinstance(c, TextChunk)))
                 source = os.path.join(self.workspace, f'{ext}.py')
                 world.write_bytes(source, script.encode())
-                chunks = await self._checked(agent, 'run_python_file', (
-                    ('path', source), ('packages', 'Documents'), ('context', 'Make the visitor comparison')))
+                args = (('path', source), ('packages', 'Documents'), ('context', 'Make the visitor comparison'))
+                if ext == 'xlsx':
+                    args += (('paths', 'visits.xlsx rw'),)
+                chunks = await self._checked(agent, 'run_python_file', args)
                 outputs = [c for c in chunks if isinstance(c, BinaryChunk)]
                 self.assertEqual(len(outputs), 1, [c.text for c in chunks if isinstance(c, TextChunk)])
                 document = outputs[0]
-                self.assertEqual(document.visible_name, f'visits.{ext}')
+                self.assertEqual(document.extension, ext)
+                if ext == 'xlsx':
+                    self.assertEqual(document.visible_name, 'visits.xlsx')
+                    self.assertEqual(world.read_bytes(Path(self.workspace, 'visits.xlsx')), await document.read_all_async())
+                else:
+                    self.assertFalse(world.exists(Path(self.workspace, 'visits.pptx')))
                 with zipfile.ZipFile(io.BytesIO(await document.read_all_async())) as book:
                     self.assertIsNone(book.testzip())
                     if ext == 'pptx':
@@ -298,7 +305,7 @@ publish_result("checked geometry")
         script = self._example(ref, 'Add a native Excel table and a list of allowed values')
         with as_module('tester'):
             call = self.kernel.kernel_generate_tool_call_text_atomic('run_python', (
-                ('script', script), ('packages', 'Documents'), ('context', 'Check the stock workbook')))
+                ('script', script), ('packages', 'Documents'), ('paths', 'stock.xlsx rw'), ('context', 'Check the stock workbook')))
         chunks, = await self._say(agent, call, 'run_python')
         self.assertIn('checked Ready', ''.join(c.text for c in chunks if isinstance(c, TextChunk)))
         original, = [c for c in chunks if isinstance(c, BinaryChunk)]
@@ -362,21 +369,22 @@ publish_result("checked geometry")
         data = await run('cells', cells, attachments=source)
         book = engine.open_viz(data).edit
         self.assertEqual([book.get_cell('Sales', cell) for cell in ('A1', 'B7', 'B8')], ['Base', 125, 140])
-        data = await run('word', sample)
+        data = await run('word', sample, paths='report-sample.docx rw')
         with zipfile.ZipFile(io.BytesIO(data)) as package:
             self.assertIn(b'Delivery update', package.read('word/document.xml'))
         setup = """from docx import Document
 doc = Document()
 for i in range(30):
     doc.add_paragraph("Paragraph " + str(i))
-source_path = feed_attachments_dir + "/temp/initial.docx"
-output_path = feed_attachments_dir + "/spaced.docx"
+source_path = "initial.docx"
+output_path = "spaced.docx"
 doc.save(source_path)
 """
-        data = await run('spacing', setup + spacing)
+        data = await run('spacing', setup + spacing, paths='initial.docx rw')
         with zipfile.ZipFile(io.BytesIO(data)) as package:
             self.assertEqual(package.read('word/document.xml').count(b'w:line="312"'), 9)
-        result = await run('layout', setup + 'source = source_path\noutput = output_path\n' + layout)
+        result = await run('layout', setup + 'source = source_path\noutput = output_path\n' + layout,
+                           paths='initial.docx rw\nspaced.docx rw')
         with zipfile.ZipFile(io.BytesIO(result)) as package:
             self.assertIn(b'Reviewed', package.read('word/document.xml'))
         # The YAML recipe copies the same attachment bytes to the workspace.
@@ -385,12 +393,12 @@ doc.save(source_path)
         await self._say(agent, call.replace('<full attachment ID>', report), 'write_file')
         self.assertEqual(world.read_bytes(os.path.join(self.workspace, 'report.docx')), result)
         result = await run('canvas', 'from docx import Document\ndoc = Document()\n' + canvas +
-                           '\ndoc.save(feed_attachments_dir + "/canvas.docx")')
+                           '\npublish_result(doc)')
         with zipfile.ZipFile(io.BytesIO(result)) as package:
             self.assertIn(b'bentConnector3', package.read('word/document.xml'))
         result = await run('elbow', 'from pptx import Presentation\np = Presentation()\n'
                            'slide = p.slides.add_slide(p.slide_layouts[6])\n' + elbow +
-                           '\np.save(feed_attachments_dir + "/edge.pptx")')
+                           '\npublish_result(p)')
         with zipfile.ZipFile(io.BytesIO(result)) as package:
             self.assertIn(b'bentConnector3', package.read('ppt/slides/slide1.xml'))
         png = engine.svg_to_png('<svg xmlns="http://www.w3.org/2000/svg" width="60" height="30">'

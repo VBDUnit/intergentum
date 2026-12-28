@@ -19,6 +19,10 @@ Check a small shaded frame from each delivery camera at the final aspect ratio. 
 Chain edits that need one another through the exact returned attachments. Reads can share one revision. Two edits from that same input create separate branches. After an interruption check the candidate input with `get_scene_info(scene=source, faces="false")` (from `threed-looking`) or inspect the named object before resuming. If the expected subject is missing, recover its saved revision. If none is available, ask for the source or approval to rebuild it.
 Use GPU for fast viewport checks (`hardware=true`). Use scanline when GPU is unavailable or to compare a suspect GPU frame from the same view.
 
+Separate geometry checks, dimensioned views and the presentation shot. Check scale and silhouette,
+then try a small render in the intended aspect ratio (for example 800 × 600 for 4:3). Review material,
+key light, shadows and background separation before spending the budget on a larger path-traced image.
+
 For unexpected low contrast, inspect the saved scene with `analyze_model` (from `threed-looking`) using the delivery camera and subject name. Check the framing, light positions and emitting sides before changing the engine. A focused accent or high-key look may be intentional.
 
 ## Runnable examples

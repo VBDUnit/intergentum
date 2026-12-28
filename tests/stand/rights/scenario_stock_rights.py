@@ -13,17 +13,20 @@
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
 import importlib
+import io
 import json
 import os
 import shutil
 import tempfile
+import zipfile
 
 from kernel.entities.activity import AgentActivityParams, RoomActivity, ToolLaunchParams
-from kernel.entities.chunks import TextChunk
-from kernel.entities.message import Message
+from kernel.entities.chunks import BinaryChunk, TextChunk
+from kernel.entities.message import Message, ServiceAuthor
 from kernel.launch_config import LaunchConfiguration
 from kernel.lib.strict_yaml import loads
 from kernel.rules import CheckContext
+from tests._support import world
 from tests._support.frames import as_activity, as_module
 from tests._support.module_packages import load_modules
 from tests.base import ROOT
@@ -546,7 +549,13 @@ class StockRightsTest(SnapshotsAsyncContractCase):
             attachment = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(b'brief')
         for role in ('orchestrator', 'images.artist', 'documents.editor', 'graphics3d.artist', 'video_audio.editor'):
             self.assertTrue(await recruit(self.root, role, attachments=(attachment,)), role)
+        self.assertTrue(await recruit(self.root, 'orchestrator'))
+        self.assertTrue(await recruit(self.root, 'orchestrator', attachments=(attachment,) * 16))
+        self.assertFalse(await recruit(self.root, 'orchestrator', attachments=(attachment,) * 17))
         await install(self.caller, 'orchestrator')
+        self.assertFalse(await recruit(self.caller, 'worker'))
+        self.assertTrue(await permitted(self.caller, 'finish_task', answer='Done', attachments=(attachment,) * 16))
+        self.assertFalse(await permitted(self.caller, 'finish_task', answer='Done', attachments=(attachment,) * 17))
         await install(self.descendant, 'orchestrator')
         self.assertTrue(await recruit(self.caller, 'orchestrator'))
         self.assertFalse(await recruit(self.descendant, 'Orchestrator'))
@@ -621,7 +630,7 @@ class StockRightsTest(SnapshotsAsyncContractCase):
         for _ in range(4):
             self.agent(self.caller, self.room_id)
         self.assertTrue(await recruit(self.caller, 'documents.editor'))  # six direct
-        self.agent(self.caller, self.room_id)
+        seventh = self.agent(self.caller, self.room_id)
         self.assertFalse(await recruit(self.caller, 'documents.editor'))
         for _ in range(20):
             self.agent(peer, self.room_id)
@@ -642,6 +651,10 @@ class StockRightsTest(SnapshotsAsyncContractCase):
         with as_module('tester'):
             self.kernel.activities.kernel_delete_activity_atomic(last)
         self.assertTrue(await recruit(self.descendant, 'documents.editor'))
+        self.assertFalse(await recruit(self.caller, 'documents.editor'))
+        with as_module('tester'):
+            self.kernel.activities.kernel_delete_activity_atomic(seventh)
+        self.assertTrue(await recruit(self.caller, 'documents.editor'))
 
     def _post_call(self, agent, call):
         with as_module('tester'):
@@ -665,6 +678,109 @@ class StockRightsTest(SnapshotsAsyncContractCase):
         child, = new_agents()
         return child
 
+    async def test_stock_concierge_and_lead_keep_packaging_after_restore_and_compression(self):
+        acts = self.kernel.activities
+        modules = self.kernel.modules
+        with as_module('tester'):
+            await modules.kernel_call_module_function_async('roles', 'roles_set', self.caller, 'concierge')
+            source = acts.kernel_create_binary_chunk_from_bytes_atomic(b'approved', extension='md', id_tail='brief')
+            acts.kernel_add_message_atomic(self.caller, Message((source,), author=self.root))
+        lead = await self._delegate(self.caller, 'orchestrator', source, 'Package only the approved edition.')
+        ref = source.attachment_reference
+        with as_module('tester'):
+            stale = acts.kernel_create_binary_chunk_from_bytes_atomic(b'obsolete', extension='md', id_tail='brief')
+            for agent in (self.caller, lead):
+                acts.kernel_add_message_atomic(agent, Message((stale,), author=self.root))
+        self.assertNotEqual(ref, stale.attachment_reference)
+        for agent in (self.caller, lead):
+            self.assertTrue(self._feed_contains(agent, 'archives-packaging'))
+            self._post_call(agent, 'tool: load_skill\nskill_name: archives-packaging')
+            self.assertTrue(await self.wait_for(lambda: self._feed_contains(agent, 'Skill archives-packaging loaded.')))
+
+        async def verify():
+            for agent in (self.caller, lead):
+                briefs = [c for m in acts.kernel_get_feed_messages_non_atomic(agent) for c in m.chunks_non_atomic()
+                          if isinstance(c, BinaryChunk) and c.visible_name == 'brief.md']
+                self.assertEqual([c.attachment_reference for c in briefs], [ref, stale.attachment_reference])
+                self.assertEqual([await c.read_all_async() for c in briefs], [b'approved', b'obsolete'])
+                with as_module('tester'):
+                    for tool, args, expected in (
+                            ('archive_create', dict(files=(briefs[0],), names='brief.md', format='zip'), True),
+                            ('archive_create', dict(files=(briefs[0],), dest='out.zip'), False),
+                            ('archive_extract', dict(archive_path=(briefs[0],), dest='out'), False),
+                            ('finish_task', dict(answer='Done'), agent == lead)):
+                        result = await modules.kernel_call_module_function_async(
+                            'recognizer', 'recognizer_check_tool_call_async', agent, tool, args)
+                        self.assertEqual(result['allowed'], expected, (agent, tool, result))
+
+        await verify()
+        frame = self.snapshot_i(self.kernel)
+        await self.load_world(self.kernel, frame)
+        await verify()
+        # Real text shortening, without inference. Include the role and skill grants in the compressed range.
+        text = {'assert': 'chunk.is_text_with_length_in_range', 'min': 2000, 'max': 2147483647}
+        policy = {'meta': {'name': 'handoff'},
+                  'targets': [{'chunk_assertion': text, 'analyzer': 'analyzer_text_length',
+                               'aggregator': {'kind': 'SUM'}, 'target_value': 1000}],
+                  'phases': [{'max_iterations': 3, 'max_useless_iterations': 1, 'actions': [{
+                      'kind': 'REPLACE_EACH', 'chunk_assertion': text, 'effector': 'processor_text_truncate',
+                      'parameters': {'percent': 90, 'mode': 'middle', 'placeholder': '[shortened]'},
+                      'batch_limits': [{'analyzer': 'analyzer_any_constant', 'parameters': {'value': 1},
+                                        'aggregator': {'kind': 'SUM'},
+                                        'overflow_assertion': {'assert': 'num.greater_than', 'value': 1000}}]}]}]}
+        for agent in (lead, self.caller):
+            with as_module('tester'):
+                acts.kernel_add_message_atomic(agent, Message((TextChunk('discussion ' * 600),), author=self.root))
+                report = await modules.kernel_call_module_function_async(
+                    'compress', 'compress_feed', agent, None, None, policy)
+            self.assertTrue(report['success'], report)
+            self.assertTrue(self._feed_contains(agent, '[shortened]'))
+        await verify()
+        for agent in (lead, self.caller):
+            self._post_call(agent, 'tool: archive_create\nfiles: ' + ref + '\nnames: brief.md\nformat: zip')
+            self.assertTrue(await self.wait_for(lambda: self._feed_contains(agent, 'zip archive built')))
+            archive, = [c for m in acts.kernel_get_feed_messages_non_atomic(agent) for c in m.chunks_non_atomic()
+                        if isinstance(c, BinaryChunk) and c.visible_name.endswith('.zip')]
+            with zipfile.ZipFile(io.BytesIO(await archive.read_all_async())) as pack:
+                self.assertEqual(pack.namelist(), ['brief.md'])
+                self.assertEqual(pack.read('brief.md'), b'approved')
+
+    async def test_direct_human_revision_in_editor_feed(self):
+        # The smoke copy routes stdin to the root. Exercise a human posting straight to the child as well.
+        acts = self.kernel.activities
+        with as_module('tester'):
+            await self.kernel.modules.kernel_call_module_function_async('roles', 'roles_set', self.caller, 'orchestrator')
+            brief = acts.kernel_create_binary_chunk_from_bytes_atomic(b'Harbour guide', extension='txt')
+            acts.kernel_add_message_atomic(self.caller, Message((brief,), author=self.root))
+        editor = await self._delegate(self.caller, 'documents.editor', brief, 'Make a slide titled Harbour guide.')
+        self._post_call(editor, 'tool: load_skill\nskill_name: documents-making')
+        self.assertTrue(await self.wait_for(lambda: self._feed_contains(editor, 'Skill documents-making loaded.')))
+        with as_module('tester'):
+            acts.kernel_add_message_atomic(editor, Message((TextChunk('Use the title Harbour at dusk'),),
+                                                          author=ServiceAuthor.STDIN))
+        change, = [c.text for m in acts.kernel_get_feed_messages_non_atomic(editor) if m.author == ServiceAuthor.STDIN
+                   for c in m.chunks_non_atomic() if isinstance(c, TextChunk) and c.text.startswith('Use the title ')]
+        title = change.removeprefix('Use the title ')
+        self._post_call(editor, 'tool: create_document\nformat: pptx\n'
+                                f'content: <presentation><slide><p>{title}</p></slide></presentation>')
+
+        def slides(agent):
+            return [c for m in acts.kernel_get_feed_messages_non_atomic(agent) for c in m.chunks_non_atomic()
+                    if isinstance(c, BinaryChunk) and c.extension == 'pptx']
+
+        self.assertTrue(await self.wait_for(lambda: slides(editor)))
+        edition, = slides(editor)
+        self._post_call(editor, f'tool: finish_task\nanswer: The human requested {title}. Title changed.\n'
+                                f'attachments: {edition.attachment_reference}')
+        await self.wait_gone(self.kernel, editor)
+        received, = slides(self.caller)
+        self.assertEqual(edition.id, received.id)
+        self.assertTrue(self._feed_contains(self.caller, 'The human requested Harbour at dusk. Title changed.'))
+        with zipfile.ZipFile(io.BytesIO(await received.read_all_async())) as book:
+            slide = book.read('ppt/slides/slide1.xml')
+            self.assertIn(b'Harbour at dusk', slide)
+            self.assertNotIn(b'Harbour guide', slide)
+
     async def test_specialist_escalates_to_either_manager_and_returns_the_human_change(self):
         acts = self.kernel.activities
 
@@ -675,6 +791,8 @@ class StockRightsTest(SnapshotsAsyncContractCase):
 
         async def escalate(editor, manager, revision):
             with as_module('tester'):
+                acts.kernel_add_message_atomic(editor, Message((TextChunk('Please add an illustration.'),),
+                                                              author=ServiceAuthor.STDIN))
                 draft = acts.kernel_create_binary_chunk_from_bytes_atomic(revision)
                 acts.kernel_add_message_atomic(editor, Message((draft,), author=self.root))
             self._post_call(editor, f'tool: send_message\ntarget_activity_id: {manager.value}\n'
@@ -920,6 +1038,45 @@ class StockRightsTest(SnapshotsAsyncContractCase):
                     'recognizer', 'recognizer_check_tool_call_async', self.caller, 'send_message', args)
                 self.assertTrue(verdict['checked'], verdict)
                 self.assertEqual(verdict['allowed'], allowed, verdict)
+
+    async def test_coder_delivers_via_the_working_folder(self):
+        # Only synthetic data in the stand's temporary workspace. Cross the default 1 MiB I/O window.
+        acts = self.kernel.activities
+        agent = self.caller
+        data = bytes(range(256)) * 4297 + b'\x00\r\n\xff'
+        with as_module('tester'):
+            await self.kernel.modules.kernel_call_module_function_async('roles', 'roles_set', agent, 'coder')
+            source = acts.kernel_create_binary_chunk_from_bytes_atomic(data, extension='bin', id_tail='original')
+            acts.kernel_add_message_atomic(agent, Message((source,), author=self.root))
+
+        self._post_call(agent, 'tool: load_skill\nskill_name: files')
+        self.assertTrue(await self.wait_for(lambda: self._feed_contains(agent, 'Skill files loaded.')))
+        original, script, result = [os.path.join(self.workdir, name) for name in
+                                    ('original.bin', 'convert.py', 'result.bin')]
+        self._post_call(agent, 'tool: write_file\npath: original.bin\nmode: attachment\n'
+                               f'content: {source.attachment_reference}')
+        # A file is visible after the first window. Wait for write_file to finish.
+        self.assertTrue(await self.wait_for(lambda: self._feed_contains(agent, f'{len(data)} bytes written')))
+        self.assertEqual(world.read_bytes(original), data)
+        world.write_text(script, 'from pathlib import Path\n'
+                                 f'Path({result!r}).write_bytes(Path({original!r}).read_bytes()[::-1])\n'
+                                 'print("Converted the workspace sample")\n')
+        self._post_call(agent, 'tool: run_python_file_full\npath: convert.py\ncontext: Convert the example')
+        self.assertTrue(await self.wait_for(lambda: self._feed_contains(agent, 'Converted the workspace sample')))
+        self.assertEqual(world.read_bytes(result), data[::-1])
+
+        def received_files():
+            return [c for m in acts.kernel_get_feed_messages_non_atomic(agent) for c in m.chunks_non_atomic()
+                    if isinstance(c, BinaryChunk) and c.visible_name == 'result.bin']
+
+        self._post_call(agent, 'tool: read_binary_file\npath: result.bin')
+        self.assertTrue(await self.wait_for(received_files))
+        attachment, = received_files()
+        self.assertNotEqual(source.id, attachment.id)
+        self._post_call(agent, f'tool: finish_task\nanswer: Delivered\nattachments: {attachment.attachment_reference}')
+        await self.wait_gone(self.kernel, agent)
+        self.assertTrue(self._received(self.root, attachment))
+        self.assertEqual(await attachment.read_all_async(), data[::-1])
 
     async def test_coder_script_inputs_inline_and_from_file(self):
         role = os.path.join(ROOT, 'modules', 'roles', '.roles', 'coder.md')

@@ -46,13 +46,11 @@ def agent(request):
         item = LINES[step - 2]
         return shell(step, cwd + " rw", item[0], item[1])
     if step == 2 + len(LINES):
-        return shell(step, "", "convert,publish_result",
-                     "convert -size 640x360 xc:white \"$OUTPUT_DIR/temp/white.png\" && " +
-                     "publish_result --file \"$OUTPUT_DIR/temp/white.png\"")
+        # A grant for just one file does not make its parent the shell's starting folder.
+        return shell(step, "white.png r", "publish_result", 'publish_result --file "' + cwd + '/white.png"')
     if step == 3 + len(LINES):
         return ("SMOKESTEP " + str(step) + "\ntool: run_python\npackages: Pillow\nscript: |\n" +
-                "  from PIL import Image\n  path = feed_attachments_dir + \"/temp/x.png\"\n" +
-                "  Image.new(\"RGB\", (8, 8)).save(path)\n  publish_result(file=path)\n")
+                "  from PIL import Image\n  publish_result(Image.new('RGB', (8, 8)))\n")
     return report(request)
 
 def human(conversation):

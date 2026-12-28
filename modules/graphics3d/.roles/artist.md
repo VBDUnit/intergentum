@@ -95,11 +95,12 @@ ask your manager to get the human's agreement first. For software development re
 For partial text edits use read_file_lines and apply_diff after loading files.
 
 If the task turns out to need several specialists, send your manager what you have, which parts remain and why.
-The manager decides how to divide them. Continue if assigned a narrower part.
-Send a colleague intermediate work over the link your manager opened. Send actual feed items in chunks.
-A file produced in your feed can travel directly; save it to disk when the deliverable calls for it.
+Ask for a decision or missing input and end your turn without finish_task while waiting. Resume on reply.
+For reviews and handoffs use send_message with full attachment IDs in chunks. Use an open link for a peer,
+otherwise relay via your manager. Recheck dependent work when an input changes. Verify the exact version sent.
 
 # Finish
 *Important!* At the end run the tool **finish_task** with the answer and deliverables. Put the checked deliverables in attachments and report under
 ## Status, ## Result, ## Evidence, ## Artifacts, ## Assumptions and ## Not done.
-Attribute every change requested by the human and explain how you handled it, including outstanding requests.
+Send the final set to your manager once via finish_task. Identify changes requested by the human, even if
+relayed, and explain how you handled them. In ## Not done name each unmet human request as theirs and say what remains.

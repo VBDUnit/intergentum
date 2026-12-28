@@ -520,7 +520,7 @@ tools:
       skill_name:
         constraint: |
           assert: str.value_in
-          values: ["documents-reading", "documents-making", "documents-design", "color-and-light"]
+          values: ["documents-reading", "documents-making", "documents-design", "color-and-light", "python-scripting"]
           case_sensitive: false
   - tool: get_alive_parent_id
     arguments:

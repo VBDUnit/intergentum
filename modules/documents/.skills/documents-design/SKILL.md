@@ -40,7 +40,9 @@ First reopen the exact version to be delivered. Compare content, links, numbers 
 Then check the overview for sequence, rhythm and gaps. Inspect representative and changed pages at reading size,
 including crowded areas and transitions. Can you find the point quickly, read the smallest necessary label and
 follow the intended order? Look for clipping, collisions, false emphasis, lost characters and page breaks.
-A page image cannot prove a formula works. Extracted text cannot prove that text fits.
+Check actual rendered pages for missing images, visible markup and broken links. Each slide should make
+one clear point. In a working copy of a sheet vary an input, verify totals, shares and charts after
+recalculation, and check zero denominators and unintended cycles. Deliver the original inputs.
 
 If editing, fix the cause, render again and check affected neighbors. If reviewing, identify the page, slide or
 cell, the evidence, its effect on the reader and a specific remedy. Leave the source intact.

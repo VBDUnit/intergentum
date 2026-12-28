@@ -37,21 +37,23 @@ Use the tool summary for endpoints and the built-in statistic for means. A full-
 each pixel is costly and can stop before it returns a result.
 
 The shell and facade rights from `images-basics` support batches of rasters and repeated measurements.
-Use the full path of the input attachment. Replace `<feed-id>` in these examples with the ID from the available attachment folder.
+For a workspace image, declare `commands: image-scopes, publish_result` and
+`paths: draft.png r; draft-scopes.png rw`. Choose a fresh output name. Replace `<workdir>` with the
+absolute working folder. A file-only grant can start the shell in another directory.
 
 ```sh
-image-scopes card-rgb "/mnt/attachments_in_feed_as_files/<feed-id>/draft.png" "$OUTPUT_DIR/draft-scopes.png" --rect 80x60+20+40 --sampling full
+image-scopes card-rgb "<workdir>/draft.png" "<workdir>/draft-scopes.png" --rect 80x60+20+40 --sampling full && publish_result --file "<workdir>/draft-scopes.png"
 ```
 
-Run `image-scopes --help` for flags. It prints the summary to stdout. For a saved Pillow script, pass its full ID in `attachments`. In the script, save the returned image through the usual file permissions and use the structured readings for comparisons:
+Run `image-scopes --help` for flags. It prints the summary to stdout. For a feed image, pass its full ID in `attachments` to a saved Pillow script. Publish the scope and the relevant readings:
 
 ```python
 from PIL import Image
 
 with Image.open(attachments[0]["path"]) as img:
     scope, readings = img.color_scope("card-rgb", rect="80x60+20+40", sampling="full")
-    scope.save(feed_attachments_dir + "/draft-scopes.png")
-    print(readings["levels"]["R"])
+    publish_result(scope)
+    publish_result(readings["levels"]["R"])
 ```
 
 The facade measures the raster as opened by Pillow. Check orientation before reusing a region from a flat call.

@@ -72,7 +72,6 @@ kernel_function = [
     "kernel_config_pending_atomic",
     "kernel_configure_room_root_atomic",
     "kernel_copy_chunk_atomic",
-    "kernel_copy_chunk_with_content_atomic",
     "kernel_create_agent_activity_atomic",
     "kernel_create_agent_room_atomic",
     "kernel_create_base_decoder_non_atomic",
@@ -1595,6 +1594,7 @@ meta_key = [
     "graphics3d.root",
     "graphics3d.scene_revision",
     "graphics3d.shot",
+    "graphics3d.version_root",
     "graphics3d.views_of",
     "graphics3d.warnings",
     "graphs.program",
@@ -1961,6 +1961,7 @@ setting = [
     "limits.max_rows",
     "limits.max_script_output_chars",
     "limits.max_search_results",
+    "limits.max_stop_console_chars",
     "limits.max_ws_message_mb",
     "limits.memory_cap_mb",
     "limits.memory_hard_headroom_mb",
@@ -2077,7 +2078,6 @@ setting = [
     "policy.reminders.banks_path",
     "policy.reminders.probability_curve",
     "policy.reminders.rgb_curves",
-    "pool.core_request_timeout_sec",
     "pool.idle_seconds",
     "pool.idle_ttl_s",
     "pool.max_concurrent",
@@ -2174,7 +2174,9 @@ setting = [
     "scan.period_sec",
     "scan.reconcile_rooms_per_scan",
     "scene.unit",
+    "scripts.auto_system_fonts",
     "scripts.auto_working_dir",
+    "scripts.files",
     "search.default_provider",
     "search.max_files",
     "search.max_images",
@@ -2580,7 +2582,6 @@ notification = [
     "skills.name_collision",
     "skills.narrowed_load_skill",
     "skills.scan_error",
-    "typhon_heavy.core_request_timeout",
     "typhon_heavy.facade_load_failed",
     "typhon_heavy.rights_mismatch",
     "typhon_heavy.script_error",
@@ -2644,7 +2645,7 @@ module = [
 ]
 
 [counts]
-kernel_function = 386
+kernel_function = 385
 kernel_class = 32
 global_variable = 5
 act = 151
@@ -2654,8 +2655,8 @@ tool = 309
 event_semantic = 44
 event_derived = 175
 event_module = 28
-meta_key = 135
-setting = 638
-notification = 250
+meta_key = 136
+setting = 640
+notification = 249
 module = 46
 conflicts = 54

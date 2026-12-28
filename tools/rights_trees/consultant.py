@@ -21,7 +21,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 ROLE = os.path.join(ROOT, 'modules', 'roles', '.roles', 'consultant.md')
-SKILLS = ('documents-reading', 'documents-making', 'documents-design', 'color-and-light')
+SKILLS = ('documents-reading', 'documents-making', 'documents-design', 'color-and-light', 'python-scripting')
 #: Лестница — как у `reviewer` (вопрос вверх ближайшему живому агенту-родителю, итог): блоки берутся из его шапки.
 REVIEWER = os.path.join(ROOT, 'modules', 'roles', '.roles', 'reviewer.md')
 LADDER = ('get_alive_parent_id', 'send_message', 'finish_task')

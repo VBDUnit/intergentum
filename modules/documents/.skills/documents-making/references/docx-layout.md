@@ -2,18 +2,18 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # DOCX layout
 
-In a saved Documents script, use `doctools.create(feed_attachments_dir + "/report.docx", html=markup)` with pseudo-HTML for a styled report, page furniture or a table
+In a saved Documents script, use `doctools.create(path, html=markup)` with pseudo-HTML for a styled report, page furniture or a table
 that spans pages. Quote attribute values and close every tag. For an existing DOCX, keep its styles and use a
 targeted edit if that covers the request.
 
 ## Try a new report on one page
 
-Run this as a saved script with the Documents package. The heading, link and footer each exercise a different part of a Word file.
+Run this with `packages: Documents` and `paths: report-sample.docx rw`. Choose a fresh name in both places. The heading, link and footer each exercise a different part of a Word file.
 
 ```python
 from docx import Document
 
-path = feed_attachments_dir + "/report-sample.docx"
+path = "report-sample.docx"
 markup = '''<document>
 <footer><p>Page <page/></p></footer>
 <h1 style="border-bottom:1pt solid #C8963E">Delivery update</h1>
@@ -24,6 +24,7 @@ print("Writer warnings", warnings)
 doc = Document(path)
 print("Saved heading", doc.paragraphs[0].text)
 assert doc.paragraphs[1].hyperlinks[0].url == "https://example.org/report"
+publish_result(file=path)
 ```
 
 Use the returned attachment in `render_page` with `page="1"` and `format="layout"` to check the computed footer number. Check the heading rule on the rendered page. Once the sample meets the requirements, extend the markup in the same script. To change an existing file, open its accepted version as in **Revise paragraph spacing** below.
@@ -60,7 +61,7 @@ package. Identify the first and last paragraphs of the block you want to tighten
 `[(i, p.text) for i, p in enumerate(doc.paragraphs)]`. Paragraph indices in this Python list start at zero.
 
 For example, if the source entries occupy indices 18 through 26, use the following script with the actual
-input and output paths and the indices you found. Declare the input path for reading and the output for writing.
+input path and the indices you found. Declare the input for reading. Publish the revised document.
 
 ```python
 import docx
@@ -70,7 +71,7 @@ for i in range(18, 27):
     fmt.line_spacing = 1.3
     fmt.space_before = docx.shared.Pt(1)
     fmt.space_after = docx.shared.Pt(1)
-doc.save(output_path)
+publish_result(doc)
 ```
 
 This changes the paragraph formatting around the existing text and links. Render the edited copy and check that
@@ -103,7 +104,7 @@ to verify their labels and destinations.
   of a different page size. Add a page break when the reader needs it. Check the last paragraph before it.
 - To add an attached picture to a DOCX, use the Documents package in `run_python_file`. Open the document with
   `docx.Document(source_path)`, append the picture with `doc.add_picture(image_path)` and give it a caption in the
-  next paragraph. Save the result to `feed_attachments_dir + "/report.docx"`. Use a native `<chart>` if the data must be
+  next paragraph. Use `publish_result(doc)` on the updated document. Use a native `<chart>` if the data must be
   editable in Word.
 
 ## Sections and inherited formatting
@@ -159,6 +160,7 @@ footer = check.sections[0].first_page_footer.paragraphs[0]
 assert footer.element.find("w:fldSimple").get(qn("w:instr")) == "PAGE"
 assert check.tables[-1].cell(0, 0).text == "Reviewed"
 print(heading.text)
+publish_result(file=output)
 ```
 
 For the same border through a document tool,

@@ -9,9 +9,8 @@ import wave
 from xml.etree import ElementTree as ET
 import zipfile
 
-from kernel.serialization.structural.kinds import LABEL_BINARY_CHUNK_BODY_REF, LABEL_BODY
 from tests.base import ROOT
-from tests.stand.diag_smoke._support import SmokeStandCase, trace_kit
+from tests.stand.diag_smoke._support import SmokeStandCase, body_tokens, trace_kit
 
 
 def write(name, source):
@@ -97,30 +96,6 @@ for item in attachments:
         counts.append(len(z.namelist()))
 assert sorted(counts) == [1,2,2]
 "reopened-marker"'''
-
-
-def body_tokens(folder):
-    """Body numbers are local to each frame. The recording uses stable tokens for files."""
-    kit = trace_kit()
-    found = {}
-    for frame in kit.frames(folder):
-        _, records = kit.records(frame)
-        table = {r.fields[1]: r.fields[2] for r in records if r.label == LABEL_BODY}
-        if not table:
-            continue
-        pending = list(records)
-        while pending:
-            item = pending.pop()
-            if isinstance(item, kit.Record):
-                if item.label == LABEL_BINARY_CHUNK_BODY_REF:
-                    found[item.fields[1]] = table[item.fields[5]]
-                elif item.label != LABEL_BODY:
-                    pending.extend(item.fields)
-            elif isinstance(item, (list, tuple)):
-                pending.extend(item)
-            elif isinstance(item, dict):
-                pending.extend(item.values())
-    return found
 
 
 class ReturnableSmoke(SmokeStandCase):

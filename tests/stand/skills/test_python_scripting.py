@@ -3,8 +3,10 @@
 """Штатные права на общий навык и запуск опубликованных примеров через распознаватель."""
 import asyncio
 import importlib
+import io
 import re
 import shutil
+import zipfile
 from pathlib import Path
 
 from kernel.entities.chunks import BinaryChunk, TextChunk
@@ -193,11 +195,14 @@ publish_result(f"panel checked {len(panel.data.polygons)} {panel.data.materials[
 bpy.ops.object.camera_add(location=(0, 0, 4))
 bpy.context.object.name = "Panel camera"
 bpy.context.scene.camera = bpy.context.object
-m3d.save(feed_attachments_dir + "/panel.m3d")
-m3d.render(renderer="projection", size=(160, 120), path=feed_attachments_dir + "/panel-preview.png")
+m3d.save("temp/panel.m3d")
+m3d.render(renderer="projection", size=(160, 120), path="temp/panel-preview.png")
+publish_result(file="temp/panel.m3d")
+publish_result(file="temp/panel-preview.png")
 """
         save_build = dict(tool='write_file', path='temp/panel.py', text=script)
-        build = dict(tool='run_python_file', path='temp/panel.py', packages='ThreeD')
+        build = dict(tool='run_python_file', path='temp/panel.py', packages='ThreeD',
+                     paths='temp/panel.m3d rw\ntemp/panel-preview.png rw')
         preview, = examples('graphics3d', 'threed-rendering', '### Inspect a saved camera and deliver its frame')
         old = self.attach(agent, 'panel', 'm3d', b'older checkpoint')
         await self.run_example(agent, save_build)
@@ -242,11 +247,38 @@ m3d.render(renderer="projection", size=(160, 120), path=feed_attachments_dir + "
         await self.run_example(agent, save_image)
         result = await self.run_example(agent, image)
         png, = [chunk for chunk in result.chunks if isinstance(chunk, BinaryChunk)
-                and chunk.visible_name == 'rgb-check.png']
+                and chunk.visible_name.endswith('.png')]
         microimg = importlib.import_module('modules.images.lib.microimg')
         pixels = microimg.decode_png(bytes(await png.read_all_async()), want_format='bgr8').frames[0]
         self.assertEqual((pixels.meta.width, pixels.meta.height), (2, 1))
         self.assertEqual(bytes(pixels.data), bytes([0, 0, 255, 0, 255, 0]))
+
+    async def test_scope_recipes_use_selected_input_and_file_only_access(self):
+        agent = await self.role('images.artist')
+        for skill in ('images-basics', 'images-color-diagnostics', 'files'):
+            await self.load_skill(agent, skill)
+        guide = world.read_text(Path(self.catalog().find('images-color-diagnostics').folder, 'SKILL.md'))
+        line = guide.split('```sh\n', 1)[1].split('\n```', 1)[0].replace('<workdir>', Path(self.workspace).as_posix())
+        script = guide.split('```python\n', 1)[1].split('\n```', 1)[0]
+        created = await self.call_from_feed(
+            agent, 'run_python', packages='Pillow',
+            script='from PIL import Image\npublish_result(Image.new("RGB", (120, 120), (32, 64, 128)))')
+        image, = [c for c in created.chunks if isinstance(c, BinaryChunk)]
+        await self.call_from_feed(agent, 'write_file', path='draft.png', content=image.attachment_reference,
+                                  mode='attachment')
+        checked = await self.call_from_feed(agent, 'run_shell_command', line=line, commands='image-scopes, publish_result',
+                                            paths='draft.png r; draft-scopes.png rw')
+        self.assertIn('[exit code: 0]', self.text(checked))
+        plot, = [c for c in checked.chunks if isinstance(c, BinaryChunk)]
+        self.assertEqual(plot.visible_name, 'draft-scopes.png')
+        self.assertEqual(await plot.read_all_async(), world.read_bytes(Path(self.workspace, 'draft-scopes.png')))
+        world.write_text(Path(self.workspace, 'measure.py'), script)
+        report = await self.call_from_feed(agent, 'run_python_file', path='measure.py', packages='Pillow',
+                                           attachments=image.attachment_reference)
+        plots = [c for c in report.chunks if isinstance(c, BinaryChunk)]
+        self.assertEqual(len(plots), 1, self.text(report))
+        self.assertEqual(await plots[0].read_all_async(), await plot.read_all_async())
+        self.assertIn('32', self.text(report))
 
     async def test_artist_receives_pillow_snapshots_from_both_runners(self):
         agent = await self.role('images.artist')
@@ -325,9 +357,15 @@ publish_result("reopened")
         calls = ((disk, {}), (feed, {'attachments': selected.attachment_reference}))
         for call, overrides in calls:
             answer = await self.run_example(agent, call, **overrides)
-            self.assertIn('frame saved', self.text(answer))
-            self.assertTrue(any(chunk.visible_name.startswith('frame') for chunk in answer.chunks
-                                if isinstance(chunk, BinaryChunk)))
+            frames = [chunk for chunk in answer.chunks if isinstance(chunk, BinaryChunk)]
+            self.assertEqual(len(frames), 1, self.text(answer))
+            self.assertTrue(frames[0].visible_name.endswith('.png'))
+            data = bytes(await frames[0].read_all_async())
+            self.assertTrue(data.startswith(b'\x89PNG\r\n\x1a\n'))
+            if call is disk:
+                reference = data
+            else:
+                self.assertEqual(data, reference)
         await self.load_skill(agent, 'images-color-diagnostics')
         frame = next(chunk for chunk in answer.chunks if isinstance(chunk, BinaryChunk))
         measured = await self.call_from_feed(agent, 'image_color_diagnostics', image=frame.attachment_reference,
@@ -388,13 +426,101 @@ publish_result("reopened")
             answer = await self.run_example(agent, call)
             self.assertIn('frame.txt', self.text(answer))
 
-    async def test_consultant_has_no_script_rights_or_guide(self):
+    async def test_consultant_reads_the_guide_without_an_executor_grant(self):
         agent = await self.role('consultant')
-        rights = self.rights(agent)
-        self.assertFalse(SCRIPT_TOOLS.intersection(rights))
-        self.assertNotIn(SKILL, rights['load_skill']['description'])
-        verdict = await self.allowed_async(agent, 'load_skill', {'skill_name': SKILL})
-        self.assertFalse(verdict['allowed'])
+        self.assertIn(SKILL, self.rights(agent)['load_skill']['description'])
+        self.assertFalse(SCRIPT_TOOLS.intersection(self.rights(agent)))
+        await self.load_skill(agent, SKILL)
+        self.assertFalse(SCRIPT_TOOLS.intersection(self.rights(agent)))
+        guide = str(Path(self.catalog().find(SKILL).folder, 'SKILL.md'))
+        read = await self.call_from_feed(agent, 'read_file', path=guide)
+        self.assertIn('# Python scripting', self.text(read))
+        # The consultant's existing scope depends on path and include. Its extension is refused independently.
+        self.allow_loud('skills.grant_refused')
+        result = await self.load_skill(agent, 'documents-reading')
+        self.assertIn('Right on search_files was not granted', self.text(result))
+        self.assertIn('uses', self.text(result))
+        help_text = await self.call_from_feed(agent, 'describe_package', package='Documents', section='xlsx_more')
+        self.assertIn('openpyxl', self.text(help_text))
+        self.assertNotIn('create_document', {grant.tool for grant in self.grants_of(agent)})
+
+    async def test_editor_can_look_up_its_actual_tools(self):
+        agent = await self.role('documents.editor')
+        await self.load_skill(agent, 'documents-making')
+        for name in ('create_document', 'render_page'):
+            result = await self.call_from_feed(agent, 'describe_tool', name=name)
+            self.assertTrue(self.text(result).startswith(name + '\n'), self.text(result)[:180])
+        self.assertFalse(self.allowed(agent, 'describe_tool', {'name': 'run_python_full'}))
+
+    async def test_coordinator_packages_selected_files_only(self):
+        # The compact fixture has no static_graph. The full team stand exercises both edge tools.
+        self.allow_loud('roles.unknown_tool_in_role')
+        agent = await self.role('orchestrator')
+        warnings = self.notifications(self.kernel, code='roles.unknown_tool_in_role')
+        self.assertCountEqual([n.payload['tool'] for n in warnings], ['graph_add_edge', 'graph_remove_edge'])
+        offered = self.rights(agent)['load_skill']['description']
+        self.assertIn('archives-packaging', offered)
+        self.assertNotIn('- archives-basics:', offered)
+        before = {grant.tool for grant in self.grants_of(agent)}
+        self.assertFalse(self.allowed(agent, 'load_skill', {'skill_name': 'archives-basics'}))
+        await self.load_skill(agent, 'archives-packaging')
+        after = {grant.tool for grant in self.grants_of(agent)}
+        self.assertEqual(after - before, {'archive_create', 'archive_list', 'archive_test', 'read_file'} - before)
+        self.assertFalse(before - after)
+        page = self.attach(agent, 'page', 'md', b'[notes](texts/notes.md)')
+        old = self.attach(agent, 'notes', 'md', b'old')
+        new = self.attach(agent, 'notes', 'md', b'approved')
+        self.assertEqual(old.visible_name, new.visible_name)
+        self.assertNotEqual(old.attachment_reference, new.attachment_reference)
+        create = dict(files=(page, new), names='index.md\ntexts/notes.md', format='zip')
+        self.assertTrue(self.allowed(agent, 'archive_create', create))
+        for change in (dict(dest='out.zip'), dict(paths='notes.md'), dict(overwrite='true'), dict(format='tar'),
+                       dict(files=(page,) * 17), dict(files=(TextChunk('plain'),)), dict(names='../index.md'),
+                       dict(names='/absolute.md'), dict(names='a' * 257)):
+            self.assertFalse(self.allowed(agent, 'archive_create', dict(create, **change)), change.keys())
+        self.assertTrue(self.allowed(agent, 'archive_create', {'files': (new,) * 16}))
+        args = dict(create, files=page.attachment_reference + ', ' + new.attachment_reference)
+        for names, phrase in [('one', '1 names for 2 files'), ('a.md\na.md', 'same name')]:
+            reply = await self.call_from_feed(agent, 'archive_create', **dict(args, names=names))
+            self.assertIn(phrase, self.text(reply))
+            self.assertFalse(any(isinstance(c, BinaryChunk) for c in reply.chunks))
+        result = await self.call_from_feed(agent, 'archive_create', **args)
+        archive, = [c for c in result.chunks if isinstance(c, BinaryChunk)]
+        with zipfile.ZipFile(io.BytesIO(await archive.read_all_async())) as z:
+            self.assertEqual(z.namelist(), ['index.md', 'texts/notes.md'])
+            self.assertEqual(z.read('index.md'), b'[notes](texts/notes.md)')
+            self.assertEqual(z.read('texts/notes.md'), b'approved')
+        for tool, phrase in [('archive_list', 'texts/notes.md'), ('archive_test', '2 files checked, all intact')]:
+            checked = await self.call_from_feed(agent, tool, archive_path=archive.attachment_reference)
+            self.assertIn(phrase, self.text(checked))
+            self.assertFalse(self.allowed(agent, tool, dict(archive_path=(archive,), password='test')))
+            self.assertFalse(self.allowed(agent, tool, dict(archive_path=(page,))))
+        self.assertFalse(self.allowed(agent, 'archive_list', dict(archive_path=(archive,), recursive='yes')))
+        self.assertNotIn('archive_extract', after)
+        self.assertFalse(self.allowed(agent, 'archive_extract', dict(archive_path=(archive,), dest='test')))
+
+    async def test_packing_preserves_broader_existing_rights_in_both_orders(self):
+        names = ('archives-packaging', 'archives-basics', 'archives-safety', 'files')
+        for sequence in (names, tuple(reversed(names))):
+            worker = await self.role('worker')
+            self.assertFalse(self.allowed(worker, 'load_skill', {'skill_name': 'archives-packaging'}))
+            for skill in sequence:
+                if skill == 'archives-packaging':
+                    # Simulate a separate assignment by the operator. Keep worker's own allowlist intact.
+                    taught = await self.tool(worker, 'load_skill', (('skill_name', skill),))
+                    self.assertIn('Skill archives-packaging loaded.', taught.text)
+                    self.assertNotIn('not granted', taught.text)
+                else:
+                    await self.load_skill(worker, skill)
+            item = self.attach(worker, 'table', 'csv', b'a,b')
+            result = await self.call_from_feed(worker, 'archive_create', files=item.attachment_reference,
+                                               names='table.csv', format='tar')
+            archive, = [c for c in result.chunks if isinstance(c, BinaryChunk)]
+            self.assertTrue(archive.visible_name.endswith('.tar'))
+            checked = await self.call_from_feed(worker, 'archive_list', archive_path=archive.attachment_reference)
+            self.assertIn('table.csv', self.text(checked))
+            self.assertTrue(self.allowed(worker, 'describe_package', {'package': 'Archives'}))
+            self.assertFalse(self.allowed(worker, 'describe_package', {'package': 'Documents'}))
 
     async def test_auto_paths_intersects_file_and_executor_rights(self):
         agent = self.agent()
@@ -796,10 +922,13 @@ publish_result("reopened")
             'constraint': 'assert: str.value_in\nvalues: [' + ', '.join(skills) + ']'}}})
         for skill in skills:
             await self.load_skill(worker, skill)
+        scratch = Path(self.workspace, 'facades')
+        world.makedirs(scratch)
+        self.addCleanup(world.remove_tree, scratch, True)
         source = """from PIL import Image
 from pydub import AudioSegment
 import bpy, openpyxl, zipfile
-d = feed_attachments_dir + "/temp/"
+d = "facades/"
 book = openpyxl.Workbook()
 book.active["A1"] = 125
 book.save(d + "book.xlsx")
@@ -816,7 +945,8 @@ for name in ["book.xlsx", "pic.png", "sound.wav", "scene.m3d", "data.zip"]:
     publish_result(file=d + name)
 """
         packages = 'Pillow; Archives; Pydub; ThreeD; Documents'
-        answer = await self.call_from_feed(worker, 'run_python', script=source, packages=packages)
+        answer = await self.call_from_feed(worker, 'run_python', script=source, packages=packages,
+                                           paths='facades rw')
         items = [c for c in answer.chunks if isinstance(c, BinaryChunk)]
         self.assertEqual([x.extension for x in items], ['xlsx', 'png', 'wav', 'm3d', 'zip'], self.text(answer))
         verify = """from PIL import Image
@@ -844,20 +974,24 @@ publish_result("five checked")
         for skill in skills:
             await self.load_skill(worker, skill)
         source = """from PIL import Image
-import zipfile, cv2, bpy, openpyxl, os
-with open(os.path.join(output_dir, attachment_filenames[palette_id]), "rb") as palette:
+import zipfile, cv2, bpy, openpyxl
+assert attachments[0]["id"] == palette_id
+with open(attachments[0]["path"], "rb") as palette:
     color = tuple(palette.read())
 image = Image.new("RGB", (2, 1), color)
-image.save(os.path.join(output_dir, "saved-result.png"))
+image.save("saved-result.png")
+publish_result(file="saved-result.png")
 publish_result("saved-result " + str(image.size))
 """
         script = Path(self.workspace, 'saved-facades.py')
         script.write_text(source, encoding='utf-8')
         self.addCleanup(script.unlink, missing_ok=True)
+        self.addCleanup(Path(self.workspace, 'saved-result.png').unlink, missing_ok=True)
         palette = self.attach(worker, 'palette', 'bin', bytes((200, 30, 80)))
         answer = await self.call_from_feed(worker, 'run_python_file', path=script.name,
                                            packages='Pillow; Archives; OpenCV; ThreeD; Documents',
                                            attachments=palette.attachment_reference,
+                                           paths='saved-result.png rw',
                                            inputs='palette_id: ' + palette.attachment_reference)
         self.assertIn('saved-result (2, 1)', self.text(answer))
         png, = [c for c in answer.chunks if isinstance(c, BinaryChunk) and c.visible_name == 'saved-result.png']

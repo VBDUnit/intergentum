@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CC-BY-4.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: archives-basics
-description: How to work with archives here — look before extracting, take only what you need, where extracted files go and how nested archives open. Use before listing, extracting or creating any archive.
+description: How to work with archives here — look before extracting, take only what you need, where extracted files go and how nested archives open. Use for extraction, editing, nested inspection or packing disk folders. For a ZIP of finished attachments prefer archives-packaging when available.
 ---
 
 # Working with archives

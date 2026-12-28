@@ -19,8 +19,9 @@ Start from the latest accepted file when revising. Choose the shortest operation
 - Use `search_document` or `read_document` to locate source material. For Markdown, TXT and other plain-text sources use the file tools below.
 
 Keep the full ID of each checked binary attachment. To undo an unsuccessful batch, pass the earlier ID
-to the next edit or deliver that earlier attachment. In a script save a checkpoint to a fresh name under
-`feed_attachments_dir`. A draft under `feed_attachments_dir + "/temp/"` or a file overwritten on disk can lose its previous contents.
+to the next edit or deliver that earlier attachment. In a script use `publish_result(book)` for a supported object.
+If you need to reopen the output, use a fresh working file with declared read/write access.
+Check it, then use `publish_result(file=path)` for those exact bytes. Keep the new ID for the next step.
 
 If the checked attachment only needs a name in the working folder, save it directly. Substitute the exact
 binary ID from the attach_ line in the tool reply:
@@ -2552,8 +2553,7 @@ print("Opened Sales")
 sheet["B7"] = 125
 sheet["B8"] = 140
 print("Updated B7 and B8")
-book.save(feed_attachments_dir + "/sales-revised.xlsx")
-print("Saved sales-revised.xlsx")
+publish_result(book)
 ```
 
 Use the new attachment ID from the feed in `read_document` to verify both values on Sales.
@@ -2591,8 +2591,8 @@ to every slide using that theme. To change one shape, set its own fill or text c
 | PowerPoint | `doctools.append(source, output, "<h1>Results</h1>", layout="#2")` | Open with `pptx.Presentation(output)` and inspect the new slide and its layout. |
 | Excel | `doctools.append(source, output, "<table><tr><td>12</td></tr></table>", sheet="Totals")` | `openpyxl.load_workbook(output)["Totals"]["A1"].value` |
 
-Declare the actual source and picture paths for reading. Save to a fresh writable path or
-`feed_attachments_dir`, inspect the returned warnings, then reopen. For a print footer, native table
+Declare the actual source and picture paths for reading. Declare a fresh working path with `rw`,
+inspect the returned warnings, reopen and publish the checked file. For a print footer, native table
 or logo on the new worksheet, use the same HTML as `edit_document(at="add-sheet:…", …)`.
 For direct XML edits, `docx.oxml.OxmlElement`, `pptx.oxml.xmlchemy.OxmlElement` and
 `openpyxl.xml.functions.Element` construct elements. Word's `docx.oxml.ns.qn("w:val")`

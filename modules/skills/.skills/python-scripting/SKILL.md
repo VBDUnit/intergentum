@@ -50,7 +50,7 @@ Copy this checklist and tick items as you go.
   a checkpoint before the next expensive stage. For a render, check a small frame first, then
   change resolution or quality one at a time. Run each expensive variant from the same checkpoint.
 - [ ] Resume from the delivered attachment by its full ID or from a permitted disk
-  path chosen for the checkpoint. Use the new call's own `feed_attachments_dir` for its results.
+  path chosen for the checkpoint. Publish the revised result and use its new ID.
 
 A calculation with input and one progress mark:
 
@@ -102,13 +102,14 @@ attachments: <counts attachment ID>
 ## Verify
 
 - Check one sample against an expected value or inspect the delivered file.
-- With Files available, a file like `feed_attachments_dir + "/checkpoint.m3d"` is delivered to the caller. Use
-  `feed_attachments_dir + "/temp/preview.png"` for an editable draft. Copy the full ID of a
-  delivered file before using it again. The previous tool feed can disappear when its call ends.
+- Treat the feed mount as an input view. The tool's folder can disappear with the call. Keep drafts
+  in memory when possible. To save and reopen a file, choose a fresh permitted workspace path and
+  declare it in `paths` with `rw`. Use `publish_result(file=path)` to return that version.
+  When only the object matters, publish it directly. Check the actual reply, even after a later error.
 - Loop over `attachments` to process every input in order, including repeats. Each item has `"id"`
   and either `"path"` or `"text"`. The same ID refers to the same item. Two files can share a name.
   `attachment_filenames` maps each distinct binary ID to its filename under `feed_attachments_dir`.
-  `output_dir` is an alias for `feed_attachments_dir`.
+  Use the selected item’s path directly. Copy the full returned ID to pass a result to another tool.
 
 ## Edge cases
 

@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # PPTX layout
 
-In a saved Documents script, use `doctools.create(feed_attachments_dir + "/report.pptx", html=markup)` with a `<presentation>` containing `<slide>` elements. Use a
+In a saved Documents script, use `doctools.create(path, html=markup)` with a `<presentation>` containing `<slide>` elements. Use a
 heading and body for a text slide. For custom placement in markup, use a blank slide and give each positioned
 shape `left`, `top`, `width` and `height`. Quote attributes and close each tag. Check the returned markup warnings.
 
@@ -96,7 +96,7 @@ slide.shapes.add_picture(attachments[0]["path"], Pt(48), Pt(104), width=Pt(560))
 caption = slide.shapes.add_textbox(Pt(48), Pt(396), Pt(560), Pt(38))
 caption.text = "North route, planned stops"
 caption.text_frame.paragraphs[0].font.size = Pt(17)
-presentation.save(feed_attachments_dir + "/delivery.pptx")
+publish_result(presentation)
 ```
 
 Give the slide a clear title and keep the caption close to the image. The same information in a text-only slide
@@ -110,8 +110,7 @@ in `documents-reading`.
 ## A finding followed by a comparison
 
 Use this pattern when a reader first needs the scale of a change and then needs to see where it came from.
-The sample counts are visits in two equal periods. The title, figures and labels remain editable. Use a
-fresh name under `feed_attachments_dir` for each revision. Run with `packages="Documents"`.
+The sample counts are visits in two equal periods. The title, figures and labels remain editable. Keep the full returned ID of each revision. Run with `packages="Documents"`.
 
 ```python
 from pptx import Presentation
@@ -149,7 +148,7 @@ for y, name, before, after, tone in [(226, "Будни", "600", "600", ink),
     for x, text in [(52, name), (402, before), (684, after)]:
         label(second, x, y, 264, 64, text, 34, tone, True)
 label(second, 52, 446, 856, 56, "Источник данных для примера — учебный набор", 18, muted)
-deck.save(feed_attachments_dir + "/visits.pptx")
+publish_result(deck)
 ```
 
 Reopen the delivered attachment, verify both slides and the four counts. Inspect title widths and matching

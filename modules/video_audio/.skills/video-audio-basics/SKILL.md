@@ -2267,7 +2267,9 @@ deny: []
 
 - **Read and write.** Read WAV, FLAC, MP3, AAC (ADTS), Opus (Ogg), and video in MP4, MOV, MKV, WebM, MPEG-TS or
   raw H.264. Frame extraction requires H.264 8-bit 4:2:0. Check track codecs before extracting audio or subtitles.
-  Write frames, storyboards, WAV or MP3. Video encoding is unavailable.
+  Write frames, storyboards, WAV or MP3. Video encoding is unavailable. Agree on a substitute with
+  the requester before changing the deliverable. Check exported dimensions, aspect ratio, duration and
+  track selection. Verify the actual encoding on the returned version.
 - **Commands.** For repeatable work, use `ffprobe -show_streams clip.mkv` or `soxi sample.wav` for metadata,
   `ffmpeg -ss 1 -i clip.mkv -frames:v 1 frame.png` for one frame, and
   `ffmpeg -ss 12 -i clip.mkv -map 0:a:0 -t 2 excerpt.wav` for a selected audio stream. For a labelled graph
@@ -2276,8 +2278,8 @@ deny: []
 - **Scripts:** PyAV and OpenCV read video, pydub edits audio — the same libraries as the tools. In a package
   everything is forbidden except what its description lists: read it (`describe_package`) before writing code.
   Frames by script: `import av`, `with av.open(path) as container:`, `for frame in container.decode(video=0):`,
-  `frame.to_png(feed_attachments_dir + "/f.png")`; or `cap = cv2.VideoCapture(path)`, `cap.set(cv2.CAP_PROP_POS_FRAMES, n)`,
-  `ok, frame = cap.read()`, `cv2.imwrite(...)`. Sound: `from pydub import AudioSegment`, `seg[:1000]`, `a + b`,
+  `publish_result(frame)`; or `cap = cv2.VideoCapture(path)`, `cap.set(cv2.CAP_PROP_POS_FRAMES, n)`,
+  `ok, frame = cap.read()`, then `publish_result(frame)` if ok. Sound: `from pydub import AudioSegment`, `seg[:1000]`, `a + b`,
   `seg.export(path, format="wav")`. For a storyboard the `video_storyboard` tool is shorter.
 - Media tools take an attachment or `path`. Tools that produce files can return an attachment or use `dest`.
   Metadata and measurements return text.
@@ -2307,9 +2309,7 @@ text: |
       ok, frame = cap.read()
       if not ok:
           raise ValueError("Video opened but did not yield a frame.")
-      if not cv2.imwrite(feed_attachments_dir + "/frame.png", frame):
-          raise ValueError("Frame could not be saved.")
-      publish_result("frame saved")
+      publish_result(frame)
   finally:
       cap.release()
 ~~~

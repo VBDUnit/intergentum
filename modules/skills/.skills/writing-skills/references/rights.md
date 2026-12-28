@@ -89,4 +89,9 @@ The prose next to it says the same: "You get `write_file` only inside the report
 
 When documenting file access, use `/mnt/attachments_in_feed_as_files/<your id>` for attachments in the agent’s feed.
 Give reading and writing tools separate grants. The file acts check the activity ID and room even when a role allows
-virtual paths. In TyphonHeavy, use `feed_attachments_dir` for returned files and `attachments[0]["path"]` for the first selected file. Give the full ID once in `attachments`. For a text input use `attachments[0]["text"]`. SafeShell exposes `$OUTPUT_DIR`. The full-Python executor uses `output_dir` and `sfs` with explicitly permitted paths.
+virtual paths. Use the directory listing for actual filenames. In tool arguments use full IDs. For TyphonHeavy
+select inputs in `attachments`, read `attachments[0]["path"]` or `attachments[0]["text"]` and return a supported
+object via `publish_result(obj)`. Use `publish_result(file=path)` for a readable file. SafeShell uses
+`publish_result --file PATH` with the command declared. When granting specific files, show absolute paths
+in the shell line. Its starting folder can differ from the base used for `paths`. In real Python save to an authorized working path
+and load it with `read_binary_file` if available.

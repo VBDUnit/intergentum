@@ -6,9 +6,12 @@
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
 import importlib
+import io
 import os
 import re
+import wave
 
+from kernel.entities.chunks import BinaryChunk
 from tests._support.module_packages import load_modules
 from tests.base import ROOT
 from tests.stand.typhon_heavy import _support as heavy_support
@@ -43,7 +46,6 @@ class SynthesisRecipesTest(HeavyStandCase):
                      {heavy_support.MODULE: {'critical': True}, VIDEO_AUDIO: {'critical': False}})
         self.room_id, self.root = self.room(self.kernel)
         self.module_state = importlib.import_module(f'modules.{heavy_support.MODULE}.state')
-        self.work = os.path.realpath(self.tmp_dir())
 
     async def test_every_recipe_renders_in_the_sandbox(self):
         await self.catalog_ready()
@@ -52,13 +54,17 @@ class SynthesisRecipesTest(HeavyStandCase):
         head = blocks()
         for name, code in found:
             with self.subTest(recipe=name):
-                script = head + '\n' + f'output_dir = {self.work!r}\n' + code
-                _, answer = await self.call(script=script, packages='Pydub', paths=f'{self.work} rw', seconds=600)
-                text = self.text_of(answer)
-                self.assertIn('check:', text, text)
-                self.assertNotIn('Traceback', text, text)
-        written = sorted(os.listdir(self.work))
-        self.assertTrue(all(name.endswith('.wav') for name in written), written)
-        for name in written:
-            with open(os.path.join(self.work, name), 'rb') as stream:
-                self.assertEqual(stream.read(4), b'RIFF', name)
+                messages, answer = await self.call(script=head + '\n' + code, packages='Pydub', seconds=600)
+                results = self.published(messages)
+                self.assertTrue(results, self.text_of(answer))
+                self.assertIn('check:', ''.join(c.text for c in results if not isinstance(c, BinaryChunk)))
+                waves = [chunk for chunk in results if isinstance(chunk, BinaryChunk)]
+                self.assertEqual(len(waves), 5 if name == 'typing' else 1)
+                for chunk in waves:
+                    self.assertTrue(chunk.visible_name.endswith('.wav'))
+                    with wave.open(io.BytesIO(await chunk.read_all_async())) as audio:
+                        self.assertGreater(audio.getnframes(), 0)
+                        self.assertGreater(audio.getframerate(), 0)
+                        self.assertEqual(len(audio.readframes(audio.getnframes())),
+                                         audio.getnframes() * audio.getnchannels() * audio.getsampwidth())
+                self.assertNotIn('Traceback', self.text_of(answer))

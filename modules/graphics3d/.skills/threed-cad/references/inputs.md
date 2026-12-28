@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+<!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Sketches, faces and chamfers
 
 Give `entities` as one YAML list in the text argument. Each item has a `type` and its parameters.
@@ -48,10 +50,10 @@ Pass the full scene ID in `attachments` once.
 For a workspace copy, pass its permitted disk path as `source`, omit `attachments`, and load `source` directly.
 
 ```python
-import m3d
+import bpy, m3d
 print(m3d.load(attachments[0]["path"], replace=True))
 # Inspect the loaded part or make the script-side edit here.
-m3d.save(feed_attachments_dir + "/checked.m3d")
+publish_result(bpy.context.scene)
 ```
 
 Continue with the full returned attachment ID and the original part name. For instance, inspect its

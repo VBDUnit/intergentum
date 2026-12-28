@@ -112,6 +112,16 @@ class ResolverTest(SkillsStandCase):
     def tree(self, text):
         return self.kernel.rules.kernel_parse_assertion_tree_non_atomic(text, 'yaml', strict=True)
 
+    async def test_no_packaging_announcement_without_the_archives_module(self):
+        for name in ('concierge', 'orchestrator'):
+            source = Path(module_set(self.COPIES)[0], 'roles', '.roles', name + '.md')
+            header = source.read_text(encoding='utf-8').split('---', 2)[1]
+            role = self.kernel.kernel_parse_strict_yaml_non_atomic(header)[0]
+            load = next(r for r in role['tools'] if r['tool'] == 'load_skill')
+            tree = self.tree(load['arguments']['skill_name']['constraint'])
+            self.assertIs(await tree.check_async('archives-packaging'), True)
+            self.assertNotIn('archives-packaging', self.announce({'skill_name': tree}))
+
     async def test_the_tree_filters_the_announces(self):
         self.put_skill('alpha', skill_text('alpha', 'Alpha announce.'))
         self.put_skill('beta', skill_text('beta', 'Beta announce.'))

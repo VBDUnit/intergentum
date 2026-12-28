@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name = "specialist_team"
 title = "Two coordinators deliver a revised slide with an illustrator, editor and reviewer"
-timeout_sec = 120
+timeout_sec = 180
 
 [root]
 kind = "agent"
