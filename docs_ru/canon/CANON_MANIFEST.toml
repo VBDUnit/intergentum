@@ -86,7 +86,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_search.md" = "6f8579467f6ed44e931c0464450bc702"
 "docs_ru/canon/architecture/modules/architecture_module_shell_commands.md" = "077b460502eeed54d8829636a7d4c2b9"
 "docs_ru/canon/architecture/modules/architecture_module_skills.md" = "e278f43da1c07694507cf50f9e367eec"
-"docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "b8545e7db84677684677ad58770ec060"
+"docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "17fc00ef47baf9cea012dd564b5580e4"
 "docs_ru/canon/architecture/modules/architecture_module_typhon_light.md" = "fd78daeca5f4c2557312870502a0829f"
 "docs_ru/canon/architecture/modules/architecture_module_universal_access.md" = "17634a201d27e462831bee7552cde08a"
 "docs_ru/canon/architecture/modules/architecture_module_video_audio.md" = "066b2a87f99f957dbe9ae4db5944afe7"
@@ -160,7 +160,7 @@
 "docs_ru/canon/concept/modules/concept_module_skills.md" = "2bb0c5992634dca6a31f676b0964522c"
 "docs_ru/canon/concept/modules/concept_module_smoke.md" = "c98ee4c0bb7d4bc27e73b6f861af5720"
 "docs_ru/canon/concept/modules/concept_module_spawn_guard.md" = "3081db7e0679f3c8f84e093949eb6ba7"
-"docs_ru/canon/concept/modules/concept_module_typhon_heavy.md" = "1c793550b659f68a0ec7bf31110da4ee"
+"docs_ru/canon/concept/modules/concept_module_typhon_heavy.md" = "dc01d4e7339ed35f10d59ed16aff851b"
 "docs_ru/canon/concept/modules/concept_module_typhon_light.md" = "a7bef13e3fa2d25ab2c617dd61c72743"
 "docs_ru/canon/concept/modules/concept_module_universal_access.md" = "579391ae568a17a8ebf5e0dbe1b7680f"
 "docs_ru/canon/concept/modules/concept_module_video_audio.md" = "b967d921d58eee088b570bb244d172d2"
@@ -1674,4 +1674,9 @@ files = 161
 [[history]]
 date = "2026-12-27"
 verdict = "owner: graphics3d CAD and script snapshots (efc5a186, 946bb721), Pillow animation (860821dd)"
+files = 161
+
+[[history]]
+date = "2026-12-28"
+verdict = "owner: TyphonHeavy 0.14.0–0.14.1, nested Milieu execution, named file publications and worker shutdown (68c1dab7, c8455617)"
 files = 161
