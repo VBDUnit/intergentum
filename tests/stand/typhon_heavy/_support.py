@@ -66,8 +66,9 @@ class HeavyStandCase(ToolsAsyncContractCase):
         self.work = os.path.realpath(self.tmp_dir())
 
     async def asyncTearDown(self):
-        lib = importlib.import_module(f'modules.{MODULE}.lib.typhon_heavy')
-        await lib.aclose()
+        # Подготовка к выгрузке вызывается ядром от имени владельца талонов процессов.
+        if self.kernel.is_alive():
+            await self.kernel.kernel_shutdown_async(0)
         await super().asyncTearDown()
 
     async def catalog_ready(self):

@@ -44,6 +44,8 @@ async def refresh():
     (`state.PROVIDER_JOBS`): прочитанное раньше не ляжет поверх прочитанного позже. Возвращает, объявлен ли блок."""
     async with state.PROVIDER_JOBS.held(state.alive):
         found = await collect(providers())
+        if not state.CTX.kernel_module_exists_atomic(state.CTX.module_name):
+            return False
         if found == state.PROVIDER_SETTINGS and lib.get_provider_settings() is not None:
             return False
         lib.set_provider_settings(kernel_serialize_value_non_atomic(found))

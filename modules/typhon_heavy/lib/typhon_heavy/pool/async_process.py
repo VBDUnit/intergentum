@@ -224,12 +224,18 @@ class AsyncWorkerProcess(object):
         try:
             await worker._host.wait_for(
                 async_frame.read_ready(worker._io, worker.handle), spawn_timeout)
+        except asyncio.CancelledError:
+            # До READY дескриптор уже наш, а пул ещё не получил исполнителя.
+            await worker.kill()
+            raise
         except TimeoutError:
             await worker.kill()
             raise worker_crashed("исполнитель не запустился за отведённое время")
         except Exception as e:                                    # noqa: BLE001
-            диагностика = await worker._diagnostics()
-            await worker.kill()
+            try:
+                диагностика = await worker._diagnostics()
+            finally:
+                await worker.kill()
             подробность = "исполнитель не подал сигнал готовности: %s" % e
             if диагностика:
                 подробность += "; воркер сказал: %s" % диагностика.decode(

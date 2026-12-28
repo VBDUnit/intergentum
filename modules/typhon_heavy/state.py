@@ -16,6 +16,7 @@ TEXTS = {}
 TEXT_INDEX = Atomic(0)
 #: Дверь хоста (`host.ActsHost`), подставленная библиотеке в `init`.
 HOST = None
+CATALOG_TASK = None
 #: Каталог пакетов (`catalog.Catalog`, неизменяемый); `None` — ещё не собран (до «все модули загружены»).
 CATALOG = None
 #: Языковой текст библиотеки для модели (`lib.get_language_prompt(params)`: что есть в языке, чего нет) — по значению
@@ -38,12 +39,13 @@ SUBSCRIPTIONS = ()
 
 def reset():
     global CTX, SETTINGS, TEXTS, TEXT_INDEX, HOST, CATALOG, CORE_PATH, FONTS, PUBLIC_FUNCTIONS, TOOLS, SUBSCRIPTIONS
-    global PROVIDER_SETTINGS, PROVIDER_JOBS, LANGUAGE_PROMPTS
+    global PROVIDER_SETTINGS, PROVIDER_JOBS, LANGUAGE_PROMPTS, CATALOG_TASK
     CTX = None
     SETTINGS = None
     TEXTS = {}
     TEXT_INDEX = Atomic(0)
     HOST = None
+    CATALOG_TASK = None
     CATALOG = None
     LANGUAGE_PROMPTS = {}
     CORE_PATH = None

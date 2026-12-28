@@ -120,7 +120,8 @@ except BaseException:
         messages, answer = await self.call(script=script, paths=f'{self.work} r')
         parts = self.published(messages)
         self.assertEqual(self.contents(parts), [path, b'a,b\r\n'], self.text_of(answer))
-        self.assertEqual(parts[1].extension, 'csv')
+        self.assertEqual((parts[1].custom_tail, parts[1].extension, parts[1].visible_name),
+                         ('input', 'csv', 'input.csv'))
         messages, answer = await self.call(script=script, paths='')
         self.assertEqual(self.contents(self.published(messages)), [path])
         self.assertEqual(self.script_output(answer, 'value'), [])
@@ -130,6 +131,33 @@ except BaseException:
         messages, answer = await self.call(script=script, paths=f'{self.work} r')
         self.assertEqual(self.contents(self.published(messages)), [path])
         self.assertIn('restricted', self.text_of(answer))
+
+    async def test_republishing_after_a_write_preserves_both_versions(self):
+        self.put('Report.csv', b'report')
+        path = self.work.replace('\\', '/') + '/Report.csv'
+        script = f'''path = {path!r}
+publish_result(file=path)
+with open(path, 'wb') as out:
+    out.write(b'edited')
+publish_result(file=path)
+publish_result(b'raw', end="")'''
+        messages, answer = await self.call(script=script, paths=f'{self.work} rw')
+        parts = self.published(messages)
+        self.assertEqual(self.contents(parts), [b'report', b'edited', b'raw'], self.text_of(answer))
+        self.assertEqual([c.custom_tail for c in parts], ['Report', 'Report', None])
+        self.assertEqual(len({c.id for c in parts}), 3)
+
+    async def test_named_file_header_checks_the_leaf_before_accepting_data(self):
+        output = importlib.import_module('modules.typhon_heavy.output')
+        receiver = output.OutputReceiver(None, (), 100, None, None)
+        for name in ('', None, 1, 'a/b.txt', 'a\\b.txt', 'a./csv', '..', 'a__b.txt', 'a.b__c', 'я' * 128):
+            with self.subTest(name=name), self.assertRaises(OSError):
+                receiver.receive('piece', (True, True, 'file', name, None, 3), b'ab', False)
+            self.assertIsNone(receiver.pending)
+        for header in ((False, True, 'file', 'a.csv', None, 0), (True, True, 'file', 'a.csv', 'png', 0)):
+            with self.assertRaises(PermissionError):
+                receiver.receive('piece', header, b'', True)
+        self.assertFalse(receiver.published)
 
     async def test_text_windows_and_cumulative_display_limit(self):
         self.module_state.SETTINGS.limits.max_console_chars = 5

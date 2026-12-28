@@ -71,8 +71,7 @@ class ExecutorsSeeFeedPoints(ToolsAsyncContractCase):
         return f'/mnt/attachments_in_feed_as_files/{self.root.value}'
 
     async def asyncTearDown(self):
-        lib = importlib.import_module('modules.typhon_heavy.lib.typhon_heavy')
-        await lib.aclose()
+        # Талоны процессов принадлежат модулю. Только его prepare_unload_async закрывает пул.
         if self.kernel.is_alive():
             await self.kernel.kernel_shutdown_async(0)      # настоящее завершение: каждый модуль прибирается сам
         self.assert_no_warnings(self.kernel)

@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Приёмник одного запуска. В ленте появляются только законченные части."""
+from errno import EINVAL
 from io import BytesIO
 
 from kernel.entities.chunks import TextChunk
+from kernel.entities.identifiers import CUSTOM_TAIL_MAX_BYTES, check_custom_tail
 from kernel.entities.meta import AREA_GLOBAL
 from modules.typhon_heavy import state
 from modules.typhon_heavy.lib.typhon_heavy import output_parts as protocol
@@ -12,6 +14,18 @@ from modules.typhon_heavy.lib.typhon_heavy import output_parts as protocol
 def _require(condition):
     if not condition:
         raise PermissionError('invalid or excessive script output')
+
+
+def _file_name(name):
+    """Проверить имя из песочницы. Как у SafeShell, без расширения добавляем .bin."""
+    _require(type(name) is str and len(name) <= 2 * CUSTOM_TAIL_MAX_BYTES + 1)
+    stem, dot, extension = name.rpartition('.')
+    if not dot or not stem or not extension:
+        stem, extension = name, 'bin'
+    try:
+        return check_custom_tail(stem), check_custom_tail(extension)
+    except ValueError:
+        raise OSError(EINVAL, 'invalid attachment file name') from None
 
 
 def _new_input_chunk(item):
@@ -60,7 +74,8 @@ class OutputReceiver:
         if first:
             self.calls += 1
             _require(self.calls <= protocol.MAX_CALLS)
-            self.message = self.pending = None
+            self.close()
+            self.message = None
             self.publish = publish
         else:
             _require(self.pending is None and self.message is not None and publish == self.publish)
@@ -73,6 +88,9 @@ class OutputReceiver:
                      and size <= protocol.MAX_TOTAL_BYTES - self.total)
             if kind == 'attachment':
                 _require(ext is None and self._size(hint) == size)
+            elif kind == 'file':
+                _require(publish and first and ext is None)
+                hint, ext = _file_name(hint)
             else:
                 _require(kind == 'bytes' and (protocol.valid_extension(ext) if hint is None
                                              else protocol.valid_binary_snapshot((b'', hint, ext))))
@@ -83,6 +101,8 @@ class OutputReceiver:
         if self.kind == 'attachment':
             return _new_input_chunk(self.inputs[self.hint])
         data = self.pending.getvalue()
+        if self.kind == 'file':
+            return state.CTX.kernel_create_binary_chunk_from_bytes_atomic(data, id_tail=self.hint, extension=self.ext)
         if self.kind == 'text':
             room = self.remaining[self.publish]
             if len(data) <= room * 4:

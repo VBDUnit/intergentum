@@ -664,6 +664,51 @@ publish_result("reopened")
                                           line='publish_result --text NEXT')
         self.assertIn('NEXT', self.text(again))
 
+    async def test_named_files_survive_both_runners_and_forwarding(self):
+        agent = await self.role('worker')
+        await self.load_skill(agent, 'files')
+        root = Path(self.workspace)
+        samples = [('Report.csv', b'report'), ('Отчёт за год.v2.csv', b'year'), ('empty.csv', b''),
+                   ('left/Report.csv', b'left'), ('right/Report.csv', b'right'), ('README', b'no suffix'),
+                   ('.hidden', b'dotfile'), ('bad__tail.csv', b'never sent')]
+        for name, data in samples:
+            path = root / name
+            if not path.parent.exists():
+                path.parent.mkdir()
+                self.addCleanup(path.parent.rmdir)
+            path.write_bytes(data)
+            self.addCleanup(path.unlink, missing_ok=True)
+        source = root / 'named.py'
+        self.addCleanup(source.unlink, missing_ok=True)
+        for tool in ('run_python', 'run_python_file'):
+            async def run(script):
+                source.write_text(script, encoding='utf8')
+                args = {'path': source.name} if tool == 'run_python_file' else {'script': script}
+                answer = await self.call_from_feed(agent, tool, **args)
+                self.assertFalse(self.acts.kernel_activity_exists_atomic(answer.author))
+                files = [c for c in answer.chunks if isinstance(c, BinaryChunk)]
+                self.assertEqual(len({c.id for c in files}), len(files))
+                return [(c.custom_tail, c.extension, c.visible_name, bytes(await c.read_async(0, c.size)))
+                        for c in files], self.text(answer)
+
+            with self.subTest(tool=tool):
+                first = 'publish_result(file="Report.csv")'
+                expected = ('Report', 'csv', 'Report.csv', b'report')
+                files, text = await run(first)
+                self.assertEqual(files, [expected], text)
+                lines = [first, first, 'publish_result("Report.csv")']
+                lines.extend(f'publish_result(file={name!r})' for name, _ in samples[1:])
+                files, text = await run('\n'.join(lines))
+                self.assertEqual(files, [expected, expected,
+                                         ('Отчёт за год.v2', 'csv', 'Отчёт за год.v2.csv', b'year'),
+                                         ('empty', 'csv', 'empty.csv', b''),
+                                         ('Report', 'csv', 'Report.csv', b'left'),
+                                         ('Report', 'csv', 'Report.csv', b'right'),
+                                         ('README', 'bin', 'README.bin', b'no suffix'),
+                                         ('.hidden', 'bin', '.hidden.bin', b'dotfile')], text)
+                self.assertIn('Report.csv', text)
+                self.assertIn('file name', text)
+
     async def test_real_publications_survive_both_runners_and_stopping(self):
         agent = await self.role('worker')
         await self.load_skill(agent, 'files')

@@ -88,6 +88,7 @@ class AsyncWorkerPool(object):
         self._spawn_failures = []
         self._closed = False
         self._reaper = None
+        self._reaper_sleeping = False
 
     async def _make_real_worker(self):
         worker = await AsyncWorkerProcess.start(io=self._io, spawn_timeout=self._spawn_timeout,
@@ -117,18 +118,22 @@ class AsyncWorkerPool(object):
 
     async def close(self):
         """Закрыть пул: остановить уборку, снять простаивающих. Занятые снимутся при возврате."""
+        await self._close_idle()
+        if self._reaper is not None:
+            # Уборщик мог уже забрать процесс из _free. Не прерывать закрытие его труб.
+            if self._reaper_sleeping:
+                self._reaper.cancel()
+            await self._reaper
+            self._reaper = None
+
+    async def _close_idle(self):
         async with self._cond:
             self._closed = True
             to_close = self._free
             self._free = []
+            for _ in to_close:
+                self._free_slot()
             self._cond.notify_all()
-        if self._reaper is not None:
-            self._reaper.cancel()
-            try:
-                await self._reaper
-            except (asyncio.CancelledError, Exception):        # noqa: BLE001
-                pass
-            self._reaper = None
         for w in to_close:
             await self._safe_close(w)
 
@@ -183,21 +188,31 @@ class AsyncWorkerPool(object):
                     break
                 # 4) мест нет — ждать освобождения
                 await self._cond.wait()
-        # запуск вне блокировки, с ограниченным числом повторов
+        # От взятия места до передачи воркера в submit за оба отвечает выдача.
+        worker = None
+        try:
+            worker = await self._spawn()
+            async with self._cond:
+                self._spawn_failures = []
+            return worker
+        except BaseException:
+            async with self._cond:
+                self._free_slot()
+                self._cond.notify_all()
+            if worker is not None:
+                await self._safe_kill(worker)
+            raise
+
+    async def _spawn(self):
+        # Запуск вне блокировки, с ограниченным числом повторов.
         for attempt in range(self._spawn_retries + 1):
             try:
-                worker = await self._factory()
-                async with self._cond:
-                    self._spawn_failures = []   # удачный запуск сбрасывает предохранитель
-                return worker
+                return await self._factory()
             except Exception:                                  # noqa: BLE001
                 async with self._cond:
                     self._spawn_failures.append(self._host.monotonic())
                 if attempt < self._spawn_retries:
                     await self._host.sleep(self._spawn_backoff)
-        async with self._cond:
-            self._free_slot()
-            self._cond.notify_all()
         raise worker_crashed("не удалось запустить исполнителя")
 
     async def _checkin(self, worker):
@@ -231,9 +246,17 @@ class AsyncWorkerPool(object):
     async def _reaper_loop(self):
         while not self._closed:
             try:
-                await self._host.sleep(self._reaper_interval)
+                self._reaper_sleeping = True
+                try:
+                    await self._host.sleep(self._reaper_interval)
+                finally:
+                    self._reaper_sleeping = False
                 await self._reap_once()
             except asyncio.CancelledError:
+                # asyncio.run отменяет фон перед закрытием цикла. Это последняя возможность
+                # дочитать трубы, если владелец не вызвал aclose. Самого себя здесь не ждём.
+                if not self._closed:
+                    await self._close_idle()
                 return
             except Exception:                                  # noqa: BLE001
                 pass                    # уборка не должна умирать никогда

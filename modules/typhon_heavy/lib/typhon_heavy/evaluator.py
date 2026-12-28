@@ -1917,7 +1917,7 @@ def _собрать_fs(serotonin, options):
             from .values import DANGER_files as _файлы
             sfs_скрипта = собрать_milieu(core=слой,
                                          organism=_файлы.ОрганизмСкрипта(serotonin)).sfs
-        return sfs_фасадов, sfs_скрипта, getattr(ядро, "output_part", None)
+        return sfs_фасадов, sfs_скрипта, ядро
     except TyphonError:
         raise
     except Exception as e:                                       # noqa: BLE001
@@ -1979,7 +1979,8 @@ def __run_internal(source, serotonin, inputs=None, creates=None, options=None,
     options = options or {}
     множитель = options.get("multiplier", 1.0)
     потолок = options.get("cortisol_cap")
-    sfs_фасадов, sfs_скрипта, output_part = _собрать_fs(serotonin, options)
+    sfs_фасадов, sfs_скрипта, ядро = _собрать_fs(serotonin, options)
+    output_part = getattr(ядро, "output_part", None)
     milieu = _milieu.Milieu(serotonin,
                             cortisol_cap=_потолок_кортизола(потолок, множитель),
                             sfs=sfs_фасадов)
@@ -1998,7 +1999,7 @@ def __run_internal(source, serotonin, inputs=None, creates=None, options=None,
     ev.output_sink = output_sink
     if output_part is not None:
         from .output_parts import OutputParts
-        ev.output_parts = OutputParts(ev, output_part)
+        ev.output_parts = OutputParts(ev, output_part, named_files=getattr(ядро, "named_output_files", False))
     # `del` (0.10.0): по умолчанию ВКЛЮЧЁН — решение пользователя; выключается флагом запуска.
     ev.allow_del = options.get("allow_del", True)
     # ⚠ Файлы скрипта: None, когда флаг `script_files` выключен или файловой системы у

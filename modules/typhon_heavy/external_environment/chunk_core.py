@@ -79,6 +79,8 @@ class _Open:
 class ChunkCore:
     """Ядро над каналом к хозяину (контракт `milieu_fs.Core`)."""
 
+    named_output_files = True
+
     def __init__(self, base=None, channel=None):
         self._base = base or '/'
         self._channel = channel

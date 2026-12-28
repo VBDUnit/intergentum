@@ -249,6 +249,13 @@ class StoppedOutputTest(RecognizerStandCase):
         self.assertIn('no selected attachment', self.text_of(without))
 
     async def test_unfinished_frame_does_not_survive_cancellation_or_reuse(self):
+        await self.cancel_transfer('publish_result(b"x" * 1048577, end="")')
+
+    async def test_cancel_file_after_its_bytes_before_eof_keeps_only_complete_publications(self):
+        (self.workspace / 'Report.csv').write_bytes(b'report')
+        await self.cancel_transfer('publish_result(file="Report.csv")')
+
+    async def cancel_transfer(self, second):
         channel = importlib.import_module('modules.typhon_heavy.channel')
         original = channel.serve
         waiting, release = asyncio.Event(), asyncio.Event()
@@ -263,7 +270,7 @@ class StoppedOutputTest(RecognizerStandCase):
         channel.serve = hold_frame
         self.addCleanup(setattr, channel, 'serve', original)
         try:
-            slot = await self.launch_script('publish_result(b"ok", end="")\npublish_result(b"x" * 1048577, end="")')
+            slot = await self.launch_script('publish_result(b"ok", end="")\n' + second)
             await asyncio.wait_for(waiting.wait(), 10)
             answer = await self.cancel(slot)
         finally:

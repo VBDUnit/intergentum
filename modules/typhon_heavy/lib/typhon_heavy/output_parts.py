@@ -5,6 +5,8 @@
 The destination belongs to the host. A run has one in-flight part. Only the
 last frame commits that part. A new call may follow a caught file error.
 """
+from errno import EINVAL
+
 from .errors import ErrorKind, TyphonError
 from .values import DANGER_convert as convert, DANGER_files as files
 from .values import DANGER_handles as handles, DANGER_render as render
@@ -54,9 +56,11 @@ class OutputParts:
     Parts retain neither the source data nor a second console log.
     """
 
-    def __init__(self, ev, send):
+    def __init__(self, ev, send, *, named_files=False):
         self.ev = ev
         self.send = send
+        self.named_files = named_files
+        self.header = None
         self.s = ev.serotonin
         self.organism = ev.milieu.organism
         self.total = self.calls = self.parts = 0
@@ -65,8 +69,10 @@ class OutputParts:
         self.s.check_running()
         try:
             return self.send(*args)
-        except OSError:
+        except OSError as exc:
             self.s.check_running()
+            if exc.errno == EINVAL and self.header is not None and self.header[2] == "file":
+                raise TyphonError(ErrorKind.VALUE, "invalid attachment file name. Rename the file and retry", None) from None
             raise TyphonError(ErrorKind.VALUE, "output was refused by the host", None) from None
 
     def _begin(self, kind, size=None, hint=None, extension=None):
@@ -142,12 +148,18 @@ class OutputParts:
         if fs is None:
             raise TyphonError(ErrorKind.VALUE, "file access is restricted here", None)
         size = files._п_getsize(self.s, fs.os_path, [path], {})
-        suffix = path[-65:].rpartition(".")
-        ext = suffix[2] if suffix[1] and valid_extension(suffix[2]) else "bin"
-        self._begin("bytes", size, None, ext)
-        memory = 4096 + 6 * min(size, WINDOW)
+        memory = 4096 + 6 * min(size, WINDOW) + (16 * len(path) if self.named_files else 0)
         self.organism.charge(memory)
         try:
+            if self.named_files:
+                # The host gets just the leaf, even for Windows paths on a POSIX host.
+                self.s.stress(len(path))
+                name = files._п_basename(self.s, fs.os_path, [path.replace("\\", "/")], {})
+                self._begin("file", size, name)
+            else:
+                suffix = path[-65:].rpartition(".")
+                ext = suffix[2] if suffix[1] and valid_extension(suffix[2]) else "bin"
+                self._begin("bytes", size, None, ext)
             source = files.открыть(fs, self.s, [path, "rb"], {})
             try:
                 remaining = size
@@ -164,6 +176,7 @@ class OutputParts:
                 source.закрыть(self.s)
             self._frame(b"", True)
         finally:
+            self.header = None
             self.organism.release(memory)
 
     def _attachment(self, index):
