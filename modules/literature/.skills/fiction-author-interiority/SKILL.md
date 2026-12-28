@@ -1,5 +1,6 @@
 ---
 # SPDX-License-Identifier: CC-BY-4.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: fiction-author-interiority
 description: Build a private fictional author portrait and turn it into choices of attention, structure and voice. Use at inception, voice pilot and revision of a new work.
 ---

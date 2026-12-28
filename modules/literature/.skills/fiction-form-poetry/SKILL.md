@@ -1,5 +1,6 @@
 ---
 # SPDX-License-Identifier: CC-BY-4.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: fiction-form-poetry
 description: Compose and revise poetry through sound, line breaks, image and movement. Use for стихи, стихотворение, verse or a named poetic form.
 ---

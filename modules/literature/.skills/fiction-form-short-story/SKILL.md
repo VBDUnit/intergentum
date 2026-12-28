@@ -1,5 +1,6 @@
 ---
 # SPDX-License-Identifier: CC-BY-4.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: fiction-form-short-story
 description: Shape a short story around a decisive experience. Use for рассказ or short story.
 ---

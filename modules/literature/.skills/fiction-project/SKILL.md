@@ -1,5 +1,6 @@
 ---
 # SPDX-License-Identifier: CC-BY-4.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: fiction-project
 description: Organize and resume a fiction manuscript with scoped project files. Use for a multi-chapter work, a revision or delivery of a manuscript file. For plotting decisions load fiction-plot.
 ---
@@ -7,7 +8,11 @@ description: Organize and resume a fiction manuscript with scoped project files.
 # Keep the book resumable
 For a complete short story keep the workshop notes concise; record the world, cast, two plot passes and actual first read. For a novel ask what must survive the next session: the manuscript, established facts, the current state of each principal, and the next unresolved decision. Match the depth of preparation to the length requested. Respect supplied drafts, language, tone and intended audience.
 
-Work under fiction/<book>/ in the working directory. Create the needed directories using create_directory. Use list_dir and read_file on resumption. For a new project choose an unused folder; inspect before replacing an existing file. For a newly composed draft write the chapter or scene to its assigned file. For local revisions copy the accepted source to a new version, inspect a bounded exact range, apply_diff to the copy and verify the changed range. Preserve the old version and unrelated paragraphs. The writer verifies their own saved text. In the delegated chapter route the lead reads receipts and targeted excerpts. Keep a previous draft under a new filename during substantial revisions. For delivery read one real file per read_binary_file call, e.g. fiction/my-book/chapters/01.md. Pass the visible returned attachment name(s) to finish_task.attachments. A semicolon-separated list, bare basename, or directory is not a file path. If a combined path failed, retry the first real path immediately, then the rest if needed. If DOCX fails, deliver existing clean chapters as attachments within the tool limit and report partial for the missing format. For longer books report precisely which parts reached the user. A project path and an attachment serve different purposes.
+Before commissioning advice, preserve the user's core pleasure and scale in the brief. “Two lucrative jobs” could mean tip income for years or a risky windfall in weeks. Keep both readings visible until context settles the costly fork. If a change would invalidate the research, ask one focused question through the available channel or state a reversible assumption. Send the adviser the stakes and limits while keeping your own preferred solution private.
+
+Use three flexible phases. Design produces accepted constraints and open decisions. Drafting produces readable working pages and receipts. Revision tests what those pages actually convey. Track the current phase, exact accepted versions, outstanding assignments and next decision in notes/resume.md. Keep corrections with their source event. If an edit reaches backwards, reopen affected links only. Stop commissioning work whose answer cannot affect the text, a decision or a required check.
+
+Work under fiction/<book>/ in the working directory. Create the needed directories using create_directory. Use list_dir and read_file on resumption. For a new project choose an unused folder; inspect before replacing an existing file. For a new draft use write_file with text. Reserve content for one attachment. Keep the assigned output path. For local revisions copy the accepted source to a new version, inspect a bounded exact range, apply_diff to the copy and verify the changed range. Preserve the old version and unrelated paragraphs. The writer verifies their own saved text. In the delegated chapter route the lead reads receipts and targeted excerpts. Keep a previous draft under a new filename during substantial revisions. For delivery read one real file per read_binary_file call, e.g. fiction/my-book/chapters/01.md. Pass the visible returned attachment name(s) to finish_task.attachments. A semicolon-separated list, bare basename, or directory is not a file path. If a combined path failed, retry the first real path immediately, then the rest if needed. If DOCX fails, deliver existing clean chapters as attachments within the tool limit and report partial for the missing format. For longer books report precisely which parts reached the user. A project path and an attachment serve different purposes.
 
 For file-based reading, make fiction/_reader/<book>/<round>/ and copy the approved clean chapters there with copy_file, one source and destination per call. Give the reader or editor exact staged paths. Keep staged revisions available under distinct round or version paths until their reports have been used. Map every staged copy to its source version so an anchored change can be checked against the working manuscript. The shared reader root holds publication-safe pages only. Stage the continuation of a split test only after receiving the prediction. An adviser can read assigned files under fiction/ directly; send paths, chapter order and the question. Have each reviewer identify which files and sections they actually read. Use read_file_lines in bounded windows for long chapters. A synopsis counts as synopsis-only review.
 
@@ -56,7 +61,7 @@ tools:
               min: 1
               max: 4096
             - assert: str.contains_none_of_chars
-              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏\u2028\u2029‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
             - assert: bool.not
               inner:
                 assert: str.starts_with
@@ -75,7 +80,7 @@ tools:
               min: 1
               max: 4096
             - assert: str.contains_none_of_chars
-              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏\u2028\u2029‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
             - assert: bool.not
               inner:
                 assert: str.starts_with
@@ -584,7 +589,7 @@ tools:
               min: 1
               max: 4096
             - assert: str.contains_none_of_chars
-              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏\u2028\u2029‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
             - assert: bool.not
               inner:
                 assert: str.starts_with
@@ -605,7 +610,7 @@ tools:
               min: 1
               max: 4096
             - assert: str.contains_none_of_chars
-              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏\u2028\u2029‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
             - assert: bool.not
               inner:
                 assert: str.starts_with

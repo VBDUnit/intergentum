@@ -1,23 +1,33 @@
 ---
 # SPDX-License-Identifier: CC-BY-4.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: fiction-revision
 description: Revise fiction for causality, reader experience and prose without flattening the author’s voice. Use after a scene or chapter exists; use fiction-voice for initial drafting.
 ---
 
-# Give each pass a question
-First read in publication order without opening the plan. Where did you form a specific expectation? Quote its trigger. Where did later evidence revise it? Mark the exact place attention drifted, a repeated image stopped paying rent, or a revelation lacked preparation. A reader who correctly predicts a twist may still feel excellent suspense. Ask what the reader was meant to experience.
+# Give each reading a decision
 
-For a page that feels heavy, use fiction-page-style's action/dialogue and rhythm trial. Quote the passage and the changed reading experience. Count words from saved text before signing off a promised manuscript length.
+Use this route after synthesis. Keep the working text and fact ledger. For a short work scale the assignments to the real problems. The lead owns the final decision. Scope each worker to an exact version and range. Stage clean pages before file-based reading. Never send the private portrait, intended discovery or prior verdict to a fresh reader.
 
-Next audit story time with canon open. Check physical time, distance, knowledge sources, motives, world constraints and outstanding promises. Point to the earliest conflicting passages. Distinguish an author's inconsistency, a character's lie and a reader's intended uncertainty. Test the smallest local repair; a beautiful contradiction may justify changing the outline. Tell the author which later event that choice affects.
+1. Get the first reading in publication order. Record unprompted impressions before questions. Separate first reaction, recollection and what the reader finds only on returning to the text. When a rule seems clear, try one new case. If the ticket was sold in town for an event outside town, whom would the guest ask for a refund? Ask what is established and what is guessed. Check the speaker and scene. One reader's silence or later agreement after a hint is weak evidence.
+2. Reuse valid continuity receipts. Have the adviser check any missing causes, indirect consequences and chronology. For an abrupt choice compare entry feeling, perceived cue and action. Check the supporting person's own stake, social pressure and consequences across generations. Fix a blocking flaw at its source.
+3. Fresh literature.line_editor in FULL mode per bounded batch, including poetry. Integrate the specialist's observations once. Keep the scanner result and actual manual coverage separate. Weigh rhythm, atmosphere, voice, motives and the private artistic commitment. Preserve pauses and productive discomfort. For verse check sound and breaks.
+4. Accept or reject artistic trials on the exact source. For each focused question below use a fresh literature.line_editor assignment labelled with its mode. The editor loads fiction-final-read. These readings are solo and never count as FULL. Work from the latest accepted copy. Reuse a confirmed staged copy if unchanged. Avoid any repeat without a reason.
 
-Finally attend to sound, gesture, subtext and proportion. Compare two speakers with their names removed. Replace an explanatory label by one revealing act only where that improves the scene. Try deleting the sentence after the strongest line. Keep breathing space when silence carries the turn. Preserve eccentric syntax if it belongs to the viewpoint. Rewrite a trial paragraph, compare it with the source, adopt only what improves the intended effect.
+## Select focused passes
 
-Finish with a small ranked report: passage → observed effect → proposed edit and cost. End once the blocking contradiction or reader problem is resolved, or flag a deliberate ambiguity. Author chooses between conflicting reports. Compare revised prose, ledger and chapter ending before accepting it.
+- Long prose gets a distinct PRECISION reading across the manuscript. For shorter works use it when the arithmetic, dates or procedural detail crowd out the story. Restore meaning through action or a reply. Keep numbers a reader needs to feel the stakes. Do not ask for word savings.
+- If a setting or elapsed season disappears, request ATMOSPHERE on a few chosen ranges. Compare the trial against the strongest surviving action. No mandatory scenery.
+- Fit a hard length target separately after the artistic decisions. Measure the actual saved version. Protect important echoes and time for reaction. Avoid forcing an exact ceiling where a range was requested.
+- For long prose schedule LANGUAGE in a fresh context across the current text including untouched pages. For short work or verse use a separate reading if awkward language, translation or substantial edits warrant one. Keep this independent from artistic judgement. A second fresh LANGUAGE reading follows major compression, persistent problems, a translation needing it or an explicit request. Withhold earlier verdicts. For a systemic issue cover the whole book in bounded assignments. For a local repair check the changed passage and both sides of each join. Never spawn a third full pass automatically.
 
-At a scene that feels psychologically abrupt, compare the last accepted feeling, the cue this person perceived and the changed action on the page. If the cue exists only in the notes, repair viewpoint or stage the cue. When a returning supporting figure feels interchangeable, try their choice against their own stake and lived history.
+Example task, replacing all fields with confirmed values: “LANGUAGE. Russian. Read fiction/_reader/port/r4/03.md in order, lines 1–118. Preserve the fisherman's dialect. State exactly where you had to supply missing meaning. Give anchored trials and coverage. Work solo.” A single session reads one bounded assignment, regardless of available nominal context.
 
-In socially situated works test what actually changed between people and what the next cohort inherited. Ask the reader for the act or object that conveyed it before showing the canon. An ambiguous tie may remain unresolved.
+## Commit safely
+
+Compare the exact anchor against the latest copy. Group neighbouring changes, try them together and check for a lost clue, new knowledge, physical impossibility, or accidental shift from doubt to certainty. Preserve the prior version. Have one writer apply the accepted edits and reopen complete sentences at the joins. Identify every changed chapter, recheck both adjacent links and trace earlier setups or distant consequences. A substantial rewrite needs renewed coverage on the rewritten material. Stop when current coverage is accounted for and the issue is resolved or deliberately retained. Log gaps, affected versions, pending work and the next cursor.
+
+Before release read names and titles aloud in common forms of address. Check collisions, unintended associations and inflected forms. Apply approved renames with identity and grammar checks. Test the title against the opening and the last act. For a requested translation keep a compact glossary and a list of purposeful echoes, such as a recurring “I’m coming too.” Verify them at both locations, and check omissions and disclosure order independently of native phrasing. Do not impose a source-language word count.
 
 ```tool-grants
 tools: []

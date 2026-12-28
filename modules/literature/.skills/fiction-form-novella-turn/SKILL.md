@@ -1,5 +1,6 @@
 ---
 # SPDX-License-Identifier: CC-BY-4.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: fiction-form-novella-turn
 description: Construct a concentrated narrative around a revealing turn. Use for Russian новелла when event and reversal are central.
 ---

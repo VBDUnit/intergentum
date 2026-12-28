@@ -1,19 +1,40 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Bounded style hints for staged UTF-8 manuscript attachments."""
-import json
 import re
 from collections import Counter, defaultdict
 from itertools import zip_longest
 from statistics import median
 
 from kernel.entities.chunks import BinaryChunk
-from kernel.tools import ToolArgument
-from modules.literature.sentry_patterns import DEFAULT_GROUPS, GROUPS
+from modules.literature.sentry_patterns import DEFAULT_GROUPS, GROUPS, SHORT_CONTRAST
 
 LIMIT = 256 * 1024
-PATTERNS = [(group, re.compile(pattern, re.I | (extra[0] if extra else 0)), label)
-            for group in DEFAULT_GROUPS for pattern, label, *extra in GROUPS[group]]
+PATTERNS = [(group, pattern, label) for group in DEFAULT_GROUPS for pattern, label in GROUPS[group]]
+
+# Keep a split contrast short enough to return the complete original lines as a sample.
+_PAIR_LINE_LIMIT = 96
+
+
+def _split_contrasts(lines, index):
+    first = lines[index]
+    if len(first) > _PAIR_LINE_LIMIT or not first.rstrip().endswith('.'):
+        return
+    other = index + 1
+    if other < len(lines) and not lines[other].strip():
+        if len(lines[other]) > _PAIR_LINE_LIMIT:
+            return
+        other += 1
+    if other >= len(lines) or len(lines[other]) > _PAIR_LINE_LIMIT:
+        return
+    # Keep headings, scene separators and new speakers out of the second half.
+    if not lines[other].lstrip()[:1].isalpha():
+        return
+    pair = first + '\n' + lines[other]
+    for pattern, label in SHORT_CONTRAST:
+        for match in pattern.finditer(pair):
+            if match.start() < len(first) < match.end():
+                yield label, '\n'.join(lines[index:other + 1])
 
 
 def report(text, language):
@@ -30,7 +51,11 @@ def report(text, language):
                 counts[group] += 1
                 if len(examples[label]) < 3:
                     excerpt = line[max(0, match.start()-36):match.end()+36]
-                    examples[label].append((number, label, excerpt))
+                    examples[label].append([number, label, excerpt])
+        for label, excerpt in _split_contrasts(lines, number - 1):
+            counts['contrast'] += 1
+            if len(examples[label]) < 3:
+                examples[label].append([number, label, excerpt])
         for sentence in re.split(r'[.!?…]+[»”"]*(?:\s+|$)', line):
             count = len(re.findall(r"\b\w+(?:[-’']\w+)*\b", sentence))
             if count:
@@ -38,13 +63,13 @@ def report(text, language):
     sample = []
     for row in zip_longest(*examples.values()):
         sample.extend(item for item in row if item)
-    return json.dumps(dict(language=language, lines=len(lines), groups=counts,
-                           matched=sum(counts.values()), examples=sample[:12],
-                           median_words_approx=median(lengths) if lengths else None,
-                           max_words_approx=max(lengths, default=0)), ensure_ascii=False)
+    return dict(language=language, lines=len(lines), groups=dict(counts),
+                matched=sum(counts.values()), examples=sample[:12],
+                median_words_approx=median(lengths) if lengths else None,
+                max_words_approx=max(lengths, default=0))
 
 
-async def scan_style(manuscript, language):
+async def scan_style(ctx, manuscript, language):
     if language not in ('ru', 'en'):
         return 'Supported manuscript languages: ru, en.'
     if len(manuscript or ()) != 1 or not isinstance(manuscript[0], BinaryChunk):
@@ -59,14 +84,4 @@ async def scan_style(manuscript, language):
         return 'Expected UTF-8 plain text or Markdown.'
     if '\x00' in text:
         return 'Expected plain text or Markdown.'
-    return report(text, language)
-
-
-def register(ctx):
-    ctx.kernel_register_tool_atomic(
-        name='fiction_scan_style', body=scan_style, group='literature', external=True,
-        required=False, default_timeout=60,
-        meta=(('auto_import_mark', ('filesystem',)),),
-        description={'ru': 'Find candidate style patterns in Russian or English prose.', 'en': 'Find candidate style patterns in Russian or English prose.'},
-        arguments=(ToolArgument('manuscript', 'chunks', {'ru': 'One UTF-8 attachment', 'en': 'One UTF-8 attachment'}),
-                   ToolArgument('language', 'text', {'ru': 'Language: ru or en', 'en': 'Language: ru or en'})))
+    return ctx.kernel_dump_yaml_non_atomic(report(text, language))

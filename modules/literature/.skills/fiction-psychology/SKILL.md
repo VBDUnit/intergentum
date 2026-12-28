@@ -1,11 +1,18 @@
 ---
 # SPDX-License-Identifier: CC-BY-4.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: fiction-psychology
 description: Develop a character’s psychology and assess changes after events. Use both to build biographies and to interpret consequential choices. Record accepted event transitions with fiction-events.
 ---
 
 # Model a person at two timescales
 Start with what the person wants from someone today. Name a value they protect, a cost they pay without complaint, a humiliation they avoid, and a habit that once kept them safe. Trace one or two specific past encounters to the expectations learned from them. People can learn different lessons from the same encounter. A trait is a tendency under particular conditions. Give it a domain, a counterexample and a relationship where it changes. Let minor characters remain economical.
+
+## Give ambition a scale
+
+Ask what would count as enough here, how soon, and what made that seem possible. Find an example in local life, a private reason and a price this person would refuse. Compare public explanation, sincere belief and your own hypothesis only where they differ. Ambition can come from delight, care, imitation, envy, fear or skill. A person may seek mastery while avoiding promotion. Avoid assigning a universal ambition score.
+
+Offer an attainable substitute with the same visible reward. Would the singer take the same pay behind a curtain? What would they do the morning after success? Keep the detail that predicts an act. Revisit after a victory, setback or sacrifice. The lead compares independent portraits privately. If two people dream of the same table, ask whom each would seat there and whom they would turn away. Shared wishes may be intentional. For a supporting figure with leverage, a local reason and one limit to cooperation can be enough.
 
 Cast for friction. Give two people a shared aim, unequal stakes and incompatible ways of caring. A cautious mechanic checks a latch three times when her daughter drives; alone she takes corners too fast. What reads as prudence in one scene can feel like an accusation in another. Avoid distributing one virtue, one flaw and one trauma to every member of the cast. A consistent person can be surprising when two loyalties collide.
 

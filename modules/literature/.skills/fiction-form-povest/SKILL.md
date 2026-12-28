@@ -1,5 +1,6 @@
 ---
 # SPDX-License-Identifier: CC-BY-4.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: fiction-form-povest
 description: Structure a mid-length narrative around one sustained line of change. Use for повесть or an English novella when length is the cue.
 ---

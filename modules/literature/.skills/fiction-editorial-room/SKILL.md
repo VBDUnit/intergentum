@@ -1,11 +1,12 @@
 ---
 # SPDX-License-Identifier: CC-BY-4.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: fiction-editorial-room
 description: Run an optional editorial room or delegate a character viewpoint. Use when independent readers or recurring exchanges will change an author decision. For graph syntax also load how-to-make-static-graph.
 ---
 
 # Choose the size of the room
-One author owns the prose. For complete prose follow the author's world, character and first-reader assignments. For lyric poetry follow its sound-and-reader route. For one independent question create one literature.adviser, literature.reader or literature.character. Supply the exact excerpt, the question and a bounded return. For a long ensemble keep one steward per important person when their incompatible perspectives matter. Reuse a live steward via send_message. Across sessions rehydrate from that character's accepted file and event ID. Minor characters can stay with the author.
+One author owns the prose. For complete prose follow the author's world, character and first-reader assignments. For lyric poetry follow its sound-and-reader route. For one independent question create one literature.adviser, literature.reader or literature.character. Supply the exact excerpt, the question and a bounded return. For a long ensemble keep one steward per important person when their incompatible perspectives matter. Reuse a live steward via send_message only at an open, consequential choice that can still change the plan. Across sessions send a compact personal update from the accepted file and event ID. The steward receives text, never just a file path. Minor characters can stay with the author.
 
 Protect the first read. Send a clean brief with manuscript pages or exact staged reader paths from fiction-project. A graph coordinator can pass these paths along unchanged. Never put the secret ending, desired verdict or state ledger in the common graph prompt if a first reader might see it. For a truly independent first impression use a fresh reader with a clean task; after a reveal the same reader cannot become unspoiled. Give a continuity adviser the relevant facts and draft separately. Split excerpts at natural breaks when the message is too long.
 

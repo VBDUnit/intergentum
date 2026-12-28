@@ -1,5 +1,6 @@
 ---
 # SPDX-License-Identifier: CC-BY-4.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: fiction-social-life
 description: Build relationships, institutions and intergenerational change where people live together. Use at worldbuilding, consequential encounters, time jumps and revision. For an individual's private psychology use fiction-psychology.
 ---
@@ -8,6 +9,8 @@ description: Build relationships, institutions and intergenerational change wher
 Choose the smallest social unit that actually shapes a choice: two lovers sharing a key, a hiring committee, a ration queue or three generations inheriting a ship. Record only pressures that change the work. For a lyric this may be one inherited phrase. A solitary character can carry the habits of a household. If no society or relationship enters the work, skip this pass.
 
 At inception ask the world adviser how people get something scarce (privacy, status, a berth, time off), who depends on whom and which informal custom actually makes life possible. For a central institution record its purpose, the person who has discretion, the price of making an exception and one occasion on which the rule protects someone. Give even an obstructive official a defensible interest. Reveal bureaucracy through a decision, signature, lost afternoon, favour or refused favour. Omit organization charts that never reach a scene.
+
+For a consequential ambition, name one person this character has watched succeed, fail or pay the hidden price. Which approval, dependency, custom or inherited expectation matters now? Let two people raised together draw different lessons. Revisit the relationship after a windfall or failure.
 
 ## Map the tie in both directions
 In world/social.md keep only consequential ties. For each, jot A's understanding of B, B's understanding of A, shared value or concrete pleasure, pressure, a private cost, and one action by which the reader could discover the asymmetry. A can envy B's freedom and still take B's night shift. Love can survive a bitter disagreement. People can reconcile on one issue while keeping an unpaid debt. After an attempted repair record who believes the repair and what practical access, promise or behaviour changed. Refusal to reconcile is also an outcome.

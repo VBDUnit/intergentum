@@ -1,5 +1,6 @@
 ---
 # SPDX-License-Identifier: CC-BY-4.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: fiction-voice
 description: Draft scenes with a distinct voice, embodied character and reader-facing action. Use for a style pilot, dialogue, pacing or a chapter. Use fiction-revision for editorial passes.
 ---

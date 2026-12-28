@@ -1,5 +1,6 @@
 ---
 # SPDX-License-Identifier: CC-BY-4.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: fiction-plot
 description: Design a two-pass plot and its character arcs. Build a coarse spine first, then a detailed chain of choices and consequences. Use fiction-events to propagate each beat.
 ---
@@ -8,6 +9,10 @@ description: Design a two-pass plot and its character arcs. Build a coarse spine
 Pass one — work in broad turns. Write the opening pressure, the first consequential choice, what that choice makes harder, a reversal of understanding or power, and the ending's cost or image. Use the number of turns the form needs. Give at least one credible alternative ending before committing a novel to a long outline. Name whose decision causes each major turn. Two turns connected only by “and then” deserve a closer look. Quiet forms may turn on an altered understanding rather than an overt confrontation.
 
 Sketch an arc per principal: starting strategy → situations where it works → pressure that exposes its cost → a later choice that proves change, refusal or relapse. Weave arcs by making one person's success change someone else's available options. Separate simultaneous events from their order on the page. Track a secret in three columns: world truth, who learns it when, reader's current explanation. Decide whether the desired effect is surprise, suspense, dramatic irony or sustained ambiguity. Close promises deliberately; a dangling question may be the intended ending.
+
+Separate an essential fact, a clue the reader may catch early and an optional echo. For a major discovery picture the object, demonstrate its ordinary use, let an expectation form, then break it with evidence. Decide what can now be said plainly, how the blow lands and what the person does differently. These are checks on the experience, not a required order of sentences.
+
+Example: first let a player slip an order into a board's slot while a rival tries to read it upside down. Later a move goes through where a slot should have been. Allow time to discover who made that decision. Two revelations earn separate space when each leaves a different hope alive. Try a scene between them in which that first discovery changes a costly choice. Let an optional parallel remain unspoken. After apparent success, check what the partners still want and where their interests split.
 
 Pass two — break the selected spine into events. Give each event a cause, participants, a decision that could have gone otherwise and consequences that feed a later event. Apply fiction-events at every event. Then group events into chapters by pressure, point of view and the experience of the ending. One scene can enact several events; a chapter break may delay their interpretation. Summarize uneventful travel when that serves the form.
 

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 #@ title = { ru = "Литературная мастерская", en = "Fiction workshop" }
 #@ help = { ru = "Автор художественной прозы, редакционная комната и навыки работы над рукописью.", en = "Fiction author, editorial team and manuscript craft skills." }
 [module]
