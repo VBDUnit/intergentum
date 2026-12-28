@@ -51,7 +51,7 @@ move the result as a whole, load `files` and use `move_file` with a free destina
 
 ## Tools you get and their limits
 
-Write your script once with `write_file` in the temporary folder your role permits (for example, `temp/unpack.py`). Run its path with `run_python_file`, `packages: Archives`, and the inputs, attachments and paths it needs. After an error or feedback on the output, inspect the relevant lines with `read_file_lines`, patch the same .py with `apply_diff` and rerun it on the input for that edit.
+Write your script once with `write_file` in the temporary folder your role permits (for example, `temp/agent_example/unpack.py`). Run its path with `run_python_file`, `packages: Archives`, and the inputs, attachments and paths it needs. After an error or feedback on the output, inspect the relevant lines with `read_file_lines`, patch the same .py with `apply_diff` and rerun it on the input for that edit.
 
 For a new archive in memory use `z = zipfile.ZipFile(None, "w")`. After adding a member,
 `print(z)` previews the ZIP in the tool feed and `publish_result(z)` sends a copy. You can then
@@ -742,7 +742,7 @@ To open an extracted attachment, use the tools for its own type. Inspect an arch
 
 ~~~yaml
 tool: write_file
-path: temp/list_members.py
+path: temp/agent_example/list_members.py
 text: |-
   import zipfile
   with zipfile.ZipFile("zip сиквенсы/Пролёт.zip") as z:
@@ -751,7 +751,7 @@ text: |-
 
 ~~~yaml
 tool: run_python_file
-path: temp/list_members.py
+path: temp/agent_example/list_members.py
 packages: Archives
 paths: |-
   zip сиквенсы r

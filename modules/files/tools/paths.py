@@ -4,10 +4,10 @@
 (`canonize_path`, §8), отказ на файлах настроек модулей и ядра; затем — нечёткое попадание по виду тула.
 
 Виды (арх §7 «Нечёткое попадание», пункт «путь»; решения владельца 09.11):
-- `READ` и `EXISTING` — путь обязан быть; нет — отказ «не найден; похожие: …» с похожими из папки первого
+- `READ` и `EXISTING` — чтение и изменение соответственно. Путь обязан быть; нет — отказ «не найден; похожие: …» с похожими из папки первого
   недостающего компонента. Похожее НЕ подставляется: путь, который тул прочитал бы вместо названного, распознаватель
   не проверял (права судит он — один раз, на фактический вызов); агент повторит вызов с верным именем;
-- `NEW` — новый путь: имя не сравнивается, родитель не проверяется — недостающие папки создаёт акт записи модуля
+- `NEW` и `ATTACHMENT` — новый путь для файла или копии вложения: имя не сравнивается, родитель не проверяется — недостающие папки создаёт акт записи модуля
   (настройка `[write].create_parents`), иначе отвечает мир ошибкой ОС.
 
 Кандидаты в похожие — листингом через затенённые акты от имени вызывающего: видно только видимое ему.
@@ -18,7 +18,7 @@ import dataclasses
 
 from kernel.acts import names as act_names
 from kernel.settings import KERNEL_DEFAULTS_PATH
-from modules.files import feed, fuzzy, router, state
+from modules.files import fuzzy, router, state
 from modules.files.public import api
 from modules.files.tools.common import refuse
 from sync.threads import run_blocking
@@ -29,6 +29,7 @@ EXISTING = 'existing'
 #: `[write].create_parents`), при выключенной настройке или файле на месте папки отвечает мир ошибкой ОС
 #: (ТЗ `TZ_files_one_door.md` §3.4, решение владельца 09.11).
 NEW = 'new'
+ATTACHMENT = 'attachment'  # новая копия переданного чанка
 SETTINGS_FILE = 'settings.toml'
 BATCH_PATH_LIMIT = 8
 BATCH_INPUT_LIMIT = BATCH_PATH_LIMIT * (4096 + 2)
@@ -78,10 +79,7 @@ def _settings_files():
 
 
 def check_feed_destination(path, *, attachment=False):
-    place = router.target_of(path).place
-    if place is None or place.activity is None:
-        return
-    if feed.activity_of(place) != feed.current_activity():
+    if router.target_of(path).place is not None:
         raise refuse('feed_attachment_destination' if attachment else 'feed_read_only_destination', path=path)
 
 
@@ -191,7 +189,7 @@ def _walk(path):
 
 
 def locate(text, mode):
-    """Путь агента для тула вида `mode` (`READ` / `EXISTING` / `NEW`)."""
+    """Путь агента для тула вида `mode` (`READ` / `EXISTING` / `NEW` / `ATTACHMENT`)."""
     located = _locate(text, mode)
     if router.target_of(located.path).place is None:
         _refuse_twins(located.path)
@@ -200,7 +198,9 @@ def locate(text, mode):
 
 def _locate(text, mode):
     path = canonical(text)
-    if mode == NEW:
+    if mode != READ:
+        check_feed_destination(path, attachment=mode == ATTACHMENT)
+    if mode in (NEW, ATTACHMENT):
         return Located(path)
     if info(path) is not None:
         return Located(path)

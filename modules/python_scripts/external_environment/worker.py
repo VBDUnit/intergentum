@@ -285,7 +285,9 @@ def _run(link, job):
     _cap_memory(job.get('memory_cap_mb', 0))
     sfs = _sfs(link, job, organism)
     milieu = FacadeMilieu(organism, sfs, link)
-    namespace = {'__name__': '__main__', '__builtins__': builtins, 'sfs': sfs}
+    output = _load_file('python_scripts_publish', os.path.join(HERE, 'publish.py'))
+    namespace = {'__name__': '__main__', '__builtins__': builtins, 'sfs': sfs,
+                 'publish_result': output.publisher(link.ask, sfs)}
     # Входы аргумента `inputs` — переменными скрипта (письмо сессии графов 02.11); совпадение с `sfs` и точками входа
     # пакетов хозяин отверг до запуска.
     namespace.update(job.get('inputs') or {})
@@ -297,6 +299,8 @@ def _run(link, job):
                     'error': ''.join(traceback.format_exception_only(type(error), error)).strip()}
         package = types.ModuleType(facade.name)
         for name, factory in facade.entries.items():
+            if name in ('publish_result', 'sfs', 'feed_attachments_dir'):
+                return {'outcome': 'facade', 'path': path, 'error': f'reserved script name: {name}'}
             entry = factory(milieu)
             namespace[name] = entry
             setattr(package, name, entry)

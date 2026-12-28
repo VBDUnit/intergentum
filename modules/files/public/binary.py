@@ -205,14 +205,16 @@ async def content_type(target, found):
 PARTIAL_SUFFIX = '.partial'
 
 
-def _on_feed(target):
-    """Цель — файл лентовой точки: тело чанка там заменяется целиком и так, временный файл стал бы лишним вложением."""
-    return router.target_of(target).place is not None
+def _writable(path):
+    target = canonical(path)
+    router.check_write_target(router.target_of(target))
+    return target
 
 
 def write_binary_file_pf(chunk, path, overwrite=False):
     """Чанк → файл атомарно (`_write_whole_sync`); тело чанка — синхронной попыткой."""
-    _write_whole_sync(_whole_body(chunk), canonical(path), bool(overwrite))
+    target = _writable(path)
+    _write_whole_sync(_whole_body(chunk), target, bool(overwrite))
     return None
 
 
@@ -268,8 +270,7 @@ async def _write_scoped(chunk, base, path):
     target = _scoped_path(base, path)
     pending = path + PARTIAL_SUFFIX
     partial = _scoped_path(base, pending)
-    if _on_feed(target):
-        raise ValueError('scoped destination must be a directory on a file volume')
+    router.check_write_target(router.target_of(target))
     await _async(act_names.FS_BINARY_WRITE_ACT_NAME, target, b'', False)
     owns_partial = False
     try:
@@ -301,9 +302,6 @@ async def _write_scoped(chunk, base, path):
 
 def _write_whole_sync(body, target, overwrite):
     """Синхронный двойник `write_whole`."""
-    if _on_feed(target):
-        _sync(act_names.FS_BINARY_WRITE_ACT_NAME, target, body, overwrite)
-        return
     partial = target + PARTIAL_SUFFIX
     if not overwrite:
         _sync(act_names.FS_BINARY_WRITE_ACT_NAME, target, b'', False)
@@ -322,10 +320,8 @@ async def write_whole(chunk, target, overwrite):
     временный файл рядом (`<имя>.partial`) и переименованием на место — прерванная запись не оставит половину файла
     под настоящим именем. `overwrite=False` — имя сначала занимается исключительным созданием пустого файла: файл есть
     — `FileExistsError`, и между проверкой и записью чужой файл не появится; не дописали — занятое имя убирается.
-    Недостающие папки пути создаёт акт записи (настройка `[write].create_parents`). Лентовая точка — запись как есть."""
-    if _on_feed(target):
-        await write_chunk(chunk, target, overwrite=overwrite)
-        return
+    Недостающие папки пути создаёт акт записи (настройка `[write].create_parents`)."""
+    router.check_write_target(router.target_of(target))
     partial = target + PARTIAL_SUFFIX
     if not overwrite:
         await _async(act_names.FS_BINARY_WRITE_ACT_NAME, target, b'', False)
@@ -394,11 +390,7 @@ async def write_stream(target, read, size, *, overwrite=True, append=False):
     (без `overwrite` — исключающим созданием: файл есть — `FileExistsError`) либо дописыванием при `append`, дальше —
     дописыванием: гигабайты не поднимаются в память. → записано байт."""
     window = state.SETTINGS.feed_io.window_bytes
-    if _on_feed(target) and not append:
-        talon = await _stream(act_names.FS_BINARY_STREAM_WRITE_BEGIN_ACT_NAME, target, overwrite)
-        written = await _write_to_talon(talon, read, size)
-        await _stream(act_names.FS_BINARY_STREAM_WRITE_FINISH_ACT_NAME, talon)
-        return written
+    router.check_write_target(router.target_of(target))
     offset = 0
     while True:
         piece = bytes(await read(offset, min(window, size - offset))) if offset < size else b''
@@ -417,7 +409,7 @@ async def write_chunk(chunk, target, *, overwrite=True, append=False):
 
 
 def append_binary_file_pf(chunk, path):
-    target = canonical(path)
+    target = _writable(path)
     _sync(act_names.FS_BINARY_APPEND_ACT_NAME, target, _whole_body(chunk))
     return None
 
@@ -441,7 +433,7 @@ def _span(found, offset, length, chunk_size, path):
 
 
 def edit_binary_file_pf(chunk, path, offset, length=None):
-    target = canonical(path)
+    target = _writable(path)
     found = _sync(act_names.FS_FILE_INFO_ACT_NAME, target)
     _not_dir(target, found)
     span = _span(found, offset, length, chunk.size, target)
@@ -457,7 +449,7 @@ def edit_binary_file_pf(chunk, path, offset, length=None):
 
 
 async def edit_binary_file_pf_async(chunk, path, offset, length=None):
-    target = canonical(path)
+    target = _writable(path)
     await edit_chunk(chunk, target, await _async(act_names.FS_FILE_INFO_ACT_NAME, target), offset, length)
     return None
 

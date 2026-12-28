@@ -92,8 +92,8 @@ summary = { ru = "Файловые тулы агентов: читать, иск
 ```toml
 # модуль файлов: о себе, без условия — уместно всегда
 [[line]]
-ru = "Вложения сообщений агент видит как обычные файлы — по адресу /mnt/attachments_in_feed_as_files/<id>"
-en = "The agent sees message attachments as ordinary files — at /mnt/attachments_in_feed_as_files/<id>"
+ru = "Вложения сообщений доступны только для чтения по адресу /mnt/attachments_in_feed_as_files/<id>"
+en = "Message attachments are read-only at /mnt/attachments_in_feed_as_files/<id>"
 
 # модуль изображений: только когда в кадре вложение
 [[line]]

@@ -47,7 +47,9 @@ DESCRIPTION = {
           'Доступные команды ({{command_count}}):\n{{commands}}\n'
           '{{#lod}} Правила синтаксиса: {{syntax_notes}}{{#or}} {{syntax_notes}}{{#or}}{{/lod}}\n'
           'Читай вложения вызвавшего агента из /mnt/attachments_in_feed_as_files/<id агента>/. '
-          'Готовые файлы сохраняй в "$OUTPUT_DIR/имя", черновики — в "$OUTPUT_DIR/temp/имя". '
+          '"$FEED_ATTACHMENTS_DIR" — папка вложений запуска только для чтения. Передавай данные по трубе в '
+          'publish_result --name report.txt, готовый файл через publish_result --file PATH. Для черновиков '
+          'создай отдельную разрешённую подпапку temp/<задача>/ в рабочей папке. Убери за собой. '
           '{{#if system_font_dir}}Шрифты в {{system_font_dir}} можно читать без декларации пути.{{/if}} Пути пиши прямой чертой (C:/data/x.txt) или в кавычках.',
     'en': 'Run a line in a command shell. Everything is forbidden except the commands listed below, and in each command '
           'everything is forbidden except what its description says. Returns the output, the diagnostics and the exit '
@@ -60,7 +62,8 @@ DESCRIPTION = {
           'Available commands ({{command_count}}):\n{{commands}}\n'
           '{{#lod}} Syntax rules: {{syntax_notes}}{{#or}} {{syntax_notes}}{{#or}}{{/lod}}\n'
           'Read the calling agent’s attachments under /mnt/attachments_in_feed_as_files/<agent id>/. '
-          'Save final files to "$OUTPUT_DIR/name" and editable drafts to "$OUTPUT_DIR/temp/name". '
+          '"$FEED_ATTACHMENTS_DIR" is the read-only directory of this call. For scratch files, use a fresh '
+          'permitted temp/<job>/ under the working folder. Clean up only your own temporary files. '
           '{{#if system_font_dir}}System fonts in {{system_font_dir}} are available for reading without a paths entry. {{/if}}Use forward slashes for paths (C:/data/x.txt) or quote them.',
 }
 
@@ -183,7 +186,7 @@ async def run_shell_command(line, commands=None, paths=None, context=None, attac
         watcher = state.CTX.kernel_spawn_task_non_atomic(progress.watch, name='safe_shell progress')
         try:
             outcome = await shell.run_line(line, requested | baseline, rules, place, output=output,
-                                           output_dir=directories[1] if len(directories) > 1 else None)
+                                           feed_attachments_dir=directories[1] if len(directories) > 1 else None)
         finally:
             output.close()
             progress.closed = True

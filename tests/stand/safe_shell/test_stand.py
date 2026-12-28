@@ -32,7 +32,7 @@ class RegistrationsTest(ShellStandCase):
         self.assertEqual(meta['auto_import_mark'], ('external_code', 'filesystem'))
         self.assertEqual([a.name for a in tool.arguments], ['line', 'commands', 'paths', 'context', 'attachments'])
         self.assertEqual(tool.arguments[-1].kind, 'chunks')
-        self.assertIn('$OUTPUT_DIR', tool.description['en'].split('{{#lod}}')[-1])
+        self.assertIn('$FEED_ATTACHMENTS_DIR', tool.description['en'].split('{{#lod}}')[-1])
         assertions = {a.name: a for a in self.kernel.rules.kernel_get_assertions_atomic() if a.owner == MODULE}
         self.assertEqual(set(assertions), ASSERTIONS)
         self.assertTrue(all(a.sync_allowed for a in assertions.values()))

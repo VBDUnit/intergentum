@@ -37,7 +37,7 @@ from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.tools import ToolArgument
-from modules.python_scripts import access, catalog, channel, fingerprint, link as worker_link, state, texts
+from modules.python_scripts import access, catalog, channel, fingerprint, link as worker_link, output, state, texts
 
 NAME = 'run_python_full'
 #: Группа — по концепту («Тул принадлежит к группе executable»); арх §7 говорит «группа — нет» (вопрос в отчёте).
@@ -51,18 +51,27 @@ SCRIPT_VALUE = 'value'
 SCRIPT_STDOUT = 'stdout'
 SCRIPT_STDERR = 'stderr'
 #: Готовое имя в пространстве скрипта (объект файлов) — ключ `inputs` его не заслоняет.
-SFS_NAME = 'sfs'
+RESERVED_NAMES = ('sfs', 'feed_attachments_dir', 'publish_result')
 ISOLATION_KEY = 'python_scripts.isolation'
 ENV_HASH_KEY = 'python_scripts.env_hash'
 PACKAGES_SEPARATOR = ';'
+
+OUTPUT_HELP = (
+    'Call publish_result(data, id_tail="Report", extension="pdf") directly, without imports or a temporary file. '
+    'Bytes, bytearray, memoryview and objects with __bytes__ are binary. Other values become text (sep and end as '
+    'in print). Use id_tail and extension only for one binary value. The default extension is bin. '
+    'Use publish_result(attachment=0) for the first selected input. Use publish_result(file=path) only for an '
+    'existing file readable through sfs. A positional path is text. '
+    'With Files, use sfs.listdir(feed_attachments_dir) and sfs.read_bytes(feed_attachments_dir + "/" + name) '
+    'for read-only inputs. Ordinary open() accesses the OS. Keep temporary files in a fresh permitted '
+    'temp/<job>/ in the working folder. Clean up only your own files. '
+)
 
 DESCRIPTION = {
     'en': 'Run a Python script in a separate process on {{os}}. Isolation: {{isolation}}. The whole language and any '
           'installed library are allowed. The value of the last expression is returned; stdout and stderr are '
           'returned too, marked apart. Whenever run_python can do the job, use run_python instead.\n'
-          'Use sfs for attachments. Read the calling agent’s files under /mnt/attachments_in_feed_as_files/<agent id>/. '
-          'Save final files with sfs.write_bytes(output_dir + "/out.png", png). They are sent to the caller. '
-          'Put editable drafts under output_dir + "/temp/". Ordinary open() accesses the operating system directly.'
+          + OUTPUT_HELP +
           '\n'
           '{{#if package_count}}Packages ({{package_count}}), the same as in run_python under the same names — declare '
           'them in packages separated by `;`; their entry points appear as ready objects in the script and as a '
@@ -76,9 +85,14 @@ DESCRIPTION = {
     'ru': 'Выполнить скрипт на Python в отдельном процессе на {{os}}. Изоляция: {{isolation}}. Разрешён весь язык '
           'и любые установленные библиотеки. Возвращается значение последнего выражения, а также stdout и stderr '
           'с различимой пометкой. Если задачу решает run_python — используй run_python.\n'
-          'Используй sfs для вложений. Читай файлы вызвавшего агента из /mnt/attachments_in_feed_as_files/<id агента>/. '
-          'Сохраняй результат через sfs.write_bytes(output_dir + "/out.png", png). Он вернётся вызвавшему. '
-          'Для изменяемых черновиков используй output_dir + "/temp/". Обычный open() обращается к ОС напрямую.'
+          'Передавай готовые байты через publish_result(data, id_tail="Отчёт", extension="pdf") без импорта и '
+          'записи на диск. Для одного бинарного аргумента можно задать хвост ID и расширение (по умолчанию bin). '
+          'Бинарные значения — bytes, bytearray, memoryview и объекты с __bytes__. Остальные выводятся текстом, '
+          'sep и end как в print. Первое выбранное вложение — publish_result(attachment=0). Для уже существующего '
+          'файла, доступного через sfs, используй publish_result(file=path). Позиционный путь выводится текстом. '
+          'Вложения доступны только для чтения через sfs.listdir(feed_attachments_dir) и '
+          'sfs.read_bytes(feed_attachments_dir + "/" + name). Обычный open() обращается к ОС. '
+          'Для временных файлов создай разрешённую подпапку temp/<задача>/ внутри рабочей и убери за собой.'
           '\n'
           '{{#if package_count}}Пакеты ({{package_count}}) — те же, что в run_python, под теми же именами; объяви их в '
           'packages через `;` — их точки входа появятся в скрипте готовыми объектами и модулем с именем пакета; в '
@@ -91,11 +105,8 @@ DESCRIPTION = {
 }
 
 ADDITIONAL_MESSAGES = (
-    'Instead of a file system the script sees the object `sfs`: attachments of the feed, declared paths and virtual '
-    'drives, all through the system\'s accounting. Ordinary Python means also work, but they go around accounting '
-    'and around the declared limits.',
-    'The runner sets output_dir to the current run’s attachment directory. Save final files there and drafts '
-    'in its temp subfolder. Read inputs from the calling agent’s attachment directory by absolute path.',
+    'Read attachments through sfs. The feed directory is read-only. Ordinary Python open() accesses the OS directly.',
+    'Publish in-memory bytes directly with publish_result(data). Use file= only for existing readable files.',
     'Packages come under the usual names of their libraries; in a package everything is forbidden except what its '
     'description lists.',
 )
@@ -211,8 +222,11 @@ def _plain(value):
 def _name_taken(values, declared):
     """Ключ `inputs`, совпавший с готовым именем скрипта (`sfs`, точка входа объявленного пакета) → имя, иначе `None`:
     молча заслонить объект данными — скрипт написал бы `sfs`, а получил строку."""
-    taken = {SFS_NAME, 'output_dir'} | {name for package in declared for name in package.entries}
-    return next((name for name in values if name in taken), None)
+    entries = {name for package in declared for name in package.entries}
+    for name in RESERVED_NAMES:
+        if name in values or name in entries:
+            return name
+    return next((name for name in values if name in entries), None)
 
 
 def _describe_source(script):
@@ -289,8 +303,9 @@ def _job(script, declared, rules, base, inputs):
 class _Run:
     """Ход одного прогона: потоки вывода, отпечаток, пометки потолков, итог."""
 
-    def __init__(self, activity):
+    def __init__(self, activity, attachments=None):
         limit = state.SETTINGS.limits.max_console_chars
+        self.output = output.OutputReceiver(activity, attachments, limit, _imported)
         self.stdout = _Stream(activity, '', limit)
         self.stderr = _Stream(activity, texts.text('stderr_prefix'), limit)
         self.activity = activity
@@ -309,7 +324,12 @@ class _Run:
             if kind == 'out':
                 (self.stderr if frame[1] == 'stderr' else self.stdout).feed(frame[2])
             elif kind == 'ask':
-                await worker.send(('reply', await channel.serve(frame[1])))
+                request = frame[1]
+                if isinstance(request, tuple) and request and request[0] == 'output':
+                    answer = self.output.receive(request)
+                else:
+                    answer = await channel.serve(request)
+                await worker.send(('reply', answer))
             elif kind == 'hello':
                 self.environment = fingerprint.build(frame[1])
                 fingerprint.remember(self.environment)
@@ -394,13 +414,10 @@ async def run_python_full(script, packages=None, attachments=None, paths=None, i
         return _refused(texts.text('bad_paths', line=error.line) if error.line is not None
                         else texts.text('paths_rejected', reason=error.reason))
     if len(directories) > 1:
-        if any(
-                name == 'output_dir' for package in declared for name in package.entries):
-            return _refused(texts.text('inputs_name_taken', name='output_dir'))
-        values = dict(values or {}, output_dir=directories[1])
+        values = dict(values or {}, feed_attachments_dir=directories[1])
     runtime = state.RUNTIME
     activity = state.CTX.kernel_get_current_activity_atomic()
-    run = _Run(activity)
+    run = _Run(activity, attachments)
     worker = worker_link.WorkerLink(state.CTX)
     async with state.GATE.held(state.alive):
         try:
@@ -417,6 +434,7 @@ async def run_python_full(script, packages=None, attachments=None, paths=None, i
             if run.result is not None:
                 await worker.reap()
         finally:
+            run.output.close()
             await worker.terminate()
     run.stdout.feed(b'', final=True)
     run.stderr.feed(b'', final=True)

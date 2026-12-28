@@ -37,9 +37,8 @@ def _line_count(text):
 async def write_file(path, text=None, content=None, expect=None, encoding=None, format=None, mode=None):
     form = as_format(format)
     value = await _new_content(text, content, mode, encoding)
-    located = await pathing.locate_async(path, pathing.NEW)
+    located = await pathing.locate_async(path, pathing.ATTACHMENT if content else pathing.NEW)
     target = located.path
-    pathing.check_feed_destination(target, attachment=bool(content))
     async with locked(target):
         found = await textfile.info(target)
         textfile.check_expect(target, found, expect)
@@ -94,9 +93,8 @@ async def _new_content(text, content, mode, encoding):
 
 async def create_file(path, text=None, encoding=None, content=None, mode=None):
     value = await _new_content(text, content, mode, encoding)
-    located = await pathing.locate_async(path, pathing.NEW)
+    located = await pathing.locate_async(path, pathing.ATTACHMENT if content else pathing.NEW)
     target = located.path
-    pathing.check_feed_destination(target, attachment=bool(content))
     async with locked(target):
         if await textfile.link_info(target) is not None:
             raise refuse('exists', path=target)
@@ -193,6 +191,7 @@ async def append_markdown_section(path, section, text, expect=None, encoding=Non
 async def create_directory(path):
     """Папка со всеми недостающими родителями (как `mkdir -p`); уже есть — не ошибка. Ничего не возвращает."""
     target = await pathing.canonical_async(path)
+    pathing.check_feed_destination(target)
     found = await textfile.info(target)
     if found is not None:
         if not found.is_dir:
@@ -202,9 +201,9 @@ async def create_directory(path):
     return None
 
 
-async def _pair(source, destination):
+async def _pair(source, destination, *, moving):
     """Источник (существующий, без подстановки) и цель (новая, родитель есть); папку внутрь себя — отказ."""
-    origin = (await pathing.locate_async(source, pathing.EXISTING)).path
+    origin = (await pathing.locate_async(source, pathing.EXISTING if moving else pathing.READ)).path
     target = (await pathing.locate_async(destination, pathing.NEW)).path
     if pathing.inside(target, origin):
         if pathing.inside(origin, target):
@@ -215,7 +214,7 @@ async def _pair(source, destination):
 
 async def move_file(source, destination):
     """Перенос или переименование; цель занята (любым именем, и висячей ссылкой) — отказ. Ничего не возвращает."""
-    origin, target = await _pair(source, destination)
+    origin, target = await _pair(source, destination, moving=True)
     await pathing.guard_tree_async(origin)
     async with locked(origin, target):
         if await textfile.link_info(target) is not None:
@@ -269,7 +268,7 @@ async def copy_file(source, destination, overwrite=None):
     """Файл или папка со всем содержимым. Цель занята: без `overwrite` — отказ (после загрузки снимка — успех, если
     цель уже совпадает с источником побайтно); с `overwrite` — перезапись поверх."""
     replace = as_bool('overwrite', overwrite) if overwrite is not None else False
-    origin, target = await _pair(source, destination)
+    origin, target = await _pair(source, destination, moving=False)
     async with locked(origin, target):
         source_info = await textfile.info(origin)
         target_info = await textfile.info(target)
@@ -296,6 +295,7 @@ async def delete_file(path, recursive=None):
     """Файл или папка: папка — пустая, либо с `recursive=true`. После загрузки снимка «пути уже нет» — удалён."""
     deep = as_bool('recursive', recursive) if recursive is not None else False
     target = await pathing.canonical_async(path)
+    pathing.check_feed_destination(target)
     if RESTARTED.get() and await textfile.link_info(target) is None:
         return texts.text('deleted_file', path=target)
     target = (await pathing.locate_async(path, pathing.EXISTING)).path

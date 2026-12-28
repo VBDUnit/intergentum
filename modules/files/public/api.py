@@ -153,11 +153,11 @@ def canonize_path(base, path):
     base_root, base_parts = split_path(unicodedata.normalize('NFC', base))
     if not base_root:
         raise PathInvalid(f'base must be absolute: {base!r}')
-    base_root, base_parts = _resolve(base_root, base_parts, base)
     root, parts = split_path(unicodedata.normalize('NFC', path))
     if root:
         root, stack = _resolve(root, parts, path)
     else:
+        base_root, base_parts = _resolve(base_root, base_parts, base)
         root, stack = _resolve(base_root, list(base_parts) + parts, path, base_root, list(base_parts))
     return join_path(root, stack)
 

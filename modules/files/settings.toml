@@ -20,12 +20,6 @@ default_name = "Intergentum"
 #@ default = true
 seed = true
 
-[feed_projection]
-#@ title = { ru = "Группа пересылки для файлов ленты", en = "Forward group for feed files" }
-#@ help = { ru = "Заголовок, под которым созданное в корне ленты доедет до вызвавшего.", en = "Heading under which what is created in the feed directory reaches the caller." }
-#@ default = "Результаты"
-default_group = "Результаты"
-
 [safety]
 #@ title = { ru = "Запрет записи в папки на точку", en = "Forbid writing into dot folders" }
 #@ help = { ru = "Запись и правка там, где в пути есть папка с именем на точку (.git, .skills, .venv), отклоняется.", en = "Writing and editing where the path has a folder named with a leading dot (.git, .skills, .venv) is refused." }
@@ -59,14 +53,10 @@ max_link_depth = 40
 #@ help = { ru = "Тело большого вложения читается окнами такого размера и в память целиком не поднимается.", en = "A large attachment body is read in windows of this size and is never lifted into memory whole." }
 #@ default = 1048576
 window_bytes = 1048576
-#@ title = { ru = "Потолок вложения для правки целиком, байт", en = "Ceiling of an attachment edited whole, bytes" }
-#@ help = { ru = "Дописывание и замена диапазона во вложении собирают новое тело в памяти; больше — отказ «файл слишком велик».", en = "Appending and patching an attachment build the new body in memory; larger ones are refused as too large." }
+#@ title = { ru = "Размер вложения для поиска сигнатуры, байт", en = "Attachment size limit for signature search, bytes" }
+#@ help = { ru = "Поиск сигнатуры читает тело целиком. Для вложения больше этого предела поиск отклоняется.", en = "Signature search reads the whole attachment and rejects larger bodies." }
 #@ default = 268435456
 max_edit_bytes = 268435456
-#@ title = { ru = "Повторы правки при параллельной правке ленты", en = "Edit retries on concurrent feed edits" }
-#@ help = { ru = "Сколько раз правка файла лентовой точки повторяется, если ту же ленту в этот миг правит кто-то ещё. От 1 до 10000.", en = "How many times an edit of a feed point file is retried when someone else edits the same feed at that moment. From 1 to 10000." }
-#@ default = 64
-conflict_retries = 64
 
 #@ title = { ru = "Тулы агентов", en = "Agent tools" }
 #@ help = { ru = "Умолчания аргументов файловых тулов: агент может указать своё значение в вызове.", en = "Defaults of file tool arguments: an agent may pass its own value in a call." }

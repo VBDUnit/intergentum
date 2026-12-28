@@ -81,6 +81,15 @@ class OutputReceiver:
             _require(self.pending is None and self.message is not None and publish == self.publish)
         self.parts += 1
         _require(self.parts <= protocol.MAX_PARTS)
+        self.tail = None
+        if kind == 'named_bytes':
+            _require(publish and first and type(hint) is tuple and len(hint) == 2)
+            hint, tail = hint
+            try:
+                self.tail = check_custom_tail(tail)
+            except ValueError:
+                raise OSError(EINVAL, 'invalid id_tail') from None
+            kind = 'bytes'
         if kind == 'text':
             _require(size is None and hint is None and ext is None)
         else:
@@ -113,7 +122,8 @@ class OutputReceiver:
                         self.progress(text)
                     return TextChunk(text)
             self.hint, self.ext = 'text/plain', 'txt'
-        return state.CTX.kernel_create_binary_chunk_from_bytes_atomic(data, type_hint=self.hint, extension=self.ext)
+        return state.CTX.kernel_create_binary_chunk_from_bytes_atomic(data, type_hint=self.hint, extension=self.ext,
+                                                                      id_tail=self.tail)
 
     def _commit(self, chunk):
         if self.message is None:

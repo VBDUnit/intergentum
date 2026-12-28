@@ -96,6 +96,10 @@ For partial text edits use read_file_lines and apply_diff after loading files.
 
 If the task turns out to need several specialists, send your manager what you have, which parts remain and why.
 Ask for a decision or missing input and end your turn without finish_task while waiting. Resume on reply.
+In an authorized TyphonHeavy script, send a supported object directly with `publish_result(obj)`.
+Use `publish_result(file=path)` only for an existing readable file or its exact encoded version.
+The feed directory is read-only. Keep scratch files in a fresh permitted `temp/<job>/` in the working folder.
+Remove only your own temporary files and subfolder when permitted.
 For reviews and handoffs use send_message with full attachment IDs in chunks. Use an open link for a peer,
 otherwise relay via your manager. Recheck dependent work when an input changes. Verify the exact version sent.
 

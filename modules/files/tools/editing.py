@@ -228,9 +228,8 @@ async def apply_patch(patch, strip=None, base=None, fuzz=None, dry_run=None, exp
         return patchlib.apply(parsed, {}).message
     ops = []
     for op in parsed.files:
-        mode = pathing.NEW if op.kind in ('create', 'copy') else pathing.EXISTING
-        target = await _patch_target(base_path, op.path, op.path_flags, pathing.EXISTING if op.kind == 'copy'
-                                     else mode)
+        mode = {'create': pathing.NEW, 'copy': pathing.READ}.get(op.kind, pathing.EXISTING)
+        target = await _patch_target(base_path, op.path, op.path_flags, mode)
         new_target = None
         if op.new_path is not None:
             new_target = await _patch_target(base_path, op.new_path, op.new_path_flags, pathing.NEW)

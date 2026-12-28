@@ -5,17 +5,14 @@
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
-import asyncio
 import errno
 import importlib
 import os
 import unittest
 
 from kernel.acts import names as act_names
-from sync.threads import run_blocking
+from kernel.entities.meta import AREA_GLOBAL
 from tests._support.frames import as_module
-from tests._support.waiting import wait_until_async
-from tests.contract.sync._support import deadline_sanity
 from tests.stand.files._support import MODULE, FilesStandCase
 
 READ = act_names.FS_FILE_READ_ACT_NAME
@@ -28,8 +25,6 @@ RENAME = act_names.FS_FILE_RENAME_ACT_NAME
 LIST = act_names.FS_DIR_LIST_ACT_NAME
 BREAD = act_names.FS_BINARY_READ_ACT_NAME
 SESSION = act_names.FS_FILE_SESSION_OPEN_ACT_NAME
-#: Потолок ожидания потоков сценария, с.
-DEADLINE = 60
 
 
 class RegistrationStand(FilesStandCase):
@@ -123,60 +118,209 @@ class FeedStand(FilesStandCase):
         _value, error, _feed = await self.in_tool(scenario)
         self.assertIsInstance(error, FileNotFoundError)
 
-    async def test_stamp_of_a_feed_file_changes_on_same_length_overwrite(self):
-        """Штамп `expect` файла лентовой точки: время у него — время сообщения, а перезапись той же длины кладёт новый
-        чанк — штамп обязан стать другим (иначе «пиши, только если файл ещё такой» не заметит чужую запись)."""
-        textfile = importlib.import_module(f'modules.{MODULE}.tools.textfile')
+    async def test_legacy_drafts_are_read_only_and_only_visible_to_the_owner(self):
+        meta = ((AREA_GLOBAL, 'files.draft', 'old.txt'), (AREA_GLOBAL, 'no_forward', True))
+        self.attach(self.root, 'foreign', 'txt', b'hidden', meta=meta)
+        self.attach(self.root, 'received', 'txt', b'ordinary', meta=((AREA_GLOBAL, 'no_forward', True),))
 
         async def scenario():
-            self.act(WRITE).run(self.draft_dir + '/s.txt', b'one')
-            first = textfile.stamp(self.act(INFO).run(self.draft_dir + '/s.txt').value, self.draft_dir + '/s.txt')
-            again = textfile.stamp(self.act(INFO).run(self.draft_dir + '/s.txt').value, self.draft_dir + '/s.txt')
-            self.act(WRITE).run(self.draft_dir + '/s.txt', b'two')
-            second = textfile.stamp(self.act(INFO).run(self.draft_dir + '/s.txt').value, self.draft_dir + '/s.txt')
-            return first, again, second
+            self.assertEqual(self.act(READ).run(self.emitter_feed + '/received.txt').value, b'ordinary')
+            for path in (self.draft_dir, self.emitter_feed + '/temp'):
+                self.assertFalse(self.act(EXISTS).run(path).value)
+                self.assertIsNone(self.act(act_names.FS_FILE_LINK_INFO_ACT_NAME).run(path).value)
+                for name in (INFO, LIST):
+                    with self.assertRaises(FileNotFoundError):
+                        self.act(name).run(path)
+            self.assertEqual(self.act(LIST).run(self.own_feed).value, [])
+            owner = self.kernel.tools.kernel_get_current_activity_atomic().id
+            self.attach(owner, 'source', 'txt', b'old', meta=meta)
+            self.assertEqual([e.name for e in self.act(LIST).run(self.own_feed).value], ['temp'])
+            self.assertEqual([e.name for e in self.act(LIST).run(self.draft_dir).value], ['old.txt'])
+            path = self.draft_dir + '/old.txt'
+            for item in (self.own_feed, self.draft_dir, path):
+                self.assertTrue(self.act(EXISTS).run(item).value)
+                self.assertEqual(self.act(INFO).run(item).value.mode & 0o777, 0o444 if item == path else 0o555)
+            for name, args in ((WRITE, (path, b'new')), (DELETE, (path,)), (RENAME, (path, self.own_feed + '/out'))):
+                with self.assertRaises(OSError) as exc:
+                    self.act(name).run(*args)
+                self.assertEqual(exc.exception.errno, errno.EROFS)
+            self.assertEqual(self.act(READ).run(path).value, b'old')
 
-        value, error, _feed = await self.in_tool(scenario)
+        _, error, _ = await self.in_tool(scenario)
         self.assertIsNone(error, repr(error))
-        first, again, second = value
-        self.assertEqual(first, again, 'файл не менялся — штамп тот же')
-        self.assertNotEqual(first, second)
-        self.assertEqual(first.split(':')[1], second.split(':')[1], 'размер тот же — различает отпечаток чанка')
 
-    async def test_drafts_and_published_files_share_the_feed(self):
-        from kernel.entities.meta import AREA_GLOBAL
-
-        self.attach(self.root, 'received', 'txt', b'from another agent',
-                    meta=((AREA_GLOBAL, 'no_forward', True),))
+    async def test_all_mutations_refuse_before_touching_either_side(self):
+        saved = self.write('projection-existing.bin', b'disk')
+        missing = os.path.join(self.workspace, 'projection-missing', 'copy.bin')
+        self.attach(self.root, 'input', 'bin', b'input')
 
         async def scenario():
-            own, draft = self.own_feed, self.draft_dir
-            self.act(WRITE).run(draft + '/answer.txt', b'one')
-            self.act(APPEND).run(draft + '/answer.txt', b'+two')
-            self.act(WRITE).run(own + '/answer.txt', b'done')
-            self.act(RENAME).run(draft + '/answer.txt', draft + '/renamed.txt')
-            with self.assertRaises(FileExistsError):
-                self.act(WRITE).run(own + '/answer.txt', b'over')
-            with self.assertRaises(OSError) as deletion:
-                self.act(DELETE).run(own + '/answer.txt')
-            self.assertEqual(deletion.exception.errno, errno.EROFS)
-            read = self.act(READ)
-            self.assertEqual(read.run(self.emitter_feed + '/received.txt').value, b'from another agent')
-            self.assertEqual(read.run(draft + '/renamed.txt').value, b'one+two')
-            self.assertEqual(read.run(own + '/answer.txt').value, b'done')
-            root = own.rsplit('/', 1)[0]
-            return ({entry.name for entry in self.act(LIST).run(root).value}, own.rsplit('/', 1)[1])
+            owner = self.kernel.tools.kernel_get_current_activity_atomic().id
+            chunk = self.attach(owner, 'owned', 'bin', b'owned', meta=((AREA_GLOBAL, 'forward_group', 'Test'),))
+            dest = self.own_feed + '/owned.bin'
+            new = self.own_feed + '/folder/new.bin'
+            parent = self.emitter_feed + '/input.bin'
+            def snapshot():
+                messages = self.kernel.activities.kernel_get_feed_snapshot_non_atomic(owner).messages
+                return [(m.id, tuple(m.meta), [(c.id, tuple(c.meta.pairs())) for c in m.chunks]) for m in messages]
 
-        value, error, feed = await self.in_tool(scenario)
+            before = snapshot()
+            cases = ((WRITE, (dest, b'new')), (WRITE, (new, b'')), (APPEND, (dest, b'x')),
+                     (SESSION, (dest, 'write')), (DELETE, (dest,)), (RENAME, (dest, missing)),
+                     (RENAME, (saved, new)), (RENAME, (dest, parent)), (RENAME, (parent, dest)),
+                     (act_names.FS_DIR_DELETE_ACT_NAME, (self.own_feed, True)),
+                     (act_names.FS_DIR_CREATE_ACT_NAME, (self.draft_dir, True)),
+                     (act_names.FS_BINARY_WRITE_ACT_NAME, (dest, b'x', True)),
+                     (act_names.FS_BINARY_APPEND_ACT_NAME, (dest, b'')),
+                     (act_names.FS_BINARY_PATCH_ACT_NAME, (dest, 0, b'x')),
+                     (WRITE, ((self.own_feed + '/./old/../owned.bin').replace('/', '\\'), b'x')),
+                     (WRITE, ('/mnt/attachments_in_feed_as_files/missing/x', b'x')))
+            for name, args in cases:
+                for asynchronous in (False, True):
+                    with self.assertRaises(OSError, msg=(name, asynchronous)) as exc:
+                        if asynchronous:
+                            await self.act(act_names.async_twin(name)).run_async(*args)
+                        else:
+                            self.act(name).run(*args)
+                    self.assertEqual(exc.exception.errno, errno.EROFS, name)
+            modules = self.kernel.modules
+            for name, args in (('write_binary_file_pf', (chunk, new, False)),
+                               ('write_binary_file_pf', (chunk, dest, True)),
+                               ('append_binary_file_pf', (chunk, dest)),
+                               ('edit_binary_file_pf', (chunk, dest, 0))):
+                with self.assertRaises(OSError) as exc:
+                    modules.kernel_call_module_function_non_atomic('files', name, *args)
+                self.assertEqual(exc.exception.errno, errno.EROFS)
+                with self.assertRaises(OSError) as exc:
+                    await modules.kernel_call_module_function_async('files', name + '_async', *args)
+                self.assertEqual(exc.exception.errno, errno.EROFS)
+            self.assertEqual(snapshot(), before)
+            self.assertEqual(self.act(READ).run(dest).value, b'owned')
+            self.assertEqual(self.act(READ).run(parent).value, b'input')
+            self.assertEqual(self.act(INFO).run(dest).value.mode & 0o777, 0o444)
+            self.assertEqual(self.act(READ).run(saved).value, b'disk')
+            self.assertFalse(self.act(EXISTS).run(new).value)
+
+        _, error, _ = await self.in_tool(scenario)
         self.assertIsNone(error, repr(error))
-        names, own_id = value
-        self.assertEqual(names, {own_id, self.root.value})
-        drafts = [m for m in feed if m.meta.find_visible('files.draft')[0]]
-        self.assertEqual(len(drafts), 1)
-        self.assertEqual(drafts[0].meta.find_visible('files.draft'), (True, 'renamed.txt'))
-        self.assertEqual(drafts[0].meta.find_visible('no_forward'), (True, True))
-        published = [m for m in feed if m.meta.find_visible('forward_group')[0]]
-        self.assertEqual(self.binary_names(published), ['answer.txt'])
+        self.assertFalse(os.path.exists(os.path.dirname(missing)))
+
+    async def test_tools_copy_out_and_refuse_other_directions(self):
+        chunk = self.attach(self.root, 'input', 'txt', b'original')
+        source = self.emitter_feed + '/input.txt'
+        target = self.write('taken.txt', b'old')
+        missing = os.path.join(self.workspace, 'no-parent', 'moved.txt')
+        await self.call('copy_file', source=source, destination=target)
+        with open(target, 'rb') as f:
+            self.assertEqual(f.read(), b'old')
+        await self.call('copy_file', source=source, destination=target, overwrite='true')
+        with open(target, 'rb') as f:
+            self.assertEqual(f.read(), b'original')
+        for tool, args in [('copy_file', dict(source=target, destination=source, overwrite='true')),
+                           ('move_file', dict(source=source, destination=missing)),
+                           ('move_file', dict(source=target, destination=source)),
+                           ('delete_file', dict(path=source)), ('create_directory', dict(path=self.emitter_feed)),
+                           ('write_file', dict(path=source, text='replacement'))]:
+            text = await self.call(tool, **args)
+            self.assertTrue('read-only' in text or 'только для чтения' in text, (tool, text))
+        self.assertFalse(os.path.exists(os.path.dirname(missing)))
+        self.assertTrue(os.path.exists(target))
+        self.assertEqual(bytes(await chunk.read_all_async()), b'original')
+
+    async def test_projection_stays_available_without_access_to_real_disks(self):
+        self.attach(self.root, 'note', 'txt', b'bound')
+        self.module_state.SETTINGS.real_fs.deny_real = True
+
+        async def scenario():
+            path = self.emitter_feed + '/note.txt'
+            modules = self.kernel.modules
+            chunk = await modules.kernel_call_module_function_async('files', 'read_binary_file_pf_async', path)
+            self.assertEqual(bytes(await chunk.read_all_async()), b'bound')
+            with self.assertRaises(PermissionError):
+                self.act(INFO).run('/mnt/attachments_in_feed_as_files_extra')
+            with self.assertRaises(OSError) as exc:
+                await modules.kernel_call_module_function_async('files', 'write_binary_file_pf_async', chunk, path)
+            self.assertEqual(exc.exception.errno, errno.EROFS)
+            self.assertEqual([e.name for e in self.act(LIST).run('/').value], ['mnt'])
+            listing = self.act(LIST).run('/mnt').value
+            self.assertEqual([e.name for e in listing], ['attachments_in_feed_as_files'])
+
+        _, error, _ = await self.in_tool(scenario)
+        self.assertIsNone(error, repr(error))
+
+    async def test_projection_path_resolution_and_closed_activity(self):
+        router = importlib.import_module('modules.files.router')
+        self.attach(self.root, 'note', 'txt', b'contents')
+
+        async def scenario():
+            current = self.kernel.tools.kernel_get_current_activity_atomic().id
+            self.attach(current, 'note', 'txt', b'local')
+            self.assertEqual(self.act(READ).run(self.own_feed + '/./old/../note.txt').value, b'local')
+            self.assertFalse(router.target_of('/mnt/attachments_in_feed_as_files2').virtual)
+            self.assertFalse(router.target_of('/mnt/some-other-directory/item').virtual)
+            for path in (self.own_feed + '/bad?.txt', '/mnt//./attachments_in_feed_as_files/invalid/bad?.txt'):
+                self.assertIsNotNone(router.target_of(path).place)
+                with self.assertRaises(OSError) as exc:
+                    self.act(WRITE).run(path, b'blocked')
+                self.assertEqual(exc.exception.errno, errno.EROFS)
+            self.assertFalse(router.target_of('/mnt//./attachments_in_feed_as_files2/bad?.txt').virtual)
+            return self.own_feed + '/note.txt'
+
+        stale, error, _ = await self.in_tool(scenario)
+        self.assertIsNone(error, repr(error))
+
+        async def later():
+            with self.assertRaises(FileNotFoundError):
+                self.act(READ).run(stale)
+            with self.assertRaises(OSError) as exc:
+                self.act(WRITE).run(stale, b'no')
+            self.assertEqual(exc.exception.errno, errno.EROFS)
+
+        _, error, _ = await self.in_tool(later)
+        self.assertIsNone(error, repr(error))
+
+    async def test_symlink_and_relative_working_directory(self):
+        self.attach(self.root, 'note', 'txt', b'bound')
+        link = os.path.join(self.workspace, 'feed-link')
+        os.symlink(self.emitter_feed, link, target_is_directory=True)
+
+        async def scenario():
+            path = link + '/note.txt'
+            modules = self.kernel.modules
+            incoming = await modules.kernel_call_module_function_async('files', 'read_binary_file_pf_async', path)
+            self.assertEqual(bytes(await incoming.read_all_async()), b'bound')
+            with self.assertRaises(OSError) as exc:
+                await modules.kernel_call_module_function_async('files', 'write_binary_file_pf_async', incoming, path)
+            self.assertEqual(exc.exception.errno, errno.EROFS)
+            api = importlib.import_module('modules.files.public.api')
+            relative = api.canonize_path(self.own_feed, './sub/../relative.txt')
+            self.assertEqual(relative, self.own_feed + '/relative.txt')
+            with self.assertRaises(OSError) as exc:
+                self.act(WRITE).run(relative, b'no')
+            self.assertEqual(exc.exception.errno, errno.EROFS)
+
+        _, error, _ = await self.in_tool(scenario)
+        self.assertIsNone(error, repr(error))
+
+    async def test_multi_file_patch_does_not_change_earlier_disk_target(self):
+        self.attach(self.root, 'note', 'txt', b'old\n')
+        saved = self.write('mixed.txt', b'first\n')
+        patch = ('*** Begin Patch\n*** Update File: mixed.txt\n@@\n-first\n+other\n'
+                 f'*** Update File: {self.emitter_feed}/note.txt\n@@\n-old\n+new\n*** End Patch\n')
+        answer = await self.call('apply_patch', patch=patch)
+        self.assertTrue('read-only' in answer or 'только для чтения' in answer, answer)
+        with open(saved, 'rb') as f:
+            self.assertEqual(f.read(), b'first\n')
+
+    async def test_displayed_permissions_match_actions(self):
+        self.attach(self.root, 'note', 'txt', b'old\n')
+        for tool, path, mode in [('get_file_info', self.emitter_feed + '/note.txt', '-r--r--r--'),
+                                 ('get_directory_info', self.emitter_feed, 'dr-xr-xr-x')]:
+            data = self.kernel.kernel_load_yaml_non_atomic(await self.call(tool, path=path, format='yaml'))
+            self.assertEqual(data['mode'], mode)
+        listed = self.kernel.kernel_load_yaml_non_atomic(
+            await self.call('list_dir', path=self.emitter_feed, format='yaml'))
+        self.assertEqual([(e['name'], e['readonly']) for e in listed['entries']], [('note.txt', True)])
 
     async def test_unrelated_feeds_never_fall_through_to_host_paths(self):
         sibling = self.agent(self.kernel, self.room_id)
@@ -195,51 +339,6 @@ class FeedStand(FilesStandCase):
 
         _value, error, _messages = await self.in_tool(scenario)
         self.assertIsNone(error, repr(error))
-
-    async def test_parallel_appends_lose_nothing(self):
-        """Дописывание — «прочитал тело → собрал новое → поставил»: потоки пула слоя перекрываются по-настоящему, и
-        без «сравнить и заменить» часть дописанного теряется (замена по устаревшему чтению)."""
-        appenders, rounds = 8, 30
-        append = self.act(APPEND)
-
-        def one(index):
-            for i in range(rounds):
-                append.run(self.draft_dir + '/log.txt', f'[{index}.{i}]'.encode())
-
-        async def scenario():
-            self.act(WRITE).run(self.draft_dir + '/log.txt', b'')
-            await asyncio.gather(*(run_blocking(one, index, sanity=deadline_sanity(DEADLINE))
-                                   for index in range(appenders)))
-            return self.act(READ).run(self.draft_dir + '/log.txt').value, [e.name for e in self.act(LIST).run(self.draft_dir).value]
-
-        value, error, _feed = await self.in_tool(scenario)
-        self.assertIsNone(error, repr(error))
-        body, names = value
-        self.assertEqual(names, ['log.txt'])
-        pieces = sorted(body.decode().strip('[]').split(']['))
-        self.assertEqual(pieces, sorted(f'{index}.{i}' for index in range(appenders) for i in range(rounds)))
-
-    async def test_file_without_extension(self):
-        """Файл без расширения: в ленте — чанк с меткой `__missing_extension__`, в точке — имя как записано; имя с меткой
-        явно — «Invalid argument»."""
-        async def scenario():
-            self.act(WRITE).run(self.draft_dir + '/Makefile', b'all:')
-            names = [e.name for e in self.act(LIST).run(self.draft_dir).value]
-            body = self.act(READ).run(self.draft_dir + '/Makefile').value
-            try:
-                self.act(WRITE).run(self.draft_dir + '/x.__missing_extension__', b'?')
-                refused = None
-            except OSError as error:
-                refused = error.errno
-            return names, body, refused
-
-        value, error, feed = await self.in_tool(scenario)
-        self.assertIsNone(error, repr(error))
-        names, body, refused = value
-        self.assertEqual(names, ['Makefile'])
-        self.assertEqual(body, b'all:')
-        self.assertEqual(refused, errno.EINVAL)
-        self.assertTrue(any(m.meta.find_visible('files.draft') == (True, 'Makefile') for m in feed))
 
     async def test_projection_names_survive_appending_a_file_with_an_assigned_alias(self):
         chunks = [self.attach(self.root, stem, ext, body) for stem, ext, body in (
@@ -302,27 +401,19 @@ class FeedStand(FilesStandCase):
         self.assertIsNone(error, repr(error))
         self.assertEqual(final, {'План (4).txt': b'new', 'План (2).txt': b'literal'})
 
-    async def test_names_behave_like_file_names(self):
-        """Имена на точке ведут себя как имена файлов (имена вложений ядра, решение архитектора 22.10): одно имя с
-        разными расширениями, точки внутри имени, удалить и создать снова, переименовать туда и обратно."""
+    async def test_special_names_are_read_verbatim(self):
         names = ('report.txt', 'report.pdf', 'Makefile', 'Makefile.bin', 'a.tar.gz', 'v1.2.txt', '.bashrc')
+        for name in names:
+            stem, _, ext = name.rpartition('.')
+            self.attach(self.root, stem or name, ext if stem else '__missing_extension__', name.encode())
 
         async def scenario():
-            for name in names:
-                self.act(WRITE).run(self.draft_dir + '/' + name, name.encode())
-            self.act(DELETE).run(self.draft_dir + '/report.txt')
-            self.act(WRITE).run(self.draft_dir + '/report.txt', b'again')
-            self.act(RENAME).run(self.draft_dir + '/a.tar.gz', self.draft_dir + '/b.tar.gz')
-            self.act(RENAME).run(self.draft_dir + '/b.tar.gz', self.draft_dir + '/a.tar.gz')
-            listed = sorted(e.name for e in self.act(LIST).run(self.draft_dir).value)
-            bodies = {name: self.act(READ).run(self.draft_dir + '/' + name).value for name in names}
-            return listed, bodies
+            return {e.name: self.act(READ).run(self.emitter_feed + '/' + e.name).value
+                    for e in self.act(LIST).run(self.emitter_feed).value}
 
-        value, error, _feed = await self.in_tool(scenario)
+        value, error, _ = await self.in_tool(scenario)
         self.assertIsNone(error, repr(error))
-        listed, bodies = value
-        self.assertEqual(listed, sorted(names))
-        self.assertEqual(bodies, {name: (b'again' if name == 'report.txt' else name.encode()) for name in names})
+        self.assertEqual(value, {name: name.encode() for name in names})
 
     async def test_mnt_listing_includes_points(self):
         async def scenario():
@@ -340,58 +431,33 @@ class FeedStand(FilesStandCase):
         self.assertIsInstance(error, OSError)
         self.assertEqual(error.errno, errno.EOPNOTSUPP)
 
-    async def test_stream_write_on_a_point_is_an_ordinary_file(self):
-        """Потоковая тройка `fs.binary.stream_write.*` на в черновиках (концепт 110 «лента как файловая система»: любой
-        тул, пишущий потоком): исключительное создание, куски, закрытие → вложение ленты; переименование на место;
-        погашенный талон — `EBADF`, а не талон ядра. До правки `begin` отвечал `EOPNOTSUPP`."""
+    async def test_refused_stream_and_stale_talons_do_not_disturb_another_target(self):
         begin = self.act(act_names.FS_BINARY_STREAM_WRITE_BEGIN_ACT_NAME)
         step = self.act(act_names.FS_BINARY_STREAM_WRITE_NEXT_ACT_NAME)
         finish = self.act(act_names.FS_BINARY_STREAM_WRITE_FINISH_ACT_NAME)
+        disk = os.path.join(self.workspace, 'real-stream.bin')
 
         async def scenario():
-            talon = (await begin.run_async(self.draft_dir + '/a.zip.partial', False)).value
-            opened = self.act(EXISTS).run(self.draft_dir + '/a.zip.partial').value
-            for piece in (b'PK', b'\x03\x04', b'tail'):
-                await step.run_async(talon, piece)
-            await finish.run_async(talon)
-            self.act(RENAME).run(self.draft_dir + '/a.zip.partial', self.draft_dir + '/a.zip')
+            real = (await begin.run_async(disk, False)).value
+            await step.run_async(real, b'first')
             try:
-                await begin.run_async(self.draft_dir + '/a.zip', False)
-                exclusive = None
-            except FileExistsError as error:
-                exclusive = error
-            try:
-                await step.run_async(talon, b'late')
-                late = None
-            except OSError as error:
-                late = error
-            listed = sorted(e.name for e in self.act(LIST).run(self.draft_dir).value)
-            return opened, self.act(READ).run(self.draft_dir + '/a.zip').value, exclusive, late, listed
+                for path in (self.own_feed, self.draft_dir, self.emitter_feed):
+                    with self.assertRaises(OSError) as exc:
+                        await begin.run_async(path + '/old.bin', False)
+                    self.assertEqual(exc.exception.errno, errno.EROFS)
+                for act, args in ((step, (b'bad',)), (finish, ()), (finish, ())):
+                    with self.assertRaises(OSError) as exc:
+                        await act.run_async('\0feedstream\0old', *args)
+                    self.assertEqual(exc.exception.errno, errno.EBADF)
+                await step.run_async(real, b'last')
+            finally:
+                await finish.run_async(real)
+            self.assertEqual(self.act(LIST).run(self.own_feed).value, [])
 
-        value, error, _feed = await self.in_tool(scenario)
+        _, error, _ = await self.in_tool(scenario)
         self.assertIsNone(error, repr(error))
-        opened, body, exclusive, late, listed = value
-        self.assertFalse(opened, 'файл виден только после завершения потока')
-        self.assertEqual(body, b'PK\x03\x04tail')
-        self.assertIsInstance(exclusive, FileExistsError)
-        self.assertEqual(getattr(late, 'errno', None), errno.EBADF)
-        self.assertEqual(listed, ['a.zip'])
-        self.assertEqual(self.module_state.FEED_STREAMS.snapshot(), (), 'поток закрыт — записи нет')
-
-    async def test_abandoned_point_stream_goes_with_its_feed(self):
-        """Поток, брошенный без `finish`: лента удалена — запись потока снята (память модуля не течёт)."""
-        begin = self.act(act_names.FS_BINARY_STREAM_WRITE_BEGIN_ACT_NAME)
-        step = self.act(act_names.FS_BINARY_STREAM_WRITE_NEXT_ACT_NAME)
-
-        async def scenario():
-            talon = (await begin.run_async(self.draft_dir + '/left.bin', True)).value
-            await step.run_async(talon, b'x' * 10)
-            return len(self.module_state.FEED_STREAMS.snapshot())
-
-        value, error, _feed = await self.in_tool(scenario)
-        self.assertIsNone(error, repr(error))
-        self.assertEqual(value, 1)
-        self.assertTrue(await wait_until_async(lambda: not self.module_state.FEED_STREAMS.snapshot(), seconds=10))
+        with open(disk, 'rb') as stream:
+            self.assertEqual(stream.read(), b'firstlast')
 
     async def test_no_activity_is_not_found(self):
         with as_module('tester'):

@@ -168,7 +168,7 @@ write_new = "utf-8"
 auto_detect_overwrite = true
 
 #@ title = { ru = "Дерево в снапшоте", en = "Tree in the snapshot" }
-[feed_projection]
+[tree]
 
 #@ title = { ru = "Бюджет дерева", en = "Tree budget" }
 #@ type = "size"

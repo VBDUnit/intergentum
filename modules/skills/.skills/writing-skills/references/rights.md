@@ -91,7 +91,10 @@ When documenting file access, use `/mnt/attachments_in_feed_as_files/<your id>` 
 Give reading and writing tools separate grants. The file acts check the activity ID and room even when a role allows
 virtual paths. Use the directory listing for actual filenames. In tool arguments use full IDs. For TyphonHeavy
 select inputs in `attachments`, read `attachments[0]["path"]` or `attachments[0]["text"]` and return a supported
-object via `publish_result(obj)`. Use `publish_result(file=path)` for a readable file. SafeShell uses
+object directly via `publish_result(obj)`. In both Python environments publish encoded bytes with
+`publish_result(data, id_tail="Report", extension="pdf")`. Use `file=` only for existing readable files
+or an exact saved version. Python uses `feed_attachments_dir` and SafeShell uses `$FEED_ATTACHMENTS_DIR`
+for the read-only feed projection. For scratch files use a fresh permitted workspace `temp/<job>/`
+and clean up only your own temporary files and folder when allowed. SafeShell uses
 `publish_result --file PATH` with the command declared. When granting specific files, show absolute paths
-in the shell line. Its starting folder can differ from the base used for `paths`. In real Python save to an authorized working path
-and load it with `read_binary_file` if available.
+in the shell line. Its starting folder can differ from the base used for `paths`. Real Python reads attachments through `sfs`.

@@ -73,6 +73,8 @@ class OutputParts:
             self.s.check_running()
             if exc.errno == EINVAL and self.header is not None and self.header[2] == "file":
                 raise TyphonError(ErrorKind.VALUE, "invalid attachment file name. Rename the file and retry", None) from None
+            if exc.errno == EINVAL and self.header is not None and self.header[2] == "named_bytes":
+                raise TyphonError(ErrorKind.VALUE, "invalid id_tail for the attachment", None) from None
             raise TyphonError(ErrorKind.VALUE, "output was refused by the host", None) from None
 
     def _begin(self, kind, size=None, hint=None, extension=None):
@@ -131,8 +133,11 @@ class OutputParts:
             pending.clear()
             self.organism.release(reserved)
 
-    def _binary(self, data, mime, ext):
-        self._begin("bytes", len(data), mime, ext)
+    def _binary(self, data, mime, ext, tail):
+        if tail is None:
+            self._begin("bytes", len(data), mime, ext)
+        else:
+            self._begin("named_bytes", len(data), (mime, tail), ext)
         for pos in range(0, max(1, len(data)), WINDOW):
             end = min(pos + WINDOW, len(data))
             memory = 1024 + 3 * (end - pos)
@@ -207,6 +212,18 @@ class OutputParts:
             return self._file(kwargs["file"])
         sep = kwargs.pop("sep", " ")
         end = kwargs.pop("end", "\n")
+        tail = extension = None
+        if publish and ("id_tail" in kwargs or "extension" in kwargs):
+            if len(args) != 1 or not (type(args[0]) is bytes or handles.is_handle(args[0])):
+                _invalid("id_tail and extension require one binary argument")
+            if "id_tail" in kwargs:
+                tail = kwargs.pop("id_tail")
+                if type(tail) is not str or not 0 < len(tail) <= 255:
+                    _invalid("id_tail must be a non-empty string of at most 255 UTF-8 bytes")
+            if "extension" in kwargs:
+                extension = kwargs.pop("extension")
+                if type(args[0]) is not bytes or not valid_extension(extension):
+                    _invalid("extension requires raw bytes and an extension without a dot")
         if kwargs:
             _invalid("invalid keyword argument for %s()" % ("publish_result" if publish else "print"))
         if type(sep) is not str or type(end) is not str:
@@ -232,10 +249,12 @@ class OutputParts:
                 held = len(part[0]) if handles.is_handle(value) else 0
                 self.organism.charge(held)
                 try:
-                    self._binary(*part)
+                    self._binary(part[0], part[1], extension or part[2], tail)
                 finally:
                     self.organism.release(held)
             else:
+                if tail is not None:
+                    _invalid("id_tail requires a binary export")
                 if len(args) == 1:
                     return self._text((part, end))
                 self._text((part,))

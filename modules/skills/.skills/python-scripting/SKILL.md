@@ -41,9 +41,13 @@ Copy this checklist and tick items as you go.
   Use `print(obj)` to preview a supported object in the tool feed. Use `publish_result(obj)`
   to send a snapshot to the caller. Each direct object argument makes a separate file.
   A list displays as text. You can keep editing the object after a snapshot.
-  Save only the script in `temp/` if the caller needs the result as an attachment.
+  Prefer `publish_result(image)` or `publish_result(wb)` directly. A single binary argument may have
+  an `id_tail`. For raw bytes use `publish_result(data, id_tail="Report", extension="pdf")`.
+  A typed exporter chooses its own extension. The kernel supplies the full ID.
+  For scratch files create a fresh `temp/<job>/` inside the working folder within your permissions.
+  Clean up only your own temporary files and subfolder when permitted.
   Use `publish_result("Report", data, sep="\\n", end="")` for results you need in the reply.
-  Use `publish_result(file=path)` for a readable file or `publish_result(attachment=0)`
+  Use `publish_result(file=path)` for an existing file or its exact saved encoding or `publish_result(attachment=0)`
   for the first selected input. A positional filename is plain text. A direct bytes argument
   stays binary. The last expression or `exit(value)` supplies the program value.
 - [ ] Check a small result. Save
@@ -102,7 +106,7 @@ attachments: <counts attachment ID>
 ## Verify
 
 - Check one sample against an expected value or inspect the delivered file.
-- Treat the feed mount as an input view. The tool's folder can disappear with the call. Keep drafts
+- Treat `feed_attachments_dir` as a read-only input view. The tool's folder can disappear with the call. Keep drafts
   in memory when possible. To save and reopen a file, choose a fresh permitted workspace path and
   declare it in `paths` with `rw`. Use `publish_result(file=path)` to return that version.
   When only the object matters, publish it directly. Check the actual reply, even after a later error.

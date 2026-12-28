@@ -3,8 +3,7 @@
 """Нагрузка лентовых точек модуля работы с файлами — только под `--slow`: тысячи вложений в ленте эмиттера (перечень
 и чтение по имени — сканированием ленты заново на каждый вызов, словарей нет), холодное большое тело (синхронное
 чтение честно отвечает «Resource temporarily unavailable», асинхронное и окнами — читает), шестнадцать потоков на
-одном файле (дописывания не теряются), параллельные тулы, каждый в своей папке черновиков (чужое не видно, своё не
-теряется).
+одном файле (каждое дописывание отклонено), параллельные тулы с независимыми вложениями.
 
 Пороги — с пятикратным запасом над замером 22.10 на машине разработки (перечень 2000 вложений — около 0,05 с)."""
 import asyncio
@@ -92,39 +91,39 @@ class FeedLoadTest(FilesStandCase):
         self.assertEqual(whole, BIG)
 
     async def test_heavy_contention_on_one_file(self):
-        """16 потоков пула слоя дописывают в один файл по 30 раз: «сравнить и заменить» не теряет ни одной записи и
-        не упирается в потолок повторов."""
+        """Все конкурентные попытки дописать вложение оставляют исходный чанк."""
         appenders, rounds = 16, 30
         append = self.act(act_names.FS_FILE_APPEND_ACT_NAME)
 
         def one(index):
             for i in range(rounds):
-                append.run(self.draft_dir + '/log.txt', f'[{index}.{i}]'.encode())
+                with self.assertRaises(OSError) as exc:
+                    append.run(self.own_feed + '/log.txt', f'[{index}.{i}]'.encode())
+                self.assertEqual(exc.exception.errno, errno.EROFS)
 
         async def scenario():
-            self.act(act_names.FS_FILE_WRITE_ACT_NAME).run(self.draft_dir + '/log.txt', b'')
+            self.attach(self.kernel.tools.kernel_get_current_activity_atomic().id, 'log', 'txt', b'original')
             await asyncio.gather(*(run_blocking(one, index, sanity=deadline_sanity(100)) for index in range(appenders)))
-            return self.act(act_names.FS_FILE_READ_ACT_NAME).run(self.draft_dir + '/log.txt').value
+            return self.act(act_names.FS_FILE_READ_ACT_NAME).run(self.own_feed + '/log.txt').value
 
         value, error, _feed = await self.in_tool(scenario, seconds=110)
         self.assertIsNone(error, repr(error))
-        pieces = sorted(value.decode().strip('[]').split(']['))
-        self.assertEqual(pieces, sorted(f'{index}.{i}' for index in range(appenders) for i in range(rounds)))
+        self.assertEqual(value, b'original')
         self.assert_no_warnings(self.kernel)
 
-    async def test_parallel_tools_keep_their_own_temp(self):
+    async def test_parallel_tools_keep_their_own_attachments(self):
         outcomes = {}
 
         async def body(n):
             index = int(n)
-            write = self.act(act_names.async_twin(act_names.FS_FILE_WRITE_ACT_NAME))
+            owner = self.kernel.tools.kernel_get_current_activity_atomic().id
             read = self.act(act_names.async_twin(act_names.FS_FILE_READ_ACT_NAME))
             listing = self.act(act_names.async_twin(act_names.FS_DIR_LIST_ACT_NAME))
             for i in range(FILES_PER_TOOL):
-                await write.run_async(f'{self.draft_dir}/t{index}_{i}.txt', f'{index}:{i}'.encode())
+                self.attach(owner, f't{index}_{i}', 'txt', f'{index}:{i}'.encode())
                 await asyncio.sleep(0)
-            back = [(await read.run_async(f'{self.draft_dir}/t{index}_{i}.txt')).value for i in range(FILES_PER_TOOL)]
-            names = sorted(entry.name for entry in (await listing.run_async(self.draft_dir)).value)
+            back = [(await read.run_async(f'{self.own_feed}/t{index}_{i}.txt')).value for i in range(FILES_PER_TOOL)]
+            names = sorted(entry.name for entry in (await listing.run_async(self.own_feed)).value)
             outcomes[index] = (back, names)
             return None
 

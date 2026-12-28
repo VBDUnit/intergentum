@@ -79,7 +79,7 @@ auto_working_dir = true
 auto_system_fonts = true
 
 #@ title = { ru = "Файлы из скрипта", en = "Files from the script" }
-#@ help = { ru = "Скрипт сам открывает файлы (open, with, os, os.path) — только в папках, которые ему разрешены: /mnt/attachments_in_feed_as_files, папки шрифтов и разрешённые дисковые пути. Выключено — файлы только через методы пакетов.", en = "The script opens files itself (open, with, os, os.path) — only in the folders it is allowed: /mnt/attachments_in_feed_as_files, the font folders and permitted disk paths. Off — files only through package methods." }
+#@ help = { ru = "Скрипт сам открывает файлы (open, with, os, os.path) — только в папках, которые ему разрешены: /mnt/attachments_in_feed_as_files (только чтение), папки шрифтов и разрешённые дисковые пути. Выключено — файлы только через методы пакетов.", en = "The script opens files itself (open, with, os, os.path) — only in the folders it is allowed: /mnt/attachments_in_feed_as_files (read-only), the font folders and permitted disk paths. Off — files only through package methods." }
 #@ default = true
 files = true
 

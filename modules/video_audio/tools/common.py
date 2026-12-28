@@ -27,8 +27,8 @@ TIMEOUT_VIDEO = 3600
 #: Сводка набора звуков (`audio_summarize`): время декода и замеров всех входов.
 TIMEOUT_SET = 3600
 ADDITIONAL_MESSAGES = (
-    'Attachments of the feed messages are available as files at /mnt/attachments_in_feed_as_files/<your id>/ — they are not '
-    'real files but attachments. Audio tools read wav, flac, mp3, aac (ADTS) and opus (ogg) and write wav and mp3: a '
+    'Attachments of the feed messages are available as read-only files at /mnt/attachments_in_feed_as_files/<your id>/. '
+    'Audio tools read wav, flac, mp3, aac (ADTS) and opus (ogg) and write wav and mp3: a '
     'result keeps the input format when it is one of these two, otherwise it becomes wav. Video tools read mp4, mov, '
     'mkv, webm, mpeg-ts and raw h264; frames come only from H.264 8-bit 4:2:0. There is no video encoder: video '
     'cannot be cut or re-encoded — take frames, audio and subtitles out of it instead. Every tool returns a new '

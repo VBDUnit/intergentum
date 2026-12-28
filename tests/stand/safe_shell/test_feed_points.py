@@ -78,10 +78,13 @@ class FeedPointsTest(ShellStandCase):
         await self.wait_gone(self.kernel, launched[0])
         return self.text_of(feeds['feed'][-1])
 
-    async def test_two_snapshots_of_one_private_draft(self):
-        answer = await self.call('cd "$OUTPUT_DIR/temp" && echo -n one > draft.dat && '
+    async def test_two_snapshots_of_one_workspace_file(self):
+        path = os.path.join(self.work, 'temp', 'job')
+        os.makedirs(path)
+        path = path.replace(os.sep, '/')
+        answer = await self.call(f'cd "{path}" && echo -n one > draft.dat && '
                                  'publish_result --file draft.dat && echo -n two > draft.dat && '
-                                 'publish_result --file draft.dat', 'cd,echo,publish_result')
+                                 'publish_result --file draft.dat', 'cd,echo,publish_result', f'{path} rw')
         self.assertIn('[exit code: 0]', self.text_of(answer))
         snapshots = [c for m in self.messages if self.meta_of(m, 'forward_group') for c in m.chunks]
         self.assertEqual([bytes(c.try_read(0, c.size)) for c in snapshots], [b'one', b'two'])
@@ -92,6 +95,17 @@ class FeedPointsTest(ShellStandCase):
         for attempt in range(3):
             text = await self.call_as(self.root, f'cat /mnt/attachments_in_feed_as_files/{self.root.value}/note.txt', 'cat')
             self.assertIn('hello', text, f'прогон {attempt + 1}: {text}')
+
+    async def test_variable_selects_read_only_directory_despite_rw(self):
+        old = await self.call('echo "$OUTPUT_DIR"', 'echo')
+        self.assertIn('OUTPUT_DIR', self.text_of(old))
+        self.assertNotIn('[exit code: 0]', self.text_of(old))
+        line = 'echo "$FEED_ATTACHMENTS_DIR"; echo fail > "$FEED_ATTACHMENTS_DIR/x"'
+        answer = await self.call(line, 'echo', paths='/mnt/attachments_in_feed_as_files rw')
+        text = self.text_of(answer)
+        self.assertIn('/mnt/attachments_in_feed_as_files/', text)
+        self.assertNotIn('[exit code: 0]', text)
+        self.assertFalse(any(self.meta_of(m, 'forward_group') for m in self.messages))
 
     async def test_redundant_feed_declaration_allows_execution(self):
         path = f'/mnt/attachments_in_feed_as_files/{self.root.value}'

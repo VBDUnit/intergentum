@@ -2,8 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Вложения живой активности по абсолютному адресу, в обёртке файлового акта.
 
-Корень ленты показывает бинарные вложения и допускает только создание. Черновики лежат в той же ленте,
-но имя файла хранится в метке сообщения, чтобы имена черновика и результата не занимали одно место.
+Проекция доступна только для чтения. Старые черновики видны их владельцу по метке сообщения.
 Чтение диапазона использует менеджер блоков: синхронное чтение холодного тела возвращает EAGAIN.
 """
 import dataclasses
@@ -11,13 +10,11 @@ import hashlib
 import stat
 
 from kernel.acts.results import DirEntry, FileInfo, LINK_KIND_DIR, LINK_KIND_FILE, LinkInfo
-from kernel.activities.errors import ActivityNotFoundError, MessageNotFoundError
+from kernel.activities.errors import ActivityNotFoundError
 from kernel.entities.chunks import BinaryChunk
 from kernel.entities.identifiers import (
     AgentActivityId, Identifier, ToolActivityId, check_custom_tail,
 )
-from kernel.entities.message import Message, MessageNotInFeedError
-from kernel.entities.meta import AREA_GLOBAL
 from modules.files import os_errors, state
 
 #: Метка внешнего происхождения сообщения (пересылка ставит `import` по `auto_import_mark` тула): чтение такого
@@ -26,16 +23,13 @@ IMPORT_KEY = 'import'
 ROOT = '/mnt/attachments_in_feed_as_files'
 DRAFT_DIR = 'temp'
 DRAFT_KEY = 'files.draft'
-NO_FORWARD_KEY = 'no_forward'
-FORWARD_GROUP_KEY = 'forward_group'
 ACTIVITY_IDS = (AgentActivityId, ToolActivityId)
 #: Расширение чанка файла без расширения (`Makefile`, `README`): поле обязательно у бинарного (арх 010 §6), а имя
 #: вроде `bin` столкнуло бы `Makefile` с настоящим `Makefile.bin` (решение архитектора 22.10). В точке такой файл виден
 #: и адресуется без расширения; имя с этим расширением явно — отказ.
 MISSING_EXTENSION = '__missing_extension__'
-#: Права файлов и папок точки для `fs.file.info` (как у `stat`): только чтение / чтение и запись.
-FILE_MODE = {'ro': stat.S_IFREG | 0o444, 'rw': stat.S_IFREG | 0o644}
-DIR_MODE = {'ro': stat.S_IFDIR | 0o555, 'rw': stat.S_IFDIR | 0o755}
+FILE_MODE = stat.S_IFREG | 0o444
+DIR_MODE = stat.S_IFDIR | 0o555
 
 
 @dataclasses.dataclass(frozen=True)
@@ -50,14 +44,9 @@ class Place:
 
 @dataclasses.dataclass(frozen=True)
 class Found:
-    """Найденный файл точки: лента, сообщение, позиция чанка в сообщении, чанк и поколение сообщения, прочитанное ДО
-    его чанков (правка по найденному — «изменить, если не менялось»: сообщение могли поменять между поиском и правкой).
-    """
-    activity: object
+    """Бинарное вложение и сообщение, определяющее его происхождение."""
     message: object
-    index: int
     chunk: object
-    generation: int
     name: str
 
 
@@ -84,6 +73,8 @@ def place_of(clean, path):
 
 
 def child_points(clean):
+    if clean == '/':
+        return ['mnt']
     return [ROOT.rsplit('/', 1)[1]] if clean == '/mnt' else []
 
 
@@ -147,26 +138,22 @@ def file_name(chunk):
     return chunk.visible_name
 
 
-def _iter_files(place, activity, messages, name=None):
+def _iter_files(place, messages):
     for message in messages:
-        draft_name = None
-        generation = None
-        if place.draft:
-            marked, draft_name = message.meta.find_visible(DRAFT_KEY)
-            if not marked or not isinstance(draft_name, str) or (name is not None and draft_name != name):
-                continue
-            generation = message.generation_atomic()
-        for index, chunk in enumerate(message.chunks_non_atomic()):
-            if not isinstance(chunk, BinaryChunk):
-                continue
-            filename = draft_name if place.draft else file_name(chunk)
-            if name is not None and filename != name:
-                continue
-            if not place.draft and message.meta.find_visible(DRAFT_KEY)[0]:
-                break
-            if generation is None:
-                generation = message.generation_atomic()
-            yield Found(activity, message, index, chunk, generation, filename)
+        marked, draft_name = message.meta.find_visible(DRAFT_KEY)
+        if marked != place.draft or (marked and not isinstance(draft_name, str)):
+            continue
+        for chunk in message.chunks_non_atomic():
+            if isinstance(chunk, BinaryChunk):
+                yield Found(message, chunk, draft_name if marked else file_name(chunk))
+
+
+def _has_drafts(place, activity, messages=None):
+    if activity != current_activity():
+        return False
+    if messages is None:
+        messages = _messages(activity, place.path)
+    return next(_iter_files(dataclasses.replace(place, draft=True), messages), None) is not None
 
 
 class _Projection:
@@ -206,7 +193,7 @@ def _live(activity, path):
 def visible_files(place, activity, messages=None):
     if messages is None:
         messages = _messages(activity, place.path)
-    files = _iter_files(place, activity, messages)
+    files = _iter_files(place, messages)
     if place.draft:
         yield from files
         return
@@ -226,13 +213,6 @@ def visible_files(place, activity, messages=None):
 
 def find(place, activity, messages=None):
     return next((found for found in visible_files(place, activity, messages) if found.name == place.name), None)
-
-
-def _reserved(place, activity):
-    live = _live(activity, place.path)
-    with state.FEED_NAMES_LOCK.held(state.alive):
-        projection = state.FEED_NAMES.get(live)
-        return projection is not None and place.name in projection.used
 
 
 def require(place, *, current=None):
@@ -264,16 +244,19 @@ def entries(place, raise_external_touched):
         found = find(place, activity)
         raise (os_errors.not_dir(place.path) if found is not None else os_errors.not_found(place.path))
     out = []
-    if not place.draft and activity == current_activity():
+    messages = _messages(activity, place.path)
+    if not place.draft and _has_drafts(place, activity, messages):
         out.append(DirEntry(DRAFT_DIR, True, False, 0))
     seen = set()
-    for found in visible_files(place, activity):
+    for found in visible_files(place, activity, messages):
         if found.name in seen:
             continue
         seen.add(found.name)
         if foreign_origin(found):
             raise_external_touched()
         out.append(DirEntry(found.name, False, True, size_of(found.chunk)))
+    if place.draft and not out:
+        raise os_errors.not_found(place.path)
     return out
 
 
@@ -289,14 +272,13 @@ def info(place):
     if root_available(place):
         return parent_dir_info()
     activity = activity_of(place)
-    access = 'rw' if activity == current_activity() else 'ro'
     if place.name is None:
-        moment = _now()
-        return FileInfo(0, moment, moment, True, False, DIR_MODE[access])
+        if place.draft and not _has_drafts(place, activity):
+            raise os_errors.not_found(place.path)
+        return parent_dir_info()
     found = require(place)
     moment = found.message.time
-    return FileInfo(size_of(found.chunk), moment, moment, False, True,
-                    FILE_MODE[access if place.draft else 'ro'])
+    return FileInfo(size_of(found.chunk), moment, moment, False, True, FILE_MODE)
 
 
 def link_info(place):
@@ -312,12 +294,14 @@ def exists(place):
         activity = activity_of(place)
     except FileNotFoundError:
         return False
-    return place.name is None or find(place, activity) is not None
+    if place.name is None:
+        return not place.draft or _has_drafts(place, activity)
+    return find(place, activity) is not None
 
 
 def parent_dir_info():
     moment = _now()
-    return FileInfo(0, moment, moment, True, False, DIR_MODE['ro'])
+    return FileInfo(0, moment, moment, True, False, DIR_MODE)
 
 
 # --- чтение тела ---
@@ -356,8 +340,8 @@ def windows(found):
     return tuple((offset, min(window, size - offset)) for offset in range(0, size, window))
 
 
-def check_edit_size(found, path, extra=0):
-    if size_of(found.chunk) + extra > state.SETTINGS.feed_io.max_edit_bytes:
+def check_scan_size(found, path):
+    if size_of(found.chunk) > state.SETTINGS.feed_io.max_edit_bytes:
         raise os_errors.too_large(path)
 
 
@@ -391,16 +375,7 @@ def scan(data, signature, max_hits, forward, start, mask):
     return hits
 
 
-# --- запись ---
-
-def writable(place, *, create=False):
-    activity = activity_of(place)
-    if place.name is None:
-        raise os_errors.is_dir(place.path)
-    if activity != current_activity() or (not create and not place.draft):
-        raise os_errors.read_only(place.path)
-    return activity
-
+# --- имя при чтении обычного файла в чанк ---
 
 def _split_name(name, path):
     """Имя файла → (хвост, расширение): `отчёт.csv` → (`отчёт`, `csv`); без расширения — `MISSING_EXTENSION`; имя с
@@ -421,145 +396,3 @@ def chunk_identifier(name, path):
     except ValueError:
         raise os_errors.invalid(path) from None
     return stem, extension
-
-
-def _new_file(place, data, author):
-    tail, extension = chunk_identifier(place.name, place.path)
-    chunk = state.CTX.kernel_create_binary_chunk_from_bytes_atomic(
-        data, extension=extension, id_tail=None if place.draft else tail)
-    message = Message((chunk,), author=author)
-    if place.draft:
-        message.meta.set_many(AREA_GLOBAL, [(DRAFT_KEY, place.name), (NO_FORWARD_KEY, True)])
-    else:
-        message.meta.set(AREA_GLOBAL, FORWARD_GROUP_KEY, state.SETTINGS.feed_projection.default_group)
-    return message
-
-
-def _put(found, chunk):
-    """Поставить `chunk` на место найденного — «сравнить и заменить»: → удалось ли. Не удалось — файл под нами
-    поменяли (или сообщение ушло из ленты); вызывающий ищет заново."""
-    current = tuple(found.message.chunks_non_atomic())
-    if found.index >= len(current) or current[found.index] is not found.chunk:
-        return False
-    chunks = current[:found.index] + (chunk,) + current[found.index + 1:]
-    try:
-        exchanged, _previous = state.CTX.kernel_compare_exchange_message_content_atomic(
-            found.activity, found.message.id, chunks, current)
-    except MessageNotFoundError:
-        return False
-    return exchanged
-
-
-def _remove(found):
-    """Убрать чанк найденного; сообщение без чанков — убрать и его. → удалось ли (не менялось ли под нами)."""
-    try:
-        outcome = state.CTX.kernel_cas_remove_chunk_atomic(found.generation, found.activity, found.message.id,
-                                                           found.index)
-    except MessageNotFoundError:
-        return False
-    if not outcome:
-        return False
-    if found.message.chunk_count_non_atomic() == 0:
-        try:
-            found.message.cas_remove_atomic(outcome.generation)
-        except (MessageNotFoundError, MessageNotInFeedError):
-            pass            # сообщение уже убрали — убирать нечего
-        # не применилось — в пустое сообщение успели что-то положить: оно больше не наше пустое, остаётся
-    return True
-
-
-def retries():
-    """Потолок повторов правки при конфликте с параллельной правкой той же ленты (`[feed_io].conflict_retries`)."""
-    return state.SETTINGS.feed_io.conflict_retries
-
-
-def write(place, data, overwrite=True):
-    """Создание в корне или атомарное создание/изменение черновика."""
-    activity = writable(place, create=True)
-    ctx = state.CTX
-    message = None
-    for _attempt in range(retries()):
-        try:
-            generation = ctx.kernel_get_feed_generation_atomic(activity)
-            found = find(place, activity)
-            if found is not None:
-                if not place.draft or not overwrite:
-                    raise os_errors.exists(place.path)
-                if replace_body(place, found, data):
-                    return len(data)
-                continue
-            if not place.draft and _reserved(place, activity):
-                raise os_errors.exists(place.path)
-            if message is None:
-                message = _new_file(place, data, activity)
-            if ctx.kernel_cas_add_message_atomic(generation, activity, message):
-                return len(data)
-        except ActivityNotFoundError:
-            raise os_errors.not_found(place.path) from None
-    raise os_errors.again(place.path)
-
-
-def replace_body(place, found, data):
-    writable(place)
-    return _put(found, state.CTX.kernel_copy_chunk_atomic(found.chunk, content=data))
-
-
-def delete(place):
-    writable(place)
-    for _attempt in range(retries()):
-        if _remove(require(place)):
-            return None
-    raise os_errors.again(place.path)
-
-
-def rename(source, target):
-    """Переименование черновика, включая замену другого черновика, одной операцией ленты."""
-    activity = writable(source)
-    if writable(target) != activity:
-        raise os_errors.cross_device(source.path, target.path)
-    chunk_identifier(target.name, target.path)
-    ctx = state.CTX
-    for _attempt in range(retries()):
-        try:
-            generation = ctx.kernel_get_feed_generation_atomic(activity)
-            messages = _messages(activity, source.path)
-            by_name = {found.name: found for found in visible_files(source, activity, messages)}
-            found = by_name.get(source.name)
-            if found is None:
-                raise os_errors.not_found(source.path)
-            if source.name == target.name:
-                return None
-            existing = by_name.get(target.name)
-            _stem, extension = _split_name(target.name, target.path)
-            chunk = ctx.kernel_copy_chunk_atomic(found.chunk, extension=extension)
-            renamed = Message((chunk,), author=activity)
-            renamed.meta.set_many(AREA_GLOBAL, [(DRAFT_KEY, target.name), (NO_FORWARD_KEY, True)])
-            indexes = [i for i, item in enumerate(messages)
-                       if item is found.message or (existing is not None and item is existing.message)]
-            span = messages[indexes[0]:indexes[-1] + 1]
-            new_messages = tuple(renamed if item is found.message else item.id for item in span
-                                 if existing is None or item is not existing.message)
-            if ctx.kernel_cas_replace_feed_range_atomic(generation, activity, span[0].id, span[-1].id, new_messages):
-                return None
-        except ActivityNotFoundError:
-            raise os_errors.not_found(source.path) from None
-    raise os_errors.again(source.path)
-
-
-def mkdir(place, parents=True):
-    if not root_available(place):
-        activity_of(place)
-    if place.name is not None:
-        raise os_errors.not_permitted(place.path)
-    if not parents:
-        raise os_errors.exists(place.path)
-    return None
-
-
-def rmdir(place):
-    if not root_available(place):
-        activity = activity_of(place)
-        if place.name is not None:
-            found = find(place, activity)
-            raise (os_errors.not_dir(place.path) if found is not None else os_errors.not_found(place.path))
-    raise os_errors.busy(place.path)

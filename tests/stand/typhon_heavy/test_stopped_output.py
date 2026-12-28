@@ -90,7 +90,7 @@ class StoppedOutputTest(RecognizerStandCase):
         script = (f'names = [attachment_filenames[{a!r}], attachment_filenames[{b!r}]]\n'
                   'with open(feed_attachments_dir + "/" + names[0], "rb") as f:\n'
                   '    names.append(f.read().decode())\n'
-                  'with open(output_dir + "/" + names[1], "rb") as f:\n'
+                  'with open(feed_attachments_dir + "/" + names[1], "rb") as f:\n'
                   '    names.append(f.read().decode())\n'
                   '"\\n".join(names)')
         # A direct kernel call also accepts objects which have no previous message in the caller's lineage.
@@ -204,7 +204,7 @@ class StoppedOutputTest(RecognizerStandCase):
 
     async def test_projected_variable_names_are_reserved(self):
         runner = importlib.import_module('modules.typhon_heavy.tools.run_python')
-        for name in ('feed_attachments_dir', 'attachment_filenames', 'output_dir'):
+        for name in ('feed_attachments_dir', 'attachment_filenames', 'publish_result'):
             slot = await self.launch_script('print("unexpected")', inputs=f'{name}: unusable')
             answer = await self.answer(slot)
             self.assertIn(name, self.text_of(answer))
@@ -281,24 +281,24 @@ class StoppedOutputTest(RecognizerStandCase):
         files = [c for c in other.chunks if not isinstance(c, TextChunk)]
         self.assertEqual([bytes(await c.read_all_async()) for c in files], [b'new'])
 
-    async def test_private_draft_and_published_snapshot_are_independent(self):
+    async def test_memory_result_and_legacy_draft_are_independent(self):
         (self.workspace / 'on-disk.txt').write_text('visible on disk', encoding='utf8')
         self.heavy.SETTINGS.scripts.auto_working_dir = False
         self.heavy.SETTINGS.scripts.auto_system_fonts = False
-        script = '''import os
+        script = """import os
 assert not os.path.exists("on-disk.txt")
-name = feed_attachments_dir + "/temp/isolated.bin"
-with open(name, "wb") as stream:
-    stream.write(b"first")
-publish_result(file=name)
-with open(name, "wb") as stream:
-    stream.write(b"second")
-assert open(name, "rb").read() == b"second"
-print("draft ready")''' + LOOP
+assert not os.path.exists(feed_attachments_dir + "/temp")
+publish_result(b"first", id_tail="isolated")
+print("draft ready")""" + LOOP
         slot = await self.launch_script(script)
         await self.wait_print(slot, 'draft ready')
         directory = '/mnt/attachments_in_feed_as_files/' + slot.author.value
         path = directory + '/temp/isolated.bin'
+        with as_module('tester'):
+            old = self.acts.kernel_create_binary_chunk_from_bytes_atomic(b'old')
+            draft = Message((old,))
+            draft.meta.set_many(AREA_GLOBAL, [('files.draft', 'isolated.bin'), ('no_forward', True)])
+            self.acts.kernel_add_message_atomic(slot.author, draft)
         with as_module('tester'):
             ordinary = self.acts.kernel_create_binary_chunk_from_bytes_atomic(b'ordinary', extension='bin', id_tail='share')
             self.acts.kernel_add_message_atomic(slot.author, Message((ordinary,)))
@@ -420,12 +420,12 @@ assert open("{directory}/share.bin", "rb").read() == b"ordinary"
         self.assertTrue((self.workspace / 'inflight-moved.txt').is_file())
 
     async def test_published_file_travels_with_stop_group(self):
-        slot = await self.launch_script('with open(output_dir + "/kept.txt", "w") as f:\n    f.write("kept contents")\n'
+        slot = await self.launch_script('publish_result(b"kept contents", id_tail="kept", extension="txt")\n'
                                         'print("published file")' + LOOP)
         await self.wait_print(slot, 'published file')
         answer = await self.cancel(slot)
-        self.assertEqual(self.output(answer), ['published file'])
-        self.assertIn('Before retrying', self.text_of(answer))
+        self.assertEqual(self.output(answer), [])  # после явной публикации локальный print не пересылается
+        self.assertNotIn('Before retrying', self.text_of(answer))
         file = next(chunk for chunk in answer.chunks if chunk.visible_name == 'kept.txt')
         self.assertEqual(await file.read_all_async(), b'kept contents')
         self.assertTrue(self.meta_of(answer).get('import'))

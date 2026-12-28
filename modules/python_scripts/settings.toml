@@ -62,7 +62,7 @@ sfs_max_operation_bytes = -1
 #@ default = 16
 max_attachments = 16
 #@ title = { ru = "Потолок вывода в ответе тула, символов", en = "Output ceiling in a tool answer, characters" }
-#@ help = { ru = "Сколько напечатанного скриптом повторяется в финальном сообщении; полный вывод остаётся в ленте тула.", en = "How much of the script's printed output is repeated in the final message; the full output stays in the tool feed." }
+#@ help = { ru = "Сколько напечатанного скриптом повторяется в финальном сообщении. Полный вывод остаётся в ленте тула. Для publish_result действует отдельный бюджет такой же длины. Текст сверх него передаётся вложением .txt.", en = "How much printed output is repeated in the final message. Full output stays in the tool feed. publish_result has a separate text budget of the same size. Excess text is sent as .txt attachments." }
 #@ default = 20000
 max_console_chars = 20000
 #@ title = { ru = "Таймаут тула по умолчанию, секунд", en = "Default tool timeout, seconds" }

@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 [[line]]
-ru = "Вложения сообщений агент видит как обычные файлы — по адресу /mnt/attachments_in_feed_as_files/<id>"
-en = "The agent sees message attachments as ordinary files — at /mnt/attachments_in_feed_as_files/<id>"
+ru = "Вложения сообщений доступны только для чтения по адресу /mnt/attachments_in_feed_as_files/<id>"
+en = "Message attachments are read-only at /mnt/attachments_in_feed_as_files/<id>"
 
 [[line]]
-ru = "Опубликованный файл вернётся вызвавшему"
-en = "Published files go back to the caller"
+ru = "Скрипт может вернуть вложение через publish_result"
+en = "Scripts can send attachments with publish_result"
 
 [[line]]
 ru = "Промахнулся с именем файла — тул попадёт в похожий и скажет, куда попал"

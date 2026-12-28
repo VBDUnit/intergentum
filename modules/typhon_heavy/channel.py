@@ -157,20 +157,7 @@ async def _readlink(path):
     return await fonts.in_thread(_link_target, path)
 
 
-async def _publish_begin(path):
-    return (await _act(act_names.FS_BINARY_STREAM_WRITE_BEGIN_ACT_NAME).run_async(path, False)).value
-
-
-async def _publish_next(talon, data):
-    await _act(act_names.FS_BINARY_STREAM_WRITE_NEXT_ACT_NAME).run_async(talon, data)
-
-
-async def _publish_finish(talon):
-    await _act(act_names.FS_BINARY_STREAM_WRITE_FINISH_ACT_NAME).run_async(talon)
-
-
-OPERATIONS = {'publish_begin': _publish_begin, 'publish_next': _publish_next,
-              'publish_finish': _publish_finish, 'config': _config, 'stat': _stat, 'lstat': _lstat, 'list': _list, 'read': _read, 'write': _write,
+OPERATIONS = {'config': _config, 'stat': _stat, 'lstat': _lstat, 'list': _list, 'read': _read, 'write': _write,
               'append': _append, 'mkdir': _mkdir, 'rmdir': _rmdir, 'unlink': _unlink, 'rename': _rename,
               'readlink': _readlink}
 
@@ -213,10 +200,8 @@ def _font_readlink(path):
 FONT_READS = {'stat': _font_info, 'lstat': _font_info, 'list': _font_list, 'read': _font_read,
               'readlink': _font_readlink}
 #: Операции записи и их пути (номера аргументов): путь в папке шрифтов — отказ.
-WRITES = {'publish_begin': (0,), 'write': (0,), 'append': (0,), 'mkdir': (0,), 'rmdir': (0,), 'unlink': (0,), 'rename': (0, 1)}
+WRITES = {'write': (0,), 'append': (0,), 'mkdir': (0,), 'rmdir': (0,), 'unlink': (0,), 'rename': (0, 1)}
 
-#: Запись в ленту становится видимой на publish_finish. Начало и порции потока идут во временное хранилище Files.
-MUTATIONS = frozenset(('write', 'append', 'mkdir', 'rmdir', 'unlink', 'rename', 'publish_finish'))
 #: Отказы проверки пути, доступа и предусловий операции. Остальные ошибки ввода-вывода могут прийти после изменения.
 BEFORE_MUTATION = frozenset((errno.ENOENT, errno.ENOTDIR, errno.EISDIR, errno.EEXIST, errno.ENOTEMPTY, errno.EACCES,
                              errno.EPERM, errno.EROFS, errno.ENAMETOOLONG, errno.EXDEV))
@@ -235,7 +220,7 @@ async def _perform(operation, args, effects):
         if index < len(args) and fonts.covers(args[index]):
             state.FONTS.refuse_write(args[index])
     perform = OPERATIONS[operation]
-    if effects is None or operation not in MUTATIONS:
+    if effects is None or operation not in WRITES:
         return await perform(*args)
     try:
         value = await perform(*args)

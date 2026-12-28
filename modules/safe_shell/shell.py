@@ -19,7 +19,7 @@
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.notifications import SEVERITY_WARNING
 from kernel.tools import NotInToolBodyError
-from kernel.modules import FUNCTION_ASYNC
+from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC
 from modules.safe_shell import catalog, state
 from modules.safe_shell.lib.path_access import BASE_KEY
 from modules.safe_shell.lib.path_access.tree import DeclarationError, declarations, effective_rules, outside_projection, path_key, spell_absolute
@@ -110,6 +110,9 @@ def feed_directories():
     ctx = state.CTX
     if not ctx.kernel_module_exists_atomic('files'):
         return ()
+    if not any(fn.name == 'feed_directories' and fn.function_class == FUNCTION_ATOMIC
+               for fn in ctx.kernel_get_module_public_functions_atomic('files')):
+        return ()
     return ctx.kernel_call_module_function_atomic('files', 'feed_directories')
 
 
@@ -134,8 +137,8 @@ def rules_for(paths_text, directories=None):
         directories = feed_directories()
     mounts = []
     if len(directories) > 1:
-        root, output_dir, *_ = directories
-        mounts = [(root, 'ro'), (output_dir, 'rw')]
+        root = directories[0]
+        mounts = [(root, 'ro')]
         declared = outside_projection(declared, root, fold=style.windows)
     rules = effective_rules(declared, mounts + font_rule(declared, style), fold=style.windows)
     if not rules:
@@ -147,7 +150,7 @@ def rules_for(paths_text, directories=None):
         raise PathsError() from None
     place = normalize(base_dir, '/', style) if base_dir else None
     if place is None or built.набор.resolve(place) in CLOSED:
-        place = directories[1] + '/temp' if mounts else '/'
+        place = directories[1] if mounts else '/'
     return rules, place
 
 
@@ -194,13 +197,13 @@ def open_host():
     return host
 
 
-async def run_line(line, allowed, rules, place, output_dir=None, *, output=None):
+async def run_line(line, allowed, rules, place, feed_attachments_dir=None, *, output=None):
     """Исполнить строку на хосте модуля с правилами этого прогона → `RunOutcome` библиотеки; смерть процесса —
     `WorkerDied` вызывающему."""
     host = state.HOST
     try:
-        variables = {'OUTPUT_DIR': output_dir} if output_dir else None
+        variables = {'FEED_ATTACHMENTS_DIR': feed_attachments_dir} if feed_attachments_dir else None
         return await host.run(line, allowed, variables=variables, location=place, rules=rules, base=place,
-                              allow_closed_base=output_dir is None, output=output)
+                              allow_closed_base=feed_attachments_dir is None, output=output)
     finally:
         report_faults(host)

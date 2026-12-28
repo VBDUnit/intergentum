@@ -19,15 +19,6 @@ class WorkingDirSettings:
 
 
 @dataclasses.dataclass
-class FeedProjectionSettings:
-    default_group: str = 'Результаты'
-
-    def __post_init__(self):
-        if not self.default_group:
-            raise ValueError('[feed_projection].default_group must not be empty')
-
-
-@dataclasses.dataclass
 class SafetySettings:
     deny_dot_write: bool = True
 
@@ -59,19 +50,14 @@ class CanonizeSettings:
 class FeedIoSettings:
     # Окно чтения тела вложения: тело гиганта читается диапазонами, в ОЗУ целиком не поднимается (арх §12).
     window_bytes: int = 1048576
-    # Правка вложения (дописать, заменить диапазон) собирает новое тело в памяти — потолок этого тела.
+    # Прежнее имя настройки сохранено. Ограничивает размер тела при поиске сигнатуры в памяти.
     max_edit_bytes: int = 268435456
-    # Повторы правки файла лентовой точки, когда ту же ленту правят параллельно («сравнить и заменить» не сошлось):
-    # каждый провал значит, что чужая правка прошла, — это не ожидание; исчерпан — «Resource temporarily unavailable».
-    conflict_retries: int = 64
 
     def __post_init__(self):
         if not 4096 <= self.window_bytes <= 1 << 30:
             raise ValueError(f'[feed_io].window_bytes must be from 4096 to 1 GiB, got {self.window_bytes}')
         if self.max_edit_bytes < self.window_bytes:
             raise ValueError('[feed_io].max_edit_bytes must not be below window_bytes')
-        if not 1 <= self.conflict_retries <= 10000:
-            raise ValueError(f'[feed_io].conflict_retries must be from 1 to 10000, got {self.conflict_retries}')
 
 
 #: Алгоритмы хеша `calculate_file_hash` (арх §7): имена `hashlib` плюс `crc32` (`zlib`).
@@ -260,7 +246,6 @@ class SnapshotTreeSettings:
 @dataclasses.dataclass
 class FilesSettings:
     working_dir: WorkingDirSettings = dataclasses.field(default_factory=WorkingDirSettings)
-    feed_projection: FeedProjectionSettings = dataclasses.field(default_factory=FeedProjectionSettings)
     safety: SafetySettings = dataclasses.field(default_factory=SafetySettings)
     write: WriteSettings = dataclasses.field(default_factory=WriteSettings)
     real_fs: RealFsSettings = dataclasses.field(default_factory=RealFsSettings)

@@ -64,7 +64,7 @@ size and copy while the source is open. Close both images after checking and sav
 
 ~~~yaml
 tool: write_file
-path: temp/rgb_check.py
+path: temp/agent_example/rgb_check.py
 text: |
   from PIL import Image
 
@@ -86,6 +86,6 @@ text: |
 
 ~~~yaml
 tool: run_python_file
-path: temp/rgb_check.py
+path: temp/agent_example/rgb_check.py
 packages: Pillow
 ~~~

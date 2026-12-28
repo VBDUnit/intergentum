@@ -15,7 +15,7 @@ For a single audio cut, save a Pydub script, slice the segment in milliseconds a
 
 If you lack script editing tools, load `files` first. Write your script once with `write_file` in the temporary folder your role permits. Run its path with `run_python_file`. Set `packages` to the facade the edit uses (Pydub for the cut above) and supply the input and output paths it needs. After an error or feedback on the output, inspect the relevant lines with `read_file_lines`, patch the same .py with `apply_diff` and rerun it on the input for that edit.
 
-Keep the .py source in `temp/`. Preview a live object with `print(obj)` in the tool feed.
+Keep the .py source in your own permitted `temp/<job>/` under the working folder. Preview a live object with `print(obj)` in the tool feed.
 In PyAV use `publish_result(frame)` for the current video frame as PNG or audio frame as WAV.
 This leaves the decoder in place. In OpenCV pass a pixel array for PNG or an `imencode` buffer
 for the exact encoded file. In Pydub use `publish_result(clip)` for WAV. For MP3 export explicitly,
@@ -2296,7 +2296,7 @@ its path with read access. Keep spaces in the file name.
 
 ~~~yaml
 tool: write_file
-path: temp/read_frame.py
+path: temp/agent_example/read_frame.py
 text: |
   import cv2
 
@@ -2316,7 +2316,7 @@ text: |
 
 ~~~yaml
 tool: run_python_file
-path: temp/read_frame.py
+path: temp/agent_example/read_frame.py
 packages: OpenCV
 paths: media/clip 1.mp4 r
 inputs: |-
@@ -2327,7 +2327,7 @@ For a clip from the feed, run the same script with the full clip ID in `attachme
 
 ~~~yaml
 tool: run_python_file
-path: temp/read_frame.py
+path: temp/agent_example/read_frame.py
 packages: OpenCV
 attachments: <video attachment ID>
 ~~~

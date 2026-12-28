@@ -96,7 +96,8 @@ modules/<модуль>/.skills/<имя>/
 
 В файловом скилле указывай абсолютный путь к вложениям `/mnt/attachments_in_feed_as_files/<твой id>`.
 ID сообщается модели в системном тексте. Для TyphonHeavy используй выданный раннером `feed_attachments_dir`, полные ID в `attachments` и
-словарь `attachment_filenames` для имён входов. В SafeShell — `$OUTPUT_DIR`, у python_scripts — `output_dir` и `sfs`. Права на чтение файлов и запись назначай отдельно.
+словарь `attachment_filenames` для имён входов. В SafeShell — `$FEED_ATTACHMENTS_DIR`, у python_scripts — `feed_attachments_dir` и `sfs`.
+Лента через файловый путь доступна только для чтения. В TyphonHeavy показывай `publish_result(image)` для поддерживаемого объекта, в обоих Python — `publish_result(data, id_tail="Отчёт", extension="pdf")` для готовых байтов. Вариант `file=` оставь для существующего файла или его точной версии. Временные файлы — в своей разрешённой подпапке `temp/<задача>/` рабочей папки. Напомни убрать только своё, если разрешено. Права на чтение файлов и запись назначай отдельно.
 
 ## 5. Блок `tool-grants`
 

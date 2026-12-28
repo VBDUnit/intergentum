@@ -6,7 +6,7 @@ Start with a small export and a labeled strip of key poses and times. Keep size,
 
 ## Revise a frame in memory
 
-Save this as `temp/animation.py` where your role permits it. Use `run_python_file` with `packages: Pillow`. This example holds each color for 400 ms. The tool preview shows the original pair. Only the revised pair goes to the caller.
+Save this as `temp/agent_example/animation.py` where your role permits it. Use `run_python_file` with `packages: Pillow`. This example holds each color for 400 ms. The tool preview shows the original pair. Only the revised pair goes to the caller.
 
 ~~~python
 from PIL import Image, ImageSequence, ImageDraw

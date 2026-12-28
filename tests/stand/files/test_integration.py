@@ -12,7 +12,7 @@ import unittest
 from tests._support import world
 from tests.base import ROOT, FmaosTestCase
 
-#: Потолок дочернего прогона, секунды: сценарий — около 3 с; запас — на сборку каталогов пакетов на медленной машине.
+#: Потолок дочернего прогона, секунды: несколько запусков интерпретатора и сборка каталогов пакетов на медленной машине.
 CHILD_DEADLINE = 100
 
 
@@ -21,7 +21,7 @@ class ExecutorsIntegration(FmaosTestCase):
         done = world.run_process([sys.executable, '-m', 'unittest', 'tests.stand.files.integration_scenario'],
                                  cwd=ROOT, capture_output=True, text=True, timeout=CHILD_DEADLINE)
         self.assertEqual(done.returncode, 0, done.stderr[-4000:])
-        self.assertIn('Ran 6 tests', done.stderr)
+        self.assertIn('Ran 11 tests', done.stderr)
 
 
 if __name__ == '__main__':

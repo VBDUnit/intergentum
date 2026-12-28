@@ -253,7 +253,7 @@ async def mount_virtual_disk(image_path, name, encryption_key=None):
         existing = vdisks.by_name(name)
         if existing is not None and existing.owner == owner:
             return texts.text('vdisk_mounted', name=existing.name, size=vdisks.human_size(existing.size))
-    source = (await pathing.locate_async(image_path, pathing.EXISTING)).path
+    source = (await pathing.locate_async(image_path, pathing.READ)).path
     data = await vdisk_images.read(source)
     try:
         volume = await vdisk_images.mount(data, name, sort=vdisks.PRIVATE, owner=owner, key=encryption_key)

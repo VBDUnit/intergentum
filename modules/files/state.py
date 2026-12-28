@@ -49,9 +49,6 @@ TREE_JOBS = None
 #: Предупреждения об описаниях папок, уже сказанные: `(путь, причина)` — раз на папку и причину.
 TREE_WARNED = None
 TREE_RUNNING = None
-#: Открытые потоки записи лентовых точек (`feed_stream`): меченый талон → `feed_stream.Stream`; номер следующего.
-FEED_STREAMS = None
-FEED_STREAM_NUMBERS = None
 #: Подписки модуля на события и обработчики запросов между мирами (снимает сам модуль в `unload`).
 SUBSCRIPTIONS = ()
 REQUEST_HANDLERS = ()
@@ -90,12 +87,10 @@ def reset():
     global CTX, SETTINGS, PLATFORM, SHADOWED, ACTS, ASSERTIONS, EFFECTORS, PUBLIC_FUNCTIONS, TOOLS, \
         TOOL_BODIES, TOOL_CONTRACTS, FILE_LOCKS, VDISKS, VDISK_HOLDERS, VDISK_DYING, VDISK_DUMPS, VDISK_RESTORE, \
         VDISK_SALT, VDISK_WATCHES, SUBSCRIPTIONS, REQUEST_HANDLERS, TREE, TREE_ROOTS, TREE_JOBS, TREE_RUNNING, \
-        TREE_WARNED, FEED_STREAMS, FEED_STREAM_NUMBERS, WORKSPACE_SEED, FEED_NAMES, FEED_NAMES_LOCK
+        TREE_WARNED, WORKSPACE_SEED, FEED_NAMES, FEED_NAMES_LOCK
     CTX = None
     FEED_NAMES = weakref.WeakKeyDictionary()
     FEED_NAMES_LOCK = Lock('files.feed_names')
-    FEED_STREAMS = ReadWriteDict('files.feed_streams')
-    FEED_STREAM_NUMBERS = Atomic(0)
     TREE = None
     TREE_ROOTS = ReadWriteDict('files.tree_roots')
     TREE_JOBS = AsyncLock('files.tree_jobs')

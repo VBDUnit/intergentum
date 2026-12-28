@@ -12,7 +12,7 @@ Keep the source and decide what the viewer should see at the delivery size.
 
 ## Tools you get and their limits
 
-Write your script once with `write_file` in the temporary folder your role permits (for example, `temp/frames.py`). Run its path with `run_python_file`, `packages: Pillow`, and the inputs, attachments and paths it needs. After an error or feedback on the output, inspect the relevant lines with `read_file_lines`, patch the same .py with `apply_diff` and rerun it on the input for that edit.
+Write your script once with `write_file` in the temporary folder your role permits (for example, `temp/agent_example/frames.py`). Run its path with `run_python_file`, `packages: Pillow`, and the inputs, attachments and paths it needs. After an error or feedback on the output, inspect the relevant lines with `read_file_lines`, patch the same .py with `apply_diff` and rerun it on the input for that edit.
 
 - `describe_package` — documentation for the same packages allowed in `run_python_file.packages`. Before using a
   package, request its overview, then the relevant named `section` for full API details.
@@ -2116,7 +2116,7 @@ Load `files`. For example, to crop an edge, save and run this script with the or
 
 ~~~yaml
 tool: write_file
-path: temp/crop.py
+path: temp/agent_example/crop.py
 text: |
   from PIL import Image
   with Image.open(attachments[0]["path"]) as source:
@@ -2128,7 +2128,7 @@ text: |
 
 ~~~yaml
 tool: run_python_file
-path: temp/crop.py
+path: temp/agent_example/crop.py
 packages: Pillow
 attachments: <source attachment ID>
 ~~~

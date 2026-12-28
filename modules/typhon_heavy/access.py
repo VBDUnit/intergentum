@@ -171,11 +171,11 @@ def rules_for(paths_text, directories=None):
     declared = _declared(paths_text, base_dir, fold)
     mounts = []
     if len(directories) > 1:
-        root, output_dir, *_ = directories
-        mounts = [(root, 'ro'), (output_dir, 'rw')]
+        root = directories[0]
+        mounts = [(root, 'ro')]
         declared = outside_projection(declared, root, fold=fold)
     rules = effective_rules(declared, mounts + font_rule(declared, fold), fold=fold)
     if len(rules) > MAX_EFFECTIVE_RULES:
         raise PathsError()
-    base = base_dir or (directories[1] + '/temp' if mounts else ROOT)
+    base = base_dir or (directories[1] if mounts else ROOT)
     return [list(rule) for rule in rules] or [[ROOT, "hide_and_deny"]], base

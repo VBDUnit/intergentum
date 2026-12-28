@@ -16,6 +16,7 @@
 Два правила на один путь отвергаются здесь — отказ приходит агенту сразу; прочую согласованность (недостижимые
 правила) проверяет слой правил библиотеки в воркере. Пустой набор законен: файловой системы у скрипта нет вовсе."""
 from kernel.acts import names as act_names
+from kernel.modules import FUNCTION_ATOMIC
 from modules.python_scripts import state
 from modules.python_scripts.lib import fontgate
 from modules.python_scripts.schema import SYSTEM_FONTS
@@ -47,6 +48,9 @@ def working_dir():
 def feed_directories():
     ctx = state.CTX
     if not ctx.kernel_module_exists_atomic(FILES_MODULE):
+        return ()
+    if not any(fn.name == 'feed_directories' and fn.function_class == FUNCTION_ATOMIC
+               for fn in ctx.kernel_get_module_public_functions_atomic(FILES_MODULE)):
         return ()
     return ctx.kernel_call_module_function_atomic(FILES_MODULE, 'feed_directories')
 
@@ -107,8 +111,8 @@ def rules_for(paths_text, directories=None):
     declared = _declared(paths_text, base_dir)
     mounts = []
     if len(directories) > 1:
-        root, output_dir, *_ = directories
-        mounts = [(root, 'ro'), (output_dir, 'rw')]
+        root = directories[0]
+        mounts = [(root, 'ro')]
         for path, _mode in declared:
             if path == root or path.startswith(root + '/'):
                 raise PathsError(reason=path)
@@ -118,5 +122,5 @@ def rules_for(paths_text, directories=None):
         if path in seen:
             raise PathsError(reason=path)
         seen.add(path)
-    base = base_dir or (directories[1] + '/temp' if mounts else ROOT)
+    base = base_dir or (directories[1] if mounts else ROOT)
     return ([list(rule) for rule in rules] or None), base

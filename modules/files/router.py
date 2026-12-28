@@ -14,17 +14,17 @@
 создать (запись, дописывание, потоковая запись, путь назначения переноса; настройка `[write].create_parents`), либо
 `None` (`parents_of`; ТЗ `TZ_files_one_door.md` §3). Решает обёртка, создаёт тело — папка это внешний мир.
 
-Для вызывающего всё это — один неделимый акт. Путь, который не разобрать (относительный, не строка, «опасный» для
-очистки), идёт оригиналу как есть — ядро ответит само. Акты без путей (по талону сессии или потока, перечень носителей)
-идут оригиналу без разбора, кроме шагов по меченым талонам модуля (потоки записи лентовых точек — `feed_stream`, обход
-и наблюдение томов — `vdisk_watch`). Потоковая запись на лентовой точке — `feed_stream`; сессии и потоковое чтение на
-точке и потоки на томе — пока «Operation not supported» (заход 1)."""
+Для вызывающего всё это — один неделимый акт. Путь, который не разобрать, вне проекции идёт оригиналу
+как есть — ядро ответит само. Акты без путей (по талону сессии или потока, перечень носителей)
+идут оригиналу, кроме наблюдения и обхода томов и старых талонов записи в ленту. Сессии и потоковое чтение
+на лентовой точке не поддерживаются. Изменения отклоняются ещё при выборе ветки, до подготовки родителей."""
 import dataclasses
+import posixpath
 
 from kernel.acts import names as act_names
 from kernel.acts.errors import ActRefusedTypeError
 from kernel.render import RULES_PARAMETERS
-from modules.files import feed, feed_stream, os_errors, state, vdisk_address, vdisk_watch, vdisks
+from modules.files import feed, os_errors, state, vdisk_address, vdisk_watch, vdisks
 
 READ = 'read'
 WRITE = 'write'
@@ -95,7 +95,8 @@ PASS_THROUGH = frozenset((
     act_names.FS_BINARY_STREAM_READ_NEXT_ACT_NAME, act_names.FS_BINARY_STREAM_READ_FINISH_ACT_NAME,
     act_names.FS_BINARY_STREAM_WRITE_NEXT_ACT_NAME, act_names.FS_BINARY_STREAM_WRITE_FINISH_ACT_NAME,
 ))
-#: Шаги потока записи по талону: меченый талон лентовой точки (`feed_stream`) — в обёртке, прочий — оригиналу ядра.
+#: Оставшиеся у старых клиентов талоны не могут попасть к потокам ядра.
+LEGACY_FEED_STREAM = '\0feedstream\0'
 FEED_STREAM_STEPS = frozenset((act_names.FS_BINARY_STREAM_WRITE_NEXT_ACT_NAME,
                                act_names.FS_BINARY_STREAM_WRITE_FINISH_ACT_NAME))
 #: Только асинхронные тройки потоков — двойников `_async` у них нет (041_builtin «Классы синхронности»).
@@ -175,8 +176,13 @@ def target_of(path):
         place = feed.place_of(clean, path)
         if place is not None:
             return Target(rendered, clean, place)
-    if isinstance(rendered, str) and feed.is_projection_path(rendered.replace('\\', '/')):
-        return Target(rendered, clean, feed.Place(rendered, invalid=True))
+    if isinstance(rendered, str):
+        raw = rendered.replace('\\', '/')
+        # Некорректный компонент не даёт ядру очистить путь целиком. Разбираем текст только
+        # для отказа: такой адрес не превращается ни в допустимое вложение, ни в файл ОС.
+        if feed.is_projection_path(raw) or (clean is None and raw.startswith('/') and
+                                            feed.is_projection_path(posixpath.normpath('/' + raw.lstrip('/')))):
+            return Target(rendered, clean, feed.Place(rendered, invalid=True))
     hit = vdisks.locate(rendered if clean is None else clean)
     if hit is not None:
         return Target(rendered, clean, volume=hit[0], inner=hit[1])
@@ -235,29 +241,19 @@ def _arg(args, index, default):
     return args[index] if len(args) > index else default
 
 
-def _feed_common(operation, targets, args, raise_external_touched):
+def _feed_common(operation, targets, raise_external_touched):
     """Операции точки без чтения тела — одинаковые у синхронного акта и двойника. → (готово, значение)."""
     place = targets[0].place
-    if operation == WRITE:
-        return True, feed.write(place, check_data(_arg(args, 1, b'')), bool(_arg(args, 2, True)))
     if operation == INFO:
         return True, feed.info(place)
     if operation == LINK_INFO:
         return True, feed.link_info(place)
     if operation == EXISTS:
         return True, feed.exists(place)
-    if operation == DELETE:
-        return True, feed.delete(place)
     if operation in (UNSUPPORTED, TREE_BEGIN, WATCH_BEGIN):
         raise os_errors.not_supported(place.path)
-    if operation == STREAM_WRITE:
-        return True, feed_stream.begin(place, bool(_arg(args, 1, True)))
     if operation == DIR_LIST:
         return True, feed.entries(place, raise_external_touched)
-    if operation == DIR_CREATE:
-        return True, feed.mkdir(place, bool(_arg(args, 1, True)))
-    if operation == DIR_DELETE:
-        return True, feed.rmdir(place)
     return False, None
 
 
@@ -267,23 +263,10 @@ def _touched(found, raise_external_touched):
 
 
 def feed_sync(operation, targets, args, raise_external_touched):
-    done, value = _feed_common(operation, targets, args, raise_external_touched)
+    done, value = _feed_common(operation, targets, raise_external_touched)
     if done:
         return value
-    if operation == RENAME:
-        return feed.rename(*(target.place for target in targets))
     place = targets[0].place
-    if operation == APPEND:
-        activity = feed.writable(place)
-        data = check_data(_arg(args, 1, b''))
-        for _attempt in range(feed.retries()):
-            found = feed.find(place, activity)
-            if found is None:
-                return feed.write(place, data, True)
-            feed.check_edit_size(found, place.path, len(data))
-            if feed.replace_body(place, found, feed.read_sync(found, place.path) + data):
-                return len(data)
-        raise os_errors.again(place.path)
     found = feed.require(place)
     _touched(found, raise_external_touched)
     if operation == READ:
@@ -292,20 +275,13 @@ def feed_sync(operation, targets, args, raise_external_touched):
         return feed.read_sync(found, place.path, _arg(args, 1, 0), _arg(args, 2, DEFAULT_WINDOW_LENGTH))
     if operation == BINARY_PROBE:
         return feed.read_sync(found, place.path, 0, _arg(args, 1, DEFAULT_PROBE_COUNT))
-    if operation == BINARY_PATCH:
-        feed.writable(place)
-        for _attempt in range(feed.retries()):
-            if _patch(place, found, _arg(args, 1, 0), check_data(_arg(args, 2, b'')), feed.read_sync(found, place.path)):
-                return len(check_data(_arg(args, 2, b'')))
-            found = feed.require(place)
-        raise os_errors.again(place.path)
     if operation == BINARY_HASH:
         digest = feed.new_hash(_arg(args, 1, DEFAULT_HASH), place.path)
         for offset, size in feed.windows(found):
             digest.update(feed.read_sync(found, place.path, offset, size))
         return digest.hexdigest()
     if operation == BINARY_SCAN:
-        feed.check_edit_size(found, place.path)
+        feed.check_scan_size(found, place.path)
         return _scan(args, feed.read_sync(found, place.path), place.path)
     if operation == BINARY_FILLED:
         value = _byte_value(args, place.path)
@@ -314,23 +290,10 @@ def feed_sync(operation, targets, args, raise_external_touched):
 
 
 async def feed_async(operation, targets, args, raise_external_touched):
-    done, value = _feed_common(operation, targets, args, raise_external_touched)
+    done, value = _feed_common(operation, targets, raise_external_touched)
     if done:
         return value
-    if operation == RENAME:
-        return feed.rename(*(target.place for target in targets))
     place = targets[0].place
-    if operation == APPEND:
-        activity = feed.writable(place)
-        data = check_data(_arg(args, 1, b''))
-        for _attempt in range(feed.retries()):
-            found = feed.find(place, activity)
-            if found is None:
-                return feed.write(place, data, True)
-            feed.check_edit_size(found, place.path, len(data))
-            if feed.replace_body(place, found, await feed.read_async(found, place.path) + data):
-                return len(data)
-        raise os_errors.again(place.path)
     found = feed.require(place)
     _touched(found, raise_external_touched)
     if operation == READ:
@@ -339,21 +302,13 @@ async def feed_async(operation, targets, args, raise_external_touched):
         return await feed.read_async(found, place.path, _arg(args, 1, 0), _arg(args, 2, DEFAULT_WINDOW_LENGTH))
     if operation == BINARY_PROBE:
         return await feed.read_async(found, place.path, 0, _arg(args, 1, DEFAULT_PROBE_COUNT))
-    if operation == BINARY_PATCH:
-        feed.writable(place)
-        for _attempt in range(feed.retries()):
-            if _patch(place, found, _arg(args, 1, 0), check_data(_arg(args, 2, b'')),
-                      await feed.read_async(found, place.path)):
-                return len(check_data(_arg(args, 2, b'')))
-            found = feed.require(place)
-        raise os_errors.again(place.path)
     if operation == BINARY_HASH:
         digest = feed.new_hash(_arg(args, 1, DEFAULT_HASH), place.path)
         for offset, size in feed.windows(found):
             digest.update(await feed.read_async(found, place.path, offset, size))
         return digest.hexdigest()
     if operation == BINARY_SCAN:
-        feed.check_edit_size(found, place.path)
+        feed.check_scan_size(found, place.path)
         return _scan(args, await feed.read_async(found, place.path), place.path)
     if operation == BINARY_FILLED:
         value = _byte_value(args, place.path)
@@ -362,20 +317,6 @@ async def feed_async(operation, targets, args, raise_external_touched):
                 return False
         return True
     raise os_errors.not_supported(place.path)
-
-
-def _patch(place, found, offset, data, old):
-    """Замена диапазона: как `r+b` + `seek` + `write` — дальше конца файл дополняется нулями. → удалось ли (файл
-    под нами не поменяли)."""
-    if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
-        raise os_errors.invalid(place.path)
-    if offset + len(data) > state.SETTINGS.feed_io.max_edit_bytes:
-        raise os_errors.too_large(place.path)
-    body = bytearray(old)
-    if offset > len(body):
-        body.extend(bytes(offset - len(body)))
-    body[offset:offset + len(data)] = data
-    return feed.replace_body(place, found, bytes(body))
 
 
 def _scan(args, data, path):
@@ -419,8 +360,14 @@ def parents_of(spec, args, targets):
     return position
 
 
+def check_write_target(target):
+    """Единый отказ до любых побочных действий, включая составные записи и перенос между носителями."""
+    if target.place is not None:
+        raise os_errors.read_only(target.path)
+
+
 def _route(spec, args):
-    """Цели путей акта и решение: (ветка, цели, аргументы для тела). Ветки: `feed`, `real`, `mixed`."""
+    """Цели путей акта и решение: (ветка, цели, аргументы для тела). Ветки: `feed`, `parent`, `vdisk`, `real`, `mixed`."""
     targets = []
     new_args = list(args)
     for position in spec[1]:
@@ -429,7 +376,13 @@ def _route(spec, args):
         target = target_of(args[position])
         targets.append(target)
         new_args[position] = target.path
+    if _mutating(spec, args):
+        for target in targets:
+            check_write_target(target)
     feeds = [target for target in targets if target.place is not None]
+    if (state.VIRTUAL_ONLY.get() is not None or state.SETTINGS.real_fs.deny_real) and _parent_of_points(
+            spec[0], targets) is not None and targets[0].volume is None:
+        return 'parent', targets, tuple(new_args)
     volumes = [target for target in targets if target.volume is not None]
     if volumes:
         if len(volumes) != len(targets) or len({target.volume.mount for target in volumes}) != 1:
@@ -536,13 +489,6 @@ def _merge_parent(operation, parent, real_value, missing):
     return LinkInfo(LINK_KIND_DIR, 1)
 
 
-def _feed_stream_step(base, args):
-    """Шаг потока записи лентовой точки по меченому талону — целиком здесь, тело не зовётся (арх §12)."""
-    if base == act_names.FS_BINARY_STREAM_WRITE_NEXT_ACT_NAME:
-        return feed_stream.next_piece(args[0], check_data(_arg(args, 1, b'')))
-    return feed_stream.finish(args[0])
-
-
 def _gate_pass(base):
     """Акты по талону (сессия, поток) — к реальному носителю: под «только виртуальные» — отказ; перечень носителей
     отвечает всегда (виртуальные тома в нём появятся заходом 3)."""
@@ -590,8 +536,9 @@ def make_wrapper(name):
     if base in PASS_THROUGH:
         if asynchronous:
             async def passing_async(*args, call_body, raise_external_touched):
-                if base in FEED_STREAM_STEPS and args and feed_stream.is_marked(args[0]):
-                    return _feed_stream_step(base, args)
+                if (base in FEED_STREAM_STEPS and args and isinstance(args[0], str)
+                        and args[0].startswith(LEGACY_FEED_STREAM)):
+                    raise os_errors.bad_descriptor()
                 _gate_pass(base)
                 return await call_body(None, *args)
             return passing_async
@@ -606,6 +553,8 @@ def make_wrapper(name):
     if asynchronous:
         async def wrapper_async(*args, call_body, raise_external_touched):
             branch, targets, body_args = _route(spec, args)
+            if branch == 'parent':
+                return _merge_parent(operation, targets[0].clean, None, True)
             if branch == 'feed':
                 return await feed_async(operation, targets, args, raise_external_touched)
             if branch == 'mixed':
@@ -630,6 +579,8 @@ def make_wrapper(name):
 
     def wrapper(*args, call_body, raise_external_touched):
         branch, targets, body_args = _route(spec, args)
+        if branch == 'parent':
+            return _merge_parent(operation, targets[0].clean, None, True)
         if branch == 'feed':
             return feed_sync(operation, targets, args, raise_external_touched)
         if branch == 'mixed':

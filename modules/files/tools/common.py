@@ -48,9 +48,9 @@ VIRTUAL_NOTE = {
 }
 FEED_NOTE = {
     'ru': ' Доступные по твоим правам вложения своей ленты читай в /mnt/attachments_in_feed_as_files/<твой id>/. '
-          'Относительный путь отсчитывается от рабочей папки.',
+          'Вложения доступны только для чтения. Относительный путь отсчитывается от рабочей папки.',
     'en': ' If your rights allow it, read your feed attachments as files in /mnt/attachments_in_feed_as_files/<your id>/. '
-          'Relative paths start in the working folder.',
+          'The feed is read-only. Relative paths start in the working folder.',
 }
 
 

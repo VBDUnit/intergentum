@@ -1078,6 +1078,34 @@ class StockRightsTest(SnapshotsAsyncContractCase):
         self.assertTrue(self._received(self.root, attachment))
         self.assertEqual(await attachment.read_all_async(), data[::-1])
 
+    async def test_coder_publishes_from_saved_python_without_disk_data_files(self):
+        acts = self.kernel.activities
+        agent = self.caller
+        with as_module('tester'):
+            await self.kernel.modules.kernel_call_module_function_async('roles', 'roles_set', agent, 'coder')
+            source = acts.kernel_create_binary_chunk_from_bytes_atomic(b'a\x00b', extension='bin', id_tail='original')
+            acts.kernel_add_message_atomic(agent, Message((source,), author=self.root))
+        self._post_call(agent, 'tool: load_skill\nskill_name: files')
+        self.assertTrue(await self.wait_for(lambda: self._feed_contains(agent, 'Skill files loaded.')))
+        world.write_text(os.path.join(self.workdir, 'memory.py'),
+                         'data = sfs.read_bytes(feed_attachments_dir + "/original.bin")\n'
+                         'publish_result(data[::-1], id_tail="Result", extension="dat")\n'
+                         'publish_result(data, id_tail="Result", extension="dat")\n'
+                         'raise ValueError("after both")\n')
+        self._post_call(agent, 'tool: run_python_file_full\npath: memory.py\ncontext: Check selected input\n'
+                               f'attachments: {source.attachment_reference}')
+        self.assertTrue(await self.wait_for(lambda: self._feed_contains(agent, 'after both'), seconds=60),
+                        [c.text[-250:] for m in acts.kernel_get_feed_messages_non_atomic(agent)[-2:]
+                         for c in m.chunks_non_atomic() if isinstance(c, TextChunk)])
+        results = [c for m in acts.kernel_get_feed_messages_non_atomic(agent) for c in m.chunks_non_atomic()
+                   if isinstance(c, BinaryChunk) and c.visible_name == 'Result.dat']
+        self.assertEqual([bytes(await c.read_all_async()) for c in results], [b'b\0a', b'a\0b'])
+        self.assertNotEqual(results[0].id, results[1].id)
+        self._post_call(agent, f'tool: finish_task\nanswer: Delivered\nattachments: {results[0].attachment_reference}')
+        await self.wait_gone(self.kernel, agent)
+        self.assertTrue(self._received(self.root, results[0]))
+        self.assertFalse(self._received(self.root, results[1]))
+
     async def test_coder_script_inputs_inline_and_from_file(self):
         role = os.path.join(ROOT, 'modules', 'roles', '.roles', 'coder.md')
         arguments = {right['tool']: right['arguments'] for right in self._rights(role) if 'arguments' in right}
@@ -1090,7 +1118,7 @@ class StockRightsTest(SnapshotsAsyncContractCase):
                     arguments[name]['inputs']['constraint'], 'yaml', strict=True)
             for value in ('count: 2', 'label: test', 'enabled: true'):
                 self.assertIs(await self.check(tree, value), True, (name, value))
-            for value in ('[]', '{}', 'class: x', 'output_dir: x', 'sfs: x', 'arg: [nested]'):
+            for value in ('[]', '{}', 'class: x', 'feed_attachments_dir: x', 'publish_result: x', 'sfs: x', 'arg: [nested]'):
                 self.assertIsNot(await self.check(tree, value), True, (name, value))
 
     async def test_coder_web_denials_override_skill_grants(self):

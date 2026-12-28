@@ -132,7 +132,7 @@ class PythonScriptingStand(SkillsStandCase):
                             self.assertIn('For the rare short, one-off check' if tool == 'run_python' else 'Calculate an expression',
                                           description)
                             if tool == 'run_python':
-                                self.assertIn('output_dir is an alias for feed_attachments_dir', description)
+                                self.assertIn('feed_attachments_dir is read-only', description)
                         for tool in ('run_python', 'run_python_file'):
                             rendered = await rights.rerender_async(roles_state.CTX, previous[tool], lang, lod=lod)
                             self.assertIn('attachments[0]["path"]', rendered['description'])
@@ -172,7 +172,7 @@ class PythonScriptingStand(SkillsStandCase):
         self.addCleanup(setattr, script_files, 'files', script_files.files)
         script_files.files = False
         rendered = await rights.rerender_async(roles_state.CTX, previous['run_python'], 'en')
-        self.assertIn('output_dir is an alias for feed_attachments_dir', rendered['description'])
+        self.assertIn('feed_attachments_dir is read-only', rendered['description'])
         self.assertIn('The script itself has no file functions', rendered['description'])
 
     async def test_artist_uses_a_delivered_checkpoint_by_current_name(self):

@@ -66,16 +66,17 @@ ATTACHMENT_HELP = (
 )
 
 OUTPUT_HELP = (
-    'Use print(...) for local progress. Use publish_result("Report", data, sep="\\n", end="") for the caller. '
-    'Bytes stay binary. Direct package objects can export themselves when their type supports it. '
+    'Use print(...) for local progress. To send a supported object, call publish_result(image) directly. '
+    'For one object you may set id_tail="Cover". Its exporter chooses the format. '
+    'For bytes use publish_result(data, id_tail="Report", extension="pdf"). The default extension is bin. '
+    'The kernel generates the full ID. For several objects use separate arguments without naming options. '
     'Use publish_result(attachment=0) for the first selected input. '
-    '{{#if script_files}}Use publish_result(file=path) to send a readable file with its original filename. '
-    'Names without an extension get .bin. Rename invalid attachment names before retrying. '
-    'A positional path is text. {{/if}}'
-    '{{#if feed_files}}Use feed_attachments_dir + "/temp/name.bin" for a private draft during this run. '
-    'For a persistent file, write to an explicitly chosen, permitted disk path. {{/if}}'
+    '{{#if script_files}}Use publish_result(file=path) only for an existing readable file or its exact encoded version. '
+    'A positional path is text. Keep scratch data in memory or a fresh permitted temp/<job>/ in the working folder. '
+    'Clean up only your own temporary files. {{/if}}'
+    '{{#if feed_files}}feed_attachments_dir is read-only. {{/if}}'
     'Completed parts survive later errors. The last expression or exit(value) returns the program value. '
-    'Binary values show a size summary. Use publish_result(obj) to deliver a supported object as a file. '
+    'Binary program values show a size summary. '
 )
 
 _DESCRIPTION = (
@@ -101,9 +102,7 @@ _DESCRIPTION = (
     'Declare the packages you use in `packages`. {{#if system_font_dir}}System fonts in {{system_font_dir}} are available for reading without a paths entry. {{/if}}Omit `paths` for permitted working-folder access when enabled. '
     'Write one path per line, ending in `r`, `w`, or `rw`. Keep spaces inside path names. '
     + ATTACHMENT_HELP +
-    '{{#if feed_files}}Save deliverables in feed_attachments_dir and drafts in its temp/ subfolder. '
-    'output_dir is an alias for feed_attachments_dir. For a workspace input use its permitted disk path. '
-    '{{/if}}Input data — the inputs argument (a YAML mapping): '
+    'Input data — the inputs argument (a YAML mapping): '
     'its keys arrive as variables. Import is allowed in module-level blocks, but not inside def (including '
     'eval/exec called there). Missing modules raise ModuleNotFoundError.\n'
     '{{#if script_files}}Use `open(path, newline="")` to preserve line endings on read. The default normalizes '
@@ -450,7 +449,7 @@ def _answer_segments(script, result):
     return [texts.script_error(script, error.kind, error.position, error.mismatch, error.message)], False
 
 
-FEED_VARIABLES = ('feed_attachments_dir', 'output_dir', 'attachment_filenames')
+FEED_VARIABLES = ('feed_attachments_dir', 'attachment_filenames')
 
 
 def _attachment_inputs(selected, directories):
@@ -470,16 +469,15 @@ def _attachment_inputs(selected, directories):
         ordered.append(records[chunk.id])
     values = {'attachments': ordered} if selected else {}
     if len(directories) > 1:
-        values.update(output_dir=directories[1], feed_attachments_dir=directories[1], attachment_filenames=names)
+        values.update(feed_attachments_dir=directories[1], attachment_filenames=names)
     return values
 
 
 def _name_taken(values, aliases, projected, selected):
-    reserved = FEED_VARIABLES if projected else ()
+    reserved = ('publish_result',) + (FEED_VARIABLES if projected else ())
     if selected:
         reserved += ('attachments',)
-    collision = next((name for name in reserved if name in values or name in aliases),
-                     'output_dir' if 'output_dir' in values else None)
+    collision = next((name for name in reserved if name in values or name in aliases), None)
     if collision is not None:
         return texts.text('feed_name_taken', name=collision)
     name = next((name for name in values if name in aliases), None)

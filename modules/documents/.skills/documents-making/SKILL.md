@@ -36,7 +36,7 @@ content: <full attachment ID>
 ## Working on a script
 
 1. Identify the input version, the objects to change and what would prove the edit survived saving. For an unfamiliar operation, open its `describe_package` section. Try it on one paragraph, cell or shape and reopen the saved sample before applying it throughout a file.
-2. Save the script with `write_file` in the temporary folder your role permits (for example, `temp/layout.py`). Use `run_python_file` with `packages: Documents` and declare the paths and attachments it needs. Print short checkpoints such as the sheet found, the number changed and the output name. Inspect generator warnings.
+2. Save the script with `write_file` in the temporary folder your role permits (for example, `temp/agent_example/layout.py`). Use `run_python_file` with `packages: Documents` and declare the paths and attachments it needs. Print short checkpoints such as the sheet found, the number changed and the output name. Inspect generator warnings.
 3. If execution stops, use the reported line and the last checkpoint. Check whether the output was already written. For a failed patch, reread the smallest unique range of the actual .py with `read_file_lines` and `line_numbers: false`. Copy its indentation into SEARCH. Keep all three diff markers at the same indentation in the tool argument. If the file stamp has changed, refresh it with `get_file_info` and inspect the range again. Patch just that range, then rerun the script on the input for this batch.
 4. Verify the requirement in the saved copy. Read back values, formulas or link destinations through the appropriate document API. For page numbers or layout, render the affected pages. A visible URL label alone does not establish a clickable destination.
 

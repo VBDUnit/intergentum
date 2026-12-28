@@ -52,6 +52,38 @@ class RegistrationsTest(PythonStandCase):
 
 
 class RunTest(PythonStandCase):
+    async def test_publish_from_memory_without_files_or_paths(self):
+        self.module_state.SETTINGS.limits.max_console_chars = 32
+        messages, answer = await self.call(script=(
+            'publish_result(b"\\x00\\xff", id_tail="result", extension="dat")\n'
+            'publish_result("я" * 50, end="")\n'
+            'publish_result(7, [65], "text", sep="|", end="!")\n'
+            '17'))
+        parts = [m for m in messages if self.meta_of(m, 'forward_group') == 'Script results']
+        self.assertEqual(len(parts), 3, self.text_of(answer))
+        self.assertTrue(all(self.meta_of(m, 'import') == MODULE for m in parts))
+        self.assertEqual(parts[0].chunks[0].visible_name, 'result.dat')
+        self.assertEqual(bytes(await parts[0].chunks[0].read_all_async()), b'\x00\xff')
+        self.assertEqual(parts[1].chunks[0].extension, 'txt')
+        self.assertEqual(bytes(await parts[1].chunks[0].read_all_async()), ('я' * 50).encode())
+        self.assertEqual(self.text_of(parts[2]), '7|[65]|text!')
+        self.assertEqual(self.script_output(answer, 'value'), ['17'])
+
+    async def test_reserved_names_and_file_access(self):
+        for name in ('publish_result', 'feed_attachments_dir', 'sfs'):
+            _, answer = await self.call(script='42', inputs=f'{name}: masked')
+            self.assertIn(name, self.text_of(answer))
+            self.assertFalse(self.script_output(answer, 'value'))
+        path = Path(self.work, 'private.bin')
+        path.write_bytes(b'private')
+        messages, answer = await self.call(script=f'publish_result(file={path.as_posix()!r})')
+        self.assertFalse(any(self.meta_of(m, 'forward_group') for m in messages))
+        self.assertIn('failed', self.text_of(answer))
+        messages, answer = await self.call(script=f'publish_result(file={path.as_posix()!r})',
+                                            paths=path.as_posix() + ' r')
+        sent = [c for m in messages if self.meta_of(m, 'forward_group') for c in self.binaries_of(m)]
+        self.assertEqual([c.visible_name for c in sent], ['private.bin'], self.text_of(answer))
+
     async def test_value_and_output_stream_into_the_feed(self):
         messages, answer = await self.call(script='print("HELLO")\nx = 40\nx + 2')
         text = self.text_of(answer)

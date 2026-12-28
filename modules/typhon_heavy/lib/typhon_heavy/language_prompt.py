@@ -329,9 +329,11 @@ print("step", i, "of", total)
 print("a", "b", sep="-", end="")
 ```
 
-If publication is enabled, print stays local. Use `publish_result("Report", data, end="")`
-to share a result or `publish_result(attachment=0)` to share the first selected input.
-Bytes stay binary. With file access use `publish_result(file=path)`.
+If publication is enabled, print stays local. Call `publish_result(image)` directly for a supported
+object or `publish_result(data, id_tail="Report", extension="pdf")` for bytes. Only one binary
+argument can have an id_tail. The exporter determines the format of an object. Use
+`publish_result(attachment=0)` for the first selected input. Reserve `publish_result(file=path)`
+for an existing readable file or an exact encoded version.
 
 ⚠ **PRINT SPARINGLY** at phase boundaries. Printing each step made a simple
 20 000-step sum more than twice as heavy."""

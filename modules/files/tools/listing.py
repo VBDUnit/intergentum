@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Тулы листинга (арх §7, группа `file_listing`): `list_dir` (ТЗ «Порядок 04.11» §1 — вместо `list_files`,
 `list_directories`, `directory_tree`), `get_file_info`, `get_directory_info`. Листающие попадают в путь нечётко (вид `READ`), проверяющие существование —
-нет (вид `EXISTING`: «не найден; похожие»). Все — РЕСТАРТ после загрузки снимка (чтение факта). У всех — `format`:
+нет (вид `READ`: «не найден; похожие»). Все — РЕСТАРТ после загрузки снимка (чтение факта). У всех — `format`:
 `yaml` — ответ данными (решение архитектора 27.10), ключи — `path`, `note` (если путь угадан), дальше по тулу."""
 import contextlib
 import heapq
@@ -101,7 +101,7 @@ def _mode(value):
 
 async def get_file_info(path, format=None, context=None):
     form = as_format(format)
-    located = await paths.locate_async(path, paths.EXISTING)
+    located = await paths.locate_async(path, paths.READ)
     found = await file_info(located.path)
     if found.is_dir:
         raise refuse('not_a_file', path=located.path)
@@ -115,7 +115,7 @@ async def get_file_info(path, format=None, context=None):
 
 async def get_directory_info(path, format=None, context=None):
     form = as_format(format)
-    located = await paths.locate_async(path, paths.EXISTING)
+    located = await paths.locate_async(path, paths.READ)
     found = await file_info(located.path)
     if not found.is_dir:
         raise refuse('not_a_dir', path=located.path)

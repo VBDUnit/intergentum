@@ -27,6 +27,17 @@ publish_result(stamp, end="")
         self.assertTrue(all(c.text for c in chunks[9:]))
         self.assertEqual(chunks[-1].text, "{'size': 7}")
 
+    async def test_custom_tail_preserves_the_exporter_format(self):
+        await self.catalog_ready()
+        script = 'publish_result(stamp, id_tail="Обложка", end="")'
+        messages, answer = await self.call(script=script, packages='FileProbe')
+        chunks = self.published(messages)
+        self.assertEqual(self.contents(chunks), [b'PNGDATA'], self.text_of(answer))
+        self.assertEqual((chunks[0].visible_name, chunks[0].type_hint), ('Обложка.png', 'image/png'))
+        messages, answer = await self.call(script='publish_result(stamp, extension="jpg")', packages='FileProbe')
+        self.assertEqual(self.published(messages), [])
+        self.assertIn('extension', self.text_of(answer))
+
     async def test_program_files_only_show_an_untagged_size(self):
         await self.catalog_ready()
         for last, size in (('exit(stamp)', 7), ('stamp', 7), ('[stamp, stamp]', 7),

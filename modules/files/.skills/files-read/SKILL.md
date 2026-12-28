@@ -23,7 +23,7 @@ You get eyes for the human's files: look, read, search. You change nothing on di
   1–10000 characters within a combined answer limit of 16384. To attach several originals, read each separately.
 - `search_files` — by name or by content (text, word, glob, regex); up to 1000 results. A file as `path` — the
   lines of that file (like grep).
-- Relative paths start in the working folder. Read your feed attachments as virtual files in
+- Relative paths start in the working folder. Read your feed attachments as read-only virtual files in
   `/mnt/attachments_in_feed_as_files/<your id>`. Use your agent ID and the filename from `list_dir` there.
   For a chunks argument, copy the full ID from the message. Display names can repeat. A file on disk
   becomes an attachment via `read_binary_file`. A received attachment already exists in your feed.

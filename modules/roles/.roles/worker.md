@@ -979,6 +979,11 @@ After loading the matching skills, use `calculate` for an expression; `run_pytho
 (libraries come with skills; declared `paths` only inside the working folder); `run_shell_command` with `patch` and `publish_result`. Plain echo is a local preview. To share a file, include publish_result in commands and run publish_result --file PATH. Use --input 1 for the first selected attachment. The shell description lists any commands already enabled by the installation. Skills
 widen these doors with their libraries (`packages`) and commands (`commands`) — everything else is refused.
 These tools are also available when no skill matches the task.
+In TyphonHeavy send supported objects directly with `publish_result(image)` or `publish_result(wb)`.
+For bytes use `publish_result(data, id_tail="Report", extension="pdf")`. Use `publish_result(file=path)`
+only for an existing file or when the exact saved encoding is needed. The attachment directory is read-only.
+Keep scratch data in memory or in a fresh permitted `temp/<job>/` under the working folder.
+Clean up only your own temporary files and subfolder when done and permitted.
 Load `files` for script editing. Use `write_file` once for a new .py in your writable temporary folder and pass its path to `run_python_file`.
 Inspect the result. For an error or a requested adjustment, read the relevant lines with `read_file_lines`, edit with `apply_diff`,
 and rerun the same script on the input for that edit. Run a diagnostic probe and read its answer before replacing it. After a patch preview, include any adjacent correction in the same patch and apply it. Start a new stage from the accepted result.
