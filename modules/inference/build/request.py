@@ -44,7 +44,7 @@ def build(ctx, messages, agent_id, provider, model, quirks, info, settings, *, c
     words = speaker.Words(ctx, render)
     own_stamp = provider.stamp(model)
     system_parts = []
-    declarations = []
+    tool_names = {}
     names_batch = []
     rights = None                                              # функции распознавателя — при первом праве
     out = []
@@ -64,9 +64,10 @@ def build(ctx, messages, agent_id, provider, model, quirks, info, settings, *, c
             continue
         kind = values.get(view.TYPE_KEY)
         if kind == TYPE_TOOL:
-            rights = rights or tools_decl.reader(ctx)
-            if rights[0]:
-                _right(ctx, agent_id, message, rights[1], declarations, out, words)
+            if rights is None:
+                rights = tools_decl.reader(ctx)
+            if rights:
+                _right(ctx, message, tool_names, out, words)
             continue
         if kind == TYPE_NAMES_BATCH:
             names_batch.append(view.plain_text(message, forms))
@@ -118,6 +119,7 @@ def build(ctx, messages, agent_id, provider, model, quirks, info, settings, *, c
     if names_batch:
         system.append(render.tool_names_batch.format(names=', '.join(names_batch)))
     request = {'model': model}
+    declarations = tools_decl.declarations(ctx, agent_id, tool_names)
     if declarations and info.tools_placement == 'field':
         request['tools'] = declarations
     elif declarations:
@@ -158,22 +160,17 @@ def _continuable(agent_id, message, values, requested=None):
     return not any(view.chunk_value(chunk, view.FIELD_KEY) == view.FIELD_TOOL_CALLS for chunk in message.chunks)
 
 
-def _right(ctx, agent_id, message, checked, declarations, out, words):
-    """Право → объявление; запрет — молча мимо (тул здесь не показывается); тула нет или текст не право — заметка
-    «тул недоступен» на месте сообщения; машина прав тул не признаёт (`checked` — проверка у распознавателя есть) —
-    мимо."""
+def _right(ctx, message, names, out, words):
+    """Фиксируем порядок объявлений. Вся цепочка прав проверяется разом перед отправкой."""
     right = tools_decl.parse_right(ctx, message)
     if right is not None and right['deny']:
         return
-    item = tools_decl.declaration(ctx, right) if right is not None else None
-    if item is None:
+    found = ctx.kernel_find_tool_atomic(right['tool'], True) if right else None
+    if found is None:
         out.append({'role': ROLE_USER, 'content': words.text('tool_unavailable').format(
             tool=right['tool'] if right else '?')})
         return
-    if any(existing['name'] == item['name'] for existing in declarations):
-        return
-    if not checked or tools_decl.allowed(ctx, agent_id, item['name']):
-        declarations.append(item)
+    names[found[0].name] = None
 
 
 def _override(message, override, quirks, forms):

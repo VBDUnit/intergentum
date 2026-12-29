@@ -33,7 +33,7 @@ def _public_functions(ctx):
 def _tools(ctx):
     from modules.hints.tools import reminders
     for descriptor, body in reminders.TOOLS:
-        ctx.kernel_register_tool_atomic(body=body, **descriptor)
+        ctx.kernel_register_tool_non_atomic(body=body, **descriptor)
 
 
 def _subscriptions(ctx):

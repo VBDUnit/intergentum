@@ -46,8 +46,8 @@ def _public_functions(ctx):
 def _tools(ctx):
     from modules.typhon_light.tools import calculate, regex
     names = []
-    for descriptor, body in ((calculate.build_descriptor(), calculate.calculate),) + regex.TOOLS:
-        ctx.kernel_register_tool_atomic(body=body, **descriptor)
+    for descriptor, body in ((calculate.build_descriptor(ctx), calculate.calculate),) + regex.TOOLS:
+        ctx.kernel_register_tool_non_atomic(body=body, **descriptor)
         names.append(descriptor['name'])
     state.TOOLS = tuple(names)
 

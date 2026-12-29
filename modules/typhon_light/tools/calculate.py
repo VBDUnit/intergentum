@@ -164,12 +164,12 @@ def _check_prompt(prompt):
                              f'calculate description would be corrupted')
 
 
-def build_descriptor():
+def build_descriptor(ctx):
     """Дескриптор `calculate` с промптом языка — собирается в `init` один раз (промпт статичен для версии библиотеки;
     вердикт 19.10). Три уровня детализации блоком `{{#lod}}` рендерера; критичное для корректности — вне блока."""
     prompt = lib.get_language_prompt()
     _check_prompt(prompt)
-    description = (f'{DESCRIPTION_HEAD}\n\n{{{{#lod}}}}{prompt}{{{{#or}}}}'
+    description = (f'{DESCRIPTION_HEAD}\n\n{{{{#lod}}}}\n{ctx.kernel_fence_markdown_non_atomic(prompt)}\n{{{{#or}}}}'
                    f'{DESCRIPTION_MEDIUM}{{{{#or}}}}{DESCRIPTION_SHORT}{{{{/lod}}}}')
     return dict(
         name=NAME,

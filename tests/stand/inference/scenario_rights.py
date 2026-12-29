@@ -33,6 +33,14 @@ arguments:
     constraint: |
       assert: const.true
 '''
+# Дополнительные поля допустимы только при явном ограничении каждого из них.
+WITH_FIELDS = RIGHT + """  files:
+    constraint: |
+      assert: const.true
+  hidden_required:
+    constraint: |
+      assert: const.true
+"""
 _COPIED = []
 #: Начало инструкции формата вызова (`[render].tools_call_format` по умолчанию).
 FORMAT_MARK = 'To call a tool'
@@ -47,7 +55,49 @@ def _module_set():
     return folder
 
 
-class RightsDeclarationTest(_FeedBuilder):
+class _HelpRequests:
+    async def test_current_outline_and_ready_literals(self):
+        async def never(**kwargs):
+            raise AssertionError('preparing a request started a tool')
+
+        with inference_stand.as_module(inference_stand.TESTER):
+            self.kernel.tools.kernel_register_tool_non_atomic(
+                'read_file', never, dict(en='Original. {{summary}}\n# Files\nPrivate prose\n## Deep\nOther prose',
+                                        ru='Прочитать файл'), arguments=(A('path'), A('extra', optional=True)),
+                default_timeout=0)
+        agent = self.quiet_agent()
+
+        def grant(text):
+            self.add(agent, text, author=self.root, meta=((AREA_GLOBAL, TYPE, 'tool'),))
+
+        def permanent(request):
+            return str(request.get('tools', ())) + request['system']
+
+        grant(RIGHT.replace('Reads a file from disk.', 'Already rendered {{literal}}.'))
+        before = permanent(await self.wake(agent))
+        self.assertIn('Already rendered {{literal}}.', before)
+        self.assertNotIn('Subtopics', before)
+        self.assertNotIn('argument extra', before)
+        grant('tool: describe_tool\narguments:\n  name:\n    constraint: |\n      assert: const.true\n'
+              '  section:\n    constraint: |\n      assert: const.true\n')
+        grant('tool: read_file\narguments:\n  extra:\n    constraint: |\n      assert: const.true\n')
+        self.add(agent, 'again')
+        await self.settle(agent, 2)
+        current = permanent(self.request())
+        self.assertEqual(current.count('Already rendered {{literal}}.'), 1)
+        self.assertIn('# Files', current)
+        self.assertIn('argument extra', current)
+        for marker in ('## Deep', 'Private prose', 'Other prose', '{{summary}}'):
+            self.assertNotIn(marker, current)
+        grant('tool: describe_tool\ndeny: true\n')
+        self.add(agent, 'final')
+        await self.settle(agent, 3)
+        closed = permanent(self.request())
+        self.assertNotIn('# Files', closed)
+        self.assertIn('Already rendered {{literal}}.', closed)
+
+
+class RightsDeclarationTest(_HelpRequests, _FeedBuilder):
     def load_modules(self):
         load_modules(self.kernel, _module_set(), TABLE)
 
@@ -58,7 +108,7 @@ class RightsDeclarationTest(_FeedBuilder):
         self.register_tool('read_file', arguments=(A('hidden_script', optional=True), A('path'),
                                                    A('files', 'chunks', optional=True), A('hidden_required')))
         agent = self.quiet_agent()
-        self.right(agent, RIGHT)
+        self.right(agent, WITH_FIELDS)
         request = await self.wake(agent)
         self.assertEqual(request['tools'], [{
             'name': 'read_file', 'description': 'Reads a file from disk.',
@@ -132,7 +182,7 @@ class NativeToolsRefusedTest(_FeedBuilder):
         self.assertEqual(len(self.notifications(self.kernel, 'inference.native_tools_refused')), 1, 'сказано раз')
 
 
-class SystemTextDeclarationTest(_FeedBuilder):
+class SystemTextDeclarationTest(_HelpRequests, _FeedBuilder):
     """Тулы текстом в `system` (`tools_placement = system_text`; трассы porridge, ibis, baku 03.11): кроме списка тулов
     модель получает, КАК вызывать, — инструкцию и пример эталонной печатью ядра (тот же формат, что распознаватель
     читает с полной надёжностью); без неё модель выдумывала формат на каждом прогоне (решение владельца 03.11)."""
@@ -145,7 +195,7 @@ class SystemTextDeclarationTest(_FeedBuilder):
         self.register_tool('read_file', arguments=(A('hidden_script', optional=True), A('path'),
                                                    A('files', 'chunks', optional=True), A('hidden_required')))
         agent = self.quiet_agent()
-        self.add(agent, RIGHT, author=self.root, meta=((AREA_GLOBAL, TYPE, 'tool'),))
+        self.add(agent, WITH_FIELDS, author=self.root, meta=((AREA_GLOBAL, TYPE, 'tool'),))
         request = await self.wake(agent)
         self.assertNotIn('tools', request)
         system = request['system']

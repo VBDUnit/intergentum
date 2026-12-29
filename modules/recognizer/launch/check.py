@@ -31,7 +31,7 @@ from kernel.notifications import SEVERITY_WARNING
 from kernel.rules.errors import (AssertionCheckError, AssertionContextError, AssertionUnavailableError,
                                  HistoricalFactsUnavailable)
 from modules.recognizer import state, texts
-from modules.recognizer.launch.common import AUTO_EXPORT_MARK_KEY, EXPORT_KEY, FORWARD_GROUP_KEY, IMPORT_KEY
+from modules.recognizer.launch.common import AUTO_EXPORT_MARK_KEY, EXPORT_KEY, FORWARD_GROUP_KEY, IMPORT_KEY, PRIVATE_CONSTRAINTS
 from modules.recognizer.rights import body as bodies
 from modules.recognizer.rights import machine
 
@@ -222,7 +222,7 @@ def _pending_auto_export(ctx, context, link, rule):
     return dict(ctx.kernel_get_tool_info_atomic(link.tool).meta).get(AUTO_EXPORT_MARK_KEY)
 
 
-def check_sync(ctx, activity_id, links, *, cached_only, prospective=False):
+def check_sync(ctx, activity_id, links, *, cached_only, prospective=False, preview=False):
     """Синхронная проверка аргументов звеньев теми же правилами (публичные функции): `(проверено, можно, текст)`.
     Не проверено — дерево с асинхронными узлами, а при `cached_only` (под замком) ещё и право не в кеше или дерево не
     объявлено синхронным: разбирать и гонять тяжёлое под замком нельзя. «Сейчас» — из грубых часов ядра (`_now_coarse`):
@@ -231,22 +231,27 @@ def check_sync(ctx, activity_id, links, *, cached_only, prospective=False):
     variables = {}
     try:
         for link in links:
-            for name, right, rule, root, count in jobs(ctx, activity_id, link, variables, cached_only=cached_only):
+            for name, right, rule, root, count in jobs(ctx, activity_id, link, variables, cached_only=cached_only,
+                                                      preview=preview):
                 tree = rule.tree
                 if _pending_auto_export(ctx, context, link, rule):
+                    return False, None, ''
+                if preview and not tree.preview_safe:
                     return False, None, ''
                 if tree.has_async_nodes or (cached_only and not tree.is_sync_allowed):
                     return False, None, ''
                 try:
                     result = tree.check(root, context)
                 except AssertionCheckError as error:
-                    if prospective and isinstance(error, (AssertionContextError, AssertionUnavailableError)):
+                    if preview or (prospective and isinstance(error, (AssertionContextError, AssertionUnavailableError))):
                         return False, None, ''
                     raise _Refusal(texts.text('check.error', tool=link.tool, argument=name,
                                                           detail=_detail(ctx, link, name, rule, str(error))))
                 if result is not True:
+                    if preview:
+                        return True, False, ''
                     raise _Refusal(_failure(ctx, link, name, right, rule, result, count))
-    except NotCached:
+    except (NotCached, _RecipientUnknown):
         return False, None, ''
     except _Refusal as refusal:
         return True, False, refusal.text
@@ -258,17 +263,22 @@ def _caller_id(activity_id):
     return activity_id if isinstance(activity_id, (AgentActivityId, ToolActivityId, RoomId)) else None
 
 
+class _RecipientUnknown(Exception):
+    """В собираемой пачке пока нет адресата, по чьей ленте считать импорт и экспорт."""
+
+
 class NotCached(Exception):
     """Право не разобрано заранее: под замком разбирать его нельзя."""
 
 
-def jobs(ctx, activity_id, link, variables, *, cached_only=False, known=()):
+def jobs(ctx, activity_id, link, variables, *, cached_only=False, known=(), preview=False):
     """Проверки звена по порядку — `(аргумент, право, правило, корень, число правил на аргумент)`; правила, которые
     отказывают без дерева (право не разобрано, триада, аргумент без ограничения, неизвестная переменная), — `_Refusal`.
     `known` — значения других аргументов, которые не проверяются, но доступны ограничениям по `uses`."""
     parsed = _parse_rights(ctx, link, cached_only=cached_only)
     given = {name.casefold(): value for name, value in tuple(known) + link.defaults + link.arguments}
-    _warn_failing_defaults(ctx, link, parsed)
+    if not preview:
+        _warn_failing_defaults(ctx, link, parsed)
     for name, value in link.arguments:
         rules = _rules(parsed, name)
         if not rules:
@@ -304,6 +314,16 @@ def _parse_rights(ctx, link, *, cached_only=False, world=None):
     if triad and any(body.lethal for _, body in parsed):
         raise _Refusal(texts.text('check.triad', tool=link.tool))
     return parsed
+
+
+def effective_rules(ctx, tool, rights):
+    """Те же применимые правила по полям, что и при запуске. Битое право блокирует всё звено."""
+    try:
+        parsed = _parse_rights(ctx, CheckLink(tool.name, (), refs_of(rights)))
+    except _Refusal:
+        return None
+    return tuple(body for _, body in parsed), {
+        arg.name: tuple(rule for _, rule in _rules(parsed, arg.name)) for arg in tool.arguments}
 
 
 def _rules(parsed, name):
@@ -404,6 +424,8 @@ def _failure(ctx, link, name, right, rule, reason, count):
     """Объяснение провала в ленту. Причина движка цитирует значения; если проверялся секретный аргумент — сам или
     доп-переменной по `uses`, — причина не пишется: значение секрета в ленту не попадает (концепт «Секретные
     аргументы тулов»; разбор прав 02.11)."""
+    if _private_constraints(ctx, link.tool):
+        return texts.text('check.restricted', tool=link.tool, argument=name)
     secret = _secret_names(ctx, link.tool)
     hidden = name.casefold() in secret or any(used in secret for used in rule.uses)
     text = texts.text('check.failed', tool=link.tool, argument=name, rule=rule.description or rule.tree.prose(),
@@ -415,10 +437,17 @@ def _failure(ctx, link, name, right, rule, reason, count):
 
 def _detail(ctx, link, name, rule, text):
     """Текст ошибки проверки в ленту — без значения секрета (как у причины провала)."""
+    if _private_constraints(ctx, link.tool):
+        return texts.text('check.restricted', tool=link.tool, argument=name)
     secret = _secret_names(ctx, link.tool)
     if name.casefold() in secret or any(used in secret for used in rule.uses):
         return texts.text('check.reason_hidden')
     return text
+
+
+def _private_constraints(ctx, tool_name):
+    found = ctx.kernel_find_tool_atomic(tool_name, False)
+    return not found or dict(found[0].meta).get(PRIVATE_CONSTRAINTS)
 
 
 def _secret_names(ctx, tool_name):
@@ -433,6 +462,8 @@ def root_of(ctx, activity_id, link, rule, name, value, given, variables, *, worl
     root = {bodies.VALUE: _value(value)}
     for used in rule.uses:
         if used in (bodies.IMPORTS, bodies.EXPORTS):
+            if activity_id is None:
+                raise _RecipientUnknown()
             if used not in variables:
                 variables[bodies.IMPORTS], variables[bodies.EXPORTS] = _flows(ctx, activity_id, world=world)
             root[used] = variables[used]
@@ -536,7 +567,8 @@ def _now(ctx):
 
 
 def _where(right):
-    return f'{right.activity_id.value} / {right.message_id.value}'
+    owner = right.activity_id.value if right.activity_id is not None else 'pending'
+    return f'{owner} / {right.message_id.value}'
 
 
 def _reason(reason):

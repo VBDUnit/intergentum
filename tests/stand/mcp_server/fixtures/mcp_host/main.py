@@ -92,8 +92,11 @@ def init(ctx):
          ToolArgument('export', description=WORDS), ToolArgument('bind', description=WORDS, optional=True),
          ToolArgument('resources', description=WORDS, optional=True)),
         default_timeout=0)
-    ctx.kernel_register_tool_atomic(
-        'mcp_echo_attachment', echo, WORDS, (ToolArgument('picture', 'chunks', WORDS),), default_timeout=10)
+    description = dict(en='Echo. {{#lod}}Return a picture.{{#or}}Return.{{/lod}}\n# Internal\nInternal details',
+                       ru='Эхо.')
+    picture = dict(en='Picture. {{#lod}}Use base64.{{#or}}Data.{{/lod}}', ru='Изображение.')
+    ctx.kernel_register_tool_non_atomic(
+        'mcp_echo_attachment', echo, description, (ToolArgument('picture', 'chunks', picture),), default_timeout=10)
     ctx.kernel_register_tool_atomic('mcp_hold', hold, WORDS, (ToolArgument('marker', description=WORDS),),
                                     default_timeout=0)
     ctx.kernel_register_tool_atomic('mcp_reload', reload_snapshot, WORDS, default_timeout=10)

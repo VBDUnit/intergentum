@@ -495,11 +495,12 @@ def parse_template(source, *, jinja, variants, estimate, parse_tree):
     return TextTemplate(source, nodes, jinja, variants, tuple(parser.globals), tuple(parser.nows), parser.has_iif)
 
 
-def data_names(template):
+def data_names(template, *, level=None):
     """Имена мира данных, которые шаблон спросит у вызывающего (ТЗ 2.5, К-3): пути `{{…}}` верхнего уровня — в
     подстановках, условиях (`if`, `iif`) и их ветках, у `each` — только сам перебираемый путь; тело `each`
     относительно элемента и вызывающему не принадлежит; `this`, `@index`, `@key`, `../`, `global.*`, `now.*` — не
     данные вызывающего. Порядок — по месту в тексте, без повторов."""
+    from kernel.render import lod
     found = []
 
     def walk(nodes, top):
@@ -513,18 +514,17 @@ def data_names(template):
                 walk(node.body, False)
                 walk(node.otherwise, top)
             elif isinstance(node, Lod):
-                for branch in node.branches:
-                    walk(branch, top)
+                if level is None:
+                    for branch in node.branches:
+                        walk(branch, top)
+                else:
+                    walk(node.branches[lod.index(level, len(node.branches))], top)
             elif isinstance(node, Variants):
                 for _weight, option in node.options:
                     walk(option, top)
 
     walk(template.nodes, True)
-    names = []
-    for _offset, name in sorted(found):
-        if name not in names:
-            names.append(name)
-    return tuple(names)
+    return tuple(dict.fromkeys(name for _offset, name in sorted(found)))
 
 
 def lod_branch_counts(template):

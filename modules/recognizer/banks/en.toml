@@ -44,6 +44,7 @@
 "remark.sample" = "The {tool} call in the right form (placeholders instead of values):\n\n{sample}"
 "from.parser" = "tool-call parser"
 "check.group" = "Argument check"
+"check.restricted" = "Tool {tool}: argument «{argument}» is not permitted for this request."
 "check.failed" = "{Tool|The tool} {tool}: argument «{argument}» failed the right's constraint. Rule: {rule}. {Why|Reason}: {reason}"
 "check.reason_hidden" = "not shown: the argument is secret"
 "check.several" = "Several constraints apply to the tool at once ({count}); the right {where} did not let it through."

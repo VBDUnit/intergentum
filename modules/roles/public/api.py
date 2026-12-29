@@ -11,6 +11,11 @@ from modules.roles.build import assemble
 from modules.roles.build import rights as rights_texts
 
 
+def roles_description_settings():
+    settings = state.SETTINGS.descriptions
+    return settings.inference_language, settings.secret_notice
+
+
 def roles_name_depth(name):
     """Уровень вложенности имени роли (число точек); не имя — `ValueError`."""
     return names.depth(name)
@@ -101,6 +106,8 @@ FUNCTIONS = (
      'Собрать набор сообщений роли (по имени или абсолютному пути), не ставя его: кортеж свободных сообщений — права '
      'и запреты, проза роли, additionalmessages тулов, затем права и запреты доп-ролей additional_roles (список '
      'имён или путей; проза доп-ролей не ставится); params — данные рендера прозы (task и др.).'),
+    ('roles_description_settings', roles_description_settings, FUNCTION_NON_ATOMIC,
+     'Язык описаний тула и напоминание о секретах для читателя права.'),
     ('get_tool_description_variable_value', describe.get_tool_description_variable_value, FUNCTION_NON_ATOMIC,
      'Резолвер подстановок в описаниях тулов модуля ролей (конвенция 060): role_announces — роли, разрешённые '
      'ограничением аргумента role права, адрес и описание.'),

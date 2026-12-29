@@ -70,6 +70,16 @@ class CatalogCase(RecognizerStandCase):
         self.assertTrue(await wait_until_async(lambda: len(self.finished) > before and self.finished[-1].activity_id in self.answers))
         return self.answers[self.finished[-1].activity_id]
 
+    def variants(self, key, **values):
+        """Все тексты шаблона банка (варианты `{a|b}` перебором) с подставленными параметрами."""
+        texts = self.code('texts')
+        out = ['']
+        for piece in texts_pieces(self.code('state').BANKS[texts.language()][key]):
+            out = [head + tail for head in out for tail in piece]
+        for name, value in values.items():
+            out = [line.replace('{' + name + '}', value) for line in out]
+        return out
+
     def children(self):
         return self.acts.kernel_find_activity_atomic(self.agent_id).children_atomic()
 
@@ -130,16 +140,6 @@ class DescribeToolTest(CatalogCase):
         same = self.variants('catalog.no_tool', name='X')
         self.assertIn(hidden.replace('send_mail', 'X'), same, 'невидимость, не запрет: недоступный — «нет такого тула»')
         self.assertIn(missing.replace('no_such_tool', 'X'), same)
-
-    def variants(self, key, **values):
-        """Все тексты шаблона банка (варианты `{a|b}` перебором) с подставленными параметрами."""
-        texts = self.code('texts')
-        out = ['']
-        for piece in texts_pieces(self.code('state').BANKS[texts.language()][key]):
-            out = [head + tail for head in out for tail in piece]
-        for name, value in values.items():
-            out = [line.replace('{' + name + '}', value) for line in out]
-        return out
 
 
 class ListAllToolsTest(CatalogCase):
@@ -267,6 +267,8 @@ class DeclarationTest(PublicFunctionsCase):
             'recognizer_list_allowed_tools': FUNCTION_ATOMIC,
             'recognizer_get_tool_grants_chain': FUNCTION_ATOMIC,
             'recognizer_tool_targets': FUNCTION_NON_ATOMIC,
+            'recognizer_help_outlines': FUNCTION_NON_ATOMIC,
+            'recognizer_tool_presentations': FUNCTION_NON_ATOMIC,
             'recognizer_parse_right': FUNCTION_NON_ATOMIC,
             'recognizer_find_call_start': FUNCTION_NON_ATOMIC,
         })

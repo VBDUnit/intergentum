@@ -69,7 +69,17 @@ class Avatar:
         return dict(self.plan.specs).get(argument.casefold())
 
 
-def _arguments(descriptor):
+def external_text(ctx, text):
+    """Возможные заголовки сервера — одна буквальная цитата с исходными переводами строк."""
+    offset = 0
+    for line in text.splitlines(keepends=True):
+        if line.startswith('#'):
+            return ctx.kernel_fence_markdown_non_atomic(text, start=offset)
+        offset += len(line)
+    return text
+
+
+def _arguments(ctx, descriptor):
     specs = wire_schema.arguments(descriptor.input_schema)
     used = set()
     arguments, mapping, named_specs = [], [], []
@@ -83,7 +93,7 @@ def _arguments(descriptor):
             index += 1
             name = f'{base}{index}'
         used.add(name.casefold())
-        text = spec.description.strip()
+        text = external_text(ctx, spec.description) if spec.description.strip() else ""
         description = {'ru': text, 'en': text} if text else texts.both('argument_description', argument=spec.name)
         arguments.append(ToolArgument(name, CHUNKS if spec.binary else TEXT, description, optional=not spec.required))
         mapping.append((name.casefold(), spec.name))
@@ -114,7 +124,7 @@ def _named(items):
             for item in items}
 
 
-def plans(record, connection, settings):
+def plans(ctx, record, connection, settings):
     """Сведения регистрации по всем MCP-тулам поднятого сервера → (кортеж `AvatarPlan`, кортеж (имя MCP-тула,
     причина) непригодных: битая схема)."""
     info = connection.info
@@ -130,11 +140,11 @@ def plans(record, connection, settings):
     count = len(connection.tools)
     for descriptor in connection.tools:
         try:
-            arguments, mapping, specs = _arguments(descriptor)
+            arguments, mapping, specs = _arguments(ctx, descriptor)
         except wire_schema.SchemaError as error:
             refused.append((descriptor.name, f'inputSchema не читается: {error}'))
             continue
-        text = (descriptor.description or '').strip()
+        text = external_text(ctx, descriptor.description) if (descriptor.description or '').strip() else ''
         description = {'ru': text, 'en': text} if text else texts.both(
             'tool_description', tool=descriptor.name, server=record.config.name)
         annotations = {key: descriptor.annotations[key] for key in ANNOTATION_HINTS

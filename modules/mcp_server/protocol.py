@@ -139,16 +139,18 @@ class Session:
         if params.get('cursor') is not None:
             raise ProtocolError(errors.INVALID_PARAMS, 'Unknown page cursor')
         if method == 'tools/list':
-            return {'tools': [{'name': tool.name, 'description': tool.describe('en'),
-                               'inputSchema': codec.input_schema(tool)} for tool in self.server.catalog()]}
+            return {'tools': [{'name': tool.name, 'description': item['description'],
+                               'inputSchema': codec.input_schema(tool, item['arguments'])}
+                              for tool, item in self.server.catalog()]}
         if method == 'tools/call':
             name, arguments = params.get('name'), params.get('arguments', {})
             if not isinstance(name, str) or not isinstance(arguments, dict):
                 raise ProtocolError(errors.INVALID_PARAMS, 'Expected a tool name and argument object')
-            tool = self.server.exported_tool(name)
-            if tool is None:
+            entry = self.server.exported_tool(name)
+            if entry is None:
                 raise ProtocolError(errors.INVALID_PARAMS, 'Tool is not available for export')
-            args, attachments = codec.native_arguments(tool, arguments)
+            tool, item = entry
+            args, attachments = codec.native_arguments(tool, arguments, item['arguments'])
             chunks = await self.server.feed.invoke(pending, tool.name, args, attachments)
             return {'content': await codec.blocks(chunks, self.version)}
         if method == 'prompts/list':

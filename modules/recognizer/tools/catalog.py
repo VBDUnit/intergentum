@@ -8,9 +8,13 @@
 общими правилами прав, без исключений (вердикт Р16). Недоступный и несуществующий тул в `describe_tool` — одинаково
 «нет такого тула»: невидимость, не запрет. `list_all_tools` показывает всю поверхность системы — `only_direct_resolution`.
 Внутренние (без внешнего мира), снапшот-контракт — рестарт (чтения), таймаут — 60 с."""
+from kernel.notifications import SEVERITY_WARNING
+from kernel.render import TextRenderError
 from kernel.tools import ToolArgument
+from kernel.tools.help import MAX_OUTPUT
 from modules.recognizer import state, texts
-from modules.recognizer.rights import machine
+from modules.recognizer.launch.common import PRIVATE_CONSTRAINTS
+from modules.recognizer.rights import machine, presentation
 
 CATALOG_TIMEOUT = 60
 
@@ -54,27 +58,41 @@ async def list_tools(group=None):
     return '\n'.join(lines)
 
 
-async def describe_tool(name):
+async def describe_tool(name, section=None):
     ctx = state.CTX
-    aliases = state.SETTINGS.detector.allow_aliases
-    found = ctx.kernel_find_tool_atomic(name, aliases)
-    tool = found[0] if found is not None else None
-    if tool is None or not machine.decide(ctx, tool, machine.snapshot(ctx, caller(ctx)), aliases).allowed:
-        return texts.text('catalog.no_tool', name=name)
-    return '\n'.join(describe_lines(tool, texts.language()))
+    reader = presentation.Reader(ctx, caller(ctx))
+    try:
+        view = reader.target(name)
+        if view is None:
+            return texts.text('catalog.no_tool', name=name)
+        tool = view.tool
+        if section is None:
+            if name != tool.name and reader.permits(tool.name) is not True:
+                return texts.text('catalog.no_tool', name=name)
+            result = '\n'.join(describe_lines(tool, view.root(), view.fields()))
+        else:
+            result = view.section(name, section)
+        if not tool.enabled:
+            result = 'Tool disabled.\n' + result
+        if len(result) > MAX_OUTPUT:
+            raise TextRenderError('слишком большой ответ справки')
+        return result
+    except presentation.UNAVAILABLE:
+        ctx.kernel_notify_atomic(SEVERITY_WARNING, 'recognizer.description_unavailable',
+                                 'не удалось подготовить запрошенный раздел справки')
+        return 'Help unavailable. The tool owner must check this section.'
 
 
-def describe_lines(tool, language):
-    """Строки описания тула: имя, описание, аргументы с пометками (общие у `describe_tool` и справочника)."""
-    lines = [tool.name, tool.describe(language)]
-    if tool.arguments:
-        lines.append(texts.text('catalog.arguments'))
-        for argument in tool.arguments:
-            marks = [texts.text('catalog.chunks')] if argument.kind == 'chunks' else []
-            if argument.optional:
-                marks.append(texts.text('catalog.optional'))
-            head = f'- {argument.name}' + (f' ({", ".join(marks)})' if marks else '')
-            lines.append(f'{head}: {tool.describe_argument(argument.name, language)}')
+def describe_lines(tool, description, fields):
+    lines = [tool.name, description]
+    for argument, text in fields:
+        if len(lines) == 2:
+            lines.append(texts.text('catalog.arguments'))
+        marks = [texts.text('catalog.chunks')] if argument.kind == 'chunks' else []
+        if argument.optional:
+            marks.append(texts.text('catalog.optional'))
+        head = f'- {argument.name}' + (f' ({", ".join(marks)})' if marks else '')
+        lines.append(f'{head}: {text}')
     return lines
 
 
@@ -89,7 +107,7 @@ async def list_all_tools(group=None):
     available, unavailable = texts.text('catalog.available'), texts.text('catalog.unavailable')
     lines = [texts.text('catalog.all')]
     for tool in sorted(tools, key=lambda item: item.name):
-        lines.append(f'{tool.name} — {available if tool.name in allowed else unavailable}')
+        lines.append(f'{tool.name} — {available if tool.enabled and tool.name in allowed else unavailable}')
     return '\n'.join(lines)
 
 
@@ -108,10 +126,13 @@ def descriptors():
                                  'tools; with a group — the names of its tools. If you do not remember a tool name, '
                                  'ask here instead of guessing.'},
               arguments=(_argument('group', group_ru, group_en),), default_timeout=CATALOG_TIMEOUT), list_tools),
-        (dict(name='describe_tool', aliases=('help_tool',),
-              description={'ru': 'Полное описание одного тула: что делает и какие у него аргументы.',
-                           'en': 'Full description of one tool: what it does and what arguments it takes.'},
-              arguments=(_argument('name', 'имя тула', 'tool name'),), default_timeout=CATALOG_TIMEOUT),
+        (dict(name=presentation.CATALOG, aliases=('help_tool',), meta=((PRIVATE_CONSTRAINTS, True),),
+              description={'ru': 'Справка о туле. Укажи только имя для обзора или добавь путь к разделу.',
+                           'en': 'Get tool help. Give the name for an overview or add a full section path.'},
+              arguments=(ToolArgument('name', 'text', {'ru': 'имя тула', 'en': 'tool name'}),
+                         _argument('section', 'полный путь к разделу через /, до 4096 символов',
+                                   'full section path separated by /, up to 4096 characters')),
+              default_timeout=CATALOG_TIMEOUT),
          describe_tool),
         (dict(name='list_all_tools', required=False, meta=(('only_direct_resolution', True),),
               description={'ru': 'Все тулы системы с пометкой, доступен ли каждый тебе. Только по прямому праву.',

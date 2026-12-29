@@ -46,6 +46,7 @@ class RightBody:
     description: str
     taboo_kept: frozenset
     arguments: dict
+    rendered: dict = dataclasses.field(default_factory=dict)
 
     @property
     def lethal(self):
@@ -95,7 +96,9 @@ def _parse(ctx, text):
     kept = head.get('taboo_kept', [])
     if not isinstance(kept, list):
         raise RightParseError('«taboo_kept» — не список (блочный: строка «- имя» на табу)')
-    return RightBody(_text(head.get('description')), frozenset(str(item).casefold() for item in kept), rules)
+    rendered = head.get('rendered')
+    return RightBody(_text(head.get('description')), frozenset(str(item).casefold() for item in kept), rules,
+                     rendered if isinstance(rendered, dict) else {})
 
 
 def _argument_specs(ctx, text):

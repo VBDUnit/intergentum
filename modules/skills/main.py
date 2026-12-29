@@ -38,7 +38,7 @@ def _public_functions(ctx):
 
 def _tools(ctx):
     from modules.skills.tools import authoring, listing, load
-    state.TOOLS = tuple(ctx.kernel_register_tool_atomic(body=body, **descriptor).name
+    state.TOOLS = tuple(ctx.kernel_register_tool_non_atomic(body=body, **descriptor).name
                         for descriptor, body in load.TOOLS + listing.TOOLS + authoring.TOOLS)
 
 

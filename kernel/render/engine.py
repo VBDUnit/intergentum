@@ -7,7 +7,7 @@
 прохода нет двух копий. Значения инертны: подставленный текст не разбирается как шаблон.
 """
 import dataclasses
-import math
+from kernel.render import lod
 
 from kernel.render import parser as ast
 from kernel.render.converters import to_text
@@ -209,7 +209,7 @@ def render_nodes(state, nodes, level, scopes):
         elif isinstance(node, ast.Lod):
             serotonin.enter(level)
             branches = node.branches
-            chosen = branches[math.floor(state.options.lod * (len(branches) - 1) + 0.5)]
+            chosen = branches[lod.index(state.options.lod, len(branches))]
             yield from render_nodes(state, chosen, level + 1, scopes)
         elif isinstance(node, ast.Variants):
             serotonin.enter(level)

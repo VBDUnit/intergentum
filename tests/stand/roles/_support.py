@@ -86,7 +86,7 @@ TOOLS = (
 def init(ctx):
     CALLS.clear()
     for tool in TOOLS:
-        ctx.kernel_register_tool_atomic(body=body, default_timeout=60, **tool)
+        ctx.kernel_register_tool_non_atomic(body=body, default_timeout=60, **tool)
     ctx.kernel_register_public_function_atomic('get_tool_description_variable_value',
                                                get_tool_description_variable_value, 'резолвер описаний тулов полки',
                                                FUNCTION_NON_ATOMIC)

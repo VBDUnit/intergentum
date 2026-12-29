@@ -48,7 +48,7 @@ from kernel.lib import wildcards
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
 from kernel.tasks import schedule_or_defer_detached_kernel_task, spawn_detached_kernel_task, stop_kernel_timer_async
-from kernel.tools import gates, texts
+from kernel.tools import gates, help as tool_help, texts
 from kernel.tools.model import ExecutionEndedPayload, ExecutionLifetime, TOOL_EXECUTION_ENDED
 from kernel.tools.errors import (ExecutionAliveError, NotInToolBodyError, RestoredBodyError, ToolArgumentsError,
                                  ToolDeletingError, ToolDisabledError, ToolFailedError, ToolInUseError,
@@ -265,9 +265,11 @@ class KernelToolManager(KernelSubsystem):
                   tool.external, tool.meta, tool.arguments, tool.wraps_next_call, tool.default_timeout,
                   self._effective_timeout(tool), dict(tool.timeout_text) if tool.timeout_text else None,
                   tool.owner, tool.pause_aware, self._language)
+        state = self._state_of(tool.name)
+        enabled = state is not None and state.enabled
         if tool.is_room_tool:
-            return RoomToolInfo(*fields, tool.room_root)
-        return ToolInfo(*fields)
+            return RoomToolInfo(*fields, tool.room_root, help=tool.help, enabled=enabled)
+        return ToolInfo(*fields, help=tool.help, enabled=enabled)
 
     def _require(self, name, identity, *, for_owner=False):
         found = self._lookup(name)
@@ -303,14 +305,14 @@ class KernelToolManager(KernelSubsystem):
             execution.tool_name == name and not execution.is_waiter for execution in self._executions.values_snapshot())
 
     def _build(self, name, body, description, arguments, *, aliases, group, external, meta, visible, required,
-               wraps_next_call, default_timeout, timeout_text, owner, room_root=None, pause_aware=False):
+               wraps_next_call, default_timeout, timeout_text, owner, room_root=None, pause_aware=False, previous=None):
         key = gates.check_tool_name(name)
         pause_aware = gates.check_pause_aware(key, pause_aware)
         aliases = gates.check_aliases(key, aliases)
         if room_root is None:
             gates.check_body(key, body)
-        description = gates.check_description(key, description)
-        arguments = gates.check_arguments(key, arguments)
+        prepared = tool_help.checked(key, description, arguments, previous)
+        description, arguments = prepared.source, prepared.arguments
         if room_root is not None:
             # Комнатный тул (§4а): вид корня задан регистрацией и не меняется; корень-тул — только тул высшего
             # порядка (нагрузка следующего вызова), корень-агент — никогда.
@@ -323,7 +325,7 @@ class KernelToolManager(KernelSubsystem):
         return Tool(key, aliases, description, group, bool(visible), bool(required), bool(external),
                     gates.check_meta(key, meta), arguments, body, bool(wraps_next_call),
                     gates.check_timeout(key, default_timeout), gates.check_timeout_text(key, timeout_text), owner,
-                    room_root, pause_aware)
+                    room_root, pause_aware, prepared)
 
     def _add(self, tool):
         self._check_collisions(tool.name, tool.aliases)
@@ -339,6 +341,23 @@ class KernelToolManager(KernelSubsystem):
         self._state.try_remove(tool.name)
 
     # --- регистрация, изменение, удаление ---
+
+    def kernel_prepare_tool_description_non_atomic(self, name, description, arguments=(), *, literal=False):
+        from kernel.atomic import GATE_RENDER, assert_allowed_here
+        assert_allowed_here(GATE_RENDER)
+        return tool_help.prepare(self._kernel, name, description, arguments, literal=literal)
+
+    def kernel_render_tool_description_non_atomic(self, info, language=None, **options):
+        from kernel.tools.presentation import render
+        return render(self._kernel, info, language, **options)
+
+    def kernel_register_tool_non_atomic(self, name, body, description, arguments=(), **options):
+        prepared = self.kernel_prepare_tool_description_non_atomic(name, description, arguments)
+        return self.kernel_register_tool_atomic(name, body, prepared, prepared.arguments, **options)
+
+    def kernel_register_agent_room_tool_non_atomic(self, name, description, arguments, root, **options):
+        prepared = self.kernel_prepare_tool_description_non_atomic(name, description, arguments)
+        return self.kernel_register_agent_room_tool_atomic(name, prepared, prepared.arguments, root, **options)
 
     @atomic_operation('tools.register')
     def kernel_register_tool_atomic(self, name, body, description, arguments=(), *, aliases=(), group=None,
@@ -405,11 +424,13 @@ class KernelToolManager(KernelSubsystem):
             if not isinstance(compress_prompt, str) or not compress_prompt:
                 raise ToolRegistrationError(f'тул «{key}»: compress_prompt — непустая строка-шаблон')
             meta.append(('compress.result_prompt', compress_prompt))
+        description = tool_help.checked(key, description, arguments)
+        arguments = description.arguments
         act_name = None
         tool_body = body
         if external:
             gates.check_body(key, body)
-            arguments_checked = gates.check_arguments(key, arguments)
+            arguments_checked = arguments
             act_name = f'{SIMPLE_ACT_PREFIX}.{key}.{self._suffix()}'
             act_arguments = tuple(ActArgument(argument.name, secret=argument.secret,
                                               kind='str' if argument.kind == TEXT else 'tuple')
@@ -417,7 +438,7 @@ class KernelToolManager(KernelSubsystem):
             try:
                 act = self._kernel.acts.kernel_register_act_atomic(
                     act_name, body, categories, act_arguments, ASYNC,
-                    gates.check_description(key, description).get('en', ''), visibility=PRIVATE)
+                    description.root.body('en').text, visibility=PRIVATE)
             except ActRegistrationError as error:
                 raise ToolRegistrationError(f'тул «{key}»: тело не годится в акт внешнего взаимодействия: {error}') from None
             names = tuple(argument.name for argument in arguments_checked)
@@ -433,12 +454,12 @@ class KernelToolManager(KernelSubsystem):
                                meta=tuple(meta), visible=visible, required=required, wraps_next_call=wraps_next_call,
                                default_timeout=default_timeout, timeout_text=timeout_text, owner=owner)
             self._check_collisions(tool.name, tool.aliases)
-        except ToolRegistrationError:
+            self._registry_event(REGISTER_SIMPLE, 0, tool.name, owner, 'упрощённая регистрация')
+            self._add(tool)
+        except BaseException:
             if act_name is not None:
                 self._kernel.acts.kernel_delete_act_atomic(act_name)
             raise
-        self._registry_event(REGISTER_SIMPLE, 0, tool.name, owner, 'упрощённая регистрация')
-        self._add(tool)
         self._registry_event(REGISTER_SIMPLE, 1, tool.name, owner, 'упрощённая регистрация')
         return SimpleToolRegistration(self._info(tool), act_name)
 
@@ -485,7 +506,7 @@ class KernelToolManager(KernelSubsystem):
                                wraps_next_call=values['wraps_next_call'], default_timeout=values['default_timeout'],
                                timeout_text=values['timeout_text'], owner=owner,
                                room_root=(tool.room_root if changes.root is ABSENT else changes.root)
-                               if tool.is_room_tool else None, pause_aware=tool.pause_aware)
+                               if tool.is_room_tool else None, pause_aware=tool.pause_aware, previous=tool.help)
         self._registry_event(UPDATE, 0, tool.name, owner, 'изменение')
         self._registry.set(tool.name, replaced)
         self._registry_event(UPDATE, 1, tool.name, owner, 'изменение')

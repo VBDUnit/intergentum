@@ -214,7 +214,10 @@ class ExternalMcp(unittest.TestCase):
             self.assertEqual(initialization['protocolVersion'], VERSION)
             self.assertEqual(initialization['capabilities'], {'tools': {}, 'prompts': {}, 'resources': {}})
             send('notifications/initialized')
-            self.assertEqual([tool['name'] for tool in send('tools/list', 2)['result']['tools']],
+            exported = send('tools/list', 2)['result']['tools']
+            self.assertEqual(exported[0]['description'], 'Echo. Return a picture.')
+            self.assertEqual(exported[0]['inputSchema']['properties']['picture']['description'], 'Picture. Use base64.')
+            self.assertEqual([tool['name'] for tool in exported],
                              ['mcp_echo_attachment', 'mcp_reload', 'read_binary_file'])
             self.assertIn('error', send('tools/call', 3, {'name': 'list_descendants'}))
             echo = {'name': 'mcp_echo_attachment', 'arguments': {'picture': PNG}}

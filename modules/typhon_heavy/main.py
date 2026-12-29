@@ -51,7 +51,7 @@ def _tools(ctx):
     names = []
     for build, body in run_python.TOOLS + run_python_file.TOOLS + packages.TOOLS:
         descriptor = build()
-        ctx.kernel_register_tool_atomic(body=body, **descriptor)
+        ctx.kernel_register_tool_non_atomic(body=body, **descriptor)
         names.append(descriptor['name'])
     state.TOOLS = tuple(names)
 

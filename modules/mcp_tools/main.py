@@ -53,8 +53,10 @@ def _register_avatar(plan, timeout):
             reason = f'имя {name!r} занято'
             continue
         try:
+            prepared = ctx.kernel_prepare_tool_description_non_atomic(name, plan.description, plan.arguments,
+                                                                        literal=True)
             with state.MANAGER.registering_avatar(name, plan):
-                ctx.kernel_register_tool_atomic(name, body.body, plan.description, plan.arguments,
+                ctx.kernel_register_tool_atomic(name, body.body, prepared, prepared.arguments,
                                                 group=plan.group, external=True, meta=plan.meta(name),
                                                 required=plan.required, default_timeout=timeout)
         except ToolRegistrationError as error:

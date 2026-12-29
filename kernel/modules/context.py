@@ -600,6 +600,10 @@ class ModuleContext:
         return self._invoke(self._kernel.kernel_is_absolute_path_atomic, path)
 
     @non_atomic_door
+    def kernel_fence_markdown_non_atomic(self, text, *, start=0):
+        return self._invoke(self._kernel.kernel_fence_markdown_non_atomic, text, start=start)
+
+    @non_atomic_door
     def kernel_try_render_text_non_atomic(self, template, data=None, options=None):
         return self._invoke(self._kernel.kernel_try_render_text_non_atomic, template, data, options)
 
@@ -1397,6 +1401,31 @@ class ModuleContext:
     @atomic_door
     def kernel_get_tool_info_atomic(self, name):
         return self._invoke(self._kernel.tools.kernel_get_tool_info_atomic, name)
+
+    @non_atomic_door
+    def kernel_prepare_tool_description_non_atomic(self, name, description, arguments=(), *, literal=False):
+        return self._invoke(self._kernel.tools.kernel_prepare_tool_description_non_atomic, name, description,
+                            arguments, literal=literal)
+
+    @non_atomic_door
+    def kernel_render_tool_description_non_atomic(self, info, language=None, **options):
+        return self._invoke(self._kernel.tools.kernel_render_tool_description_non_atomic, info, language, **options)
+
+    @non_atomic_door
+    @_registration
+    def kernel_register_tool_non_atomic(self, name, body, description, arguments=(), **options):
+        result = self._invoke(self._kernel.tools.kernel_register_tool_non_atomic, name, body, description, arguments,
+                              **options)
+        self._journal_add(JOURNAL_TOOL, name)
+        return result
+
+    @non_atomic_door
+    @_registration
+    def kernel_register_agent_room_tool_non_atomic(self, name, description, arguments, root, **options):
+        result = self._invoke(self._kernel.tools.kernel_register_agent_room_tool_non_atomic, name, description,
+                              arguments, root, **options)
+        self._journal_add(JOURNAL_TOOL, name)
+        return result
 
     @atomic_door
     def kernel_get_tools_atomic(self):

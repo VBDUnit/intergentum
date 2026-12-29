@@ -8,11 +8,13 @@ from modules.mcp_server import state
 from modules.mcp_server.lib.mcpwire import content, schema
 
 
-def input_schema(tool):
+def input_schema(tool, descriptions):
     properties = {}
     required = []
     for arg in tool.arguments:
-        value = {'type': 'string', 'description': tool.describe_argument(arg.name, 'en')}
+        if arg.name not in descriptions:
+            continue
+        value = {'type': 'string', 'description': descriptions[arg.name]}
         if arg.kind == 'chunks':
             binary = {'type': 'string', 'contentEncoding': 'base64'}
             value.pop('type')
@@ -32,8 +34,8 @@ def _attachments(value, limit):
     return [state.CTX.kernel_create_binary_chunk_from_bytes_atomic(item) for item in data], size
 
 
-def native_arguments(tool, supplied):
-    issues = schema.validate(supplied, input_schema(tool)).issues
+def native_arguments(tool, supplied, descriptions):
+    issues = schema.validate(supplied, input_schema(tool, descriptions)).issues
     if issues:
         raise ValueError(str(issues[0]))
     args, chunks = [], []

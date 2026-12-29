@@ -65,6 +65,11 @@ def snapshot(ctx, activity_id, *, world=None):
     found = collect(
         activity_id, MessagePredicate(meta_key=TYPE_KEY, meta_condition=COND_EQUALS, meta_value=TYPE_TOOL),
         SearchOptions(backwards=True, snapshot=True))
+    return from_messages(found, activity_id)
+
+
+def from_messages(found, activity_id):
+    """Тот же разбор заголовков для снимка мира и пока не установленной партии прав."""
     out = []
     for owner, message in found:
         header = parse_header(text_of(message))

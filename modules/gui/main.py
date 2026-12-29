@@ -62,7 +62,7 @@ def _tools(ctx):
     from modules.gui.tools import ask_user, launch_gui, set_attention, set_my_name
     tools = launch_gui.TOOLS + ask_user.TOOLS + set_attention.TOOLS + set_my_name.TOOLS
     for name, descriptor, body in tools:
-        ctx.kernel_register_tool_atomic(body=body, **descriptor(state.SETTINGS))
+        ctx.kernel_register_tool_non_atomic(body=body, **descriptor(state.SETTINGS))
     state.TOOLS = tuple(name for name, *_ in tools)
 
 

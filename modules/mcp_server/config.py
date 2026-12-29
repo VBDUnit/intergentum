@@ -5,7 +5,7 @@
 from dataclasses import dataclass, field
 from ipaddress import ip_address
 
-from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC
+from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
 
 from modules.mcp_server import state
 

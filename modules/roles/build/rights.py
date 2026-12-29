@@ -99,14 +99,17 @@ async def right_async(ctx, right, info, language, kept, missing_owners, *, lod=1
     trees, broken = _trees(ctx, info, arguments)
     label = CONSTRAINT_LABEL.get(language, CONSTRAINT_LABEL['en'])
     detail = dict(lod=lod, counts=counts)
-    description = await descriptions.render_async(ctx, info, info.describe(language), None, trees, missing_owners,
-                                                  **detail)
+    # Отдельное значение не доказывает разрешение в условиях с uses. Сами деревья права не меняются.
+    secret = {a.name for a in info.arguments if a.secret}
+    filters = {a.name: None if a.secret or arguments.get(a.name, {}).get('uses') else trees.get(a.name)
+               for a in info.arguments}
+    description = descriptions.render(ctx, info, language, None, filters, missing_owners, **detail)
     # Напоминание о секретных аргументах дописывает **модуль**, а не владелец тула и не автор роли: механика общая,
     # владельцы повторили бы её десятки раз, а автор роли её не знает и дублировать не должен (концепт «Секретные
     # аргументы тулов»; ТЗ `TZ_secret_placeholder_single_source`, решение владельца 15.11). Через `right_async`
     # проходят все источники прав — файл роли и доп-роли, гранты навыков, доп-права и пересборка после правки
     # ограничений, — поэтому дописка появляется везде и её переживает пересборка. Строка дописывается уже после
-    # `render_async`, то есть вне блоков `{{#lod}}`: это правило, а не пояснение, детализация срезать его не вправе
+    # `render`, то есть вне блоков `{{#lod}}`: это правило, а не пояснение, детализация срезать его не вправе
     # (арх 040 §6.4). Пустая строка в настройке — дописки нет, иначе в описании висели бы пустые скобки.
     # Секретность читается из `info.arguments`: наружу ядро отдаёт `ToolInfo` (дескриптор без тела), а свойство
     # `secret_names` — у `Tool`, до которого модуля нет.
@@ -116,7 +119,8 @@ async def right_async(ctx, right, info, language, kept, missing_owners, *, lod=1
     if broken:
         description = (f'{description}\n[This grant is broken and gives nothing: {"; ".join(broken)}. Do not call '
                        f'{right["tool"]}.]')
-    document = {'tool': right['tool'], 'description': description}
+    document = {'tool': right['tool'], 'description': description,
+                'rendered': {'revision': info.help.revision, 'language': language, 'lod': str(float(lod))}}
     if kept:
         document['taboo_kept'] = kept
     described = {}
@@ -124,9 +128,9 @@ async def right_async(ctx, right, info, language, kept, missing_owners, *, lod=1
     for name, spec in arguments.items():
         entry = {}
         if name in known:
-            text = await descriptions.render_async(ctx, info, info.describe_argument(name, language), name, trees,
-                                                   missing_owners, **detail)
-            prose = trees[name].prose(language) if name in trees else ''
+            text = descriptions.render(ctx, info, language, name, filters, missing_owners, **detail)
+            private = name in secret or not secret.isdisjoint(spec.get('uses', ()))
+            prose = trees[name].prose(language) if name in trees and not private else ''
             if prose:                           # пустая проза законна (ТЗ «Порядок 04.11» §7): без хвоста
                 text = f'{text}\n{label}{prose}'
             entry['description'] = text

@@ -308,7 +308,7 @@ class McpServerManager:
         `kernel_update_tool_atomic` (работающие вызовы доживают со старой регистрацией), пропавшие — асинхронное
         удаление (ждёт живые вызовы)."""
         settings = self.settings
-        plans, refused = building.plans(record, connection, settings)
+        plans, refused = building.plans(self.ctx, record, connection, settings)
         for mcp_name, reason in refused:
             self.ctx.kernel_notify_atomic(SEVERITY_WARNING, 'mcp_tools.tool_skipped',
                                           f'сервер MCP {record.config.name!r}, тул {mcp_name!r}: {reason}')
@@ -319,9 +319,11 @@ class McpServerManager:
             existing = current.pop(plan.mcp_name, None)
             if existing is not None:
                 if plan != existing.plan or timeout != existing.info.default_timeout:
+                    prepared = self.ctx.kernel_prepare_tool_description_non_atomic(
+                        existing.name, plan.description, plan.arguments, literal=True)
                     with self.registering_avatar(existing.name, plan):
                         self.ctx.kernel_update_tool_atomic(existing.name, ToolChanges(
-                            description=plan.description, arguments=plan.arguments, meta=plan.meta(existing.name),
+                            description=prepared, arguments=prepared.arguments, meta=plan.meta(existing.name),
                             group=plan.group, required=plan.required, default_timeout=timeout))
                 continue
             self._register(plan, timeout)

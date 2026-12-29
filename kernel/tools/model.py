@@ -180,6 +180,7 @@ class Tool:
     #: Тул сам соблюдает паузу мира (арх 044 §7г; решение владельца 30.10): ядро не задерживает старт его тела на
     #: паузе — ни при рождении, ни при воскрешении. Только по перечню `APPENDIX_pause_aware_tools.md`.
     pause_aware: bool = False
+    help: object = dataclasses.field(default=None, repr=False, compare=False)
 
     @property
     def is_room_tool(self):
@@ -259,6 +260,9 @@ class ToolInfo:
     owner: str
     pause_aware: bool = False
     _language: object = dataclasses.field(default=None, repr=False, compare=False)
+
+    help: object = dataclasses.field(default=None, repr=False, compare=False, kw_only=True)
+    enabled: bool = dataclasses.field(default=True, kw_only=True)
 
     def describe(self, language=None):
         return describe(self.description, language, self._language)

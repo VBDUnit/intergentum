@@ -635,6 +635,13 @@ class AssertionTree:
         """Проза дерева на языке `language` (`None` — язык системы), рекурсивно по структуре (концепт 042)."""
         return self.root.prose(language or self._env.language())
 
+    @property
+    def preview_safe(self):
+        """Для подсказок подходят только деревья над готовыми данными, без внешнего действия."""
+        return not self.has_async_nodes and not self.issues and all(
+            node.assertion.history_safe and not any(isinstance(v, LiveTemplate) for v in node.params.values())
+            for node in self.iter_nodes())
+
     def iter_nodes(self):
         stack = [self.root]
         while stack:

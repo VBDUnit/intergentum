@@ -636,6 +636,13 @@ class Kernel:
         напрямую, эта операция — дверь для модулей."""
         return is_absolute_path(path)
 
+    def kernel_fence_markdown_non_atomic(self, text, *, start=0):
+        """Оградить буквальный пример Markdown с начала указанной строки."""
+        from kernel.atomic import GATE_RENDER, assert_allowed_here
+        from kernel.lib.markdown import fenced
+        assert_allowed_here(GATE_RENDER)
+        return fenced(text, start)
+
     def kernel_try_render_text_non_atomic(self, template, data=None, options=None):
         """Шаблонный рендер текста (арх 040 §6.4; ТЗ 1.12 §1 п.3): попытка синхронно — текст или `None`, если
         ответ `{{#iif}}` упёрся в асинхронное утверждение без решения. Из-под замка — гейт З-10."""

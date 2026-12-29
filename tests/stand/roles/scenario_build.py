@@ -129,14 +129,15 @@ class RightsTest(BuildCase):
         self.assertEqual(sorted((call[0], call[1], call[2]) for call in calls),
                          sorted(((('shelf.count',), 'shelf_read', None), (('shelf.root',), 'shelf_read', 'path'))))
         constraints = calls[0][3]
-        self.assertEqual(sorted(constraints), ['path'])
+        self.assertEqual(sorted(constraints), ['mode', 'path'])
+        self.assertIsNot(constraints['mode'].check('any'), True, 'нет ограничения — резолвер не рекомендует значения')
         self.assertEqual(constraints['path'].prose('en'), self.tree_prose(PREFIX_TREE))
 
     async def test_no_resolver_gives_a_neutral_stub(self):
         with as_module(TESTER):
-            self.tools.kernel_register_tool_atomic('tester_tool', self.shelf_code().body,
-                                                   {'en': 'Count: {{tester.count}}.', 'ru': 'Счёт: {{tester.count}}.'},
-                                                   default_timeout=60)
+            bank = {'en': 'Count: {{tester.count}}.', 'ru': 'Счёт: {{tester.count}}.'}
+            prepared = self.tools.kernel_prepare_tool_description_non_atomic('tester_tool', bank)
+            self.tools.kernel_register_tool_atomic('tester_tool', self.shelf_code().body, prepared, default_timeout=60)
         self.put_role('coding.md', role_text('coding', tools='tools:\n  - tool: tester_tool\n'))
         description = self.yaml(self.rights(await self.build())[0])['description']
         self.assertNotIn('{{', description)

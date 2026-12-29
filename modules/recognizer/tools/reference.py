@@ -12,6 +12,7 @@
 from kernel.rules.schema import NODE, NODES, NODE_REF
 from kernel.tools import ToolArgument
 from modules.recognizer import state, texts
+from modules.recognizer.rights import presentation
 from modules.recognizer.tools import catalog
 
 ONLY_DIRECT = ('only_direct_resolution', True)
@@ -47,13 +48,20 @@ def _first_line(text):
 
 async def find_tools(query):
     ctx = state.CTX
-    language = texts.language()
-    found, rest = _ranked(ctx.kernel_get_tools_atomic(), _words(query),
-                    lambda tool: f'{tool.name} {tool.group or ""} {tool.describe(language)}', lambda tool: tool.name)
+    language, _ = presentation.preferences(ctx)
+    tools = ctx.kernel_get_tools_atomic()
+    roots = {}
+    for tool in tools:
+        try:
+            roots[tool.name] = ctx.kernel_render_tool_description_non_atomic(tool, language)
+        except presentation.UNAVAILABLE:
+            roots[tool.name] = ''
+    found, rest = _ranked(tools, _words(query),
+                          lambda tool: f'{tool.name} {tool.group or ""} {roots[tool.name]}', lambda tool: tool.name)
     if not found:
         return texts.text('catalog.not_found', query=query)
     lines = [texts.text('catalog.found', query=query)]
-    lines.extend(f'{tool.name} — {_first_line(tool.describe(language))}' for tool in found)
+    lines.extend(f'{tool.name} — {_first_line(roots[tool.name])}' for tool in found)
     return _more(lines, rest)
 
 
@@ -64,10 +72,16 @@ async def describe_any_tool(name):
         return texts.text('catalog.no_tool', name=name)
     tool = found[0]
     allowed = {item.name for item in catalog.accessible(ctx, catalog.caller(ctx))}
-    marks = [texts.text('catalog.available' if tool.name in allowed else 'catalog.unavailable')]
+    marks = [texts.text('catalog.available' if tool.enabled and tool.name in allowed else 'catalog.unavailable')]
     if ONLY_DIRECT in tool.meta:
         marks.append(texts.text('catalog.direct_only'))
-    lines = catalog.describe_lines(tool, texts.language())
+    language, _ = presentation.preferences(ctx)
+    render = ctx.kernel_render_tool_description_non_atomic
+    lines = catalog.describe_lines(tool, render(tool, language),
+                                   ((arg, render(tool, language, argument=arg.name)) for arg in tool.arguments))
+    if tool.help.root.children:
+        lines.append('Registered sections:')
+        lines.extend('# ' + child.path[-1] for child in tool.help.root.children.values())
     lines[0] = f'{lines[0]} ({", ".join(marks)})'
     return '\n'.join(lines)
 

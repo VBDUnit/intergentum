@@ -55,8 +55,8 @@ def _tools(ctx):
     from modules.roles.tools import agent_room, agents, roles
     names = []
     for descriptor, body in roles.TOOLS + agents.TOOLS:
-        names.append(ctx.kernel_register_tool_atomic(body=body, **descriptor).name)
-    names.append(ctx.kernel_register_agent_room_tool_atomic(**agent_room.TOOL).name)
+        names.append(ctx.kernel_register_tool_non_atomic(body=body, **descriptor).name)
+    names.append(ctx.kernel_register_agent_room_tool_non_atomic(**agent_room.TOOL).name)
     state.TOOLS = tuple(names)
 
 

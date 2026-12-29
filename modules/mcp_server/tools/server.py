@@ -26,11 +26,18 @@ class Server:
         if not config.has_door('recognizer', 'recognizer_list_allowed_tools', config.FUNCTION_ATOMIC, '(activity_id)'):
             raise feed.CallError('The tool recognizer is unavailable')
         allowed = set(ctx.kernel_call_module_function_atomic('recognizer', 'recognizer_list_allowed_tools', self.owner))
-        return tuple(found[0] for name in self.export.names if name in allowed
-                     if (found := ctx.kernel_find_tool_atomic(name)) is not None and not found[0].wraps_next_call)
+        tools = tuple(found[0] for name in self.export.names if name in allowed
+                      if (found := ctx.kernel_find_tool_atomic(name)) is not None and not found[0].wraps_next_call)
+        function = 'recognizer_tool_presentations'
+        if not config.has_door('recognizer', function, config.FUNCTION_NON_ATOMIC,
+                               '(activity_id, names, *, external=False)'):
+            raise feed.CallError('Tool descriptions are unavailable')
+        items = ctx.kernel_call_module_function_non_atomic('recognizer', function, self.owner,
+                                                           tuple(tool.name for tool in tools), external=True)
+        return tuple((tool, items[tool.name]) for tool in tools if tool.name in items)
 
     def exported_tool(self, name):
-        return next((tool for tool in self.catalog() if tool.name == name), None)
+        return next((entry for entry in self.catalog() if entry[0].name == name), None)
 
     def spawn(self, fn, *args):
         key = object()

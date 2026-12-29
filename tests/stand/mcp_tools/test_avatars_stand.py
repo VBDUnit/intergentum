@@ -40,6 +40,21 @@ class AvatarsTest(McpStandCase):
         self.assertEqual(handshake['params']['protocolVersion'], '2025-11-25', 'предложена новейшая версия')
         self.assertIn('notifications/initialized', [m.get('method') for m in self.received()])
 
+    async def test_external_descriptions_are_literal_even_inside_an_open_fence(self):
+        render = self.kernel.tools.kernel_render_tool_description_non_atomic
+        expected = {
+            'fail': 'Brief.\r\n~~~md\r\n~~~\n`````\n# Comment\r\n~~~\r\n````md\r\n# Data\r\n````\r\n{{/raw}}\n`````',
+            'weird': '````\n# Title\n{{name}}\n```py\n# Next\n````',
+            'mixed': 'Structured {{#lod}} {{/raw}} arguments.',
+        }
+        for name, text in expected.items():
+            info = self.tool(name)
+            self.assertFalse(info.help.root.children)
+            for language in ('ru', 'en'):
+                self.assertEqual(render(info, language, lod=0), text)
+                self.assertEqual(render(info, language, lod=1), text)
+        self.assertEqual(render(self.tool('fail'), 'en', argument='message'), '{{name}} {{#lod}} {{/raw}}')
+
     async def test_names_are_brought_to_the_system_alphabet(self):
         await self.wait_tools('get_weather')
         info = self.tool('get_weather')

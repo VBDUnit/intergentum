@@ -17,6 +17,7 @@ from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from kernel.includes import IncludeError
+from kernel.modules import FUNCTION_NON_ATOMIC
 from kernel.notifications import SEVERITY_WARNING
 from kernel.render import RenderMissingKeyError, TextRenderError, TextRenderOptions
 from modules.roles import catalog, schema, state
@@ -89,6 +90,7 @@ class _Detail:
     `quiet` — проход спуска (первый проход уже предупредил оператора о битых правах и ключах)."""
     lod: float = 1.0
     quiet: bool = False
+    navigation: bool = False
     counts: list = dataclasses.field(default_factory=list)
 
 
@@ -144,6 +146,7 @@ async def _rights_async(ctx, rights_list, source_name, path, missing_owners, det
                                            f'тула нет', role=source_name, path=path, tool=right['tool'])
             continue
         info = found[0]
+        detail.navigation |= bool(info.help.root.children)
         kept = rights.taboo_kept(right, info, settings.taboo.auto_external)
         out.kept_by_tool[info.name] = kept
         text, broken = await rights.right_async(ctx, right, info, language, kept, missing_owners, lod=detail.lod,
@@ -156,6 +159,17 @@ async def _rights_async(ctx, rights_list, source_name, path, missing_owners, det
         out.texts.append(text)
         out.additional.extend(item for item in _additional(info) if item not in out.additional)
     return out
+
+
+def _cost(ctx, messages, detail):
+    tokens, _uncounted = ctx.kernel_get_messages_tokens_non_atomic(messages)
+    function = 'recognizer_help_outlines'
+    if detail.navigation and ctx.kernel_module_exists_atomic('recognizer'):
+        functions = ctx.kernel_get_module_public_functions_atomic('recognizer')
+        if any(f.name == function and f.function_class == FUNCTION_NON_ATOMIC for f in functions):
+            outlines = ctx.kernel_call_module_function_non_atomic('recognizer', function, tuple(messages))
+            tokens += sum(ctx.kernel_get_chunk_tokens_non_atomic(TextChunk(text)) for text in outlines)
+    return tokens
 
 
 async def build_async(ctx, role, params=None, *, author=None, additional=(), window=None):
@@ -176,7 +190,7 @@ async def build_async(ctx, role, params=None, *, author=None, additional=(), win
     found = dict(parsed=parsed, path=path, params=params, author=author, extras=extras, missing=set())
     detail = _Detail()
     messages, main_count = await _assemble_async(ctx, detail, **found)
-    tokens, _uncounted = ctx.kernel_get_messages_tokens_non_atomic(messages)
+    tokens = _cost(ctx, messages, detail)
     left = None
     if window is not None:
         budget = int(window * settings.lod.budget_fraction)
@@ -184,7 +198,7 @@ async def build_async(ctx, role, params=None, *, author=None, additional=(), win
         while tokens > budget and widest > 1 and detail.lod > 0:
             detail = _Detail(max(0.0, round(detail.lod - 1 / widest, 9)), quiet=True)
             messages, main_count = await _assemble_async(ctx, detail, **found)
-            tokens, _uncounted = ctx.kernel_get_messages_tokens_non_atomic(messages)
+            tokens = _cost(ctx, messages, detail)
         if tokens > budget:
             _notify(ctx, LOD_FLOOR, f'набор роли {parsed.name} — {tokens} токенов и на наименьшей детализации '
                                     f'(lod={detail.lod}) не влез в {budget} ([lod].budget_fraction окна {window}): '

@@ -21,7 +21,7 @@ from modules.recognizer.detector.model import Segment
 from modules.recognizer.launch import check, pipeline
 from modules.recognizer.launch.common import EXTENDED_KEY, TYPE_KEY, TYPE_TOOL, snapshot_meta
 from modules.recognizer.rights import body as bodies
-from modules.recognizer.rights import machine
+from modules.recognizer.rights import machine, presentation
 
 UNKNOWN = 'unknown'
 CONSTRAINT = 'constraint'
@@ -253,6 +253,10 @@ def recognizer_find_call_start(text):
 
 
 FUNCTIONS = (
+    ('recognizer_help_outlines', presentation.outlines, FUNCTION_NON_ATOMIC,
+     'Оглавления, доступные по партии прав до установки, для оценки бюджета.'),
+    ('recognizer_tool_presentations', presentation.presentations, FUNCTION_NON_ATOMIC,
+     'Корни, доступные переходы и аргументы по действующим правам. Без запуска тулов.'),
     ('recognizer_is_tool_allowed', recognizer_is_tool_allowed, FUNCTION_ATOMIC,
      'Можно ли активности тул: машина прав распознавателя без проверки аргументов → {allowed, reason}.'),
     ('recognizer_try_check_tool_call', recognizer_try_check_tool_call, FUNCTION_ATOMIC,
