@@ -39,32 +39,39 @@ COMMANDS_SEPARATOR = ','
 TEXT_ENCODING = 'utf-8'
 
 DESCRIPTION = {
-    'ru': 'Выполнить строку в командной оболочке. Запрещено всё, кроме команд из перечня ниже, и в каждой команде '
-          'запрещено всё, кроме сказанного в её описании. Вернёт вывод, диагностику и код завершения. В аргументе '
-          'commands перечисли дополнительные команды. Уже включены (их можно опустить в commands): {{baseline_commands}}.\n'
-          'echo без трубы или перенаправления печатает локально. echo --input 1 берёт первое выбранное вложение. '
-          'Для передачи результата включи publish_result в commands, если он разрешён. '
-          'Доступные команды ({{command_count}}):\n{{commands}}\n'
-          '{{#lod}} Правила синтаксиса: {{syntax_notes}}{{#or}} {{syntax_notes}}{{#or}}{{/lod}}\n'
-          'Читай вложения вызвавшего агента из /mnt/attachments_in_feed_as_files/<id агента>/. '
-          '"$FEED_ATTACHMENTS_DIR" — папка вложений запуска только для чтения. Передавай данные по трубе в '
-          'publish_result --name report.txt, готовый файл через publish_result --file PATH. Для черновиков '
-          'создай отдельную разрешённую подпапку temp/<задача>/ в рабочей папке. Убери за собой. '
-          '{{#if system_font_dir}}Шрифты в {{system_font_dir}} можно читать без декларации пути.{{/if}} Пути пиши прямой чертой (C:/data/x.txt) или в кавычках.',
-    'en': 'Run a line in a command shell. Everything is forbidden except the commands listed below, and in each command '
-          'everything is forbidden except what its description says. Returns the output, the diagnostics and the exit '
-          'code. Use commands for additional commands. Already enabled (omit these from commands): {{baseline_commands}}.\n'
-          'Omit paths for permitted working-folder access when enabled. To select specific paths, use e.g. FLUX3_Klein r; FLUX3_Klein/jpg_512 rw. '
-          'If a file is unavailable, check the name, declared access and command location. '
-          'Plain echo previews locally. echo --input 1 copies the first selected input without a newline. '
-          'If allowed, list publish_result in commands to share results. Use publish_result --file report.zip '
-          'or pipe bytes to publish_result --name report.zip. '
-          'Available commands ({{command_count}}):\n{{commands}}\n'
-          '{{#lod}} Syntax rules: {{syntax_notes}}{{#or}} {{syntax_notes}}{{#or}}{{/lod}}\n'
-          'Read the calling agent’s attachments under /mnt/attachments_in_feed_as_files/<agent id>/. '
-          '"$FEED_ATTACHMENTS_DIR" is the read-only directory of this call. For scratch files, use a fresh '
-          'permitted temp/<job>/ under the working folder. Clean up only your own temporary files. '
-          '{{#if system_font_dir}}System fonts in {{system_font_dir}} are available for reading without a paths entry. {{/if}}Use forward slashes for paths (C:/data/x.txt) or quote them.',
+    'ru': 'Выполни командную строку. Доступны {{baseline_commands}} и разрешённые команды, указанные в commands. '
+          'Объяви доступ к файлам. echo печатает локально. Для отправки результата укажи publish_result в commands, '
+          'если разрешено. Возвращаются вывод, диагностика и код завершения.',
+    'en': """Run a shell line. Only {{baseline_commands}} and permitted commands declared in commands are available. Declare file access as needed. Plain echo is local. For delivery include publish_result in commands if allowed. Returns output, diagnostics and exit code.
+# Commands
+Configured baseline: {{baseline_commands}}. List additional names separated by commas. Only documented
+options are available. Consult the commands argument for restrictions.
+{{#if command_count}}Matching commands ({{command_count}}):
+{{commands}}{{/if}}
+# Files
+Relative paths in paths start at the working folder. Omit only for enabled automatic access. Write one
+path and mode per line. A comma or semicolon after the mode also separates entries. Quote a literal
+name like "shots r, final" r. Double a quote inside a quoted name.
+The command may start elsewhere. Check pwd and use an absolute operand for a single authorized file.
+Quote spaces again in line. Prefer forward slashes. For scratch files use a fresh permitted temp/<job>/
+in the working folder and remove only your own files.
+{{#if system_font_dir}}Fonts under {{system_font_dir}} are readable without a paths entry.{{/if}}
+## Attachments
+Pass full IDs in attachments. echo --input 1 reads the first selection without adding a newline.
+publish_result --input 1 delivers it. The selection preserves order and repeats. "$FEED_ATTACHMENTS_DIR"
+is read-only. A synchronous read there can report EAGAIN for unloaded data. Prefer the selected input.
+# Publishing
+Declare publish_result when permitted. Use publish_result --file PATH to deliver a readable file, or
+pipe bytes to publish_result --name report.zip. A name does not convert formats. Earlier publications
+survive later errors.
+## Pipes and redirection
+echo --input 1 | publish_result --name example.bin sends the selected bytes. Redirecting echo to a permitted
+disk path saves them there instead. A file write alone does not deliver an attachment.
+# Syntax
+{{syntax_notes}}
+# Errors
+Check the exit code and diagnostics. On a missing file compare pwd, the absolute operand and the declared
+access. For an unavailable command check its spelling, case and the commands argument.""",
 }
 
 
@@ -76,14 +83,9 @@ ARGUMENTS = (
     _argument('line', 'строка оболочки, можно многострочную', 'the shell line, possibly multi-line'),
     _argument('commands', 'дополнительные команды через запятую; базовые команды уже включены',
               'additional command names separated by commas; configured baseline commands are already enabled', optional=True),
-    _argument('paths', 'Декларации от рабочей папки: путь и режим r, w или rw. Разделяй записи переводом строки, '
-              'запятой или точкой с запятой после режима. Пример: project r; project/out rw. '
-              'Для буквального имени: "shots r, final" r. Кавычку внутри удвой.',
-              'Omit paths to use permitted working-folder access when enabled. System fonts are read-only and available automatically when enabled. '
-              'Disk paths may be relative or absolute. End each entry with r, w or rw. '
-              'Separate entries with newlines, commas or semicolons after the mode: project r; project/out rw. '
-              'For a literal name use "shots r, final" r. Double a quote inside a quoted name. '
-              'Quote operands with spaces separately in the shell line. Its starting directory can differ.', optional=True),
+    _argument('paths', 'Путь от рабочей папки и режим r, w или rw. Одна запись в строке. Проверь pwd.',
+              'One working-folder path and mode (r, w or rw) per line. Check pwd for command operands.',
+              optional=True),
     _argument('context', 'зачем — что хотим узнать (для сжатия больших ответов)',
               'why — what we want to learn (used to compress large answers)', optional=True),
     ToolArgument('attachments', 'chunks', {

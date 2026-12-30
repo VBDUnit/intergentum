@@ -67,22 +67,17 @@ def _description(env):
               if env.wsl_present else '')
     choices_ru = (f' Доступные оболочки: {", ".join(env.names())} — выбрать аргументом shell.' if multi else '')
     choices_en = (f' Available shells: {", ".join(env.names())} — choose with the shell argument.' if multi else '')
-    ru = (f'Выполнить команду настоящей системной оболочки (ОС: {env.system}; по умолчанию {env.default}) в отдельном '
-          f'процессе и вернуть вывод, диагностику и код завершения. Команда исполняется с правами агентной системы — '
-          f'это самый прямой доступ к машине.{wsl_ru} Вложения ленты (/mnt/attachments_in_feed_as_files) этому '
-          f'процессу НЕ видны — чтобы отдать вложение команде, сначала запиши его файлом (write_binary_file) и передай '
-          f'путь.\n{{{{#lod}}}}{choices_ru} Рабочий каталог — аргумент working_directory (по умолчанию рабочая папка). '
-          f'Текст аргумента stdin уходит команде на вход, затем вход закрывается; без него вход закрыт сразу. '
-          f'Можно передать file_hash: тогда command — путь к скрипту, он проверяется по хешу и запускается.'
-          f'{{{{#or}}}}{choices_ru}{{{{#or}}}}{{{{/lod}}}}')
-    en = (f'Run a command of a real system shell (OS: {env.system}; default {env.default}) in a separate process and '
-          f'return the output, the diagnostics and the exit code. The command runs with the agent system\'s rights — '
-          f'the most direct access to the machine.{wsl_en} Message attachments (/mnt/attachments_in_feed_as_files) are '
-          f'NOT visible to this process — to give an attachment to a command, first write it to a file '
-          f'(write_binary_file) and pass the path.\n{{{{#lod}}}}{choices_en} The working directory is the '
-          f'working_directory argument (the working folder by default). The text of the stdin argument goes to the '
-          f'command\'s input, then the input is closed; without it the input is closed at once. You may pass '
-          f'file_hash: then command is a path to a script, it is checked by hash and launched.{{{{#or}}}}{choices_en}{{{{#or}}}}{{{{/lod}}}}')
+    ru = (f'Выполни реальную системную команду в {env.system} через {env.default} по умолчанию. '
+          f'Процесс работает с правами системы агентов. Возвращает вывод, диагностику и код завершения. '
+          f'Вложения ленты напрямую недоступны.{wsl_ru}{choices_ru}')
+    en = (f'Run a real system command on {env.system} (default {env.default}) with the agent system’s OS permissions. '
+          f'Returns output, diagnostics and exit code. The process cannot see feed attachments.{wsl_en}{choices_en}\n'
+          '# Input and output\n'
+          'The working_directory defaults to the working folder. stdin supplies text and is then closed. '
+          'Without stdin the input closes immediately. To provide an attachment, save it to an authorized '
+          'disk path first. Share an output file separately if needed.\n'
+          '# Script verification\n'
+          'With file_hash, command must be a script path. Its hash is checked before execution.')
     return {'ru': ru, 'en': en}
 
 

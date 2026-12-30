@@ -15,6 +15,7 @@ FULL = """---
 # SPDX-License-Identifier: CC-BY-4.0
 name: demo.worker
 tools:
+  - tool: describe_tool
   - tool: get_alive_parent_id
     arguments: {}
   - tool: create_agent
@@ -75,9 +76,14 @@ class RoleConventionTest(FmaosTestCase):
         self.write('modules/demo/.roles/worker.md', FULL)
         self.assertEqual(self.found(), [])
 
+    def test_missing_help_and_denial(self):
+        for text in (FULL.replace('  - tool: describe_tool\n', ''), FULL.replace('---\nProse', 'deny:\n  - describe_tool\n---\nProse')):
+            self.write('modules/demo/.roles/worker.md', text)
+            self.assertIn('describe_tool', self.found()[0][2])
+
     def test_no_parent_right_is_refused_but_not_for_a_top_role(self):
         self.write('modules/demo/.roles/plain.md', NO_PARENT.format(name='demo.plain'))
-        self.write('modules/roles/.roles/concierge.md', '---\nname: concierge\ntools: []\n---\n')
+        self.write('modules/roles/.roles/concierge.md', '---\nname: concierge\ntools:\n  - tool: describe_tool\n---\n')
         found = self.found()
         self.assertEqual([(rel, line) for rel, line, _detail in found], [('modules/demo/.roles/plain.md', 2)],
                          'верхняя роль — по списку данных линтера, не по шапке')

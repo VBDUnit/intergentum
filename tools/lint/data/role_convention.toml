@@ -17,3 +17,5 @@ spawn_tools = ["create_agent", "create_agent_extended", "create_agent_room"]
 # Постоянный собеседник ждёт следующего сообщения. Исполнители возвращают результат постановщику.
 no_finish_roles = ["concierge"]
 finish_tools = ["finish_task"]
+# Каждая основная роль может читать справку о доступных ей тулах. Алиас не заменяет каноническое имя.
+help_tools = ["describe_tool"]

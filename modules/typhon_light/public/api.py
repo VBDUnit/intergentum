@@ -12,6 +12,7 @@
 каждом обращении и честно деградирует без него (арх §8 «Обязанность вызывающего»)."""
 from modules.typhon_light import flags as regex_flags
 from modules.typhon_light import run
+from modules.typhon_light.lib.typhon_light import language_prompt
 
 
 async def _call(operation, *args, serotonin=None):
@@ -76,3 +77,15 @@ FUNCTIONS = (
     ('typhon_regex_escape', typhon_regex_escape,
      'экранировать текст как литерал шаблона: (text, serotonin=None) → строка'),
 )
+
+
+def get_tool_description_variable_value(keys, tool_name, argument_name, argument_constraints):
+    """Только запрошенные главы. В данные рендерера попадает готовый текст."""
+    values = {}
+    for key in keys:
+        if key.startswith('language_'):
+            try:
+                values[key] = language_prompt.section(key[len('language_'):])
+            except KeyError:
+                continue
+    return values

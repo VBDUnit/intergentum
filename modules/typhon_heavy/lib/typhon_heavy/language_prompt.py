@@ -148,9 +148,9 @@ Imports may appear in module-level blocks, including try/if/loops/with, but not 
 functions (including through eval/exec). Missing modules raise ModuleNotFoundError;
 missing public imported names raise ImportError. Neither loads code from outside the
 listed modules. Private imports, relative imports and import * remain blocked.
-Function declarations still belong at the top level, outside blocks.
+Function declarations still belong at the top level, outside blocks."""
 
-### Argument and collection unpacking
+_CALLS = """### Argument and collection unpacking
 
 Call `f(*items, **options)` with unique string keyword names. Unpack into
 `[*items]`, `(*items,)`, `{*items}` or `{**options}`. Later values win on equal keys.
@@ -271,9 +271,9 @@ for x in items:
 ```
 
 ⚠ This is the single most common habit that is forbidden here, and the one that takes the
-most rewriting. Plan for it before writing a script that sorts or transforms lists.
+most rewriting. Plan for it before writing a script that sorts or transforms lists."""
 
-## TYPES ARE VALUES
+_TYPES = """## TYPES ARE VALUES
 
 ```
 type(x)                     returns a TYPE, not a string
@@ -306,9 +306,9 @@ Both are valid values -- `x = none` assigns the type -- but if you wanted the em
 an exact number, you wanted the capitalised name.
 
 **Package types come from their modules:** `isinstance(obj, somemodule.SomeType)`,
-`from somemodule import SomeType`. Not imported -- not defined.
+`from somemodule import SomeType`. Not imported -- not defined."""
 
-### The value of a script
+_RESULT = """### The value of a script
 
 The script's value is its **last expression** — the same convention as inside a function.
 Write the value on its own line at the end:
@@ -651,42 +651,37 @@ _СТРОКА_DEL = ("delete          del x, del xs[i], del xs[i:j], del d[k] --
                "                release package objects with their closing method or `with`\n")
 
 
+def section(name, params=None):
+    """Тот же источник для полного текста и отдельной главы. Остальные части не собираются."""
+    if name == "syntax":
+        from .config import DECIMAL_MAX_DIGITS
+        text = _ШАПКА_ШАБЛОН.replace("{DIGITS}", str(DECIMAL_MAX_DIGITS))
+        return text.replace("{DEL}\n", _СТРОКА_DEL if del_в_параметрах(params) else "")
+    if name == "builtins":
+        return _раздел_встроенных()
+    if name == "imports":
+        return _раздел_модулей()
+    files = файлы_в_параметрах(params)
+    if name == "with":
+        return _WITH.replace("{FILES_WITH}", " and files from `open`" if files else "")
+    if name == "files":
+        return _FILES if files else ""
+    if name == "limits":
+        from .exception_catalog import PARENTS
+        return _ЧЕГО_НЕТ.replace("{EXCEPTIONS}", ", ".join(PARENTS)).replace(
+            "{FILES}", "" if files else _СТРОКА_БЕЗ_ФАЙЛОВ)
+    return {"calls": _CALLS, "types": _TYPES, "result": _RESULT,
+            "speed": _ЦЕНА, "errors": _ОШИБКИ}[name]
+
+
 def build(params=None):
-    """Собрать промпт языка целиком.
+    """Полное описание в исходном порядке, включая раздел о файлах при доступном open()."""
+    def part(key):
+        return section(key, params)
 
-    Порядок разделов не случаен: сначала что ЕСТЬ (включая модули — раньше, чем читатель
-    успеет сделать вывод «модулей нет»), потом чего нет, потом цена и ошибки. Врезка про
-    модули стоит сразу после их списка, а не в конце: в конце длинного текста она
-    проскальзывает — это уже проверено на хвосте промпта фасада.
-
-    `params` — параметры запуска (0.9.0). Из них берётся `script_files`: с ним строка «no
-    open()» уходит, появляется раздел FILES, а WITH называет файлы. Без параметров — как
-    прогон без флага.
-    """
-    файлы = файлы_в_параметрах(params)
-    from .config import DECIMAL_MAX_DIGITS
-    # ⚠ Число берётся из конфига, а не вписано в текст: оно может измениться, и тогда промпт
-    # соврёт. Это ровно та ошибка, от которой сборка из белых списков и защищает.
-    # Подстановка по метке, а не через `%`: в тексте есть `%` от оператора остатка и `*`
-    # от кванторов, и форматная строка на них ломается.
-    шапка = _ШАПКА_ШАБЛОН.replace("{DIGITS}", str(DECIMAL_MAX_DIGITS))
-    # `del` (0.10.0) — строка есть, только если флаг включён; выключен — шапка как в 0.9.x.
-    шапка = шапка.replace("{DEL}\n", _СТРОКА_DEL if del_в_параметрах(params) else "")
-
-    from .exception_catalog import PARENTS
-    чего_нет = _ЧЕГО_НЕТ.replace("{EXCEPTIONS}", ", ".join(PARENTS)).replace("{FILES}", "" if файлы else _СТРОКА_БЕЗ_ФАЙЛОВ)
-    with_ = _WITH.replace("{FILES_WITH}", " and files from `open`" if файлы else "")
-    части = [
-        шапка,
-        _раздел_встроенных(),
-        _раздел_модулей(),
-        with_,
-    ]
-    if файлы:
-        части.append(_FILES)
-    части += [
-        чего_нет,
-        _ЦЕНА,
-        _ОШИБКИ,
-    ]
-    return "\n\n---\n\n".join(части)
+    parts = [part(key) for key in ("syntax", "builtins", "imports", "with")]
+    if файлы_в_параметрах(params):
+        parts.append(part("files"))
+    parts.append("\n\n".join(part(key) for key in ("limits", "calls", "types", "result")))
+    parts.extend((part("speed"), part("errors")))
+    return "\n\n---\n\n".join(parts)

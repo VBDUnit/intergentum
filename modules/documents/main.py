@@ -47,7 +47,7 @@ def _tools(ctx):
     names = []
     for group in snapshot.GROUPS:
         for descriptor, body in group.tools(state.SETTINGS):
-            ctx.kernel_register_tool_atomic(body=body, **descriptor)
+            ctx.kernel_register_tool_non_atomic(body=body, **descriptor)
             names.append(descriptor['name'])
     state.TOOLS = tuple(names)
 

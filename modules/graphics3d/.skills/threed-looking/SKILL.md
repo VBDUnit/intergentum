@@ -743,7 +743,7 @@ import bpy
 m3d.load(attachments[0]["path"], replace=True)
 for obj in bpy.data.objects:
     if obj.type == "CAMERA":
-        print(obj.name, obj.data.lens)
+        publish_result(obj.name, obj.data.lens)
 ```
 
 **Separate tool.** If the question is which camera shows an opening, use `get_viewport_screenshot(scene="<scene attachment ID>", camera="Cam", markup="false")` with the name found above. Use measurements from `analyze_model` for dimensional questions.

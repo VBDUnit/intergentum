@@ -11,6 +11,18 @@ description:
   en: |
     Models dimensioned parts and scenes, selects materials, lights and cameras, and exports geometry or renders. Use for CAD, mesh editing, scene inspection and rendering from a brief, dimensions or source scene.
 tools:
+  - tool: describe_tool
+    arguments:
+      name:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 64
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4096
   - tool: get_alive_parent_id
     arguments:
       agents:

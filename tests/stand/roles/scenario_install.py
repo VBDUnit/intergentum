@@ -2,13 +2,13 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Стенд модуля ролей, часть «установка, снятие, опознание» (ТЗ 2.5 §2.7; решения 22.10 Ро2, Ро3, Ро11): сборка вне
 замка, финал — одна атомарная операция ядра «заменить все сообщения с `role_filepath` по всей ленте набором, не нашлось
-— положить в начало»; снятие — та же операция с пустым набором; опознание — первое сообщение с `role_filepath`. Роли в
+— положить в начало»; снятие — та же операция с пустым набором; опознание — по `role` и `role_filepath` вместе. Роли в
 ядре нет: только сообщения ленты."""
 import asyncio
 
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
-from kernel.entities.meta import AREA_GLOBAL
+from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC
 from kernel.snapshots import CaptureSettings
 from tests.stand.roles._support import MODULE, TESTER, RolesStandCase, as_module, role_text
@@ -72,6 +72,17 @@ class InstallTest(RolesStandCase):
         self.assertEqual(self.roles_in_feed(), review_set, 'набор заменён, не удвоен')
         self.assertEqual(set(review_set), {'review'})
         self.assertEqual(text(self.feed()[-1]), 'hello')
+
+    async def test_skill_marker_before_role_is_not_its_identity(self):
+        await self.call_async('roles_set', self.agent_id, 'coding')
+        grant = Message((TextChunk('tool: shelf_read'),))
+        with as_module(MODULE):
+            grant.meta.set_many(AREA_SEMILOCAL, [('skill_name', 'example'), ('role_filepath', self.coding)])
+            self.acts.kernel_insert_message_at_atomic(self.agent_id, 0, grant)
+        self.assertEqual(self.call_atomic('roles_identify', self.agent_id), ('coding', self.coding))
+        await self.call_async('roles_set', self.agent_id, 'review')
+        self.assertNotIn(grant, self.feed())
+        self.assertEqual(self.call_atomic('roles_identify', self.agent_id), ('review', self.review))
 
     async def test_first_role_goes_to_the_start_of_the_feed(self):
         self.say('hello')

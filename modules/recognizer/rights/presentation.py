@@ -15,35 +15,42 @@ from modules.recognizer.rights import machine
 
 CATALOG = 'describe_tool'
 SETTINGS = 'roles_description_settings'
+RENDER = 'roles_render_tool_description'
 _MISSING = (ModuleNotLoadedError, ModuleUnloadingError, PublicFunctionNotFoundError)
 UNAVAILABLE = (TextRenderError, RulesEngineError) + _MISSING
 
 
+def _available(ctx, name):
+    if not ctx.kernel_module_exists_atomic('roles'):
+        return False
+    functions = ctx.kernel_get_module_public_functions_atomic('roles')
+    return any(f.name == name and f.function_class == FUNCTION_NON_ATOMIC for f in functions)
+
+
 def preferences(ctx):
-    if ctx.kernel_module_exists_atomic('roles'):
-        try:
-            functions = ctx.kernel_get_module_public_functions_atomic('roles')
-            if any(f.name == SETTINGS and f.function_class == FUNCTION_NON_ATOMIC for f in functions):
-                return ctx.kernel_call_module_function_non_atomic('roles', SETTINGS)
-        except _MISSING:
-            pass
+    try:
+        if _available(ctx, SETTINGS):
+            return ctx.kernel_call_module_function_non_atomic('roles', SETTINGS)
+    except _MISSING:
+        pass
     return texts.language(), 'Secret arguments are replaced by placeholders in the feed. Keep the original values.'
+
+
+def render(ctx, tool, language, *, node=None, argument=None, **options):
+    if _available(ctx, RENDER):
+        return ctx.kernel_call_module_function_non_atomic('roles', RENDER, tool, language,
+                                                         node=node, argument=argument, **options)
+    # При отдельной загрузке распознавателя можно прочитать уже готовый буквальный текст.
+    body = tool.description_body(language, node=node, argument=argument)
+    if body.template is not None:
+        raise TextRenderError('для подстановок в описании нужен модуль ролей')
+    return body.text
 
 
 def header(tool, node):
     lines = [f'Tool `{tool.name}` help']
     lines.extend('#' * depth + ' ' + title for depth, title in enumerate(node.path, 1))
     return '\n'.join(lines)
-
-
-def _tree(ctx, rules):
-    """Результат для резолвера с одним аргументом. Зависимость от других значений неизвестна."""
-    if not rules or any(rule.uses or not rule.tree.preview_safe for rule in rules):
-        return None
-    if len(rules) == 1:
-        return rules[0].tree
-    inners = [ctx.kernel_serialize_assertion_tree_non_atomic(r.tree, 'structure') for r in rules]
-    return ctx.kernel_parse_assertion_tree_non_atomic({'assert': 'bool.all', 'inners': inners}, 'structure')
 
 
 def _possible(rules):
@@ -137,14 +144,22 @@ class View:
 
     def render(self, node=None, argument=None):
         if self.constraints is None:
-            self.constraints = {name: None if name in self.secret or self.private else _tree(self.reader.ctx, rules)
-                                for name, rules in self.rules.items()}
-        return self.reader.ctx.kernel_render_tool_description_non_atomic(
-            self.tool, self.language, node=node, argument=argument, constraints=self.constraints, lod=self.lod)
+            self.constraints = {} if self.private else {
+                name: tuple((rule.tree, rule.uses) for rule in rules) for name, rules in self.rules.items()}
+        return render(self.reader.ctx, self.tool, self.language, node=node, argument=argument,
+                      constraints=self.constraints, lod=self.lod, caller=self.reader.activity_id)
+
+    def _prepared(self, argument=None):
+        # Свободная пачка права могла быть собрана до появления адресата. Данные владельца
+        # запрашиваем по текущим условиям всех прав. Текст ручного права уже готов.
+        if self.ready and any(b.rendered for b in self.ready):
+            body = self.tool.description_body(self.language, argument=argument)
+            if body.data_names(self.lod):
+                return ()
+        return self.ready
 
     def root(self):
-        # Готовые значения уже прошли подстановку. Внешнему получателю не уходят тексты прав.
-        text = _unique(b.description for b in self.ready) or self.render()
+        text = _unique(b.description for b in self._prepared()) or self.render()
         if self.reader.notice and self.secret and self.reader.notice not in text:
             text += f'\n[{self.reader.notice}]'
         outline = self.reader.outline(self.tool, self.tool.help.root)
@@ -158,7 +173,7 @@ class View:
                 continue
             # В старой выдаче проза дерева могла содержать секрет либо имя закрытой главы.
             private = self.private or arg.secret or any(not self.secret.isdisjoint(r.uses) for r in rules)
-            ready = [b.arguments[arg.name] for b in self.ready if arg.name in b.arguments
+            ready = [b.arguments[arg.name] for b in self._prepared(arg.name) if arg.name in b.arguments
                      and not self.private and (not private or b.rendered)]
             text = _unique(rule.description for rule in ready if rule.tree is not None)
             if not text:

@@ -39,6 +39,21 @@ class OutputTest(ShellStandCase):
                 self.assertEqual(self.bodies(), expected, self.text_of(reply))
                 self.assertEqual(self.meta_of(reply, 'safe_shell.exit_code'), 0 if expected else 1)
 
+    async def test_single_file_declaration_and_shell_start_directory(self):
+        self.put('white.txt', b'White')
+        with as_module('tester'):
+            self.kernel.globals.kernel_global_set_atomic('working_dir', self.work)
+        for operand in ('white.txt', f'{self.work}/white.txt'):
+            reply = await self.call(f'pwd && publish_result --file "{operand}"', 'pwd, publish_result',
+                                    'white.txt r')
+            exit_code = self.meta_of(reply, 'safe_shell.exit_code')
+            if operand == 'white.txt':
+                self.assertNotEqual(exit_code, 0, self.text_of(reply))
+                self.assertEqual(self.bodies(), [])
+            else:
+                self.assertEqual(exit_code, 0, self.text_of(reply))
+                self.assertEqual(self.bodies(), [b'White'])
+
     async def test_direct_and_converted_selected_input(self):
         one, empty, note = self.attach(b'plain utf8', b'', 'строка')
         selected = (one, empty, one, note)

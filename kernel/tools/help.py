@@ -37,6 +37,10 @@ class Body:
     template: object = None
     counts: tuple = ()
 
+    def data_names(self, lod):
+        """Ключи выбранного уровня, без повторного разбора исходного текста."""
+        return parser.data_names(self.template, level=lod) if self.template is not None else ()
+
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class Node:
@@ -110,16 +114,14 @@ def _guaranteed(nodes, level, literals):
     return False
 
 
-def _validate_nodes(nodes, where):
+def _node_count(nodes):
     total = 0
     for node in nodes:
         total += 1
         if isinstance(node, parser.Lod):
-            total += sum(_validate_nodes(branch, where) for branch in node.branches)
+            total += sum(_node_count(branch) for branch in node.branches)
         elif isinstance(node, (parser.If, parser.Iif, parser.Each)):
-            if isinstance(node, parser.Iif) and not node.tree.preview_safe:
-                raise ToolRegistrationError(f'{where}: условие справки требует внешней или неизвестной проверки')
-            total += _validate_nodes(node.body, where) + _validate_nodes(node.otherwise, where)
+            total += _node_count(node.body) + _node_count(node.otherwise)
     return total
 
 
@@ -136,7 +138,7 @@ def _body(kernel, where, text, *, root=False, literal=False):
         template = kernel.kernel_parse_text_template_non_atomic(text, TEMPLATE_ONLY)
     except TextRenderError as error:
         raise ToolRegistrationError(f'{where}: {error}') from None
-    size = _validate_nodes(template.nodes, where)
+    size = _node_count(template.nodes)
     counts = parser.lod_branch_counts(template)
     if root:
         levels = lod.levels(counts)

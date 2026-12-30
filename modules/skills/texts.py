@@ -17,7 +17,7 @@ TEXTS = {
     'now_unavailable': 'Now unavailable: {skills}.',
     'include_outside': 'An include of this skill was not inserted: {reason}',
     'include_failed': 'The includes of this skill were not expanded: {reason}',
-    'none_available': 'No skills are available to you.',
+    'none_available': 'No skill list confirmed here. Check the skill_name constraints before calling.',
     'mark_defective': ' (some of its rights need a direct right of your role)',
     'footnote': 'Skills marked [*] need a direct right of your role for some of their tools: {skills}.',
     'taught': 'Taught {name} to {target}.',

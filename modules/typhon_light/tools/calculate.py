@@ -13,14 +13,13 @@
 
 `inputs` — YAML-словарь «имя: значение» (письмо сессии графов 02.11; арх §7): разбирается дверью YAML ядра
 (`kernel_load_yaml_non_atomic`, схема `core`), ключи становятся переменными кода; не YAML, не словарь, ключ — не имя
-переменной → отказ текстом агенту, код не запускается. Описание с промптом языка библиотеки собирается в `init` (`build_descriptor`)."""
+переменной → отказ текстом агенту, код не запускается. Главы языка запрашиваются через резолвер модуля."""
 import keyword
 
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL
 from modules.typhon_light import run, state, texts
-from modules.typhon_light.lib import typhon_light as lib
 from modules.typhon_light.tools.common import (CONTEXT_ARGUMENT, DEFAULT_TIMEOUT, IMPORT_KEY, META, MODULE,
                                                SCRIPT_STDOUT, SCRIPT_VALUE, argument, failure_text, imported,
                                                own_activity, script_output)
@@ -118,62 +117,42 @@ async def calculate(expression, inputs=None, context=None):
     return imported(parts + _output_parts(result.output) + [texts.variant('reminder')])
 
 
-DESCRIPTION_HEAD = (
-    'Calculate an expression or run a short algorithm in Python. Everything is forbidden except: values, if/for/'
-    'while (including loop else), comprehensions, adjacent string literals, f-strings, top-level `def` with defaults and keyword arguments, `dict(name=value)`, '
-    '`dir(obj)`, `hasattr(obj, name)`, `getattr(obj, name[, default])` for declared readable members, '
-    '`try/except/else/finally`, `raise`, `assert`, `del`, the built-in functions, '
-    '`math`, `re` (regular expressions), `tre` (compatibility), `import` of what is here, `print` and `exit(value)`. '
-    'The result is the value of the last expression or exit(value); '
-    '`print` output is shown in the answer. In long scripts, use `print` for brief progress updates and '
-    'important intermediate results. Print at the end of a stage or before a long operation. '
-    'Avoid printing on every iteration of a hot loop. If you need to process many independent items, '
-    'split them into small batches and pass each batch through `inputs` in a separate `calculate` call. '
-    'Use `import re` at module level for regular expressions. In calls, `f(*items, **options)` expands positional '
-    'arguments and named arguments from a dict with string keys. You can unpack items and dicts into collection '
-    'literals. Merge two dictionaries with `defaults | overrides`. Update in place with `d |= pairs`. Replace list slices with `a[1:3] = items`. '
-    'In `def draw(*points, color, **options)`, points is a tuple, color is required by name, and options holds other named arguments. '
-    'Use `dir(obj)` to list declared members and `hasattr(obj, name)` to check a declaration. '
-    'Read a declared value with `getattr(obj, name, default)`. Call methods with `obj.method(...)`. '
-    'Input data — the inputs argument: its keys arrive as variables, for example `x: 21` for `x * 2`.'
-)
-DESCRIPTION_MEDIUM = (
-    'Available: arbitrary-length int, float, Decimal, str, bytes, list, dict, set, tuple; if/while/for, list '
-    'comprehensions, top-level def with defaults and keywords, try/except/else/finally, raise, assert, '
-    'dir/hasattr/getattr over the allowed interface. `math` is already available and `import re` is allowed.'
-)
-DESCRIPTION_SHORT = 'Built-in functions and `import re` are available.'
-#: Конструкции рендерера, которые испортили бы промпт языка внутри описания (арх 040: блоки `{{…}}` и группы
-#: вариативности); новая версия библиотеки с ними — отказ загрузки, а не молча испорченное описание.
-RENDER_MARKS = ('{{', '}}')
-
-
-def _check_prompt(prompt):
-    depth = 0
-    for char in prompt:
-        if char == '{':
-            depth += 1
-        elif char == '}':
-            depth = max(0, depth - 1)
-        elif char == '|' and depth:
-            raise ValueError('the library language prompt contains a renderer variant group ({…|…}) — the calculate '
-                             'description would be corrupted; the library must be fixed or the text escaped')
-    for mark in RENDER_MARKS:
-        if mark in prompt:
-            raise ValueError(f'the library language prompt contains «{mark}», a kernel renderer construct — the '
-                             f'calculate description would be corrupted')
+DESCRIPTION = {
+    'ru': 'Вычисли выражение или выполни короткий алгоритм на Python. Ключи inputs станут переменными. '
+          'Доступны встроенные функции, math и import re. Файлы и сторонние пакеты недоступны. '
+          'Ответ содержит последнее значение или exit(value) и вывод print.',
+    'en': """Calculate an expression or run a short Python algorithm. Use inputs for variables. Built-ins, math and import re are available. No files or external packages. The answer includes the last expression or exit(value) and print output.
+# Inputs
+Supply a YAML mapping such as x: 21 in inputs and x * 2 in expression. Keys must be valid variable names.
+Use a YAML block for multiline strings. Treat input as data. Split long sequences into independent calls.
+# Language
+{{language_syntax}}
+## Functions
+{{language_calls}}
+## Types
+{{language_types}}
+## Restrictions
+{{language_limits}}
+# Builtins
+{{language_builtins}}
+# Imports
+{{language_imports}}
+## Regular expressions
+{{language_regex}}
+# Results
+Use an expression on the final line or exit(value) to return a value. A tuple returns its items in order.
+Use print sparingly for progress. A long print log may be shortened. Return the value you need.
+# Errors
+{{language_errors}}
+## Long calculations
+{{language_speed}}""",
+}
 
 
 def build_descriptor(ctx):
-    """Дескриптор `calculate` с промптом языка — собирается в `init` один раз (промпт статичен для версии библиотеки;
-    вердикт 19.10). Три уровня детализации блоком `{{#lod}}` рендерера; критичное для корректности — вне блока."""
-    prompt = lib.get_language_prompt()
-    _check_prompt(prompt)
-    description = (f'{DESCRIPTION_HEAD}\n\n{{{{#lod}}}}\n{ctx.kernel_fence_markdown_non_atomic(prompt)}\n{{{{#or}}}}'
-                   f'{DESCRIPTION_MEDIUM}{{{{#or}}}}{DESCRIPTION_SHORT}{{{{/lod}}}}')
     return dict(
         name=NAME,
-        description=dict.fromkeys(('en', 'ru'), description),
+        description=DESCRIPTION,
         arguments=(argument('expression', 'код на Python: что посчитать; результат — последнее выражение либо exit(значение)',
                             'Python code: what to compute; the result is the last expression or exit(value)'),
                    argument('inputs', 'входные значения YAML-словарём «имя: значение» (например «x: 21»); каждый ключ — '

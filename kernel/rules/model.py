@@ -489,8 +489,10 @@ def check_argument_limits(value, where='аргумент'):
         if len(value) > MAX_ARGUMENT_BYTES:
             raise AssertionLimitError(f'{where}: байт больше {MAX_ARGUMENT_BYTES} ({len(value)})')
     elif isinstance(value, (list, tuple, dict, set, frozenset)):
-        if len(value) > MAX_ELEMENTS:
-            raise AssertionLimitError(f'{where}: элементов больше {MAX_ELEMENTS} ({len(value)})')
+        # Лимит на переданные элементы. У неполного словаря итоговый размер ещё неизвестен.
+        size = dict.__len__(value) if isinstance(value, dict) else len(value)
+        if size > MAX_ELEMENTS:
+            raise AssertionLimitError(f'{where}: элементов больше {MAX_ELEMENTS} ({size})')
     elif isinstance(value, int) and not isinstance(value, bool):
         if value.bit_length() > MAX_NUMBER_BYTES * 8:
             raise AssertionLimitError(f'{where}: целое длиннее {MAX_NUMBER_BYTES} байт')
@@ -634,13 +636,6 @@ class AssertionTree:
     def prose(self, language=None):
         """Проза дерева на языке `language` (`None` — язык системы), рекурсивно по структуре (концепт 042)."""
         return self.root.prose(language or self._env.language())
-
-    @property
-    def preview_safe(self):
-        """Для подсказок подходят только деревья над готовыми данными, без внешнего действия."""
-        return not self.has_async_nodes and not self.issues and all(
-            node.assertion.history_safe and not any(isinstance(v, LiveTemplate) for v in node.params.values())
-            for node in self.iter_nodes())
 
     def iter_nodes(self):
         stack = [self.root]

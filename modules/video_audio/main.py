@@ -73,7 +73,7 @@ def _tools(ctx):
     from modules.video_audio import tools
     names = []
     for descriptor, body in tools.all_tools(state.SETTINGS):
-        ctx.kernel_register_tool_atomic(body=body, **descriptor)
+        ctx.kernel_register_tool_non_atomic(body=body, **descriptor)
         names.append(descriptor['name'])
     state.TOOLS = tuple(names)
 

@@ -16,6 +16,18 @@ description:
     or more. Use only when the human asked for a deep research in so many words and chose this depth. Do not use for a single fact (use universal_access.research.tiny) or a medium survey (use
     universal_access.research.medium).
 tools:
+  - tool: describe_tool
+    arguments:
+      name:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 64
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4096
   - tool: create_agent
     arguments:
       additional_roles:

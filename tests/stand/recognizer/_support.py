@@ -28,18 +28,20 @@ __all__ = ('RecognizerStandCase', 'A', 'as_module', 'as_activity', 'MODULE', 'TE
 MODULE = 'recognizer'
 TESTER = 'tester'
 SOURCE_DIR = os.path.join(ROOT, 'modules', MODULE)
-_SET = []
+_SET = {}
 
 
-def module_set():
-    """Папка набора с копией модуля распознавания — одна на процесс тестов."""
-    if not _SET:
+def module_set(*companions):
+    """Одна папка на набор модулей в процессе."""
+    if companions not in _SET:
         import atexit
         folder = tempfile.mkdtemp(prefix='fmaos-recognizer-')
         atexit.register(shutil.rmtree, folder, True)
-        shutil.copytree(SOURCE_DIR, os.path.join(folder, MODULE), ignore=shutil.ignore_patterns('__pycache__', 'tests'))
-        _SET.append(folder)
-    return _SET[0]
+        for name in (MODULE, *companions):
+            shutil.copytree(os.path.join(ROOT, 'modules', name), os.path.join(folder, name),
+                            ignore=shutil.ignore_patterns('__pycache__', 'tests'))
+        _SET[companions] = folder
+    return _SET[companions]
 
 
 def package():
@@ -80,7 +82,8 @@ class RecognizerStandCase(ToolsAsyncContractCase):
         self.room_id, self.root = self.room(self.kernel)
 
     def load_modules(self):
-        load_modules(self.kernel, module_set(), self.TABLE)
+        folder = module_set(*(name for name in self.TABLE if name != MODULE))
+        load_modules(self.kernel, folder, self.TABLE)
 
     @staticmethod
     def code(name):

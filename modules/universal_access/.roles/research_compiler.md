@@ -15,6 +15,18 @@ description:
     into the research folder; makes no documents and no pictures. Use as the last step of universal_access.research.medium and universal_access.research.large. It does not
     go to the web; do not use for searching or checking.
 tools:
+  - tool: describe_tool
+    arguments:
+      name:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 64
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4096
   - tool: list_dir
     arguments:
       max_line_length:

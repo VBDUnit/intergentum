@@ -1412,6 +1412,7 @@ event_derived = [
     "after_kernel_load_yaml_non_atomic",
     "after_kernel_register_act_atomic",
     "after_kernel_register_agent_room_tool_atomic",
+    "after_kernel_register_agent_room_tool_non_atomic",
     "after_kernel_register_assertion_atomic",
     "after_kernel_register_cold_block_atomic",
     "after_kernel_register_effector_atomic",
@@ -1423,6 +1424,7 @@ event_derived = [
     "after_kernel_register_simple_tool_atomic",
     "after_kernel_register_structure_kind_non_atomic",
     "after_kernel_register_tool_atomic",
+    "after_kernel_register_tool_non_atomic",
     "after_kernel_register_tool_room_tool_atomic",
     "after_kernel_remove_chunk_atomic",
     "after_kernel_remove_message_atomic",
@@ -1498,6 +1500,7 @@ event_derived = [
     "before_kernel_load_yaml_non_atomic",
     "before_kernel_register_act_atomic",
     "before_kernel_register_agent_room_tool_atomic",
+    "before_kernel_register_agent_room_tool_non_atomic",
     "before_kernel_register_assertion_atomic",
     "before_kernel_register_cold_block_atomic",
     "before_kernel_register_effector_atomic",
@@ -1509,6 +1512,7 @@ event_derived = [
     "before_kernel_register_simple_tool_atomic",
     "before_kernel_register_structure_kind_non_atomic",
     "before_kernel_register_tool_atomic",
+    "before_kernel_register_tool_non_atomic",
     "before_kernel_register_tool_room_tool_atomic",
     "before_kernel_remove_chunk_atomic",
     "before_kernel_remove_message_atomic",
@@ -1814,6 +1818,7 @@ setting = [
     "derived.<имя>.*",
     "derived.money_auto.enabled",
     "descriptions.inference_language",
+    "descriptions.secret_notice",
     "detector.allow_aliases",
     "detector.ask_band",
     "detector.localizers",
@@ -2655,10 +2660,10 @@ assertion = 277
 effector = 124
 tool = 309
 event_semantic = 44
-event_derived = 175
+event_derived = 179
 event_module = 28
 meta_key = 134
-setting = 639
+setting = 640
 notification = 249
 module = 46
-conflicts = 59
+conflicts = 54

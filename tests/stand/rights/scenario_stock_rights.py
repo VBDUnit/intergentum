@@ -19,6 +19,8 @@ import os
 import shutil
 import tempfile
 import zipfile
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from kernel.entities.activity import AgentActivityParams, RoomActivity, ToolLaunchParams
 from kernel.entities.chunks import BinaryChunk, TextChunk
@@ -156,6 +158,10 @@ CASES = {
     ('*', 'isolation'): (['local', 'process'], ['container', 'Local', 'PROCESS', ' local', '', 'remote']),
     ('*', 'query'): (['файл запись', 'path', 'image resize', 'send', 'q' * 205],
                      ['', 'q' * 206, 'q' * 19920, LONG, 'z' * 300]),
+    ('describe_tool', 'name'): (['calculate', 'run_python', 'read_file', 'x', 'x' * 64],
+                                ['', 'x' * 65, 'y' * 66, 'я' * 999, LONG]),
+    ('describe_tool', 'section'): (['Files', 'Files/Attachments', 'Publishing', 'x', 'x' * 4096],
+                                   ['', 'x' * 4097, 'y' * 4098, 'я' * 5000, 'z' * 9000]),
     ('*', 'tool_name'): (['write_file', 'read_file', 'send_message', 'image_resize', 'spawn_agent'],
                          ['', 'Write File', '../x', 'write-file', 'a' * 65, 'write_file;rm', 'WRITE_FILE']),
     ('*', 'assertion_name'): (['path.inside', 'str.length_in_range', 'roles.depth_in_range', 'const.false',
@@ -410,6 +416,77 @@ class StockRightsTest(SnapshotsAsyncContractCase):
         self.assertIsNotNone(found, f'право на тул «{name}», которого нет в системе')
         return found[0]
 
+    def _render_help(self, info, language, lod, path=''):
+        node = info.help.root
+        if path:
+            chain, exact = info.help.trace(path)
+            self.assertTrue(exact, path)
+            node = chain[-1]
+        with as_module('tester'):
+            return self.kernel.modules.kernel_call_module_function_non_atomic(
+                'roles', 'roles_render_tool_description', info, language, node=node, lod=lod)
+
+    async def test_stock_help_bounds(self):
+        with as_module('tester'):
+            roles = await self.kernel.modules.kernel_call_module_function_async('roles', 'roles_list', False)
+        self.assertTrue(roles)
+        for role, _, path, *_ in roles:
+            with self.subTest(role=role):
+                rights = self._rights(path)
+                right, = [r for r in rights if r['tool'] == 'describe_tool']
+                # У автора навыков уже есть отдельный доступ к полному каталогу.
+                self.assertEqual(any(r['tool'] == 'describe_any_tool' for r in rights), role == 'skill_author')
+                for key in ('name', 'section'):
+                    spec = right['arguments'][key]
+                    with as_module('tester'):
+                        tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(
+                            spec['constraint'], 'yaml', strict=True)
+                    accept, reject = self.samples(role, 'describe_tool', key)
+                    for value in accept:
+                        self.assertIs(await self.check(tree, value), True, (key, len(value)))
+                    for value in reject:
+                        self.assertIsNot(await self.check(tree, value), True, (key, len(value)))
+
+    async def test_calculate_keeps_a_short_root_and_the_actual_language(self):
+        info = self.tool('calculate')
+        for lang in ('en', 'ru'):
+            for lod in (0, 0.5, 1):
+                root = self._render_help(info, lang, lod)
+                self.assertIn('exit(value)', root)
+                self.assertNotIn('CPython', root)
+                self.assertNotIn('publish_result', root)
+                self.assertLessEqual(len(root), 500)
+                for path, phrase in (('Imports', 'math'), ('Builtins', 'print'), ('Language/Functions', 'def')):
+                    text = self._render_help(info, lang, lod, path)
+                    self.assertIn(phrase, text)
+                    self.assertNotIn(phrase + '(', root)
+
+    async def test_language_is_rendered_one_chapter_at_a_time(self):
+        api = importlib.import_module('modules.typhon_heavy.public.api')
+        settings = api.state.SETTINGS.scripts
+        self.addCleanup(setattr, settings, 'files', settings.files)
+        for files in (True, False):
+            settings.files = files
+            for name in ('run_python', 'run_python_file'):
+                tool = self.tool(name)
+                for lang in ('en', 'ru'):
+                    for lod in (1.0, 0.5, 0.0):
+                        def read(path=''):
+                            return self._render_help(tool, lang, lod, path)
+
+                        with patch.object(api.language_prompt, 'section', wraps=api.language_prompt.section) as part:
+                            root = read()
+                            self.assertIn('publish_result(obj)', root)
+                            self.assertNotIn('file=', root)
+                            self.assertLessEqual(len(root), 500)
+                            self.assertIn('id_tail', read('Publishing/Bytes and formats'))
+                            part.assert_not_called()
+                            self.assertIn('math', read('Language/Imports'))
+                            self.assertEqual([call.args[0] for call in part.call_args_list], ['imports'])
+                            self.assertEqual('open(path, newline="")' in read('Files/File operations'), files)
+                            self.assertEqual('no open()' in read('Language/Restrictions'), not files)
+                            self.assertIn('publish_result(file=path)', read('Publishing/Existing files'))
+
     async def test_consultant_reads_docs_and_writes_only_the_working_folder(self):
         """Консультант (решение владельца 09.11): документация системы — только чтение, запись — рабочая папка;
         двери — тот же раздел. Деревья тулов файлов целиком проверяет стенд навыков (`files-read`, `files`), здесь —
@@ -544,7 +621,18 @@ class StockRightsTest(SnapshotsAsyncContractCase):
         async def recruit(agent, role, **args):
             return await permitted(agent, 'create_agent', role=role, task='Return the checked work.', **args)
 
+        def announced(agent, tool='create_agent'):
+            with as_module('tester'):
+                data = modules.kernel_call_module_function_non_atomic(
+                    'recognizer', 'recognizer_tool_presentations', agent, (tool,))
+            return data[tool]['description']
+
         await install(self.root, 'concierge')
+        descriptions = announced(self.root)
+        for name in ('worker', 'documents.editor', 'hardware_inspector', 'literature.author'):
+            self.assertIn(f'- {name}:', descriptions)
+        self.assertNotIn('- coder:', descriptions)
+        self.assertNotIn('- universal_access.research.medium:', descriptions)
         with as_module('tester'):
             attachment = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(b'brief')
         for role in ('orchestrator', 'images.artist', 'documents.editor', 'graphics3d.artist', 'video_audio.editor'):
@@ -559,6 +647,9 @@ class StockRightsTest(SnapshotsAsyncContractCase):
         await install(self.descendant, 'orchestrator')
         self.assertTrue(await recruit(self.caller, 'orchestrator'))
         self.assertFalse(await recruit(self.descendant, 'Orchestrator'))
+        self.assertIn('- orchestrator:', announced(self.caller))
+        self.assertNotIn('- orchestrator:', announced(self.descendant))
+        self.assertIn('- documents.editor:', announced(self.descendant))
         self.assertTrue(await recruit(self.descendant, 'images.artist'))
         for role in ('concierge', 'coder', 'universal_access.research.medium', 'worker'):
             self.assertFalse(await recruit(self.caller, role), role)
@@ -641,6 +732,7 @@ class StockRightsTest(SnapshotsAsyncContractCase):
         await self.load_world(self.kernel, frame)
         self.assertTrue(await can_exchange())
         self.assertFalse(await recruit(self.descendant, 'documents.editor'))
+        self.assertNotIn('- documents.editor:', announced(self.descendant))
         link_tool('graph_remove_edge', 'direction: both')
         self.assertTrue(await self.wait_for(lambda: any(
             'may not write any' in c.text for m in self.kernel.activities.kernel_get_feed_messages_non_atomic(self.caller)
@@ -655,6 +747,12 @@ class StockRightsTest(SnapshotsAsyncContractCase):
         with as_module('tester'):
             self.kernel.activities.kernel_delete_activity_atomic(seventh)
         self.assertTrue(await recruit(self.caller, 'documents.editor'))
+        self.assertIn('- documents.editor:', announced(self.caller))
+        await install(self.stranger, 'worker')
+        skills = announced(self.stranger, 'load_skill')
+        for skill in ('files', 'archives-basics', 'python-scripting', 'mcp'):
+            self.assertIn(skill, skills)
+        self.assertNotIn('documents-making', skills)
 
     def _post_call(self, agent, call):
         with as_module('tester'):
@@ -677,6 +775,26 @@ class StockRightsTest(SnapshotsAsyncContractCase):
         self.assertTrue(await self.wait_for(new_agents), role)
         child, = new_agents()
         return child
+
+    def _check_help_in_requests(self, agent, chapter_text):
+        """Собрать обе формы запроса без обращения к модели. Старые ответы могут оставаться в диалоге."""
+        state = importlib.import_module('modules.inference.state')
+        build = importlib.import_module('modules.inference.build.request').build
+        quirks = importlib.import_module('modules.inference.providers.knowledge').DialectQuirks('dummy')
+        provider = SimpleNamespace(family='DUMMY', stamp=lambda model: 'dummy/' + model)
+        messages = self.kernel.activities.kernel_get_feed_snapshot_non_atomic(agent).messages
+        with as_module('inference'):
+            for mode in ('field', 'system_text'):
+                request, error, _ = build(state.CTX, messages, agent, provider, 'dummy', quirks,
+                                          SimpleNamespace(tools_placement=mode), state.SETTINGS)
+                self.assertIsNone(error)
+                if mode == 'field':
+                    root, = [t['description'] for t in request['tools'] if t['name'] == 'calculate']
+                else:
+                    self.assertNotIn('tools', request)
+                    root = request['system']
+                self.assertIn('# Results', root)
+                self.assertNotIn(chapter_text, root)
 
     async def test_stock_concierge_and_lead_keep_packaging_after_restore_and_compression(self):
         acts = self.kernel.activities
@@ -705,6 +823,7 @@ class StockRightsTest(SnapshotsAsyncContractCase):
                 self.assertEqual([await c.read_all_async() for c in briefs], [b'approved', b'obsolete'])
                 with as_module('tester'):
                     for tool, args, expected in (
+                            ('describe_tool', dict(name='calculate', section='Results'), True),
                             ('archive_create', dict(files=(briefs[0],), names='brief.md', format='zip'), True),
                             ('archive_create', dict(files=(briefs[0],), dest='out.zip'), False),
                             ('archive_extract', dict(archive_path=(briefs[0],), dest='out'), False),
@@ -712,6 +831,17 @@ class StockRightsTest(SnapshotsAsyncContractCase):
                         result = await modules.kernel_call_module_function_async(
                             'recognizer', 'recognizer_check_tool_call_async', agent, tool, args)
                         self.assertEqual(result['allowed'], expected, (agent, tool, result))
+                chapter = 'A tuple returns its items'
+                self._check_help_in_requests(agent, chapter)
+                seen = {message.id for message in acts.kernel_get_feed_messages_non_atomic(agent)}
+                self._post_call(agent, 'tool: describe_tool\nname: calculate\nsection: Results')
+
+                def fresh_answer():
+                    return any(isinstance(c, TextChunk) and chapter in c.text
+                               for m in acts.kernel_get_feed_messages_non_atomic(agent)
+                               if m.id not in seen for c in m.chunks_non_atomic())
+
+                self.assertTrue(await self.wait_for(fresh_answer))
 
         await verify()
         frame = self.snapshot_i(self.kernel)
@@ -992,7 +1122,7 @@ class StockRightsTest(SnapshotsAsyncContractCase):
         python = 'run_python_full'
         self.assertEqual(set(rights[shell]['arguments']), {'command', 'working_directory', 'context'})
         self.assertEqual(set(rights[python]['arguments']), {'script', 'context', 'inputs', 'attachments'})
-        self.assertNotIn('create_agent', rights)
+        self.assertNotIn('additional_roles', rights['create_agent']['arguments'])
         self.assertTrue(all(dict(self.tool(name).meta)['only_direct_resolution'] for name in (shell, python)))
         with as_module('tester'):
             issues = self.kernel.modules.kernel_call_module_function_non_atomic(
@@ -1000,6 +1130,7 @@ class StockRightsTest(SnapshotsAsyncContractCase):
         self.assertEqual(issues, ())
 
         cases = (
+            ('create_agent', 'role', ('hardware_inspector',), ('coder', 'worker', 'concierge')),
             (shell, 'command',
              ('git status --short', 'python3 -m unittest', 'py -m pytest', 'dotnet test',
               'npm run build', 'cmake -G "Ninja" -S . -B build', 'clang -g example.c'),
@@ -1153,6 +1284,9 @@ class StockRightsTest(SnapshotsAsyncContractCase):
         with as_module('tester'):
             graph = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(
                 right['arguments']['graph']['constraint'], 'yaml', strict=True)
+        text = self._render_help(self.tool('static_graph'), 'en', 1.0, 'Example')
+        example = text.split('```yaml\n', 1)[1].split('\n```', 1)[0]
+        self.assertIs(await self.check(graph, example), True)
         links = [_link(SELF, 'w'), _link('w', 'p')]
         program = _program('p', 'script_node_python')
         self.assertIs(await self.check(graph, _graph([_agent('w', 'worker', 'reviewer'), program], links)), True)

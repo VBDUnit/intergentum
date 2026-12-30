@@ -399,27 +399,28 @@ def tools(settings):
              ToolArgument('pages', 'text', argument_text('части через «;»', 'parts separated by ;'), optional=True,
                           default=''))), split_pdf),
         (descriptor('edit_document', {
-            'ru': 'Создать исправленную копию готового docx, xlsx или pptx. at — что '
-                  'править: «text:<старый текст>» — заменить его на content (и в pptx); xlsx: «Лист1!B2» или «B2» — '
-                  'вписать content в ячейку (формула требует formulas=true), «add-sheet:Имя» — добавить в конец лист из разметки, «Лист1!append» — дописать строку (значения '
-                  'через ;), «Лист1!row:5» удаляет строку со сдвигом, «Лист1!clear-row:5» очищает значения без сдвига. Оба без content. docx: «paragraph:3» — вставить абзац content перед '
-                  'третьим (пустой content — удалить его). Для оформленного Markdown или HTML в Word используйте '
-                  'at="append", "after-heading:Название" или "after-paragraph:3". Картинки передаются в objects. '
-                  '«footer:2:default» задаёт обычный нижний колонтитул секции 2, пустой content отключает этот вариант. '
-                  'Выбор header/footer и default/first/even. «page-number:footer:2:default» форматирует поле PAGE, '
-                  '«paragraph-border:3» — границу абзаца по CSS из content. pptx: «slide:2» — удалить слайд, content «to:5» — '
-                  'переставить. «add-slide:Имя» или «add-slide:#2» добавляет слайд из HTML на макете по имени или номеру с 1.',
-            'en': 'Return an edited copy of a docx, xlsx or pptx. at says what to edit: '
-                  '"text:<old text>" — replace it with content (also in pptx); xlsx: "Sheet1!B2" or "B2" — put content '
-                  'into the cell (formulas require formulas=true), "add-sheet:Name" — append a sheet from a markup fragment, "Sheet1!append" — add a row (values separated by ;), '
-                  '"Sheet1!row:5" deletes and shifts up, "Sheet1!clear-row:5" clears values in place. Omit content for both. docx: "paragraph:3" — insert the content paragraph before the third '
-                  '(empty content deletes it). Insert formatted Markdown or HTML in Word with "append", '
-                  '"after-heading:Title" or "after-paragraph:3". Attach images in objects. '
-                  '"footer:2:default" sets the ordinary footer of section 2; empty content blanks that variant. '
-                  'Choose header/footer and default/first/even. "page-number:footer:2:default" formats PAGE, '
-                  '"paragraph-border:3" styles the paragraph border. Give CSS in content for those formatting edits. '
-                  'pptx: "slide:2" deletes a slide and content "to:5" moves it. '
-                  'Use "add-slide:Name" or "add-slide:#2" to append an HTML slide body using a layout name or 1-based number.'},
+            'ru': 'Вернуть исправленную копию DOCX, XLSX или PPTX вложением. Оригинал сохранится. '
+                  'Для замены текста задайте at="text:Старый текст" и content, для ячейки at="Лист1!B2". '
+                  'Для формул требуется formulas=true. Проверьте at перед вызовом, пустой content может удалять данные.',
+            'en': 'Return an edited DOCX, XLSX or PPTX copy as a feed attachment. The original stays intact. '
+                  'Set at="text:Old text" and content to replace text, or at="Sheet1!B2" to write a cell. '
+                  'Formulas require formulas=true. Check at carefully. Empty content can delete data.\n'
+                  '# Word\n'
+                  'Use paragraph:3 to insert content before the third paragraph or delete it with empty content. '
+                  'Insert formatted Markdown or HTML with append, after-heading:Title or after-paragraph:3. '
+                  'Attach images in objects. footer:2:default sets the ordinary footer of section 2. '
+                  'Empty content blanks that variant. Choose header/footer and default/first/even. '
+                  'Use page-number:footer:2:default to format PAGE or paragraph-border:3 to style a paragraph '
+                  'border. Give CSS in content for these formatting edits.\n'
+                  '# Spreadsheets\n'
+                  'Use Sheet1!B2 or B2 to write content into a cell. Formulas require formulas=true. '
+                  'Use add-sheet:Name to append a sheet from markup, Sheet1!append to append a row '
+                  'with values separated by semicolons. Sheet1!row:5 deletes a row and shifts up. '
+                  'Sheet1!clear-row:5 clears values in place. Omit content for both.\n'
+                  '# Slides\n'
+                  'Use text:Old text to replace text with content. slide:2 deletes a slide without content '
+                  'or moves it with content="to:5". Use add-slide:Name or add-slide:#2 to append an HTML '
+                  'slide body with a layout selected by name or 1-based number.'},
             (ToolArgument('file_path', 'chunks', argument_text('документ docx, xlsx или pptx',
                                                                'a docx, xlsx or pptx document')),
              ToolArgument('at', 'text', argument_text('что править (см. описание)', 'what to edit (see the description)')),

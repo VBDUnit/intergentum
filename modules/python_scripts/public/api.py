@@ -4,14 +4,11 @@
 только из готового (каталог, сведения о среде, последний отпечаток) и ничего не идёт собирать.
 
 `get_tool_description_variable_value(keys, tool_name, argument_name, argument_constraints)` — значения ключей
-`package_list`, `package_count`, `os`, `isolation`, `environment`, `encoding_hint`. Перечень пакетов — только те, что
-проходят дерево ограничения аргумента `packages` этого агента (арх §8в «Фильтрация»): нет дерева — всё; в дереве
-асинхронные узлы — всё (канонизированная деградация); иначе каждое имя — синхронным входом движка правил.
+`package_list`, `package_count`, `os`, `isolation`, `environment`, `encoding_hint`. Каждое имя пакета проверяется по условиям права.
 
 # CANON-QUESTION: арх §8 — «публичных функций не регистрирует», §8в — резолвер «не публичная функция и не тул», но
 # механика подстановки (письмо №1) зовёт его как публичную функцию модуля-владельца тула. Сделано как у
 # safe_shell и typhon_heavy: зарегистрирован публичной функцией с этим именем; исполнения кода публичной функцией нет."""
-from kernel.rules import CheckContext
 from modules.python_scripts import state, texts
 
 PACKAGES_ARGUMENT = 'packages'
@@ -28,9 +25,9 @@ def _constraint(argument_constraints):
 
 
 def _permitted(packages, tree):
-    if tree is None or state.CTX.kernel_assertion_tree_has_async_nodes_atomic(tree):
+    if tree is None:
         return packages
-    return tuple(package for package in packages if tree.check(package.name, CheckContext(reason_depth=0)) is True)
+    return tuple(package for package in packages if tree.check(package.name) is True)
 
 
 def _listing(packages):
@@ -51,7 +48,9 @@ def _environment():
 def get_tool_description_variable_value(keys, tool_name, argument_name, argument_constraints):
     runtime = state.RUNTIME
     catalog = state.CATALOG
-    packages = _permitted(catalog.packages, _constraint(argument_constraints)) if catalog is not None else ()
+    packages = ()
+    if catalog is not None and ("package_list" in keys or "package_count" in keys):
+        packages = _permitted(catalog.packages, _constraint(argument_constraints))
     resolvers = {
         'package_list': lambda: _listing(packages),
         'package_count': lambda: len(packages),

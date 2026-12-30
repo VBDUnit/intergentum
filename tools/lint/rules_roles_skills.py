@@ -155,7 +155,8 @@ SRC_CONVENTION = ('конвенция ролей «вопросы вверх п�
                   '04.11: верхние роли — списком снаружи роли, проверка — линтером); данные — '
                   'tools/lint/data/role_convention.toml; навык roles §4–§5')
 CONVENTION_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'role_convention.toml')
-CONVENTION_KEYS = ('top_roles', 'terminal_roles', 'no_finish_roles', 'parent_tools', 'child_tools', 'spawn_tools', 'finish_tools')
+CONVENTION_KEYS = ('top_roles', 'terminal_roles', 'no_finish_roles', 'parent_tools', 'child_tools', 'spawn_tools', 'finish_tools',
+                   'help_tools')
 #: Ключ верхнего уровня шапки роли (`name:`, `tools:`, `deny:` …) и элемент списка запретов `- <тул>`.
 _KEY = re.compile(r'^([A-Za-z_][A-Za-z0-9_]*):(.*)$')
 _DENIED = re.compile(r'^\s*-\s*([A-Za-z0-9_]+)\s*$')
@@ -228,6 +229,9 @@ def check_convention(root, units):
         name, line, granted, denied = header
         granted -= denied
         gaps = []
+        for tool in rule['help_tools']:
+            if tool not in granted:
+                gaps.append(f'нет права читать справку через {tool}')
         if name not in (*rule['top_roles'], *rule['terminal_roles']) and not granted & set(rule['parent_tools']):
             gaps.append(f'нет права узнать родителя ({", ".join(rule["parent_tools"])})')
         spawns = sorted(granted & set(rule['spawn_tools']))
@@ -246,7 +250,7 @@ def check_convention(root, units):
 
 RULE_CONVENTION = Rule('role_convention', SRC_CONVENTION, MODULE_AREAS,
                        'роль вне конвенции ролей: вопросы идут вверх по лестнице, создавший агентов пишет им, '
-                       'задача завершается finish_task', lambda unit: [])
+                       'задача завершается finish_task, есть доступ к справке тулов', lambda unit: [])
 
 # --- повтор тула в одном файле прав (канон v26.178; решение владельца 04.11, В5 — отказ) ---
 

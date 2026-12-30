@@ -13,6 +13,18 @@ description:
     Resolves one contradiction between two findings: checks the sources, looks for an independent one, decides which is
     right or admits the dispute is open. Use as the worker of universal_access.research.large.collision_finder.
 tools:
+  - tool: describe_tool
+    arguments:
+      name:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 64
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4096
   - tool: web_search
     arguments:
       attachments:

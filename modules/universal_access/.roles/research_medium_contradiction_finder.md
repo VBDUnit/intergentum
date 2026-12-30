@@ -15,6 +15,18 @@ description:
     conclusions. Use as the checking step of universal_access.research.medium. It does not go to the web; do not use for checking claims
     against sources (use universal_access.research.medium.fact_checker).
 tools:
+  - tool: describe_tool
+    arguments:
+      name:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 64
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4096
   - tool: count_tokens
     arguments:
       attachments:

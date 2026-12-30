@@ -44,7 +44,9 @@ class HardwareModuleTests(ToolsAsyncContractCase):
         inspector, = kernel.activities.kernel_get_descendants_atomic(parent)
         with as_module('hardware'):
             tools = ctx.kernel_call_module_function_atomic('recognizer', 'recognizer_list_allowed_tools', inspector)
-            self.assertEqual(set(tools), {'get_hardware_info', 'load_skill', 'finish_task'})
+            self.assertEqual(set(tools), {'get_hardware_info', 'load_skill', 'finish_task', 'describe_tool'})
+            self.assertTrue(self.allowed(ctx, inspector, 'describe_tool', {'name': 'get_hardware_info'}))
+            self.assertIsNone(state.SESSION.pid)
             self.assertTrue(self.allowed(ctx, inspector, 'get_hardware_info', {}))
             self.assertFalse(self.allowed(ctx, inspector, 'get_hardware_info', {'fields': 'os_name,os_name'}))
             self.assertFalse(self.allowed(ctx, inspector, 'load_skill', {'skill_name': 'files'}))

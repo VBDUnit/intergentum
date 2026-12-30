@@ -4,7 +4,7 @@
 11)."""
 import unittest
 
-from kernel.modules.model import FUNCTION_ASYNC
+from kernel.modules.model import FUNCTION_ASYNC, FUNCTION_NON_ATOMIC
 from tests._support.processes import process_alive
 from tests.stand.typhon_light._support import ACT_EVENTS, MODULE, TyphonStandCase
 
@@ -35,8 +35,9 @@ class RegistrationsTest(TyphonStandCase):
         self.assertEqual(len(assertions), 21)
         self.assertTrue(all(a.name.startswith('typhon.') and not a.sync_allowed for a in assertions))
         functions = self.kernel.modules.kernel_get_module_public_functions_atomic(MODULE)
-        self.assertEqual({f.name for f in functions}, PUBLIC)
-        self.assertTrue(all(f.function_class == FUNCTION_ASYNC for f in functions))
+        expected = dict.fromkeys(PUBLIC, FUNCTION_ASYNC)
+        expected['get_tool_description_variable_value'] = FUNCTION_NON_ATOMIC
+        self.assertEqual({f.name: f.function_class for f in functions}, expected)
         effectors = {e.name for e in self.kernel.multimodal.kernel_get_effectors_atomic() if e.owner == MODULE}
         self.assertEqual(effectors, EFFECTORS)
         self.assert_no_warnings(self.kernel)
@@ -57,15 +58,6 @@ class RegistrationsTest(TyphonStandCase):
     async def test_host_door_is_set_by_init(self):
         self.assertIs(self.lib.get_host(), self.module_state.HOST)
         self.assertEqual(type(self.module_state.HOST).__name__, 'ActsHost')
-
-    async def test_calculate_description_has_three_detail_levels_and_language_prompt(self):
-        description = self.kernel.tools.kernel_get_tool_info_atomic('calculate').description['en']
-        self.assertEqual(description.count('{{#lod}}'), 1)
-        self.assertEqual(description.count('{{#or}}'), 2)
-        self.assertIn(self.lib.get_language_prompt(), description)
-        head = description.split('{{#lod}}')[0]
-        self.assertIn('Everything is forbidden except', head, 'критичное для корректности — вне блоков')
-        self.assertNotIn('CPython', head, 'контур виртуальной реальности: «настоящий/не настоящий» агенту не говорят')
 
 
 class ProcessesThroughActsTest(TyphonStandCase):

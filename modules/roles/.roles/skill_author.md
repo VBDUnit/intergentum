@@ -15,6 +15,18 @@ description:
     into the working folder and checks it until clean. Use when a skill must be created, improved or checked. Do not
     use for roles or ordinary file work. A person, not an agent, installs the skill.
 tools:
+  - tool: describe_tool
+    arguments:
+      name:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 64
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4096
   - tool: load_skill
     arguments:
       skill_name:

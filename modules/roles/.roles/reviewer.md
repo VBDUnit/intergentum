@@ -15,6 +15,18 @@ description:
     with evidence; writes only personal temporary scripts. Use for an independent check of a finished result and for questions
     about files, pictures and documents. Report any corrections to the requester for the appropriate specialist.
 tools:
+  - tool: describe_tool
+    arguments:
+      name:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 64
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4096
   - tool: write_file
     arguments:
       content:

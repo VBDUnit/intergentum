@@ -2662,6 +2662,14 @@ object when the change needs to cross a hyperlink or a field.
 
 ### Excel rows
 
+Check the addressing rules before a destructive row edit.
+
+~~~yaml
+tool: describe_tool
+name: edit_document
+section: Spreadsheets
+~~~
+
 Use `edit_document` with `at="Data!row:5"` to remove row 5 and shift later rows up.
 Use `at="Data!clear-row:5"` to clear values and formulas in place, keeping styles, links and row numbers.
 Omit `content` for both. In a script use `ws.delete_rows(5)` or `ws.clear_row(5)` respectively.

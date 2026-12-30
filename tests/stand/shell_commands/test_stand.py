@@ -24,6 +24,9 @@ class RegistrationsTest(ShellStandCase):
     async def test_registrations_follow_the_canon(self):
         info = self.kernel.tools.kernel_get_tool_info_atomic(TOOL)
         self.assertTrue(info.external and info.required)
+        self.assertNotIn('# Input and output', info.help.root.body('en').text)
+        for address in ('Input and output', 'Script verification'):
+            self.assertTrue(info.help.trace(address)[1], address)
         meta = dict(info.meta)
         self.assertIs(meta.get('only_direct_resolution'), True)
         self.assertEqual(tuple(meta.get('auto_export_mark')), ('external_code', 'filesystem'))

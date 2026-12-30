@@ -9,6 +9,18 @@ description:
   ru: Writes or revises one chapter or a consecutive batch for the lead author. Saves a separate versioned draft and receipt per chapter and stops at changed dependencies.
   en: Writes or revises one chapter or a consecutive batch for the lead author. Saves a separate versioned draft and receipt per chapter and stops at changed dependencies.
 tools:
+  - tool: describe_tool
+    arguments:
+      name:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 64
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4096
   - tool: get_alive_parent_id
     arguments:
       agents:

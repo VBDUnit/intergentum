@@ -7,7 +7,7 @@
 набором; не нашлось — положить набор в начало ленты». Недостроенной личности не бывает ни мгновения; две
 одновременные установки — победила последняя целиком (сборка между ними может разойтись как угодно — GIL может быть
 выключен, — но замена неделима). Сообщения с `extended_tool` без `role_filepath` переживают смену (задумано).
-Снятие — та же операция с пустым набором. Опознание — первое сообщение ленты с `role_filepath`."""
+Снятие — та же операция с пустым набором. Опознание — первое сообщение ленты с `role` и `role_filepath` вместе."""
 import dataclasses
 
 from modules.roles import names as names_lib
@@ -54,16 +54,15 @@ def remove(ctx, activity_id):
 
 
 def current(ctx, activity_id):
-    """`(имя, путь, параметры, пути доп-ролей)` роли активности или `None`; основная пачка — первой в ленте. Пустой
-    `role_filepath` — не роль: так помечены пачки агента без роли (арх навыков §7, v26.122) — их снимает первая же
-    установка или снятие роли той же заменой по ключу."""
-    found = [message for _message_id, message in ctx.kernel_find_messages_atomic(activity_id, KEY_PATH, None, False)
-             if _meta(message, KEY_PATH)]
-    if not found:
-        return None
-    message = found[0]
-    return (_meta(message, KEY_NAME), _meta(message, KEY_PATH), _meta(message, assemble.PARAMS_KEY),
-            tuple(_meta(message, assemble.ADDITIONAL_KEY) or ()))
+    """`(имя, путь, параметры, пути доп-ролей)` основной роли или `None`.
+    Право навыка может стоять впереди. У него есть путь для снятия вместе с ролью, но нет имени роли."""
+    for _, message in ctx.kernel_find_messages_atomic(activity_id, KEY_NAME, None, False):
+        name = _meta(message, KEY_NAME)
+        path = _meta(message, KEY_PATH)
+        if name and path:
+            return (name, path, _meta(message, assemble.PARAMS_KEY),
+                    tuple(_meta(message, assemble.ADDITIONAL_KEY) or ()))
+    return None
 
 
 def identify(ctx, activity_id):

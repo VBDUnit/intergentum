@@ -15,6 +15,18 @@ description:
     Returns an answer with sources or hosts a direct consultation. Use for questions about the system's design.
     Ask the agent with the data about the current model or session state.
 tools:
+  - tool: describe_tool
+    arguments:
+      name:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 64
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4096
   - tool: list_dir
     arguments:
       max_line_length:

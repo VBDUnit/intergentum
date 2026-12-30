@@ -74,13 +74,8 @@ def _члены_модуля(имя):
     return None
 
 
-def get_language_prompt():
-    """Полное описание языка для того, кто на нём пишет.
-
-    Списки имён собираются из белых списков при каждом вызове, поэтому текст не может
-    отстать от кода: добавленный модуль или встроенная функция появляются здесь сами."""
+def _functions():
     встроенные = _столбцами(_builtins._REGISTRY)
-    модули = sorted(имя for имя in _builtins.import_modules() if имя != "tre")
 
     статики = []
     for тип in sorted(_builtins._STATICS):
@@ -95,7 +90,11 @@ def get_language_prompt():
     if статики:
         раздел += ("\nPlus these type-level helpers, called on the type itself:\n\n```\n"
                    + _столбцами(статики, ширина=4) + "\n```\n")
-    куски = [_ЯЗЫК, раздел]
+    return раздел
+
+
+def _modules():
+    модули = sorted(имя for имя in _builtins.import_modules() if имя != "tre")
 
     # ── модули ──
     заголовок = " AND ".join("`%s`" % м for м in модули)
@@ -111,15 +110,30 @@ def get_language_prompt():
                     % (модуль, описание,
                        _столбцами(["%s.%s" % (модуль, ч) for ч in члены], ширина=5)))
     блок.append(_ВРЕЗКА_ПРО_МОДУЛИ)
-    куски.append("\n".join(блок))
+    return "\n".join(блок)
 
-    куски.append(_РЕГУЛЯРНЫЕ_ВЫРАЖЕНИЯ)
-    куски.append(_ЧЕГО_НЕТ)
-    куски.append(_ЦЕНА % _decimal.CAP)
-    куски.append(_ОШИБКИ)
-    from .exception_catalog import PARENTS
-    куски.append("Supported virtual exception types: " + ", ".join(PARENTS))
-    return "\n---\n\n".join(куски)
+
+def section(name):
+    """Часть языковой справки с актуальными именами из словарей исполнителя."""
+    if name == "builtins":
+        return _functions()
+    if name == "imports":
+        return _modules()
+    if name == "errors":
+        from .exception_catalog import PARENTS
+        return _ОШИБКИ + "\n---\n\nSupported virtual exception types: " + ", ".join(PARENTS)
+    if name == "speed":
+        return _ЦЕНА % _decimal.CAP
+    return {"syntax": _ЯЗЫК, "regex": _РЕГУЛЯРНЫЕ_ВЫРАЖЕНИЯ, "calls": _ЧЕГО_НЕТ,
+            "types": _TYPES, "limits": _LIMITS}[name]
+
+
+def get_language_prompt():
+    """Полная справка в том же порядке и с теми же разделителями, что и прежде."""
+    parts = [section(key) for key in ("syntax", "builtins", "imports", "regex")]
+    parts.append("\n\n".join(section(key) for key in ("calls", "types", "limits")))
+    parts.extend((section("speed"), section("errors")))
+    return "\n---\n\n".join(parts)
 
 
 # ═══════════════════════ рукописные части ═══════════════════════
@@ -240,9 +254,9 @@ the current call. The difference matters.
 
 **Deeply nested DATA stops the same way.** `node = [node]` repeated a hundred times does not
 finish -- no traversal yet. So a hundred-level tree cannot be walked at all, neither by
-recursion nor by a loop: it cannot even be built. Keep data shallow, or flatten it.
+recursion nor by a loop: it cannot even be built. Keep data shallow, or flatten it."""
 
-## TYPES ARE VALUES
+_TYPES = """## TYPES ARE VALUES
 
 ```
 type(x)                     returns a TYPE, not a string
@@ -274,9 +288,9 @@ decimal      the name of the decimal TYPE. A number is `Decimal("1.5")` (capital
 
 Both are valid values -- `x = none` assigns the type -- but if you wanted the empty value or
 an exact number, you wanted the capitalised name.
+"""
 
-
-## WHAT IS BLOCKED
+_LIMITS = """## WHAT IS BLOCKED
 
 ```
 lambda        blocked \u2014 a function is not a value here

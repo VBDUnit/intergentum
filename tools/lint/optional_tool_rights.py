@@ -12,7 +12,8 @@ from kernel.kernel import Kernel
 from kernel.launch_config import LaunchConfiguration
 from kernel.lib.strict_yaml import StrictYamlError, loads
 from kernel.settings import KernelSettings
-from tools.lint.core import MODULE_AREAS, Rule, Violation
+from tools.lint import tool_help
+from tools.lint.core import LEVEL_HINT, MODULE_AREAS, Rule, Violation
 from tools.lint.rules_roles_skills import (
     _GRANT, _grants_blocks, _header_lines, dynamic_grants_line, has_constraint_tree, rights_files, role_files,
 )
@@ -24,7 +25,7 @@ RULE = Rule('optional_tool_argument_constraint', SOURCE, MODULE_AREAS,
             'право явно ограничивает каждый необязательный аргумент', lambda unit: [])
 
 
-def check(root, tools):
+def check(root, tools, *, kernel=None):
     """Сверить каждое объявленное право с каталогом. Вернуть нарушения и области без покрытия."""
     tools = tuple(tools)
     catalog = {tool.name.casefold(): tool for tool in tools}
@@ -34,11 +35,13 @@ def check(root, tools):
     roles = [Path(path) for path in role_files(root)]
     skills = [Path(path) for path in rights_files(root) if Path(path).name == 'SKILL.md'
               and Path(path).parent.parent.name == '.skills']
-    violations, unchecked = [], []
+    violations, unchecked, sources = [], [], []
     for path in sorted([*roles, *skills]):
         rel = path.relative_to(root).as_posix()
         text = path.read_text(encoding='utf-8')
         parts = [_header_lines(text)] if path.parent.name == '.roles' else _grants_blocks(text)
+        if not parts and path in skills:
+            sources.append((rel, 1, text, {}))
         for part in parts:
             if not part:
                 unchecked.append((rel, 1, 'пустая или отсутствующая секция прав'))
@@ -57,6 +60,7 @@ def check(root, tools):
             except (StrictYamlError, ValueError):
                 unchecked.append((rel, start, 'не удалось разобрать секцию прав'))
                 continue
+            sources.append((rel, start, text, document))
             positions = [(len(line) - len(line.lstrip()), number, match.group(1))
                          for number, line in part if (match := _GRANT.match(line))]
             indent = min((depth for depth, _, _ in positions), default=0)
@@ -87,10 +91,12 @@ def check(root, tools):
                     if arg.optional and arg.name not in marked and not has_constraint_tree(arguments.get(arg.name)):
                         violations.append(Violation(rel, line, 0, RULE,
                                                     f'{name}: нет дерева в arguments.{arg.name}.constraint'))
+    if kernel is not None:
+        violations.extend(tool_help.audit(kernel, catalog, sources))
     return violations, unchecked, len(roles), len(skills)
 
 
-async def _catalog(root):
+async def _catalog(root, *, audit=False):
     """Снять штатные регистрации сразу после загрузки модулей с чистыми настройками."""
     with tempfile.TemporaryDirectory(prefix='lint-tool-rights-') as folder:
         base = Path(folder)
@@ -110,7 +116,8 @@ async def _catalog(root):
         kernel = Kernel(settings=KernelSettings(block_swap_dir=str(swap)), launch=launch)
         try:
             kernel.modules.kernel_load_modules_non_atomic(str(root / 'modules'), module_table)
-            return kernel.tools.kernel_get_tools_atomic()
+            tools = kernel.tools.kernel_get_tools_atomic()
+            return (tools, check(root, tools, kernel=kernel)) if audit else tools
         finally:
             kernel.kernel_attach_event_loop_non_atomic()
             await kernel.kernel_shutdown_async()
@@ -119,21 +126,22 @@ async def _catalog(root):
 def check_repository(root, units):
     """Динамические секции уже отмечает dynamic_skill_rights. Прочие пробелы статической проверки — ошибки."""
     base = Path(root)
-    issues, unchecked, _, _ = check(base, asyncio.run(_catalog(base)))
+    _, (issues, unchecked, _, _) = asyncio.run(_catalog(base, audit=True))
     issues.extend(Violation(path, line, 0, RULE, reason) for path, line, reason in unchecked if reason != DYNAMIC)
     return issues
 
 
 def main():
-    tools = asyncio.run(_catalog(ROOT))
-    violations, unchecked, roles, skills = check(ROOT, tools)
+    tools, (violations, unchecked, roles, skills) = asyncio.run(_catalog(ROOT, audit=True))
     for violation in violations:
         print(violation.format())
     for path, line, reason in unchecked:
         print(f'{path}:{line}: не проверено: {reason}')
+    hints = [v for v in violations if v.rule.level == LEVEL_HINT]
+    violations = [v for v in violations if v.rule.level != LEVEL_HINT]
     print(f'Ролей: {roles}, навыков: {skills}, тулов: {len(tools)}, нарушений: {len(violations)}, '
-          f'непроверенных деклараций: {len(unchecked)}')
-    return 1 if violations else 2 if unchecked else 0
+          f'непроверенных деклараций: {len(unchecked) + len(hints)}')
+    return 1 if violations else 2 if unchecked or hints else 0
 
 
 if __name__ == '__main__':

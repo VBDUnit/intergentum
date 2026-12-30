@@ -92,7 +92,7 @@ class PythonDocumentationTest(RulesContractCase):
 
     def test_split_each_and_or_are_analyzed_but_unknown_union_is_not_silently_accepted(self):
         from tools.rights_trees.skills import listed
-        tree = listed(';', '; ', ('Pillow', 'Documents'))
+        tree = listed(';', ('Pillow', 'Documents'), case_sensitive=False)
         self.write([run(tree), describe()])
         self.assertEqual(self.found(), [])
         wide = 'assert: bool.at_least_n\nn: 1\ninners:\n  - assert: str.value_in\n    values: [Pillow]\n  - assert: str.length_in_range\n    min: 1\n    max: 100\n'
@@ -131,6 +131,13 @@ class PythonDocumentationTest(RulesContractCase):
         self.write([run(enum('Pillow'))], deny=['run_python'])
         self.assertEqual(self.found(), [])
         self.write([grant('run_python_full')], prefix='run_python')
+        self.assertEqual(self.found(), [])
+
+    def test_file_runner_is_checked_independently(self):
+        file_right = grant('run_python_file', packages=enum('Documents'))
+        self.write([run(enum('Pillow')), file_right, describe(enum('Pillow'))])
+        self.assertIn('Documents', self.found()[0])
+        self.write([file_right, describe()])
         self.assertEqual(self.found(), [])
 
     def test_flow_yaml_and_case_insensitive_tool_names_are_not_bypasses(self):

@@ -11,6 +11,18 @@ description:
   en: |
     Edits prose and verse or compares voice pilots. For full edits integrates a specialist review. Separate focused readings check unnecessary precision, natural language or atmosphere.
 tools:
+  - tool: describe_tool
+    arguments:
+      name:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 64
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4096
   - tool: read_file
     arguments:
       format:

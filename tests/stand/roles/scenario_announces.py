@@ -5,7 +5,7 @@
 аргумента `role` этого права: анонс ⇔ право по построению (приём `load_skill`, 110 §7.3). Резолвер на диск не ходит:
 список ролей перечитывает сборка набора перед описаниями (решение 22.10). Анонс — адрес и описание на языке описаний."""
 from kernel.modules import FUNCTION_NON_ATOMIC
-from tests.stand.roles._support import MODULE, RolesStandCase, role_text
+from tests.stand.roles._support import MODULE, TESTER, RolesStandCase, as_module, role_text
 
 GRANT = '''tools:
   - tool: create_agent
@@ -43,6 +43,45 @@ class AnnouncesTest(RolesStandCase):
         self.assertNotIn('coding.python.messengers', text, 'уровень 2 — не по праву')
         self.assertNotIn('testing', text)
         self.assertNotIn('{{', text)
+
+    async def test_only_the_needed_branches_must_have_data(self):
+        await self.build(ANY)
+        info = self.tools.kernel_get_tool_info_atomic('create_agent')
+        calls = []
+
+        def cached(value):
+            calls.append('sync')
+            return True
+
+        async def ask(value):
+            calls.append('ask')
+            return True
+
+        def announced(*rules):
+            parse = self.kernel.rules.kernel_parse_assertion_tree_non_atomic
+            constraints = {'role': tuple((parse(source, 'structure', strict=True), uses) for source, uses in rules)}
+            with as_module(TESTER):
+                text = self.kernel.modules.kernel_call_module_function_non_atomic(
+                    MODULE, 'roles_render_tool_description', info, 'en', constraints=constraints)
+            return [line.split(':', 1)[0][2:] for line in text.splitlines() if line.startswith('- ')]
+
+        with as_module(TESTER):
+            self.kernel.rules.kernel_register_assertion_atomic(
+                'stand.ask', cached, (), False, 'запрос решения', can_run_sync=lambda value: False, body_async=ask,
+                prose={'ru': lambda params: 'подтверждение', 'en': lambda params: 'confirmation'})
+        known = {'assert': 'str.value_in', 'values': ['coding.go']}
+        choice = {'assert': 'dict.value_asserts', 'key': 'value', 'inner': known}
+        for missing in ({'assert': 'stand.ask'}, {'assert': 'dict.has_key', 'key': 'task'},
+                        {'assert': 'dict.value_asserts', 'key': 'task', 'inner': known},
+                        {'assert': 'dict.size_in_range', 'min': 2, 'max': 2}):
+            negated = {'assert': 'bool.not', 'inner': missing}
+            self.assertEqual(announced((negated, ('task',))), [])
+            for pair in ([choice, negated], [negated, choice]):
+                rule = {'assert': 'bool.at_least_n', 'n': 1, 'inners': pair}
+                self.assertEqual(announced((rule, ('task',))), ['coding.go'])
+                self.assertEqual(announced((rule, ('task',)), (known, ())), ['coding.go'])
+                self.assertEqual(announced((rule, ('task',)), ({'assert': 'const.false'}, ())), [])
+        self.assertEqual(calls, [])
 
     async def test_any_role_announces_all(self):
         text = await self.build(ANY)

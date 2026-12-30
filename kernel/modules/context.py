@@ -1408,10 +1408,6 @@ class ModuleContext:
                             arguments, literal=literal)
 
     @non_atomic_door
-    def kernel_render_tool_description_non_atomic(self, info, language=None, **options):
-        return self._invoke(self._kernel.tools.kernel_render_tool_description_non_atomic, info, language, **options)
-
-    @non_atomic_door
     @_registration
     def kernel_register_tool_non_atomic(self, name, body, description, arguments=(), **options):
         result = self._invoke(self._kernel.tools.kernel_register_tool_non_atomic, name, body, description, arguments,

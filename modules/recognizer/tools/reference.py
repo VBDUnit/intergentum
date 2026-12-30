@@ -53,7 +53,7 @@ async def find_tools(query):
     roots = {}
     for tool in tools:
         try:
-            roots[tool.name] = ctx.kernel_render_tool_description_non_atomic(tool, language)
+            roots[tool.name] = presentation.render(ctx, tool, language)
         except presentation.UNAVAILABLE:
             roots[tool.name] = ''
     found, rest = _ranked(tools, _words(query),
@@ -76,9 +76,9 @@ async def describe_any_tool(name):
     if ONLY_DIRECT in tool.meta:
         marks.append(texts.text('catalog.direct_only'))
     language, _ = presentation.preferences(ctx)
-    render = ctx.kernel_render_tool_description_non_atomic
-    lines = catalog.describe_lines(tool, render(tool, language),
-                                   ((arg, render(tool, language, argument=arg.name)) for arg in tool.arguments))
+    lines = catalog.describe_lines(tool, presentation.render(ctx, tool, language),
+                                   ((arg, presentation.render(ctx, tool, language, argument=arg.name))
+                                    for arg in tool.arguments))
     if tool.help.root.children:
         lines.append('Registered sections:')
         lines.extend('# ' + child.path[-1] for child in tool.help.root.children.values())

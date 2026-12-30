@@ -11,6 +11,18 @@ description:
   en: |
     Coordinates specialists when one deliverable needs several independent assignments, different crafts or substantial parallel work. Supply the whole brief, materials and acceptance criteria.
 tools:
+  - tool: describe_tool
+    arguments:
+      name:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 64
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4096
   - tool: get_alive_parent_id
     arguments:
       agents:

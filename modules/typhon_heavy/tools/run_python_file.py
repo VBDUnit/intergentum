@@ -166,17 +166,12 @@ async def run_python_file(path, packages=None, attachments=None, paths=None, inp
 
 def build_descriptor():
     descriptor = run_python.build_descriptor()
-    languages = ('en', 'ru')
-    source = ToolArgument('path', 'text', dict.fromkeys(languages, 'Path to one saved .py script.'))
-    policy = ToolArgument('hidden_script', 'text', dict.fromkeys(languages, 'Policy only. Omit when calling.'),
+    source = ToolArgument('path', 'text', {'en': 'One saved .py script.', 'ru': 'Путь к одному скрипту .py.'})
+    policy = ToolArgument('hidden_script', 'text', {'en': 'Policy only. Omit when calling.', 'ru': 'Служебное поле. Пропусти.'},
                           optional=True)
-    descriptor.update(name='run_python_file', description=dict.fromkeys(languages,
-                      'Run a Python script from file. Pass its .py path. Supply packages, paths, attachments and inputs as needed. '
-                      'Omit internal arguments. {{#if system_font_dir}}System fonts in {{system_font_dir}} are available for reading without a paths entry. {{/if}}The script must be shorter than 199205 characters. '
-                      + run_python.OUTPUT_HELP + run_python.ATTACHMENT_HELP +
-                      'For a workspace file use its permitted disk path. '
-                      'Write the script once in your writable temporary folder. Inspect failing lines with '
-                      'read_file_lines, edit with apply_diff, and run the same path again.'),
+    description = run_python.description(f'Run a saved Python .py file shorter than {SOURCE_LIMIT} characters.',
+                                         f'Выполни файл .py короче {SOURCE_LIMIT} символов.')
+    descriptor.update(name='run_python_file', description=description,
                       arguments=(source, *descriptor['arguments'][1:], policy))
     return descriptor
 

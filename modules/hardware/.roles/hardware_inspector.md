@@ -14,6 +14,18 @@ description:
     Inspect specified OS and hardware properties of the system running the collector. Pass a focused task,
     such as identifying the GPU and its dedicated memory.
 tools:
+  - tool: describe_tool
+    arguments:
+      name:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 64
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4096
   - tool: get_hardware_info
     taboo_kept: [external]
     arguments:

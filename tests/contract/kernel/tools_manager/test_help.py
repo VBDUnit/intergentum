@@ -26,7 +26,6 @@ class HelpTest(ToolsContractCase):
         super().setUp()
         self.k = self.make_tools_kernel()
         self.tools = self.k.tools
-        self.render = self.tools.kernel_render_tool_description_non_atomic
 
     def prepare(self, text, name='guide', args=(), **options):
         return self.tools.kernel_prepare_tool_description_non_atomic(name, bank(text), args, **options)
@@ -37,10 +36,10 @@ class HelpTest(ToolsContractCase):
             desc = self.prepare('Root\n# Part\nText', name)
             extra = dict(configure=configure) if name == 'agent_room' else {}
             info = register(self.k, name, description=desc, **extra)
-            self.assertEqual(self.render(info, 'en'), 'Root')
-            self.assertEqual(self.render(info, 'ru'), 'Описание')
+            self.assertEqual(info.description_body('en').text, 'Root')
+            self.assertEqual(info.description_body('ru').text, 'Описание')
             self.assertEqual(info.describe('en'), 'Root\n# Part\nText')
-            self.assertEqual(self.render(info, 'ru', node=info.help.root.children['part']), 'Text')
+            self.assertEqual(info.description_body('ru', node=info.help.root.children['part']).text, 'Text')
         with as_module('tester'):
             simple = self.tools.kernel_register_simple_tool_atomic(
                 'simple', noop_body, self.prepare('Root\n# Part', 'simple'), (), ('net',),
@@ -60,15 +59,15 @@ class HelpTest(ToolsContractCase):
             with self.assertRaises(ToolRegistrationError):
                 self.tools.kernel_update_tool_atomic('guide', ToolChanges(description=bank('# Empty')))
             self.assertIs(self.tools.kernel_find_tool_atomic('lookup', True)[0].help, old.help)
-            self.assertEqual(self.render(old), 'Intro')
+            self.assertEqual(old.description_body().text, 'Intro')
             self.tools.kernel_set_tool_enabled_atomic('guide', False)
             current = self.tools.kernel_update_tool_atomic('guide', ToolChanges(
                 description=self.prepare('New\n# Renamed')))
             self.assertFalse(current.enabled)
-            self.assertEqual(self.render(current), 'New')
+            self.assertEqual(current.description_body().text, 'New')
             self.assertFalse(current.help.trace('Old')[1])
             with self.assertRaises(TextRenderError):
-                self.render(current, node=old.help.root.children['old'])
+                current.description_body(node=old.help.root.children['old'])
             self.tools.kernel_delete_tool_atomic('guide')
             self.assertIsNone(self.tools.kernel_find_tool_atomic('lookup', True))
 
@@ -112,8 +111,8 @@ class HelpTest(ToolsContractCase):
         plan = self.prepare(text, args=(arg,), literal=True)
         info = self.register(self.k, 'guide', description=plan, arguments=(arg,))
         self.assertFalse(info.help.root.children)
-        self.assertEqual(self.render(info), text)
-        self.assertEqual(self.render(info, argument='data'), text)
+        self.assertEqual(info.description_body().text, text)
+        self.assertEqual(info.description_body(argument='data').text, text)
 
     def test_shared_lod_and_ties(self):
         # Равная стоимость: пустая подстановка и статический текст имеют разную длину.
@@ -133,13 +132,12 @@ class HelpTest(ToolsContractCase):
             self.prepare(block('a', '{{x}}') + block('b', '{{y}}', 'much longer prose ' * 10))
         plan = self.prepare('Intro ' + block('a', 'b', 'c') + '\n# Extra\n' + block('1', '2', '3', '4'))
         info = self.register(self.k, 'guide', description=plan)
-        counts = []
-        self.assertEqual(self.render(info, lod=.5, counts=counts), 'Intro b')
-        self.assertEqual(counts, [3])
+        self.assertEqual(info.description_body().counts, (3,))
+        self.assertEqual(info.description_body(node=plan.root.children['extra']).counts, (4,))
 
     def test_raw_and_no_reparse(self):
         text = 'Intro {{#raw}}{{x}}{{/raw}}.\n# Part\n{{v}}'
         plan = self.prepare(text)
         info = self.register(self.k, 'guide', description=plan)
-        self.assertEqual(self.render(info), 'Intro {{x}}.')
-        self.assertEqual(self.render(info, node=plan.root.children['part']), '(not available)')
+        self.assertEqual(info.description_body().data_names(1), ())
+        self.assertEqual(info.description_body(node=plan.root.children['part']).data_names(1), ('v',))

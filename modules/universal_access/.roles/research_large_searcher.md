@@ -15,6 +15,18 @@ description:
     checked for contradictions. Use as the worker of universal_access.research.large.search_manager. Do not use for a quick answer (use
     universal_access.research.tiny).
 tools:
+  - tool: describe_tool
+    arguments:
+      name:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 64
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4096
   - tool: create_agent
     arguments:
       additional_roles:

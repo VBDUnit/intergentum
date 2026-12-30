@@ -11,6 +11,18 @@ description:
   en: |
     Writes and revises fiction and poetry in the requested language and keeps a long manuscript internally consistent. Use for a story, a chapter or a continuing novel. Supply the seed, an existing excerpt or a project under fiction/.
 tools:
+  - tool: describe_tool
+    arguments:
+      name:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 64
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4096
   - tool: get_alive_parent_id
     arguments:
       agents:

@@ -175,55 +175,42 @@ async def static_graph(graph, task=None):
     return texts.text('graph_started', room=room_id.value)
 
 
+# Сканер шаблонов превращает три скобки в одну. Синтаксис графа требует по две.
 GRAPH = argument('graph', 'описание графа YAML: nodes (агенты с role/prompt/task или узлы-программы node: <тул узла> с '
                           'его аргументами) и links (between: [a, b], direction: forward|backward|both, description); '
-                          '{{{self}}} — сам граф: ему пишут снаружи, от него — ответ',
+                          '{{{{{{self}}}}}} — сам граф: ему пишут снаружи, от него — ответ',
                  'the graph description in YAML: nodes (agents with role/prompt/task or program nodes node: <node '
                  'tool> with its arguments) and links (between: [a, b], direction: forward|backward|both, '
-                 'description); {{{self}}} is the graph itself: it is written to from outside, its answer comes from it')
-TASK = argument('task', 'задача графу — первое письмо по связям от {{{self}}}', 'the task for the graph — the '
+                 'description); {{{{{{self}}}}}} is the graph itself: it is written to from outside, its answer comes from it')
+TASK = argument('task', 'задача графу — первое письмо по связям от {{{{{{self}}}}}}', 'the task for the graph — the '
                                                                                'first letter over the links from '
-                                                                               '{{{self}}}',
+                                                                               '{{{{{{self}}}}}}',
                 optional=True)
 META = (('only_direct_resolution', True),)
-NODES_RU = ('Узлы: агент (role — роль, prompt — свой промпт, task — задача); script_node_python_simple — Python для '
-            'расчётов и разбора текста; script_node_python — Python с пакетами из каталога, без доступа к машине; '
-            'script_node_python_full — настоящий Python, полный доступ к машине. Узел-программа получает письмо '
-            'переменными message, sender и addresses (имя узла → id, корень — self), ответ — первой строкой id '
-            'адресата (addresses["имя"]), дальше текст, либо одна строка — ответ отправителю.')
-NODES_EN = ('Nodes: an agent (role — a role, prompt — an own prompt, task — a task); script_node_python_simple — Python '
-            'for calculations and text parsing; script_node_python — Python with packages from the catalogue, without '
-            'access to the machine; script_node_python_full — real Python, full access to the machine. A program node '
-            'gets the letter as variables message, sender and addresses (node name → id, the root is self); the '
-            'answer — the addressee id on the first line (addresses["name"]), then the text, or one line — the '
-            'answer to the sender.')
-FORMAT_RU = ('Пример:\nnodes:\n  - name: analyst\n    role: analyst\n  - name: upper\n    node: '
-             'script_node_python_simple\n    script: message.upper()\nlinks:\n  - between: ["{{{self}}}", analyst]\n    '
-             'direction: both\n    description: задача и ответ')
-FORMAT_EN = ('Example:\nnodes:\n  - name: analyst\n    role: analyst\n  - name: upper\n    node: '
-             'script_node_python_simple\n    script: message.upper()\nlinks:\n  - between: ["{{{self}}}", analyst]\n    '
-             'direction: both\n    description: the task and the answer')
-
-
-def _lod(head, nodes, sample):
-    return f'{head}{{{{#lod}}}} {nodes}\n{sample}{{{{#or}}}} {nodes}{{{{#or}}}}{{{{/lod}}}}'
-
-
 STATIC_GRAPH_TOOL = dict(
     name=STATIC_GRAPH,
-    description={'ru': _lod('Создать в отдельной комнате граф — команду агентов, которые передают работу друг другу по '
-                            'заданным связям (узлы-программы им помогают), — и запустить его в фоне. Не меньше двух '
-                            'узлов, хотя бы один агент; запустить скрипт — run_python, одна задача — create_agent. '
-                            'У каждого узла строго свои адресаты. Тул отвечает сразу «граф запущен» — работай дальше; ответ '
-                            'графа (то, что узел напишет самому графу, {{{self}}}) придёт отдельным сообщением, '
-                            'когда граф закончит. run_in_background не нужен.', NODES_RU, FORMAT_RU),
-                 'en': _lod('Create a graph in a separate room — a team of agents passing work to each other over set '
-                            'links (program nodes help them) — and run it in the background. At least two nodes, at '
-                            'least one agent; to run a script use run_python, for one task create_agent. Each node has '
-                            'strictly its own addressees. The tool answers at once «the graph is started» — '
-                            'keep working; the answer of the graph (what a node writes to the graph itself, {{{self}}}) '
-                            'comes as a separate message when the graph finishes. No run_in_background needed.',
-                            NODES_EN, FORMAT_EN)},
+    description={
+        'ru': 'Запустить в фоне команду в отдельной комнате по заданным связям. Задайте не менее двух узлов, '
+              'включая агента. Узел script_node_python_full запускает реальный Python с доступом к машине. '
+              'Сразу придёт подтверждение запуска. Ответ узла графу {{{{{{self}}}}}} придёт отдельным сообщением '
+              'после завершения. run_in_background не нужен.',
+        'en': 'Start a team in a separate background room. Give at least two nodes including an agent. '
+              'Nodes can write only over their links. script_node_python_full runs real Python with host access. '
+              'You get an immediate launch receipt and later a separate reply with what a node sent to '
+              'the graph {{{{{{self}}}}}}. No run_in_background needed.\n'
+              '# Nodes\n'
+              'Give an agent a role, custom prompt or task. Use script_node_python_simple for calculations '
+              'and text processing, script_node_python for packages from the catalogue without access to '
+              'the machine. script_node_python_full runs real Python with host access and requires permission. '
+              'A program gets message, sender and addresses (node name to id, root named self). '
+              'Return addresses["name"] on the first line and text below it, or one line to reply to the sender.\n'
+              '# Example\n'
+              'Pass the following YAML as graph. Supply the assignment in task. The first node prepares data '
+              'for the second, which reports back to the graph.\n'
+              '```yaml\nnodes:\n  - name: prepare\n    role: worker\n  - name: check\n    role: reviewer\n'
+              'links:\n  - between: ["{{{{{{self}}}}}}", prepare]\n    direction: forward\n    description: assignment\n'
+              '  - between: [prepare, check]\n    direction: forward\n    description: data to review\n'
+              '  - between: [check, "{{{{{{self}}}}}}"]\n    direction: forward\n    description: final report\n```'},
     arguments=(GRAPH, TASK), group='graphs', external=True, meta=META, required=False, default_timeout=0)
 GRAPH_IO_TOOL = dict(
     name=GRAPH_IO,

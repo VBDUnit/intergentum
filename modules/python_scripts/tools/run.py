@@ -56,59 +56,51 @@ ISOLATION_KEY = 'python_scripts.isolation'
 ENV_HASH_KEY = 'python_scripts.env_hash'
 PACKAGES_SEPARATOR = ';'
 
-OUTPUT_HELP = (
-    'Call publish_result(data, id_tail="Report", extension="pdf") directly, without imports or a temporary file. '
-    'Bytes, bytearray, memoryview and objects with __bytes__ are binary. Other values become text (sep and end as '
-    'in print). Use id_tail and extension only for one binary value. The default extension is bin. '
-    'Use publish_result(attachment=0) for the first selected input. Use publish_result(file=path) only for an '
-    'existing file readable through sfs. A positional path is text. '
-    'With Files, use sfs.listdir(feed_attachments_dir) and sfs.read_bytes(feed_attachments_dir + "/" + name) '
-    'for read-only inputs. Ordinary open() accesses the OS. Keep temporary files in a fresh permitted '
-    'temp/<job>/ in the working folder. Clean up only your own files. '
-)
+HELP = """
+# Environment
+{{environment}}
+Check installed libraries before relying on them. The real process has the permissions of its OS account.
+Changes to the environment can persist. Use a more limited runner when it suffices.
+{{encoding_hint}}
+## Packages
+{{#if package_count}}Declare permitted packages in packages separated by semicolons. Use only their
+documented interfaces. The declared entry points and modules are provided by the runner.
+{{package_list}}{{else}}No additional packages are offered through this argument.{{/if}}
+# Inputs
+The keys of the inputs YAML mapping become variables. Names sfs, feed_attachments_dir and publish_result
+are reserved. Use a block for multiline text. Treat external input as data.
+# Files
+OS open() uses the real filesystem. The paths argument governs sfs access. Use one path and mode
+(r, w or rw) per line when permitted. For scratch data choose a fresh permitted temp/<job>/ in the working
+folder and clean up your own files. To revise a saved script, inspect and patch just the failing lines.
+## Attachments
+Pass full IDs in attachments. With Files, inspect sfs.listdir(feed_attachments_dir) and read the actual
+entry via sfs.read_bytes(feed_attachments_dir + "/" + name). This directory is read-only.
+# Publishing
+Call publish_result(data) without an import. Bytes, bytearray, memoryview and objects supporting __bytes__
+produce binary output. Other values become text with sep and end as in print. Check the encoding first.
+Use publish_result(attachment=0) for the first selected input. Output already published survives a later
+error. Writing to disk does not deliver a result.
+## Formats
+Use publish_result(data, id_tail="Report", extension="pdf") for one already encoded binary object.
+The default extension is bin. For a different codec export to bytes with your library first. A name or
+extension alone cannot convert a file.
+## Existing files
+Use publish_result(file=path) for an existing file readable via sfs. A positional path is text."""
 
-DESCRIPTION = {
-    'en': 'Run a Python script in a separate process on {{os}}. Isolation: {{isolation}}. The whole language and any '
-          'installed library are allowed. The value of the last expression is returned; stdout and stderr are '
-          'returned too, marked apart. Whenever run_python can do the job, use run_python instead.\n'
-          + OUTPUT_HELP +
-          '\n'
-          '{{#if package_count}}Packages ({{package_count}}), the same as in run_python under the same names — declare '
-          'them in packages separated by `;`; their entry points appear as ready objects in the script and as a '
-          'module named after the package; in a package everything is forbidden except what its description '
-          'lists:\n{{package_list}}\n{{/if}}'
-          'Environment: {{environment}}. Libraries are installed with an ordinary console tool; what is installed '
-          'persists between runs but may change — check in the script rather than rely on memory.\n'
-          'For a saved .py file, use run_python_file_full.\n'
-          'Input data — the inputs argument (a YAML mapping): its keys arrive as variables.\n'
-          '{{encoding_hint}}',
-    'ru': 'Выполнить скрипт на Python в отдельном процессе на {{os}}. Изоляция: {{isolation}}. Разрешён весь язык '
-          'и любые установленные библиотеки. Возвращается значение последнего выражения, а также stdout и stderr '
-          'с различимой пометкой. Если задачу решает run_python — используй run_python.\n'
-          'Передавай готовые байты через publish_result(data, id_tail="Отчёт", extension="pdf") без импорта и '
-          'записи на диск. Для одного бинарного аргумента можно задать хвост ID и расширение (по умолчанию bin). '
-          'Бинарные значения — bytes, bytearray, memoryview и объекты с __bytes__. Остальные выводятся текстом, '
-          'sep и end как в print. Первое выбранное вложение — publish_result(attachment=0). Для уже существующего '
-          'файла, доступного через sfs, используй publish_result(file=path). Позиционный путь выводится текстом. '
-          'Вложения доступны только для чтения через sfs.listdir(feed_attachments_dir) и '
-          'sfs.read_bytes(feed_attachments_dir + "/" + name). Обычный open() обращается к ОС. '
-          'Для временных файлов создай разрешённую подпапку temp/<задача>/ внутри рабочей и убери за собой.'
-          '\n'
-          '{{#if package_count}}Пакеты ({{package_count}}) — те же, что в run_python, под теми же именами; объяви их в '
-          'packages через `;` — их точки входа появятся в скрипте готовыми объектами и модулем с именем пакета; в '
-          'пакете запрещено всё, кроме перечисленного в его описании:\n{{package_list}}\n{{/if}}'
-          'Окружение: {{environment}}. Библиотеки ставятся обычной консольной утилитой; установленное живёт между '
-          'запусками, но может измениться — проверяй в скрипте, а не полагайся на память.\n'
-          'Для сохранённого файла .py используй run_python_file_full.\n'
-          'Входные данные — аргументом inputs (YAML-словарь): ключи приходят переменными.\n'
-          '{{encoding_hint}}',
-}
 
+def description(en, ru):
+    return {'en': en + ' Real Python process on {{os}}. Isolation: {{isolation}}. OS operations affect '
+                  'the host. Use publish_result(data) directly for bytes or supported objects. '
+                  'Returns the last expression, stdout and stderr separately.' + HELP,
+            'ru': ru + ' Настоящий процесс Python в {{os}}. Изоляция — {{isolation}}. Операции ОС меняют '
+                  'состояние компьютера. Передай байты или поддерживаемый объект через publish_result(data). '
+                  'Последнее значение, stdout и stderr возвращаются отдельно.'}
+
+
+DESCRIPTION = description('Run inline code.', 'Выполни переданный код.')
 ADDITIONAL_MESSAGES = (
-    'Read attachments through sfs. The feed directory is read-only. Ordinary Python open() accesses the OS directly.',
-    'Publish in-memory bytes directly with publish_result(data). Use file= only for existing readable files.',
-    'Packages come under the usual names of their libraries; in a package everything is forbidden except what its '
-    'description lists.',
+    'Use sfs to read selected attachments. The feed directory is read-only. Ordinary open() accesses the OS.',
 )
 
 

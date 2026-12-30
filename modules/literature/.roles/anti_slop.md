@@ -11,6 +11,18 @@ description:
   en: |
     Finds formulaic writing from phrases to repeated scene patterns. Reviews the assigned revision and returns anchored deletions or replacements to the fiction editor.
 tools:
+  - tool: describe_tool
+    arguments:
+      name:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 64
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4096
   - tool: read_file
     arguments:
       format:

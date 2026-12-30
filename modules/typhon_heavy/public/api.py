@@ -4,23 +4,21 @@
 готового каталога и не идёт его собирать.
 
 `get_tool_description_variable_value(keys, tool_name, argument_name, argument_constraints)` — значения ключей
-`package_list`, `package_count`, `language_prompt`, `script_files` и `feed_files`. Перечень — только пакеты, проходящие дерево ограничения аргумента `packages` этого
-агента (арх §8в «Фильтрация»): нет дерева (или вызов вне установки роли) — всё; в дереве асинхронные узлы — всё
-(канонизированное поведение); иначе каждое имя — синхронным входом движка правил. Сумма описаний длиннее порога
+`package_list`, `package_count`, `language_*`, `script_files` и `feed_files`. Каждое имя проверяется по условиям права.
+Сумма описаний длиннее порога
 `[prompt].inline_limit_tokens` — только имена (подробности — `describe_package`).
 
 # CANON-QUESTION: арх §8 — «публичных функций не регистрирует», §8в — резолвер «не публичная функция в смысле §8»,
 # но механика подстановки (письмо №1) зовёт его как публичную функцию модуля-владельца тула. Сделано как у
 # safe_shell: зарегистрирован публичной функцией с этим именем; исполнения кода публичной функцией нет."""
-from kernel.rules import CheckContext
 from modules.typhon_heavy import state, texts
 from modules.typhon_heavy.access import FILES_MODULE
+from modules.typhon_heavy.lib.typhon_heavy import language_prompt
 
 PACKAGES_ARGUMENT = 'packages'
 KEY_LIST = 'package_list'
 KEY_COUNT = 'package_count'
-#: Языковой текст библиотеки (полная подробность описания; решение владельца 10.11).
-KEY_LANGUAGE = 'language_prompt'
+LANGUAGE = 'language_'
 #: Есть ли у скрипта свои файлы (`[scripts].files`): ветки описания `{{#if script_files}}` — open и os или только
 #: методы пакетов.
 KEY_FILES = 'script_files'
@@ -38,9 +36,9 @@ def _constraint(argument_constraints):
 
 
 def _permitted(packages, tree):
-    if tree is None or state.CTX.kernel_assertion_tree_has_async_nodes_atomic(tree):
+    if tree is None:
         return packages
-    return tuple(package for package in packages if tree.check(package.name, CheckContext(reason_depth=0)) is True)
+    return tuple(package for package in packages if tree.check(package.name) is True)
 
 
 def _listing(packages):
@@ -53,15 +51,21 @@ def _listing(packages):
 
 def get_tool_description_variable_value(keys, tool_name, argument_name, argument_constraints):
     catalog = state.CATALOG
-    packages = _permitted(catalog.packages, _constraint(argument_constraints)) if catalog is not None else ()
+    packages = ()
+    if catalog is not None and (KEY_LIST in keys or KEY_COUNT in keys):
+        packages = _permitted(catalog.packages, _constraint(argument_constraints))
     values = {}
     for key in keys:
         if key == KEY_LIST:
             values[key] = _listing(packages)
         elif key == KEY_COUNT:
             values[key] = len(packages)
-        elif key == KEY_LANGUAGE:
-            values[key] = state.LANGUAGE_PROMPTS.get(state.SETTINGS.scripts.files, '')
+        elif key.startswith(LANGUAGE):
+            section = key[len(LANGUAGE):]
+            try:
+                values[key] = language_prompt.section(section, {'script_files': state.SETTINGS.scripts.files})
+            except KeyError:
+                continue
         elif key == KEY_FILES:
             values[key] = bool(state.SETTINGS.scripts.files)
         elif key == KEY_FEED_FILES:

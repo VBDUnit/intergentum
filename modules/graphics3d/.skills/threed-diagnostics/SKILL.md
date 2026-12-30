@@ -325,15 +325,15 @@ deny: []
 
 ## Workflow
 
-**Short script.** To investigate a suspect crop, read the active camera and output aspect together. Save the example as a .py file and pass its path to `run_python_file` with `packages: ThreeD`. Pass the checked .m3d ID in `attachments`.
+**Short script.** To investigate a suspect crop, check the active camera and the current render settings. A reloaded scene can use defaults. Compare the actual delivered frame dimensions with the requested aspect before diagnosing a crop. Save the example as a .py file and pass its path to `run_python_file` with `packages: ThreeD`. Pass the checked .m3d ID in `attachments`.
 
 ```python
 import bpy
 m3d.load(attachments[0]["path"], replace=True)
 scene = bpy.context.scene
-print(scene.render.resolution_x, scene.render.resolution_y)
+publish_result(scene.render.resolution_x, scene.render.resolution_y)
 if scene.camera:
-    print(scene.camera.name, scene.camera.data.lens)
+    publish_result(scene.camera.name, scene.camera.data.lens)
 ```
 
 **Separate tool.** With `threed-looking` loaded, request `get_viewport_screenshot(scene="<scene attachment ID>", camera="Cam", markup="false", max_size="480")` using the reported camera. Compare the cut edge against the delivery frame before prescribing a camera change.

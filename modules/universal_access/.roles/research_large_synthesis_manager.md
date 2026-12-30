@@ -13,6 +13,18 @@ description:
     Organizes the synthesis of a large research: folds subtopics into batches, picks slices (themes across subtopics),
     hands out extraction and slice essays. Use as the synthesis step of universal_access.research.large.
 tools:
+  - tool: describe_tool
+    arguments:
+      name:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 64
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4096
   - tool: create_agent
     arguments:
       additional_roles:

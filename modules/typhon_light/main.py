@@ -36,11 +36,14 @@ def _effectors(ctx):
 
 
 def _public_functions(ctx):
-    from kernel.modules.model import FUNCTION_ASYNC
+    from kernel.modules.model import FUNCTION_ASYNC, FUNCTION_NON_ATOMIC
     from modules.typhon_light.public import api
     for name, function, description in api.FUNCTIONS:
         ctx.kernel_register_public_function_atomic(name, function, description, FUNCTION_ASYNC)
-    state.PUBLIC_FUNCTIONS = tuple(name for name, _, _ in api.FUNCTIONS)
+    key = 'get_tool_description_variable_value'
+    ctx.kernel_register_public_function_atomic(key, api.get_tool_description_variable_value,
+                                               'Разделы языковой справки calculate', FUNCTION_NON_ATOMIC)
+    state.PUBLIC_FUNCTIONS = (*tuple(name for name, _, _ in api.FUNCTIONS), key)
 
 
 def _tools(ctx):

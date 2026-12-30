@@ -15,6 +15,18 @@ description:
     or unverified, with the reason. Use as the checking step of universal_access.research.medium. Do not use for finding new facts (use
     universal_access.research.tiny).
 tools:
+  - tool: describe_tool
+    arguments:
+      name:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 64
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4096
   - tool: web_search
     arguments:
       attachments:

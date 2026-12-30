@@ -267,6 +267,16 @@ class ToolInfo:
     def describe(self, language=None):
         return describe(self.description, language, self._language)
 
+    def description_body(self, language=None, *, node=None, argument=None):
+        """Выбрать зарегистрированную часть справки. Подстановки здесь не выполняются."""
+        if node is None:
+            node = self.help.root
+        elif node is not self.help.root and self.help.trace(node.address)[0][-1] is not node:
+            from kernel.render import TextRenderError
+            raise TextRenderError(f'{self.name}: узел другой регистрации')
+        bank = node.bodies if argument is None else self.help.fields[argument]
+        return describe(bank, language, self._language)
+
     def describe_argument(self, name, language=None):
         argument = next((item for item in self.arguments if item.name == name), None)
         if argument is None:

@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL
+from kernel.tools import ToolChanges
 from sync.async_floor import AsyncManualResetEvent
 from tests.contract.kernel.tools_manager._support import A
 from tests.stand.skills._support import COPIES, MODULE, SHELF, TESTER, SkillsStandCase, as_module, module_set, skill_text
@@ -112,6 +113,27 @@ class ResolverTest(SkillsStandCase):
     def tree(self, text):
         return self.kernel.rules.kernel_parse_assertion_tree_non_atomic(text, 'yaml', strict=True)
 
+    async def test_worker_with_the_skill_but_without_its_required_module(self):
+        for name in ('mcp', 'python-scripting'):
+            self.put_skill(name, skill_text(name, f'Use {name}. More information.'))
+            await self.wait_skill(name)
+        source = Path(module_set(self.COPIES)[0], 'roles', '.roles', 'worker.md')
+        header = source.read_text(encoding='utf-8').split('---', 2)[1]
+        role = self.kernel.kernel_parse_strict_yaml_non_atomic(header)[0]
+        load = next(r for r in role['tools'] if r['tool'] == 'load_skill')
+        tree = self.tree(load['arguments']['skill_name']['constraint'])
+        info = self.kernel.tools.kernel_get_tool_info_atomic('load_skill')
+        self.assertIsNot(await tree.check_async('mcp'), True)
+        with as_module(TESTER):
+            for language in ('ru', 'en'):
+                for lod in (0, .5, 1):
+                    text = self.kernel.modules.kernel_call_module_function_non_atomic(
+                        'roles', 'roles_render_tool_description', info, language, lod=lod,
+                        constraints={'skill_name': ((tree, ()),)})
+                    self.assertIn('python-scripting', text)
+                    self.assertNotIn('mcp', text)
+                    self.assertNotIn('{{', text)
+
     async def test_no_packaging_announcement_without_the_archives_module(self):
         for name in ('concierge', 'orchestrator'):
             source = Path(module_set(self.COPIES)[0], 'roles', '.roles', name + '.md')
@@ -134,7 +156,8 @@ class ResolverTest(SkillsStandCase):
         self.assertIn('- beta: Beta announce.', everything)
         self.assertIn('skill-sample', everything)
         none = self.announce({'skill_name': self.tree('assert: const.false\n')})
-        self.assertEqual(none, 'No skills are available to you.')
+        self.assertIn('skill_name', none)
+        self.assertNotIn('skill-sample', none)
 
     async def test_three_levels_of_detail(self):
         """Описание `load_skill` ужимается ветками `{{#lod}}` шаблона (значения резолвера рендер не разбирает):
@@ -461,7 +484,7 @@ class FilesSkillTest(SkillsStandCase):
             ('|-\n', 'new\n', ''),
             ('" "', 'old\n', 'refused by the pre-launch check'),
             ('"garbage"', 'old\n', 'refused by the pre-launch check'),
-            ('"1:1"', 'old\n', 'changed since it was read'),
+            ('"1:1"', 'old\n', 'Stamp mismatch for'),
         )
         for index, (expect, content, diagnostic) in enumerate(cases):
             with self.subTest(expect=expect):
@@ -601,6 +624,28 @@ class DynamicSkillsCase(SkillsStandCase):
 
 
 class DynamicSkillTest(DynamicSkillsCase):
+    async def test_generated_target_and_its_help_have_the_same_recipient(self):
+        with as_module(SHELF):
+            manager = self.kernel.tools
+            tool = manager.kernel_find_tool_atomic('shelf_scope')[0]
+            text = dict(tool.help.source)
+            text['en'] += '\n# Files\n## Scope\nUse the selected folder.'
+            prepared = manager.kernel_prepare_tool_description_non_atomic(tool.name, text, tool.arguments)
+            manager.kernel_update_tool_atomic(tool.name, ToolChanges(description=prepared))
+        other = self.agent()
+        for agent in (self.pupil, other):
+            await self.grant(agent, dict(tool='describe_tool', arguments={
+                key: {'constraint': f'assert: str.length_in_range\nmin: 1\nmax: {bound}'}
+                for key, bound in (('name', 64), ('section', 4096))}))
+        self.declare('/reports')
+        request = 'tool: describe_tool\nname: shelf_scope\nsection: Files/Scope'
+        self.assertNotIn('selected folder', await self.recognize(self.pupil, request))
+        taught = await self.tool(other, 'load_skill_for', (('activity_id', self.pupil.value), ('skill', 'dynamic-writer')))
+        self.assertTrue(self.allowed(self.pupil, 'shelf_scope', {'path': '/reports/a'}), taught.text)
+        self.assertIn('selected folder', await self.recognize(self.pupil, request))
+        self.assertNotIn('selected folder', await self.recognize(other, request))
+        self.assertFalse(self.allowed(other, 'shelf_scope', {'path': '/reports/a'}))
+
     async def test_generated_creation_grant_requires_attachments_before_filtering(self):
         self.declare('/reports')
         declaration = self.provider.SKILL_VALUES['grants']['tools']

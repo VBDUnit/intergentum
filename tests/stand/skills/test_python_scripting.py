@@ -115,33 +115,23 @@ class PythonScriptingStand(SkillsStandCase):
                 agent = await self.role(name)
                 previous = self.rights(agent)
                 grants = [grant for grant in self.grants_of(agent) if grant.tool in SCRIPT_TOOLS]
-                self.assertIn(SKILL, previous['load_skill']['description'])
-                self.assertTrue(previous['run_python']['description'].startswith('For the rare short, one-off check'))
-                self.assertTrue(previous['run_python_file']['description'].startswith('Run a Python script from file.'))
+                self.assertTrue(self.allowed(agent, 'load_skill', {'skill_name': SKILL}))
+                self.assertNotIn('No skills are available', previous['load_skill']['description'])
                 for lang in ('en', 'ru'):
                     for lod in (0.0, 0.5, 1.0):
-                        for tool in SCRIPT_TOOLS.intersection(previous) - {'describe_package', 'run_shell_command'}:
+                        for tool in ('calculate', 'run_python', 'run_python_file'):
+                            if tool not in previous:
+                                continue
                             rendered = await rights.rerender_async(roles_state.CTX, previous[tool], lang, lod=lod)
-                            description = rendered['description']
-                            if tool == 'calculate':
-                                self.assertIn('In long scripts, use `print`', description)
-                                self.assertNotIn('publish_result', description)
-                            self.assertIn('Call methods with `obj.method(...)`', description)
-                            self.assertIn('Use `import re` at module level', description)
-                            self.assertIn('f(*items, **options)', description)
-                            self.assertIn('For the rare short, one-off check' if tool == 'run_python' else 'Calculate an expression',
-                                          description)
-                            if tool == 'run_python':
-                                self.assertIn('feed_attachments_dir is read-only', description)
-                        for tool in ('run_python', 'run_python_file'):
-                            rendered = await rights.rerender_async(roles_state.CTX, previous[tool], lang, lod=lod)
-                            self.assertIn('attachments[0]["path"]', rendered['description'])
-                            self.assertIn('including repeats', rendered['description'])
-                            self.assertIn('print(...) for local progress', rendered['description'])
-                            self.assertIn('publish_result(attachment=0)', rendered['description'])
-                            self.assertIn('publish_result(file=path)', rendered['description'])
-                            self.assertNotIn('output is returned too', rendered['description'])
+                            root = rendered['description']
+                            self.assertLessEqual(len(root), 500)
+                            self.assertIn('exit(value)', root)
+                            self.assertNotIn('file=', root)
+                            self.assertNotIn('attachments[0]', root)
+                            self.assertEqual('publish_result(obj)' in root, tool != 'calculate')
                         offered = await rights.rerender_async(roles_state.CTX, previous['load_skill'], lang, lod=lod)
+                        if name == 'worker':
+                            self.assertIn(SKILL, offered['arguments']['skill_name']['description'])
                         self.assertIn(SKILL, offered['description'])
                         if lod >= 0.5:
                             self.assertIn('Sets up Python tool calls', offered['description'])
@@ -171,9 +161,10 @@ class PythonScriptingStand(SkillsStandCase):
         script_files = heavy.SETTINGS.scripts
         self.addCleanup(setattr, script_files, 'files', script_files.files)
         script_files.files = False
-        rendered = await rights.rerender_async(roles_state.CTX, previous['run_python'], 'en')
-        self.assertIn('feed_attachments_dir is read-only', rendered['description'])
-        self.assertIn('The script itself has no file functions', rendered['description'])
+        for path, phrase in (('Files/Attachments', 'feed_attachments_dir is read-only'),
+                             ('Files/File operations', 'No open() or os here')):
+            answer = await self.call_from_feed(agent, 'describe_tool', name='run_python', section=path)
+            self.assertIn(phrase, self.text(answer))
 
     async def test_artist_uses_a_delivered_checkpoint_by_current_name(self):
         agent = await self.role('graphics3d.artist')
@@ -237,6 +228,47 @@ publish_result(file="temp/panel-preview.png")
             await self.run_example(agent, save_build, text=wrong_script)
             refused = await self.run_example(agent, build)
             self.assertIn(reason, self.text(refused))
+
+    async def test_camera_guides_publish_the_diagnosis_to_the_artist(self):
+        agent = await self.role('graphics3d.artist')
+        for skill in ('threed-modeling', 'threed-looking', 'threed-diagnostics', 'files'):
+            await self.load_skill(agent, skill)
+        source = """import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.object.camera_add(location=(0, 0, 4))
+bpy.context.object.name = "AtlasCameraA"
+bpy.context.object.data.lens = 47
+bpy.context.scene.camera = bpy.context.object
+publish_result(bpy.context.scene)
+"""
+        scene = await self.call_from_feed(agent, 'run_python', packages='ThreeD', script=source)
+        model, = [c for c in scene.chunks if isinstance(c, BinaryChunk)]
+        for skill in ('threed-looking', 'threed-diagnostics'):
+            guide = Path(ROOT, 'modules', 'graphics3d', '.skills', skill, 'SKILL.md').read_text(encoding='utf-8')
+            script = guide.split('**Short script.**', 1)[1].split('```python\n', 1)[1].split('\n```', 1)[0]
+            filename = f'temp/{skill}.py'
+            await self.call_from_feed(agent, 'write_file', path=filename, text=script)
+            answer = await self.call_from_feed(agent, 'run_python_file', path=filename, packages='ThreeD',
+                                               attachments=model.attachment_reference)
+            self.assertIn('AtlasCameraA 47', self.text(answer), skill)
+            if skill == 'threed-diagnostics':
+                self.assertRegex(self.text(answer), r'(?m)^[1-9]\d* [1-9]\d*$')
+
+    async def test_artist_can_reopen_both_runner_chapters_and_the_package(self):
+        agent = await self.role('images.artist')
+        await self.load_skill(agent, 'images-basics')
+        for name in ('run_python', 'run_python_file'):
+            root = self.text(await self.call_from_feed(agent, 'describe_tool', name=name))
+            self.assertIn('publish_result(obj)', root)
+            self.assertNotIn('publish_result(file=', root)
+            self.assertIn('# Files', root)
+            for path, phrase in (('FI_les/Atta-chments', 'attachments[0]["text"]'),
+                                 ('Files/missing', '## Attachments'),
+                                 ('Publishing/Existing files', 'publish_result(file=path)')):
+                text = self.text(await self.call_from_feed(agent, 'describe_tool', name=name, section=path))
+                self.assertIn(phrase, text, (name, path))
+        package = await self.call_from_feed(agent, 'describe_package', package='Pillow')
+        self.assertIn('Image', self.text(package))
 
     async def test_artist_runs_image_example(self):
         agent = await self.role('images.artist')
@@ -450,7 +482,15 @@ publish_result("reopened")
         for name in ('create_document', 'render_page'):
             result = await self.call_from_feed(agent, 'describe_tool', name=name)
             self.assertTrue(self.text(result).startswith(name + '\n'), self.text(result)[:180])
-        self.assertFalse(self.allowed(agent, 'describe_tool', {'name': 'run_python_full'}))
+        lookup, = examples('documents', 'documents-making', '### Excel rows')[:1]
+        answer = await self.run_example(agent, lookup)
+        self.assertIn('Sheet1!clear-row:5', self.text(answer))
+        denied = await self.call_from_feed(agent, 'describe_tool', name='run_python_full')
+        absent = await self.call_from_feed(agent, 'describe_tool', name='missing_runner')
+        # The catalogue has interchangeable endings for the same refusal.
+        for reply, name in ((denied, 'run_python_full'), (absent, 'missing_runner')):
+            self.assertIn(f'There is no tool {name}.', self.text(reply))
+            self.assertNotIn('publish_result', self.text(reply))
 
     async def test_coordinator_packages_selected_files_only(self):
         # The compact fixture has no static_graph. The full team stand exercises both edge tools.

@@ -162,16 +162,12 @@ async def run_python_file_full(path, packages=None, attachments=None, paths=None
 
 def build_descriptor():
     descriptor = run.build_descriptor()
-    languages = ('en', 'ru')
-    source = ToolArgument('path', 'text', dict.fromkeys(languages, 'Path to one saved .py script.'))
-    policy = ToolArgument('hidden_script', 'text', dict.fromkeys(languages, 'Policy only. Omit when calling.'),
+    source = ToolArgument('path', 'text', {'en': 'One saved .py script.', 'ru': 'Путь к одному скрипту .py.'})
+    policy = ToolArgument('hidden_script', 'text', {'en': 'Policy only. Omit when calling.', 'ru': 'Служебное поле. Пропусти.'},
                           optional=True)
-    descriptor.update(name='run_python_file_full', description=dict.fromkeys(languages,
-                      'Run a saved .py file with run_python_full. Pass the path and execution options. Omit internal '
-                      'arguments. The script must be shorter than 199205 characters. '
-                      'Pass full IDs in attachments. ' + run.OUTPUT_HELP +
-                      'Inspect errors with '
-                      'read_file_lines, edit with apply_diff, and run the same path again.'),
+    description = run.description(f'Run a saved Python .py file shorter than {SOURCE_LIMIT} characters.',
+                                         f'Выполни файл .py короче {SOURCE_LIMIT} символов.')
+    descriptor.update(name='run_python_file_full', description=description,
                       arguments=(source, *descriptor['arguments'][1:], policy))
     return descriptor
 

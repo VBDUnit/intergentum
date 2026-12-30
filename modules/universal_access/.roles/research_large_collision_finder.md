@@ -14,6 +14,18 @@ description:
     resolution and writes the outcome into the file. Use as the checking step of universal_access.research.large.searcher. It does not go
     to the web itself.
 tools:
+  - tool: describe_tool
+    arguments:
+      name:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 64
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4096
   - tool: create_agent
     arguments:
       additional_roles:

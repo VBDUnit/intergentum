@@ -347,10 +347,6 @@ class KernelToolManager(KernelSubsystem):
         assert_allowed_here(GATE_RENDER)
         return tool_help.prepare(self._kernel, name, description, arguments, literal=literal)
 
-    def kernel_render_tool_description_non_atomic(self, info, language=None, **options):
-        from kernel.tools.presentation import render
-        return render(self._kernel, info, language, **options)
-
     def kernel_register_tool_non_atomic(self, name, body, description, arguments=(), **options):
         prepared = self.kernel_prepare_tool_description_non_atomic(name, description, arguments)
         return self.kernel_register_tool_atomic(name, body, prepared, prepared.arguments, **options)

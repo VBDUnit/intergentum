@@ -57,109 +57,80 @@ PACKAGES_SEPARATOR = ';'
 STOPPED_KINDS = frozenset((lib.ErrorKind.BURNOUT, lib.ErrorKind.TIMEOUT, lib.ErrorKind.WORKER_CRASHED))
 BROKEN_KINDS = frozenset((lib.ErrorKind.PROTOCOL_VIOLATION, lib.ErrorKind.INTERNAL))
 
-ATTACHMENT_HELP = (
-    'Pass full IDs in attachments. In the script, attachments is a list in the same order, including repeats. '
-    'Each item has "id" and either "path" for a file or "text" for a text input. '
-    'Read text with attachments[0]["text"]. '
-    '{{#if feed_files}}If the first input is a file, use open(attachments[0]["path"], "rb"). '
-    'attachment_filenames maps each distinct binary ID to its filename under feed_attachments_dir. {{/if}}'
-)
+# Оба способа запуска читают один справочник. Имена разделов статичны, данные готовит владелец.
+HELP = """
+# Language
+{{language_syntax}}
+## Builtins
+{{language_builtins}}
+## Imports
+{{language_imports}}
+## Functions
+{{language_calls}}
+## Types
+{{language_types}}
+## Restrictions
+{{language_limits}}
+## Context managers
+{{language_with}}
+# Packages
+Declare every package used by this run in packages, separated by a semicolon. Import the listed modules
+by their library names. Only the documented interface is available. If granted, use describe_package
+with package and, optionally, section for the exact API.
+{{#if package_count}}Available packages ({{package_count}}):
+{{package_list}}{{else}}No package list confirmed here. Check packages and your content skills.{{/if}}
+# Inputs
+Pass a YAML mapping. For example, count: 3 makes count a variable. Use a block for multiline text.
+Keep data separate from code. Do not shadow publish_result, attachments or the feed variables.
+# Files
+Paths are relative to the working folder unless absolute. Omit paths only for enabled automatic access.
+For explicit access, put one entry per line ending in r, w or rw. A comma or semicolon after the mode
+also separates entries. Quote a literal name like "shots r, final" r. Double a quote inside a quoted name.
+Use a fresh permitted temp/<job>/ in the working folder for scratch files. Remove only your own files.
+{{#if system_font_dir}}Fonts in {{system_font_dir}} are readable without a paths entry.{{/if}}
+## Attachments
+Pass the full IDs in attachments. The list preserves order and repeats. Each record has "id" and either
+"text" or "path". For a text input read attachments[0]["text"]. For a binary input use the selected path.
+{{#if feed_files}}feed_attachments_dir is read-only. attachment_filenames maps each distinct binary ID to a
+filename. Use the actual name, not a guessed tail.{{/if}}
+{{#if script_files}}With read access use open(attachments[0]["path"], "rb") for a file.{{else}}Use a
+declared package method that accepts the input path.{{/if}}
+## File operations
+{{#if script_files}}With file access, open(path, newline="") preserves line endings. Default text reads
+normalize them to LF. Package methods may also take a path or a binary file.
+{{language_files}}{{else}}No open() or os here. Use a package method that accepts a permitted path.{{/if}}
+# Publishing
+Call publish_result(image) to send a supported object directly. Its exporter chooses the format.
+For one object you can pass id_tail="Cover". The system generates the full ID. For several objects
+use separate arguments without naming options. publish_result(attachment=0) republishes the first
+selected input. Completed publications survive a later error. A disk write alone does not deliver a result.
+## Bytes and formats
+For ready bytes use publish_result(data, id_tail="Report", extension="pdf"). The default is bin.
+To change codec, encode first using a documented method. Changing the extension cannot convert bytes.
+## Existing files
+Use publish_result(file=path) for an existing readable file or an exact encoded version when permitted.
+A positional path is text. Keep a file only for a requested disk copy or another file-based step.
+## Program value
+A returned binary value shows a size summary. Use publication to deliver its contents.
+{{language_result}}
+# Errors
+{{language_errors}}
+For revisions use a permitted saved script. Inspect the failing lines with read_file_lines and apply_diff
+when available. Rerun the same path. Split large inputs into batches.
+## Long runs
+{{language_speed}}"""
 
-OUTPUT_HELP = (
-    'Use print(...) for local progress. To send a supported object, call publish_result(image) directly. '
-    'For one object you may set id_tail="Cover". Its exporter chooses the format. '
-    'For bytes use publish_result(data, id_tail="Report", extension="pdf"). The default extension is bin. '
-    'The kernel generates the full ID. For several objects use separate arguments without naming options. '
-    'Use publish_result(attachment=0) for the first selected input. '
-    '{{#if script_files}}Use publish_result(file=path) only for an existing readable file or its exact encoded version. '
-    'A positional path is text. Keep scratch data in memory or a fresh permitted temp/<job>/ in the working folder. '
-    'Clean up only your own temporary files. {{/if}}'
-    '{{#if feed_files}}feed_attachments_dir is read-only. {{/if}}'
-    'Completed parts survive later errors. The last expression or exit(value) returns the program value. '
-    'Binary program values show a size summary. '
-)
 
-_DESCRIPTION = (
-    'For the rare short, one-off check that needs no saved file, you can run code inline here. '
-    'For scripts, save a .py file and use run_python_file. Everything is forbidden except: values (int, float, Decimal, str, bytes, bool, None, '
-    'list, dict, set, tuple), if/elif/else, for, while (including loop else), comprehensions, adjacent string literals, f-strings, top-level `def` called by '
-    'name with defaults and keyword arguments, `dict(name=value)`, `dir(obj)`, `hasattr(obj, name)`, '
-    '`getattr(obj, name[, default])` for declared readable members, '
-    '`try/except/else/finally`, `raise`, `assert`, the built-in functions, `math`, `re` (regular expressions), '
-    '`tre` (compatibility), `import` of what is here, `with`, '
-    '`del`, `print`, `publish_result` and `exit(value)`{{#if script_files}}, open() and os for files{{/if}}. '
-    + OUTPUT_HELP +
-    'Avoid printing on every iteration of a hot loop. If an inline script needs revision, save it in your writable '
-    'temporary folder, edit it with apply_diff and rerun it with run_python_file. If you need to process many files or pages, '
-    'split them into small batches and process each batch in a separate run of the saved script. '
-    'Use `import re` at module level for regular expressions. In calls, `f(*items, **options)` expands positional '
-    'arguments and named arguments from a dict with string keys. You can unpack items and dicts into collection '
-    'literals. Merge two dictionaries with `defaults | overrides`. Update in place with `d |= pairs`. Replace list slices with `a[1:3] = items`. '
-    'In `def draw(*points, color, **options)`, points is a tuple, color is required by name, and options holds other named arguments. Use `a @ b` when a '
-    'declared package documents matrix multiplication for those types. '
-    'Use `dir(obj)` to list declared members and `hasattr(obj, name)` to check a declaration. '
-    'Read a declared value with `getattr(obj, name, default)`. Call methods with `obj.method(...)`. '
-    'Declare the packages you use in `packages`. {{#if system_font_dir}}System fonts in {{system_font_dir}} are available for reading without a paths entry. {{/if}}Omit `paths` for permitted working-folder access when enabled. '
-    'Write one path per line, ending in `r`, `w`, or `rw`. Keep spaces inside path names. '
-    + ATTACHMENT_HELP +
-    'Input data — the inputs argument (a YAML mapping): '
-    'its keys arrive as variables. Import is allowed in module-level blocks, but not inside def (including '
-    'eval/exec called there). Missing modules raise ModuleNotFoundError.\n'
-    '{{#if script_files}}Use `open(path, newline="")` to preserve line endings on read. The default normalizes '
-    'line endings to LF on read and uses the system line ending on write. To write LF or CRLF explicitly, '
-    'use `newline="\\n"` or `newline="\\r\\n"`.\n{{/if}}'
-    '{{#lod}}{{language_prompt}}\n'
-    '`import` and `from … import` work for `math`, `re`, `tre`{{#if script_files}}, `os`'
-    '{{/if}} and the modules of the declared packages, e.g. `from PIL import Image`, `import docx`, '
-    '`from openpyxl.styles import Font`; any other module is an error that names what is available. Package '
-    'objects take `[]`, `len()`, `for`, `with`, `del` and operators as in their library, e.g. `ws["A1"] = 5`, '
-    '`seg[:1000]`, `a + b`. Catch ordinary errors with try/except; execution stops and forbidden features '
-    'cannot be caught. No classes, lambda or globals(). Member names beginning or ending in `_` '
-    'are forbidden. Use `getattr(obj, name, default)` to supply a fallback for a missing member. '
-    'Declare paths like `FLUX3_Klein r; FLUX3_Klein/jpg_512 rw`. Quote a literal name like `"shots r, final" r`. '
-    '{{#if script_files}}Files: open() (text utf-8, or binary with "b"), `with open(...) as f`, os.listdir, '
-    'os.chdir, os.walk, os.makedirs, os.remove, os.rename, os.path.abspath/normpath/isabs/exists/isfile/isdir/join/basename/dirname/splitext/getsize — only '
-    'in the folders below; catch FileNotFoundError for a missing file or check os.path.exists first. Package methods that take '
-    'a file accept a path or a file opened with "b", e.g. Image.open(path), img.save(path), '
-    '`with open(path, "rb") as f: Image.open(f)`.'
-    '{{else}}The script itself has no file functions (no open()): files are read and written by package methods '
-    'that take a path, e.g. Image.open(path), img.save(path).{{/if}}\n'
-    '{{#or}}`import` and `from … import` work for `math`, `re`, `tre`{{#if script_files}}, `os`{{/if}} and '
-    'the modules of the declared packages (`from PIL import Image`, `import docx`); other modules do not exist. '
-    'Package objects take `[]`, `len()`, `for`, `with`, `del` and operators as in their library. '
-    'Ordinary errors can be caught; forbidden features and execution stops cannot. No classes, lambda '
-    'or member names beginning or ending in `_`. '
-    '{{#if script_files}}Files: open(), `with open(...) as f`, os and os.path — only in the folders below; check '
-    'os.path.exists first. Package methods take a path or a file opened with "b".'
-    '{{else}}No open(): files go through package methods that take a path.{{/if}}\n'
-    '{{#or}}`import` works for `math`, `re`, `tre` and the declared packages\' modules. Ordinary errors can be '
-    'caught with try/except. '
-    '{{#if script_files}}Files: open(), with, os, os.path in the folders below.'
-    '{{else}}No open(): files go through package methods that take a path.{{/if}}\n{{/lod}}\n'
-    'Libraries: everything is forbidden except the packages declared in the packages argument, under their '
-    'usual names; in a package everything is forbidden except what its description lists.\n'
-    '{{#if package_count}}Available packages ({{package_count}}):\n{{package_list}}\n'
-    '{{#lod}}Declare every package the script uses, separated by `;`, e.g. packages: "Pillow". An undeclared '
-    'package does not exist for the script, and neither do its modules. describe_package shows everything a '
-    'package allows.'
-    '{{#or}}Declare used packages in packages, `;`-separated; details via describe_package.{{/lod}}\n'
-    '{{else}}No packages are available under this right. Load the matching content skill, then use '
-    '`describe_package` if that skill grants it.{{/if}}'
-)
-DESCRIPTION = dict.fromkeys(('en', 'ru'), _DESCRIPTION)
+def description(en, ru):
+    return {'en': en + ' Declare packages and file access as needed. Only documented features are available. '
+                  'Use publish_result(obj) to deliver a supported object. print is local. The last expression '
+                  'or exit(value) returns a value.' + HELP,
+            'ru': ru + ' Укажи нужные пакеты и доступ к файлам. Доступны только описанные возможности. '
+                  'Передай готовый объект через publish_result(obj). Вывод print локальный. Последнее '
+                  'выражение или exit(value) возвращает значение.'}
 
-ADDITIONAL_MESSAGES = (
-    'In run_python scripts everything is forbidden except: values (int, float, Decimal, str, bytes, bool, None, '
-    'list, dict, set, tuple), if/elif/else, for, while (including loop else), comprehensions, adjacent string literals, f-strings, top-level `def` called by name '
-    'with defaults, keyword-only parameters, `*rest` and `**options`, dict union, list slice assignment, calls and collections with unpacking, `dict(name=value)`, '
-    '`dir(obj)`, `hasattr(obj, name)`, '
-    '`getattr(obj, name[, default])` for declared readable members, '
-    '`try/except/else/finally`, `raise`, `assert`, the built-in functions, `math`, `import re` (or `tre` for '
-    'compatibility), `import` of what is here (the modules of the declared packages included), `with`, `del`, '
-    '`print` (local), `publish_result` (for the caller) and `exit(value)`. In each declared package, everything is forbidden except what its description lists.',
-    'When paths is omitted, the installation can enable working-folder access within your tool rights.',
 
-)
+DESCRIPTION = description('Run a short inline Python script.', 'Выполни короткий скрипт Python из аргумента script.')
 
 
 def _argument(name, kind, ru, en, *, optional=False):
@@ -173,13 +144,9 @@ ARGUMENTS = (
     _argument('attachments', 'chunks', 'полные ID в порядке входов, повторы сохраняются в списке attachments',
               'Full attachment IDs in order. The script receives attachments with repeats.',
               optional=True),
-    _argument('paths', 'text', 'Декларации от рабочей папки: путь и режим r, w или rw. Разделяй записи переводом строки, '
-              'запятой или точкой с запятой после режима. Пример: project r; project/out rw. '
-              'Для буквального имени: "shots r, final" r. Кавычку внутри удвой.',
-              'Omit paths to use permitted working-folder access when enabled. System fonts are read-only and available automatically when enabled. '
-              'Disk paths may be relative or absolute. End each entry with r, w or rw. '
-              'Separate entries with newlines, commas or semicolons after the mode: project r; project/out rw. '
-              'For a literal name use "shots r, final" r. Double a quote inside a quoted name.', optional=True),
+    _argument('paths', 'text', 'Путь от рабочей папки и режим r, w или rw. Одна запись в строке.',
+              'One working-folder path and mode (r, w or rw) per line. Omit for automatic access when enabled.',
+              optional=True),
     _argument('inputs', 'text', 'входные значения YAML-словарём «имя: значение» (например «x: 21»); каждый ключ — '
                                 'переменная в скрипте; длинный текст — блоком «|»',
               'input values as a YAML mapping "name: value" (e.g. "x: 21"); every key is a variable in the script; '
@@ -190,7 +157,8 @@ ARGUMENTS = (
 
 
 def build_descriptor():
-    meta = META + (('additionalmessages', ADDITIONAL_MESSAGES),)
+    notes = ('Omitting paths only grants working-folder access when enabled and permitted.',)
+    meta = META + (('additionalmessages', notes),)
     return dict(name=NAME, description=DESCRIPTION, arguments=ARGUMENTS, external=True, meta=meta, required=True,
                 default_timeout=state.SETTINGS.limits.tool_timeout_sec)
 

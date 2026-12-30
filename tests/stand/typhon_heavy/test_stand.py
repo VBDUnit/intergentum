@@ -8,17 +8,14 @@
 по объявленному пакету (фасад сам находит свою либу); отказы по аргументам; файловый путь «ядро ФС песочницы →
 канал → обработчик модуля → акты» под правилами доступа; обрыв и рестарт по снимку."""
 import asyncio
-import dataclasses
 import importlib
 import os
 import unittest
 
 from kernel.entities.chunks import TextChunk
-from kernel.render import TEMPLATE_ONLY
 from tests._support.frames import as_module
 
 from tests.stand.typhon_heavy._support import HAS_IMAGES, MODULE, TOOL, HeavyStandCase
-
 
 
 class RegistrationsTest(HeavyStandCase):
@@ -239,36 +236,6 @@ class CatalogTest(HeavyStandCase):
         values = api.get_tool_description_variable_value(('package_list', 'package_count'), TOOL, None, None)
         self.assertEqual(values['package_count'], 2)          # Pillow модуля images и щуп стенда
         self.assertIn('Pillow', values['package_list'])
-
-    async def test_description_carries_the_language_by_detail(self):
-        """Описание `run_python` (решение владельца 10.11; трассы `obsidian`/`shepherd` 09.11 — агент не знал языка и
-        искал `import`, `open`, `dir()`): полная подробность — языковой текст библиотеки целиком, остальные — выжимка.
-        TyphonHeavy 0.9.0: текст языка и ветки описания — по флагу файлов скрипта (`[scripts].files`)."""
-        await self.catalog_ready()
-        api = importlib.import_module(f'modules.{MODULE}.public.api')
-        tool = importlib.import_module(f'modules.{MODULE}.tools.run_python')
-        settings = self.module_state.SETTINGS.scripts
-        self.addCleanup(setattr, settings, 'files', settings.files)
-        for files in (True, False):
-            settings.files = files
-            language = self.module_state.LANGUAGE_PROMPTS[files]
-            self.assertIn('import', language)
-            self.assertEqual('no open()' in language, not files, files)
-            rendered = {}
-            for lod in (1.0, 0.5, 0.0):
-                options = dataclasses.replace(TEMPLATE_ONLY, lod=lod)
-                template = self.kernel.kernel_parse_text_template_non_atomic(tool.DESCRIPTION['en'], options)
-                keys = self.kernel.kernel_get_template_data_names_non_atomic(template)
-                values = api.get_tool_description_variable_value(keys, TOOL, None, None)
-                rendered[lod] = await self.kernel.kernel_render_text_async(template, dict(values), options)
-                self.assertEqual('open(path, newline="")' in rendered[lod], files, (files, lod))
-                self.assertIn('Use `import re` at module level', rendered[lod])
-            self.assertIn(language.strip()[:200], rendered[1.0])
-            self.assertNotIn(language.strip()[:200], rendered[0.0])
-            self.assertIn("`import` works for `math`, `re`, `tre` and the declared packages' modules", rendered[0.0])
-            self.assertEqual('Files: open(), with, os, os.path' in rendered[0.0], files, files)
-            self.assertEqual('No open()' in rendered[0.0], not files, files)
-            self.assertNotIn('There is no `import`', rendered[1.0])
 
 
 class ScriptFilesTest(HeavyStandCase):

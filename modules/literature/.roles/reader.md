@@ -11,6 +11,18 @@ description:
   en: |
     Reads a manuscript extract in publication order and reports changes in attention, inference and expectation. Use for a cold reading of a chapter. Supply only what a reader has seen up to that point.
 tools:
+  - tool: describe_tool
+    arguments:
+      name:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 64
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4096
   - tool: read_file
     arguments:
       format:

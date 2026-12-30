@@ -5,15 +5,12 @@
 - `safe_shell_parse_line(line)` — разобрать строку без исполнения: имена команд, число звеньев, конструкции, ошибка
   разбора с местом. Разбор — тот же, что исполняет (на нём стоят утверждения модуля; он нужен и модулю безопасности).
 - `get_tool_description_variable_value(keys, tool_name, argument_name, argument_constraints)` — значения ключей
-  описания `run_shell_command` для подготовки описаний ролями: `commands`, `command_count`, `syntax_notes`. Перечень
-  команд — только прошедшие дерево ограничения аргумента `commands` (порядок — как у TyphonHeavy, арх §7 «Фильтрация
-  по правам»): нет дерева — всё; в дереве асинхронные узлы — всё (канонизированное поведение); иначе каждое имя —
-  синхронным входом движка правил.
+  описания `run_shell_command` для подготовки описаний ролями: `commands`, `command_count`, `syntax_notes`. Каждое имя
+  команды проверяется по условиям права.
 
 # CANON-QUESTION: арх §4 `init` — «публичные функции не регистрирует», а §8 регистрирует `safe_shell_parse_line`;
 # резолвер §8в — механика подстановки, которую канон описывает публичной функцией (письмо №1 ядру/ролям). Сделано по
 # §8 и §8в."""
-from kernel.rules import CheckContext
 from modules.safe_shell import state, texts
 from modules.safe_shell.lib.safeshell.parser import inspect
 
@@ -37,14 +34,16 @@ def _constraint(argument_constraints):
 
 
 def _permitted(names, tree):
-    if tree is None or state.CTX.kernel_assertion_tree_has_async_nodes_atomic(tree):
+    if tree is None:
         return names
-    return tuple(name for name in names if tree.check(name, CheckContext(reason_depth=0)) is True)
+    return tuple(name for name in names if tree.check(name) is True)
 
 
 def get_tool_description_variable_value(keys, tool_name, argument_name, argument_constraints):
     commands = state.COMMANDS
-    names = _permitted(tuple(sorted(commands)), _constraint(argument_constraints))
+    names = ()
+    if KEY_COMMANDS in keys or KEY_COUNT in keys:
+        names = _permitted(tuple(sorted(commands)), _constraint(argument_constraints))
     values = {}
     for key in keys:
         if key == KEY_COMMANDS:

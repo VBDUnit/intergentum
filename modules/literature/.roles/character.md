@@ -11,6 +11,18 @@ description:
   en: |
     Follows one character across turning points and proposes choices from their current knowledge, dispositions and emotions. Use for an important independent viewpoint. Supply personal history, prior state and perceived events. The author decides what becomes canon.
 tools:
+  - tool: describe_tool
+    arguments:
+      name:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 64
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4096
   - tool: get_alive_parent_id
     arguments:
       agents:

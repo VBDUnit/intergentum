@@ -13,6 +13,18 @@ description:
     Folds several subtopic files of a large research into one batch: the main points, findings with sources, open
     questions. Use as the worker of universal_access.research.large.synthesis_manager.
 tools:
+  - tool: describe_tool
+    arguments:
+      name:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 64
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4096
   - tool: list_dir
     arguments:
       max_line_length:

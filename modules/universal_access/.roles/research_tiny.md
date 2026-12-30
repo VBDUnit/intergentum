@@ -16,6 +16,18 @@ description:
     short overview. Do not use for a survey with source cross-
     checking (use universal_access.research.medium or universal_access.research.large). Input: the question and, optionally, an answer budget.
 tools:
+  - tool: describe_tool
+    arguments:
+      name:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 64
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4096
   - tool: web_search
     arguments:
       attachments:

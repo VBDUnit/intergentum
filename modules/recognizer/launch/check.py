@@ -224,7 +224,9 @@ def _pending_auto_export(ctx, context, link, rule):
 
 def check_sync(ctx, activity_id, links, *, cached_only, prospective=False, preview=False):
     """Синхронная проверка аргументов звеньев теми же правилами (публичные функции): `(проверено, можно, текст)`.
-    Не проверено — дерево с асинхронными узлами, а при `cached_only` (под замком) ещё и право не в кеше или дерево не
+    Для оглавления вне замка пробуем синхронный ответ для данной пары имени и раздела. Решение о нужных ветках
+    принимает сам движок. Для остальных клиентов сохраняем отказ от деревьев с асинхронными узлами.
+    При `cached_only` (под замком) проверка невозможна также тогда, когда права нет в кеше или дерево не
     объявлено синхронным: разбирать и гонять тяжёлое под замком нельзя. «Сейчас» — из грубых часов ядра (`_now_coarse`):
     публичные функции зовут и тулы без флага внешнего взаимодействия, акт времени им запрещён."""
     context = CheckContext(now=_now_coarse(ctx), caller=_caller_id(activity_id), prospective=prospective)
@@ -236,9 +238,7 @@ def check_sync(ctx, activity_id, links, *, cached_only, prospective=False, previ
                 tree = rule.tree
                 if _pending_auto_export(ctx, context, link, rule):
                     return False, None, ''
-                if preview and not tree.preview_safe:
-                    return False, None, ''
-                if tree.has_async_nodes or (cached_only and not tree.is_sync_allowed):
+                if (not preview and tree.has_async_nodes) or (cached_only and not tree.is_sync_allowed):
                     return False, None, ''
                 try:
                     result = tree.check(root, context)

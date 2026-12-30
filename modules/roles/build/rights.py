@@ -98,12 +98,10 @@ async def right_async(ctx, right, info, language, kept, missing_owners, *, lod=1
     arguments = right.get('arguments', {})
     trees, broken = _trees(ctx, info, arguments)
     label = CONSTRAINT_LABEL.get(language, CONSTRAINT_LABEL['en'])
-    detail = dict(lod=lod, counts=counts)
-    # Отдельное значение не доказывает разрешение в условиях с uses. Сами деревья права не меняются.
+    filters = {name: ((tree, tuple(arguments[name].get('uses', ()))),) for name, tree in trees.items()}
+    detail = dict(lod=lod, counts=counts, constraints=filters, missing_owners=missing_owners)
     secret = {a.name for a in info.arguments if a.secret}
-    filters = {a.name: None if a.secret or arguments.get(a.name, {}).get('uses') else trees.get(a.name)
-               for a in info.arguments}
-    description = descriptions.render(ctx, info, language, None, filters, missing_owners, **detail)
+    description = descriptions.render(ctx, info, language, **detail)
     # Напоминание о секретных аргументах дописывает **модуль**, а не владелец тула и не автор роли: механика общая,
     # владельцы повторили бы её десятки раз, а автор роли её не знает и дублировать не должен (концепт «Секретные
     # аргументы тулов»; ТЗ `TZ_secret_placeholder_single_source`, решение владельца 15.11). Через `right_async`
@@ -128,7 +126,7 @@ async def right_async(ctx, right, info, language, kept, missing_owners, *, lod=1
     for name, spec in arguments.items():
         entry = {}
         if name in known:
-            text = descriptions.render(ctx, info, language, name, filters, missing_owners, **detail)
+            text = descriptions.render(ctx, info, language, argument=name, **detail)
             private = name in secret or not secret.isdisjoint(spec.get('uses', ()))
             prose = trees[name].prose(language) if name in trees and not private else ''
             if prose:                           # пустая проза законна (ТЗ «Порядок 04.11» §7): без хвоста

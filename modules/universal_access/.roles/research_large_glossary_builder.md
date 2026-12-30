@@ -14,6 +14,18 @@ description:
     research folder. Use at the start of universal_access.research.large. Do not use for answering research questions (use
     universal_access.research.large.searcher).
 tools:
+  - tool: describe_tool
+    arguments:
+      name:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 64
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4096
   - tool: web_search
     arguments:
       attachments:

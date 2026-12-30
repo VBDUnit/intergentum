@@ -11,6 +11,18 @@ description:
   en: |
     Examines one craft question using supplied excerpts and returns evidence and alternatives to the author. Use for world history, continuity, motives or causal structure. Give the exact question and relevant material. For an unspoiled response use the reader.
 tools:
+  - tool: describe_tool
+    arguments:
+      name:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 64
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4096
   - tool: read_file
     arguments:
       format:

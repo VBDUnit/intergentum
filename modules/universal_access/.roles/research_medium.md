@@ -16,6 +16,18 @@ description:
     research in so many words and chose this depth. Do not use for a single fact (use universal_access.research.tiny) or a large study (use
     universal_access.research.large).
 tools:
+  - tool: describe_tool
+    arguments:
+      name:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 64
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4096
   - tool: create_agent
     arguments:
       additional_roles:

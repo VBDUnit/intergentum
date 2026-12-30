@@ -15,6 +15,18 @@ description:
     comparisons, packaging and simple calculations. Choose the appropriate specialist for creating or revising
     the content itself.
 tools:
+  - tool: describe_tool
+    arguments:
+      name:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 64
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4096
   - tool: list_dir
     arguments:
       max_line_length:

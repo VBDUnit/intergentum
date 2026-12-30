@@ -12,13 +12,16 @@ import tempfile
 
 from kernel.kernel import Kernel
 from kernel.lib.strict_yaml import StrictYamlError, loads
-from kernel.rules import CheckContext, RulesEngineError
+from kernel.rules import AssertionCheckError, CheckContext, RulesEngineError
 from kernel.settings import KernelSettings
 from tools.lint.core import MODULE_AREAS, Rule, Violation
 from tools.lint.rules_roles_skills import _rights_parts, dynamic_grants_line, rights_files
 
 SOURCE = ('решение владельца 17.11.2026: docs_ru/dev/TZ/TZ_python_package_docs_17_11.md; '
           'architecture_module_typhon_heavy §7, II.4.6: разрешённым пакетам доступна полная справка')
+
+
+RUNNERS = ('run_python', 'run_python_file')
 
 
 class Unchecked(ValueError):
@@ -44,6 +47,9 @@ def package_bound(node):
             return {part.strip().casefold() for value in values for part in value.split(';') if part.strip()}
     if kind == 'str.length_in_range' and node.get('max') == 0:
         return set()
+    if kind == 'str.norm.trimmed' and 'chars' not in node:
+        # Стандартные пробелы по краям отбрасываются и при чтении packages.
+        return package_bound(node.get('inner'))
     if kind == 'str.split_each' and node.get('separators') == [';']:
         return package_bound(node.get('inner'))
     if kind in ('bool.all', 'bool.at_least_n'):
@@ -82,7 +88,7 @@ def read_sources(root):
                 tools = document.get('tools') or []
                 if not isinstance(tools, list) or any(not isinstance(right, dict) for right in tools):
                     raise Unchecked('tools — список прав')
-                if any(str(right.get('tool', '')).casefold() == 'run_python' for right in tools):
+                if any(str(right.get('tool', '')).casefold() in RUNNERS for right in tools):
                     found.append((rel, line, document))
             except (StrictYamlError, Unchecked) as error:
                 errors.append(Violation(rel, line, 0, RULE, f'покрытие не проверено: {error}'))
@@ -116,10 +122,7 @@ def facade_catalog(root):
 def _tree(kernel, spec):
     if not isinstance(spec, dict) or not spec.get('constraint'):
         raise Unchecked('нет ограничения аргумента')
-    tree = kernel.rules.kernel_parse_assertion_tree_non_atomic(spec['constraint'], 'yaml', strict=True)
-    if not tree.is_sync_allowed or tree.has_async_nodes:
-        raise Unchecked('дерево требует асинхронной проверки')
-    return tree
+    return kernel.rules.kernel_parse_assertion_tree_non_atomic(spec['constraint'], 'yaml', strict=True)
 
 
 def _allows(kernel, spec, value, arguments):
@@ -128,19 +131,28 @@ def _allows(kernel, spec, value, arguments):
     if any(name not in arguments for name in uses):
         raise Unchecked('ограничение зависит от неизвестного контекста uses')
     root = {'value': value, **{name: arguments[name] for name in uses}} if uses else value
-    return tree.check(root, CheckContext(reason_depth=0)) is True
+    try:
+        return tree.check(root, CheckContext(reason_depth=0, prospective=True)) is True
+    except AssertionCheckError as error:
+        raise Unchecked(f'для проверки недостаточно данных: {error}') from error
 
 
 def coverage(kernel, document, catalog):
     """Изъяны одной секции прав; отсутствие пакетов не отменяет обязательного парного права."""
+    return [reason for name in RUNNERS for reason in _runner_coverage(kernel, document, catalog, name)]
+
+
+def _runner_coverage(kernel, document, catalog, name):
     tools = document['tools']
-    run = [right for right in tools if str(right.get('tool', '')).casefold() == 'run_python']
+    run = [right for right in tools if str(right.get('tool', '')).casefold() == name]
+    if not run:
+        return []
     describe = [right for right in tools if str(right.get('tool', '')).casefold() == 'describe_package']
     denied = {str(name).casefold() for name in document.get('deny') or ()}
-    if 'run_python' in denied or '*' in denied:
+    if name in denied or '*' in denied:
         return []
     if not describe or 'describe_package' in denied or any(right.get('deny') is True for right in describe):
-        return ['run_python требует действующее право на describe_package']
+        return [f'{name} требует действующее право на describe_package']
     if any(right.get('deny') is True for right in run):
         return []
     bounds = []
@@ -149,20 +161,20 @@ def coverage(kernel, document, catalog):
         if spec is None or spec == {'grant': 'none'}:
             continue
         if spec.get('uses'):
-            raise Unchecked('run_python.packages зависит от uses')
+            raise Unchecked(f'{name}.packages зависит от uses')
         _tree(kernel, spec)  # строгая загрузка до структурного доказательства
         [node] = loads(spec['constraint'])
         bound = package_bound(node)
         if bound is None:
-            raise Unchecked('не доказана конечная верхняя граница run_python.packages')
+            raise Unchecked(f'не доказана конечная верхняя граница {name}.packages')
         bounds.append(bound)
     packages = set.intersection(*bounds) if bounds else set()
     errors = []
-    for name in sorted(packages):
-        if name not in catalog:
-            errors.append(f'run_python.packages: пакета {name} нет в каталоге фасадов')
+    for package in sorted(packages):
+        if package not in catalog:
+            errors.append(f'{name}.packages: пакета {package} нет в каталоге фасадов')
             continue
-        canonical, sections = catalog[name]
+        canonical, sections = catalog[package]
         for section in (None, *sections):
             arguments = {'package': canonical}
             if section is not None:
@@ -211,7 +223,7 @@ def _check_sources(kernel, sources, catalog):
 
 
 RULE = Rule('python_package_documentation', SOURCE, MODULE_AREAS,
-            'run_python без describe_package, покрывающего разрешённые пакеты и все разделы их справки',
+            'run_python или run_python_file без describe_package, покрывающего разрешённые пакеты и все разделы их справки',
             lambda unit: [])
 RULES = []
 REPO_RULES = [(RULE, check)]

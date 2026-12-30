@@ -5,10 +5,8 @@
 
 Все отвечают из каталога в памяти: за диском не ходят (060 — данные готовы заранее: скан в `init`, сверка по «все
 модули загружены», наблюдатели полок). Ключ `skill_announces` — анонсы навыков, прошедших дерево ограничения аргумента
-`skill_name` того права, для которого роли готовят описание: анонс ⇔ право по построению. Дерево с асинхронными узлами
-синхронно не проверить — честный фолбэк 060 «отдаём всё»; ограничения нет — всё."""
+`skill_name` того права, для которого роли готовят описание. Вне прав доступен весь каталог."""
 from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
-from kernel.rules import CheckContext
 from modules.skills import schema, state, texts
 from modules.skills.shelf import catalog
 
@@ -33,12 +31,6 @@ def skills_list():
     return tuple((entry.name, entry.module, entry.folder, entry.description) for entry in _catalog().skills)
 
 
-def _passes(entry, tree):
-    if tree is None or state.CTX.kernel_assertion_tree_has_async_nodes_atomic(tree):
-        return True
-    return tree.check(entry.name, CheckContext(reason_depth=0)) is True
-
-
 def first_sentence(text):
     """Первая фраза анонса — для уровня поменьше: стандарт велит ставить главное в начало описания."""
     for index, char in enumerate(text):
@@ -52,7 +44,8 @@ def _allowed(argument_constraints):
     getter = getattr(argument_constraints, 'get', None)
     tree = getter(SKILL_ARGUMENT) if getter is not None else None
     drop = state.SETTINGS.announce.defective_mode == schema.DEFECTIVE_DROP
-    return [entry for entry in _catalog().skills if _passes(entry, tree) and not (drop and entry.file.dropped)]
+    return [entry for entry in _catalog().skills if not (drop and entry.file.dropped)
+            and (tree is None or tree.check(entry.name) is True)]
 
 
 def announces(argument_constraints, *, short=False):

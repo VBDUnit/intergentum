@@ -70,7 +70,19 @@ Do not retry with altered arguments and do not try other tools to get around it.
 - Assumptions you made.
 - This instruction for the person: "To install, copy the folder into the .skills folder of a module (for example modules/skills/.skills/). Read the rights block first: the skill grants these rights to every agent that loads it."
 
+## Looking up the interface
+
+Use the role's `describe_tool` right. Do not grant it again in a skill. Show a literal YAML call with
+`tool: describe_tool`, `name` and optional `section` only when every intended recipient can make that call
+after loading the skill. Test both the root and the exact section with the recipient's rights.
+For optional tools state the condition in prose. Use `describe_package` for the library API.
+Check a required companion skill by loading it as the recipient and reading the referenced material.
+
 ## Examples and rights for saved scripts
+
+Show `publish_result(obj)` first for supported objects. A local `print` stays in the tool feed.
+Save a file for a requested disk copy, a particular encoding or a later file step. To deliver that exact
+readable file use `publish_result(file=path)`. A positional path sends text. Verify the received content.
 
 For a content skill, check the route from an ordinary request (even a single edit) through the opening, workflow, references and first example. Prefer the saved script when the granted facade supports the change. Name direct inspection tools and capabilities specific to a tool. Show where to save the .py file and how to call `run_python_file` with its path and package. Use the same file in examples of revising a successful result as well as fixing an error: inspect the affected lines with `read_file_lines`, edit with `apply_diff` and rerun the path. Reserve inline `run_python` examples for rare short, one-off checks.
 

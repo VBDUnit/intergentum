@@ -17,6 +17,8 @@ async def never():
 
 
 class GuideTest(CatalogCase):
+    TABLE = dict(CatalogCase.TABLE, roles={'critical': True})
+
     async def asyncSetUp(self):
         await super().asyncSetUp()
         with as_module(TESTER):
@@ -32,17 +34,28 @@ class GuideTest(CatalogCase):
     async def lookup(self, name='guide', **params):
         return await self.ask('describe_tool', json.dumps(dict(name=name, **params)))
 
-    async def test_preview_never_calls_an_untrusted_assertion(self):
+    def confirmation(self):
+        # Тот же договор 042, что у gui.user_confirmed. Пока ответа нет, нельзя
+        # вызывать ни тело с готовым вердиктом, ни асинхронный запрос к человеку.
         calls = []
 
-        def interactive(value, ctx):
+        def cached(value, ctx):
+            calls.append('sync')
+            return True
+
+        async def interactive(value, ctx):
             calls.append(value)
             return True
 
         with as_module(TESTER):
             self.kernel.rules.kernel_register_assertion_atomic(
-                'stand.request_confirmation', interactive, (), True, 'тестовый запрос подтверждения',
+                'stand.request_confirmation', cached, (), False, 'тестовый запрос подтверждения',
+                can_run_sync=lambda value: False, body_async=interactive,
                 prose={'ru': lambda params: 'подтверждение', 'en': lambda params: 'confirm'})
+        return calls
+
+    async def test_preview_never_requests_confirmation(self):
+        calls = self.confirmation()
         self.right(self.agent_id, 'describe_tool', extra=NAME_ANY +
                    '  section:\n    constraint: |\n      assert: stand.request_confirmation\n')
         self.assertNotIn('Subtopics', self.views()['guide']['description'])
@@ -50,6 +63,24 @@ class GuideTest(CatalogCase):
         self.assertEqual(calls, [])
         self.assertIn('Read data', await self.lookup(section='Files/Attachments'))
         self.assertEqual(calls, ['Files/Attachments'])
+
+    async def test_outline_depends_only_on_the_necessary_branches(self):
+        calls = self.confirmation()
+        self.right(self.agent_id, 'describe_tool', extra=NAME_ANY + """  section:
+    constraint: |
+      assert: bool.at_least_n
+      n: 1
+      inners:
+        - assert: bool.not
+          inner:
+            assert: stand.request_confirmation
+        - assert: str.value_in
+          values: [Files]
+""")
+        for text in (self.views()['guide']['description'], await self.lookup()):
+            self.assertIn('# Files', text)
+            self.assertNotIn('# Other', text)
+        self.assertEqual(calls, [])
 
     async def test_hidden_and_missing_targets_and_catalog_itself(self):
         self.right(self.agent_id, 'describe_tool')

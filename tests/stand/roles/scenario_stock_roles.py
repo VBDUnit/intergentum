@@ -26,6 +26,7 @@ EXPECTED = {
     'get_markdown_toc': {'path', 'context', 'encoding', 'max_level'},
     'read_markdown_section': {'path', 'context', 'encoding', 'section', 'line_numbers'},
     'read_multiple_files': {'paths', 'max_len_each', 'context', 'encoding'},
+    'describe_tool': {'name', 'section'},
     'calculate': {'expression', 'inputs', 'context'},
     'create_agent': {'role', 'task', 'attachments'},
     'create_agent_room': {'role', 'task', 'attachments', 'isolation'},
@@ -118,7 +119,7 @@ class ConciergeRoleTest(RolesStandCase):
 CONSULTANT = os.path.join(SOURCE_DIR, '.roles', 'consultant.md')
 #: Консультант (решение владельца 09.11): читает документацию установки, пишет только в рабочую папку, веба нет.
 CONSULTANT_TOOLS = {'list_dir', 'read_binary_file', 'search_files', 'read_file_lines', 'write_file', 'load_skill',
-                    'get_alive_parent_id', 'send_message', 'finish_task'}
+                    'get_alive_parent_id', 'send_message', 'finish_task', 'describe_tool'}
 
 
 class ConsultantRoleTest(RolesStandCase):

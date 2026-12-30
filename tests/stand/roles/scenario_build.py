@@ -121,6 +121,31 @@ class RightsTest(BuildCase):
         self.assertEqual(areas['role_filepath'], ('semilocal', MODULE))
         self.assertEqual(areas['type'][0], 'global')
 
+    async def test_registered_template_is_rendered_once_by_roles(self):
+        plan = 'Intro {{#lod}}a{{#or}}b{{#or}}c{{/lod}} {{#raw}}{{x}}{{/raw}}.\n# Part\n{{v}}'
+
+        async def never():
+            raise AssertionError('help started the target')
+
+        with as_module(TESTER):
+            info = self.tools.kernel_register_tool_non_atomic(
+                'guide', never, dict(en=plan, ru='Основа'), default_timeout=0)
+            call = self.kernel.modules.kernel_call_module_function_non_atomic
+            self.assertEqual(call(MODULE, 'roles_render_tool_description', info, 'en', lod=.5), 'Intro b {{x}}.')
+            part = info.help.root.children['part']
+            self.assertEqual(call(MODULE, 'roles_render_tool_description', info, 'ru', node=part), '(not available)')
+
+    async def test_template_condition_can_consult_live_module_state(self):
+        async def never():
+            raise AssertionError('help started the target')
+
+        template = 'Intro. {{#iif v\nassert = "roles.module_loaded"\nmodule = "roles"\n}}present{{else}}gone{{/iif}}'
+        with as_module(TESTER):
+            info = self.tools.kernel_register_tool_non_atomic(
+                'guide', never, dict(en=template, ru='Основа'), default_timeout=0)
+            call = self.kernel.modules.kernel_call_module_function_non_atomic
+            self.assertEqual(call(MODULE, 'roles_render_tool_description', info, 'en'), 'Intro. present')
+
     async def test_resolver_is_asked_in_batches_with_the_right_trees(self):
         self.put_role('coding.md', role_text('coding', tools=RIGHT_READ))
         calls = self.shelf_code().CALLS

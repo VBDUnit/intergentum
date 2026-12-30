@@ -7,13 +7,19 @@
 from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
 from modules.roles import catalog, extend, grants, install, names, rolefile, state
 from modules.roles.public import describe, gui
-from modules.roles.build import assemble
+from modules.roles.build import assemble, descriptions
 from modules.roles.build import rights as rights_texts
 
 
 def roles_description_settings():
     settings = state.SETTINGS.descriptions
     return settings.inference_language, settings.secret_notice
+
+
+def roles_render_tool_description(info, language, *, node=None, argument=None, lod=1.0, constraints=None, caller=None):
+    """Тот же снимок регистрации и условий, по которому читатель выбрал раздел."""
+    return descriptions.render(state.CTX, info, language, node=node, argument=argument, lod=lod,
+                               constraints=constraints, caller=caller)
 
 
 def roles_name_depth(name):
@@ -106,6 +112,8 @@ FUNCTIONS = (
      'Собрать набор сообщений роли (по имени или абсолютному пути), не ставя его: кортеж свободных сообщений — права '
      'и запреты, проза роли, additionalmessages тулов, затем права и запреты доп-ролей additional_roles (список '
      'имён или путей; проза доп-ролей не ставится); params — данные рендера прозы (task и др.).'),
+    ('roles_render_tool_description', roles_render_tool_description, FUNCTION_NON_ATOMIC,
+     'Готовое описание тула, главы или аргумента с подстановками владельца и ограничениями на предлагаемые значения.'),
     ('roles_description_settings', roles_description_settings, FUNCTION_NON_ATOMIC,
      'Язык описаний тула и напоминание о секретах для читателя права.'),
     ('get_tool_description_variable_value', describe.get_tool_description_variable_value, FUNCTION_NON_ATOMIC,

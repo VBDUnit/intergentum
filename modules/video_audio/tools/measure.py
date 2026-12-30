@@ -192,28 +192,23 @@ def tools(settings):
 
     measure = descriptor(
         'audio_measure',
-        text('Измерить короткий звук числами — для модели, которая его не слышит. what=summary (умолчание) — одна '
-             'строка: длина, пик и истинный пик, громкость (LUFS), яркость, стерео-корреляция, форма огибающей, '
-             'основной тон, догадка «из чего сделан», предупреждения. Или через запятую: loudness — громкость по EBU '
-             'R128 и истинный пик; envelope — как громкость растёт и спадает: строка на момент, атака, полка, срез, '
-             'хвост; stereo — корреляция и потеря в моно по полосам, предупреждение о противофазе; pitch — ступеньки, '
-             'глиссандо, вибрато и FM, появление и пропадание линий; partials — линии спектра, f0, гармоники, боковые '
-             'FM/AM, кольцевая модуляция: из чего сделан звук. Брать, чтобы проверить сделанный звук или разобрать '
-             f'образец: звуки интерфейса, сигналы, реплику. Не больше {limit} с за раз: отрезок — from и to. band '
-             '(«5000-7000», Гц) сужает огибающую и высоту до одной линии; channel (с 0) — один канал вместо смеси. '
-             'Ответ — тексты отчётов с числами; у догадок рядом их основание. Для длинных записей — '
-             'audio_spectrogram с as=text; слух человека не заменяет.',
-             'Measure a short sound by numbers, for a model that cannot hear it. what=summary (default) gives one '
-             'line: length, peak and true peak, loudness (LUFS), brightness, stereo correlation, envelope shape, '
-             'fundamental, a guess at what the sound is made of, warnings. Or comma-separated: loudness — EBU R128 '
-             'loudness and true peak; envelope — how loudness rises and falls: a row per moment, attack, hold, cut, '
-             'tail; stereo — correlation and mono fold-down loss by bands, antiphase warnings; pitch — steps, glides, '
-             'vibrato and FM, lines starting and stopping; partials — spectral lines, f0, harmonics, FM/AM '
-             'sidebands, ring modulation: what the sound is made of. Use it to check a sound you made or to take a '
-             f'sample apart: interface sounds, signals, a spoken phrase. At most {limit} s at once: from and to pick '
-             'the fragment. band ("5000-7000", Hz) narrows envelope and pitch to one line; channel (from 0) takes one '
-             'channel instead of the mix. Returns the reports as text with numbers; every guess comes with its basis. '
-             'For long recordings use audio_spectrogram with as=text; it does not replace a human listening.'),
+        text(f'Проверить звук по числовому отчёту в тексте. За один вызов до {limit} с, отрезок задают from и to. '
+             'По умолчанию what=summary, для подробностей перечислите измерения через запятую. '
+             'Догадки о природе звука требуют проверки на слух.',
+             f'Return a numeric text report on up to {limit} seconds of audio. Select a fragment with from and to. '
+             'Use what=summary for a quick check or list measurements separated by commas. '
+             'Verify guesses about the sound by listening.\n'
+             '# Measurements\n'
+             'summary gives duration, peak and true peak, loudness (LUFS), brightness, stereo correlation, '
+             'envelope shape, fundamental, a guess about the source and warnings in one line. '
+             'Each guess includes its basis. For long recordings use audio_spectrogram with as=text.\n'
+             '## Levels and stereo\n'
+             'loudness measures EBU R128 loudness and true peak. envelope follows attack, hold, cut and tail '
+             'over time. stereo shows correlation and mono fold-down loss by band and flags antiphase.\n'
+             '## Pitch and partials\n'
+             'pitch traces steps, glides, vibrato, FM and lines starting and stopping. partials lists spectral '
+             'lines, f0, harmonics, FM/AM sidebands and ring modulation. Use band="5000-7000" in Hz to isolate '
+             'a line for pitch or envelope. Select one channel (from 0) instead of the mix with channel.'),
         one + (optional('what', 'что мерить: summary, или через запятую loudness, envelope, stereo, pitch, partials',
                         'what to measure: summary, or comma-separated loudness, envelope, stereo, pitch, partials',
                         settings.measure.what),) + span

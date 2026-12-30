@@ -13,6 +13,18 @@ description:
     Hands the subtopics of a large research out to searchers and makes sure each subtopic ends up in its own findings
     file. Use as the search step of universal_access.research.large. It does not go to the web itself.
 tools:
+  - tool: describe_tool
+    arguments:
+      name:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 64
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4096
   - tool: create_agent
     arguments:
       additional_roles:
