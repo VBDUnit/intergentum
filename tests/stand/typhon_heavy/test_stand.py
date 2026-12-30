@@ -69,6 +69,18 @@ class RunTest(HeavyStandCase):
         self.assertTrue(all(self.meta_of(m, 'import') == MODULE for m in streamed))
         self.assert_no_warnings(self.kernel)
 
+    async def test_binary_value_through_print_last_expression_and_exit(self):
+        await self.catalog_ready()
+        # Compare small values before the different output paths can apply their own limits.
+        for expression, expected in (('2 + 3 * 2 ** 3 ** 2', 1538), ('stamp @ 20 + 2', 42)):
+            for ending in (expression, f'exit({expression})'):
+                with self.subTest(ending=ending):
+                    messages, answer = await self.call(script=f'print({expression})\n{ending}',
+                                                       packages='FileProbe')
+                    self.assertEqual(self.local_text(messages), f'{expected}\n')
+                    self.assertEqual(self.script_output(answer, 'value'), [str(expected)], self.text_of(answer))
+        self.assert_no_warnings(self.kernel)
+
     async def test_program_text_reaches_the_recipient_before_its_own_length_check(self):
         for expression, expected in (('""', ['']), ('None', []), ('"Ж" * 10000', ['Ж' * 10000]),
                                      ('"Ж" * 16000', ['Ж' * 16000]), ('"Ж" * 16001', ['Ж' * 16001])):

@@ -10,7 +10,7 @@
 typhon_heavy.regex и т.д.), но в публичный интерфейс не входит.
 """
 
-__version__ = "0.14.2"
+__version__ = "0.14.3"
 
 from .errors import TyphonError, ErrorKind, Position
 from .evaluator import RunResult

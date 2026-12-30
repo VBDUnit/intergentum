@@ -887,7 +887,7 @@ def in_place_or(serotonin, left, right):
     if isinstance(left, ddict.TyphonDict):
         update_dict(serotonin, left, right)
         return left
-    return binary(serotonin, "|", left, right)
+    return binary(serotonin, "|", left, right, augmented=True)
 
 
 def bit_or(serotonin, a, b):
@@ -913,13 +913,17 @@ def bit_xor(serotonin, a, b):
     return x ^ y
 
 
-def binary(serotonin, op, a, b):
+def binary(serotonin, op, a, b, *, augmented=False, position=None):
     """Бинарный оператор языка по его знаку. Точка входа протокола объекта (0.10.0): объект
     пакета с любой стороны — `DANGER_protocol.бинарный` (левый, отражённый, отказ); иначе —
     функция операции. Через неё идут выражения, составное присваивание и `sum`."""
+    operation = _БИНАРНЫЕ.get(op)
+    if operation is None:
+        kind = "augmented operator" if augmented else "operator"
+        raise TyphonError(ErrorKind.INTERNAL, "internal error: unknown %s %r" % (kind, op), position)
     if type(a) is _ХЭНДЛ or type(b) is _ХЭНДЛ:
         return _протокол().бинарный(serotonin, op, a, b)
-    return _БИНАРНЫЕ[op](serotonin, a, b)
+    return operation(serotonin, a, b)
 
 
 def _require_int(v, op):
@@ -1668,7 +1672,8 @@ def resolve_member_write(serotonin, value, name, registry=None, type_registry=No
 
 def in_place_add(serotonin, a, b):
     """List += keeps the receiver, including any prefix obtained before an iteration error."""
-    if isinstance(a, list):
+    # A facade on the right gets its reflected operator before list iteration.
+    if isinstance(a, list) and type(b) is not _ХЭНДЛ:
         serotonin.stress(1)
         if isinstance(b, (list, tuple)):
             stress_traverse(serotonin, b, 0)
@@ -1679,13 +1684,13 @@ def in_place_add(serotonin, a, b):
                 stress_traverse(serotonin, item, 1)
                 a.append(item)
         return a
-    return add(serotonin, a, b)
+    return binary(serotonin, "+", a, b, augmented=True)
 
 
 def in_place_mul(serotonin, a, b):
     """`a *= b`. Список — повторить содержимое НА МЕСТЕ b раз (тот же объект); иначе — обычное
     новое значение (= mul). Стресс за список — как в _repeat_seq (1 + b обходов содержимого)."""
-    if isinstance(a, list):
+    if isinstance(a, list) and type(b) is not _ХЭНДЛ:
         serotonin.stress(1)
         if not isinstance(b, int):
             _type_error("can't multiply sequence by non-int of type '%s'" % type_name(b))
@@ -1705,7 +1710,7 @@ def in_place_mul(serotonin, a, b):
             stress_traverse(serotonin, a, 0)
         a *= b
         return a
-    return mul(serotonin, a, b)
+    return binary(serotonin, "*", a, b, augmented=True)
 
 
 # ─────────────────────────────────────────────────────────────────────────────

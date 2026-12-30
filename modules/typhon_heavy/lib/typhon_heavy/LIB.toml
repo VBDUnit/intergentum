@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name = "typhon_heavy"
-version = "0.14.2"
+version = "0.14.3"
 source_repo = "https://github.com/VBDUnit/TyphonHeavy"
-source_commit = "1b4b6dff6452af6bf07d70eb853535d80dfa24ab"
+source_commit = "e9cbd76203dd5209d0f84e7670695b8f00215008"
 status = "ready"
 mirrors = []
 binary_paths = []

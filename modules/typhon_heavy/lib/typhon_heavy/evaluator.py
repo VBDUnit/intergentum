@@ -36,16 +36,6 @@ from . import builtins
 from .values import DANGER_exceptions as exceptions
 
 
-# Двуместная операция: строка из дерева → функция модуля операций.
-_BINOPS = {
-    "@": ops.matmul,
-    "+": ops.add, "-": ops.sub, "*": ops.mul,
-    "/": ops.truediv, "//": ops.floordiv, "%": ops.mod, "**": ops.power,
-    "<<": ops.lshift, ">>": ops.rshift,
-    "&": ops.bit_and, "|": ops.bit_or, "^": ops.bit_xor,
-}
-
-
 # Внутренние сигналы управления циклом (НЕ ошибки Typhon): их ловят циклы while/for.
 class _Break(Exception):
     pass
@@ -654,18 +644,11 @@ class Evaluator:
         base = stmt.op[:-1]
         if base == "|":
             return ops.in_place_or(self.serotonin, cur, value)
-        # выбор по СТРОКЕ оператора, не по типу значения; список-vs-нет решается внутри ops
-        if type(cur) is ops._ХЭНДЛ or type(value) is ops._ХЭНДЛ:
-            # Объект пакета: `a += b` — это `a = a + b` через протокол (0.10.0), как у чисел.
-            return ops.binary(self.serotonin, base, cur, value)
         if base == "+":
             return ops.in_place_add(self.serotonin, cur, value)
         if base == "*":
             return ops.in_place_mul(self.serotonin, cur, value)
-        func = _BINOPS.get(base)
-        if func is None:
-            raise TyphonError(ErrorKind.INTERNAL, "internal error: unknown augmented operator %r" % base, None)
-        return func(self.serotonin, cur, value)
+        return ops.binary(self.serotonin, base, cur, value, augmented=True)
 
     def _assign_to(self, target, value):
         if isinstance(target, ast.Name):
@@ -1347,11 +1330,7 @@ class Evaluator:
     def _binop(self, node):
         left = self.eval_node(node.left)
         right = self.eval_node(node.right)
-        func = _BINOPS.get(node.op)
-        if func is None:
-            raise TyphonError(ErrorKind.INTERNAL, "internal error: unknown operator %r" % node.op, node.pos)
-        # Через `ops.binary`: объект пакета с любой стороны — протокол объекта (0.10.0).
-        return ops.binary(self.serotonin, node.op, left, right)
+        return ops.binary(self.serotonin, node.op, left, right, position=node.pos)
 
     def _unaryop(self, node):
         x = self.eval_node(node.operand)
