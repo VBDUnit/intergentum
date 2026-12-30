@@ -69,9 +69,10 @@ def module_set(copies):
                    'default_provider = "stand"')
         if 'documents' in copies:
             _patch(os.path.join(folder, 'documents', 'settings.toml'), 'system_fonts = true', 'system_fonts = false')
-        os.makedirs(os.path.join(folder, 'inference'))
-        with open(os.path.join(folder, 'inference', 'main.py'), 'w', encoding='utf-8') as handle:
-            handle.write(_FAKE_INFERENCE)
+        if 'inference' not in copies:
+            os.makedirs(os.path.join(folder, 'inference'))
+            with open(os.path.join(folder, 'inference', 'main.py'), 'w', encoding='utf-8') as handle:
+                handle.write(_FAKE_INFERENCE)
         workspace = os.path.join(folder, 'workspace')
         os.makedirs(workspace)
         _patch(os.path.join(folder, 'files', 'settings.toml'), 'override = ""', f'override = {workspace!r}')

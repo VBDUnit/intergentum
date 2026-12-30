@@ -2860,7 +2860,7 @@ critical = false
 ".roles/research_tiny.md" = "9f4981efd524df0369262f95dfad3c67"
 ".skills/universal-access-research/SKILL.md" = "f3b1e311bfbb2d2e83907b663426da9d"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
-"assemble.py" = "6d6a43e1af81b978f1301c237d78b24a"
+"assemble.py" = "8f4ba26cb2a685cef8433942a4601642"
 "assertions/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "assertions/html.py" = "a1e3dd7fbee08bbb6df93fb36dda903a"
 "calls.py" = "19cdcf417b0adaef61bfe9d4ab274aa0"
@@ -2896,13 +2896,14 @@ critical = false
 "public/viewer.py" = "2cfaa1395ceebe1a7edaf30900e6fb9d"
 "schema.py" = "8a3f33670acca925efb04b48c8b8d915"
 "sections.py" = "29ac13888d12f573413264a1a07bed7a"
-"settings.toml" = "d94fd9cce1f23281821412b37165e520"
+"settings.toml" = "c1bd8bfef9328ac923b62e68f2e2bf65"
 "snapshot.py" = "6ade200b3544e8d05dd601ec450e5c76"
 "sniff.py" = "bb16475875a96ccfde603b9c5b48b673"
+"stamps.py" = "23354c3b642ce381b4c4484cd45c26c9"
 "state.py" = "426a7cf873631eada9ad79d57fcf1064"
-"texts.py" = "b34939b1f74bfc88be6face35a662bde"
+"texts.py" = "cd1c5ccd709e641f2e40252a077d97d3"
 "tools/__init__.py" = "ce9da9ca3ecb3428fdc16644c7e4a926"
-"tools/access.py" = "b971a61cfdf62f5755c156af422365a9"
+"tools/access.py" = "a1a0f03261a47042375b744323ecf00a"
 
 [video_audio]
 critical = false
