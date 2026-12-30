@@ -8,6 +8,7 @@ import { defineLanguages } from '/static/src/lang/index.js';
 import { createShell } from '/static/src/app/shell.js';
 import { createComposerBox } from '/static/src/views/feed/composer-box.js';
 import { installVbdMark } from '/static/src/app/vbd-mark.js';
+import { createMirror } from '/static/src/mirror/mirror.js';
 import { createGraphView } from '/static/src/views/graph/graph-view.js';
 import { captureWindowCamera, restoreWindowCamera } from '/static/src/views/graph/window-camera.js';
 import { createFirstAgentCamera } from '/static/src/views/graph/first-agent-camera.js';
@@ -617,6 +618,7 @@ async function graphControlsCases() {
   const host = document.body.appendChild(document.createElement('div'));
   host.style.cssText = 'position:fixed;inset:0;width:min(800px,100vw);height:min(540px,100vh)';
   const graph = createGraphView({ config: { assetsBase: '/static/vendor/engine/assets/' } }, {
+    mirror: createMirror(),
     panel: { get cover() { return inset; }, watch(fn) { panelChanged = fn; return () => {}; } },
   });
   graph.mount(host);
@@ -642,9 +644,19 @@ async function graphControlsCases() {
   }
   try {
     await frame();
+    const subtitle = host.querySelector('.director-sub__text');
+    check(getComputedStyle(subtitle).display === 'none', 'empty director subtitle has no shadow');
+    subtitle.textContent = 'Агент mock — в работе';
     surface.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
     for (const theme of ['light', 'dark']) {
       Theme.set(theme);
+      const shadow = getComputedStyle(subtitle, '::before'), face = getComputedStyle(subtitle, '::after');
+      check(shadow.backgroundImage.includes(`shadow_${theme}_atlas.png`) && shadow.borderImageSource === 'none'
+        && shadow.boxShadow === 'none' && shadow.filter === 'none',
+        `${theme}: the director subtitle uses the full shadow sprite from the active atlas`);
+      check(Number(shadow.zIndex) < Number(face.zIndex) && face.backgroundColor !== 'rgba(0, 0, 0, 0)'
+        && face.borderRadius === getComputedStyle(subtitle).borderRadius && parseFloat(face.borderRadius) > 0,
+        `${theme}: the rounded subtitle surface sits above its shadow`);
       for (const key of ['t', 'е']) {
         const free = document.dispatchEvent(new KeyboardEvent('keydown', { key, code: 'KeyT', bubbles: true, cancelable: true }));
         const { name, palette } = graph.engine.getTheme();
@@ -653,6 +665,7 @@ async function graphControlsCases() {
           `${key} over the graph leaves the ${theme} theme and application background intact`);
       }
     }
+    subtitle.textContent = '';
     const space = new KeyboardEvent('keydown', { code: 'Space', key: ' ', bubbles: true, cancelable: true });
     document.dispatchEvent(space);
     check(space.defaultPrevented && graph.engine.input.space, 'Space over the graph still enables panning');
