@@ -1,11 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Новый язык через живой run_python, фасад и процесс-исполнитель."""
-import dataclasses
-import importlib
-
-from kernel.render import TEMPLATE_ONLY
-from tests.stand.typhon_heavy._support import HeavyStandCase, MODULE, TOOL
+from tests._support.typhon_help import check_chapters
+from tests.stand.typhon_heavy._support import HeavyStandCase, TOOL
 
 
 class LanguageUpgradeTest(HeavyStandCase):
@@ -122,25 +119,17 @@ parts
 
     async def test_all_description_levels_and_reminder(self):
         await self.catalog_ready()
-        api = importlib.import_module(f'modules.{MODULE}.public.api')
-        tool = importlib.import_module(f'modules.{MODULE}.tools.run_python')
-        for language in ('en', 'ru'):
-            for lod in (0.0, 0.5, 1.0):
-                options = dataclasses.replace(TEMPLATE_ONLY, lod=lod)
-                template = self.kernel.kernel_parse_text_template_non_atomic(tool.DESCRIPTION[language], options)
-                keys = self.kernel.kernel_get_template_data_names_non_atomic(template)
-                values = api.get_tool_description_variable_value(keys, TOOL, None, None)
-                text = await self.kernel.kernel_render_text_async(template, dict(values), options)
-                self.assertFalse(values['feed_files'])
-                self.assertNotIn('Save deliverables under', text)
-                for feature in ('try/except/else/finally', 'dir(obj)', 'hasattr(obj, name)',
-                                'getattr(obj, name[, default])', 'dict(name=value)', '`import re`',
-                                'f(*items, **options)', 'def draw(*points, color, **options)'):
-                    self.assertIn(feature, text)
-                for obsolete in ('No try/except', 'Нет try/except', 'no dir()', 'there is no exception handling'):
-                    self.assertNotIn(obsolete, text)
+        for name in (TOOL, 'run_python_file'):
+            check_chapters(self, name, {
+                'Language': ('dir(obj)', 'hasattr(obj, name)', 'getattr(obj, name)', 'getattr(obj, name, default)'),
+                'Language/Restrictions': ('try / except / else / finally',),
+                'Language/Imports': ('`import re`',),
+                'Language/Functions': ('f(*items, **options)', 'def draw(*points, color, **options)'),
+                'Publishing/Program value': ('publish_result(image)', 'id_tail="Report"'),
+                'Files/Attachments': ('attachments[0]',),
+            })
         messages, final = await self.call(script='1')
         for feature in ('try/except/else/finally', 'dir(obj)', 'hasattr(obj, name)', 'getattr(obj, name[, default])',
-                        '`import re`', '`*rest`'):
+                        'dict(name=value)', '`import re`', '`*rest`'):
             self.assertIn(feature, self.text_of(final))
         self.assert_no_warnings(self.kernel)

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Новый язык через живой calculate и его процесс-исполнитель."""
+from tests._support.typhon_help import check_chapters
 from tests.stand.typhon_light._support import TyphonStandCase
 
 
@@ -74,15 +75,15 @@ rgb = (1, 0, 0)
         self.assert_no_warnings(self.kernel)
 
     async def test_description_and_reminder_allow_new_constructs(self):
-        description = self.kernel.tools.kernel_get_tool_info_atomic('calculate').description
-        for language in ('ru', 'en'):
-            head = description[language].split('{{#lod}}')[0]
-            for feature in ('try/except/else/finally', 'dir(obj)', 'hasattr(obj, name)',
-                            'getattr(obj, name[, default])', 'dict(name=value)', '`import re`',
-                            'f(*items, **options)', 'def draw(*points, color, **options)'):
-                self.assertIn(feature, head)
+        check_chapters(self, 'calculate', {
+            'Language/Restrictions': ('try/except/else/finally', 'dir(obj)', 'hasattr(obj, name)',
+                                      'getattr(obj, name)', 'getattr(obj, name, default)'),
+            'Language/Functions': ('f(*items, **options)', 'def f(a, *rest, width=2, color, **options)'),
+            'Imports': ('`import re`',),
+            'Imports/Regular expressions': ('REGULAR EXPRESSIONS',),
+        })
         final = await self.answer('calculate', expression='1')
         for feature in ('try/except/else/finally', 'dir(obj)', 'hasattr(obj, name)', 'getattr(obj, name[, default])',
-                        '`import re`', '`*rest`'):
+                        'dict(name=value)', '`import re`', '`*rest`'):
             self.assertIn(feature, self.text_of(final))
         self.assert_no_warnings(self.kernel)
