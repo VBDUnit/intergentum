@@ -88,7 +88,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_skills.md" = "c450ad7aff39204e43cc9dc0dda004c1"
 "docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "aa428db5ae78d7f1db8b51c88f2bef57"
 "docs_ru/canon/architecture/modules/architecture_module_typhon_light.md" = "98744facad3d38d7d148206c7551ac9e"
-"docs_ru/canon/architecture/modules/architecture_module_universal_access.md" = "17634a201d27e462831bee7552cde08a"
+"docs_ru/canon/architecture/modules/architecture_module_universal_access.md" = "22cee78fe67d9ad5a517edde33885ec3"
 "docs_ru/canon/architecture/modules/architecture_module_video_audio.md" = "484e6b1523d6577a13def6812fed3444"
 "docs_ru/canon/canon.dontunpackthisinfrountedplease" = "b7e715b37f568f90f5beffde3f437c63"
 "docs_ru/canon/concept/docs_conventions.md" = "ec4cf069bc3b2e4c4a3efa1000b30e33"
@@ -162,7 +162,7 @@
 "docs_ru/canon/concept/modules/concept_module_spawn_guard.md" = "3081db7e0679f3c8f84e093949eb6ba7"
 "docs_ru/canon/concept/modules/concept_module_typhon_heavy.md" = "15175fa29a7ccb1f8d37e633c40f6d87"
 "docs_ru/canon/concept/modules/concept_module_typhon_light.md" = "43f654755795e6c6ee23d5c21319bbb4"
-"docs_ru/canon/concept/modules/concept_module_universal_access.md" = "579391ae568a17a8ebf5e0dbe1b7680f"
+"docs_ru/canon/concept/modules/concept_module_universal_access.md" = "01d90471dc0702419c93e70a37d34c37"
 "docs_ru/canon/concept/modules/concept_module_video_audio.md" = "b967d921d58eee088b570bb244d172d2"
 "docs_ru/canon/concept/modules/concept_modules_external_streams.md" = "93fb0bd1c1ec6dfe469858606692f5e9"
 
@@ -1709,4 +1709,9 @@ files = 161
 [[history]]
 date = "2026-12-30"
 verdict = "owner: TZ 5B, stock role access to tool help and on-demand chapters for agents (0eb3ebd3)"
+files = 161
+
+[[history]]
+date = "2026-12-30"
+verdict = "owner: TZ 8, paired source markers and response limits in universal_access (34d4420c)"
 files = 161
