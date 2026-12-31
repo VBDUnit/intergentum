@@ -14,6 +14,8 @@
 //     ]
 //     note — подсказка «почему» (Л-34): тултипом на пункте (в том числе
 //            выключенном) и второй строкой мелко.
+//   onNavigate(id) → true оставляет меню открытым для перехода внутри
+//     него через update. Обычный выбор закрывает меню перед onSelect.
 //   ContextMenu.update(items) — заменить пункты ОТКРЫТОГО меню, не закрывая:
 //     пункт под мышью / в фокусе — тот же по id (нет его или выключен —
 //     фокуса нет), открытые ветки — открыты, если их пункт остался; место
@@ -259,6 +261,7 @@ function createMenu(owner, port) {
   function pick(k, i) {
     const it = state.levels[k].items[i];
     if (!isItem(it) || it.disabled || isBranch(it)) return;
+    if (state.onNavigate?.(it.id)) return;
     const onSelect = state.onSelect, id = it.id;
     close();
     if (onSelect) onSelect(id);
@@ -337,7 +340,7 @@ function createMenu(owner, port) {
 
   function open(opts) {
     if (state) close();
-    state = {items: opts.items || [], onSelect: opts.onSelect, onDismiss: opts.onDismiss,
+    state = {items: opts.items || [], onSelect: opts.onSelect, onNavigate: opts.onNavigate, onDismiss: opts.onDismiss,
              levels: [], focus: 0, timer: 0, timerLevel: Infinity};
     // Тема / форма / тон — от source-элемента (если указан).
     const src = opts.source || null;
@@ -388,7 +391,7 @@ function createMenu(owner, port) {
     const restore = (k) => {
       const lv = state.levels[k], id = keep[k];
       const i = id == null ? -1 : lv.items.findIndex((it) => isItem(it) && it.id === id && !it.disabled);
-      setHover(k, i);
+      setHover(k, i < 0 && state.onNavigate ? firstIdx(lv) : i);
     };
     state.items = items || [];
     const lv0 = state.levels[0];

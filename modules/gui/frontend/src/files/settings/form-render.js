@@ -15,14 +15,15 @@
      entities: { add(set, name?), remove(set, e), rename(set, e, n), duplicate(set, e, n?) } | null
      state(f) → { changed, absent, canReset, resetValue, readonly, note, changedTitle?, resetLabel?, resetToLabel? }
                 — состояние поля (у файла — по умолчанию из модели; у модуля — из его ответа; подписи — ключи текстов)
-     refOptions(ref), pickPath(kind, anchor) | null
+     refOptions(ref), pickPath(kind, anchor, pointer, signal) | null
      engage?(f, on)               — поле в работе (указатель над строкой или фокус в ней) / больше нет
-     head(headEl)                 — своё в шапке (поиск, заметки)
+     head(headEl, keep) → очистка?                 — своё в шапке (поиск, заметки)
      error(box, err)              — модель не собралась (ошибка разбора)
 
    Структура та же — поля обновляются на месте (контрол в фокусе не пересоздаётся); другая — страница собирается
    заново, прокрутка, свёрнутость и вкладка на месте. */
 
+import { bindAction, bindControl, bindScroll, inputPort, pointerKey } from '../../../vendor/controls/l1/input.js';
 import { Tabs } from '../../../vendor/controls/l4/tabs.js';
 import { Button } from '../../../vendor/controls/l4/button.js';
 import { Select } from '../../../vendor/controls/l4/select.js';
@@ -48,10 +49,13 @@ export function fileFieldState(f) {
 export function createFormRender({ host, source }) {
   const root = el('div', 'sform', host);
   root.tabIndex = -1;
+  const scroll = bindScroll(root);
+  const actions = [];
+  const openers = new WeakMap();
   let model = null, sig = null;
   const rows = new Map();                 // ключ поля → { field, ctrl, row, err }
   const keptEditors = new Map();
-  let nameEditor = null;
+  const nameEditors = new Map();
   const cards = new Map();                // ключ сущности → карточка
   const collapsed = new Set();            // свёрнутые свитки и сущности — переживают пересборку
   const expandedAdv = new Set();          // свитки с открытым «Ещё»
@@ -118,10 +122,11 @@ export function createFormRender({ host, source }) {
         paintErr(rec);
       },
     };
-    reset.addEventListener('click', () => {
+    rec.resetAction = bindAction(reset, () => {
       invalid.delete(k); paintErr(rec);
       source.reset(rec.field);
-    });
+    }, () => !reset.hidden && !source.readOnly && stateOf(rec.field).canReset);
+    actions.push(rec.resetAction);
     const plain = () => {
       const text = el('output', '', ctlBox);
       return {
@@ -155,19 +160,31 @@ export function createFormRender({ host, source }) {
   // Поле «в работе» — над строкой указатель (мышь, стилус, палец), в ней фокус или у контрола открыта всплывающая панель. Источник решает, что с этим делать
   // (у настроек активности: разметка node_highlight = false — не подсвечивать ноду, пока поле в работе).
   function watchEngage(rec) {
-    let over = false;
+    let over, focused = false, disposed = false;
     const sync = () => {
-      const on = over || !!rec.popup || rec.row.contains(document.activeElement);
+      if (disposed) return;
+      const on = !!over?.size || focused || !!rec.popup || rec.row.contains(document.activeElement);
       if (on === !!rec.engaged) return;
       rec.engaged = on;
       source.engage(rec.field, on);
     };
+    const enter = e => { (over ??= new Set()).add(e.pointerId); sync(); };
+    const leave = e => { if (over?.delete(e.pointerId) && !over.size) over = null; sync(); };
+    const surface = bindControl(null, rec.row, {
+      observe: true, pointerenter: enter, pointerleave: leave,
+      focusWithin(key, target, boundary) { if (boundary) { focused = !!target; sync(); } },
+      reset() { over = null; focused = false; sync(); },
+    });
     rec.syncEngage = sync;
-    rec.row.addEventListener('pointerenter', () => { over = true; sync(); });
-    rec.row.addEventListener('pointerleave', () => { over = false; sync(); });
+    rec.row.addEventListener('pointerenter', enter);
+    rec.row.addEventListener('pointerleave', leave);
     rec.row.addEventListener('focusin', sync);
-    rec.row.addEventListener('focusout', () => setTimeout(sync, 0));   // фокус ушёл — куда, видно после события
-    rec.disengage = () => { if (rec.engaged) { rec.engaged = false; source.engage(rec.field, false); } };
+    rec.row.addEventListener('focusout', () => queueMicrotask(sync));
+    rec.disengage = () => {
+      disposed = true;
+      surface?.close();
+      if (rec.engaged) source.engage(rec.field, false);
+    };
   }
   function paintRow(rec) {
     const f = rec.field;
@@ -184,6 +201,7 @@ export function createFormRender({ host, source }) {
     rec.row.toggleAttribute('data-readonly', !!st.readonly);
     rec.dot.title = st.changed ? t(st.changedTitle || ST.changed) : st.absent ? t(ST.absent) : '';
     const canReset = st.canReset && !source.readOnly;
+    if (!canReset && !rec.reset.hidden) rec.resetAction.cancel('hide');
     rec.reset.hidden = !canReset;
     rec.reset.title = canReset ? `${t(st.resetLabel || ST.reset)}${st.resetValue !== undefined ? ' · ' + t(st.resetToLabel || ST.resetTo, { value: literal(st.resetValue, f.type) }) : ''}` : '';
     if (f.markupError) { rec.help.hidden = false; rec.help.textContent = t(ST.markupError, { line: f.markupError.line, message: tomlMessage(f.markupError) }); }
@@ -197,6 +215,24 @@ export function createFormRender({ host, source }) {
   }
 
   // --- свиток ---
+  function fold(k, container, toggle, body, initial) {
+    if (!collapsed.has(k) && !collapsed.has('open:' + k) && initial) collapsed.add(k);
+    function paint() {
+      container.toggleAttribute('data-collapsed', collapsed.has(k));
+      toggle.setAttribute('aria-expanded', String(!collapsed.has(k)));
+    }
+    function setOpen(open) {
+      if (open === !collapsed.has(k)) return;
+      if (!open) inputPort(body.ownerDocument)?.cancelWithin(body);
+      collapsed.delete(open ? k : 'open:' + k);
+      collapsed.add(open ? 'open:' + k : k);
+      paint();
+    }
+    openers.set(container, () => setOpen(true));
+    actions.push(bindAction(toggle, () => setOpen(collapsed.has(k)), () => true));
+    paint();
+  }
+
   function sectionBox(s, hostEl, depth) {
     const k = 'sec:' + s.path.join('.');
     const sec = el('section', 'sform-sec', hostEl);
@@ -212,19 +248,26 @@ export function createFormRender({ host, source }) {
     if (first) fieldRow(first, header, { inHeader: true, switchLabel: switchName(first, title()) });
     if (s.help) setLabel(el('div', 'sform-sec__help', sec), () => label(s.help, ''));
     const body = el('div', 'sform-sec__body', sec);
-    if (!collapsed.has(k) && !collapsed.has('open:' + k) && s.collapsed) collapsed.add(k);   // свёрнут по разметке — один раз
-    const sync = () => {
-      sec.toggleAttribute('data-collapsed', collapsed.has(k));
-      hdr.setAttribute('aria-expanded', String(!collapsed.has(k)));
-    };
-    hdr.addEventListener('click', () => { if (collapsed.has(k)) { collapsed.delete(k); collapsed.add('open:' + k); } else { collapsed.add(k); collapsed.delete('open:' + k); } sync(); });
-    sync();
+    fold(k, sec, hdr, body, s.collapsed);
     renderChildren(s.children, body, depth + 1, k, first);
     return sec;
   }
 
   // --- набор сущностей ---
   const ops = () => (source.readOnly ? null : source.entities || null);
+  // DOM переключает details сам. Дополнительный указатель меняет тот же
+  // open, а закрытие сразу снимает все нажатия внутри скрытой части.
+  function disclosure(details, summary, contents, update) {
+    const sync = () => {
+      update?.(details.open);
+      if (!details.open) inputPort(details.ownerDocument)?.cancelWithin(contents);
+    };
+    actions.push(bindAction(summary, e => {
+      if (pointerKey(e)) { details.open = !details.open; sync(); }
+    }, () => true));
+    details.addEventListener('toggle', () => { if (details.isConnected) sync(); });
+  }
+
   function entitiesBox(set, hostEl, depth) {
     const box = el('section', 'sform-ents', hostEl);
     cards.set(setKey(set), box);
@@ -244,17 +287,17 @@ export function createFormRender({ host, source }) {
       const bar = el('div', 'sform-ents__bar', box);
       cards.set(setKey(set), bar);
       const add = Button.lease();
-      add.mount(bar, { label: label(set.mk?.add_title, itemName ? t(ST.add, { item: itemName }) : t(ST.addPlain)), variant: 'ghost', onClick: () => {
+      add.mount(bar, { label: label(set.mk?.add_title, itemName ? t(ST.add, { item: itemName }) : t(ST.addPlain)), variant: 'ghost', onClick: event => {
         const cs = freshSet(set);
         if (!cs) return;
         if (cs.aot) { o.add(cs); return; }
-        askName(bar, setKey(set), cs, null, (name, preset, useDefault) => {
+        askName(bar, setKey(set), cs, null, pointerKey(event), (name, preset, useDefault) => {
           const s2 = freshSet(set);
           if (s2) o.add(s2, name, preset, useDefault);
         });
       } });
       leasedAll.push({ c: add, Ctor: Button });
-      if (nameEditor?.key === setKey(set)) bar.append(nameEditor.node);
+      if (nameEditors.has(setKey(set))) bar.append(nameEditors.get(setKey(set)).node);
     }
   }
   function entityCard(set, e, hostEl) {
@@ -287,11 +330,12 @@ export function createFormRender({ host, source }) {
         summary.textContent = '⋯';
         summary.setAttribute('aria-label', t(ST.entryActions));
         actions = el('div', 'sform-ent__actions', menu);
+        disclosure(menu, summary, actions);
       }
       const mk = (lbl, fn) => { const b = Button.lease(); b.mount(actions, { label: t(lbl), variant: 'ghost', onClick: fn }); leasedAll.push({ c: b, Ctor: Button }); };
       // действия — над сущностью из ТЕКУЩЕЙ модели: карточка могла пережить правки значений без пересборки
-      const act = (fn) => () => { const [cs, ce] = freshEntity(set, e); if (cs && ce) fn(cs, ce); };
-      if (!set.aot && e.canCopy !== false && o.rename) mk(ST.rename, act((cs, ce) => askName(toolsEl, k, cs, ce.name, (n) => {
+      const act = fn => event => { const [cs, ce] = freshEntity(set, e); if (cs && ce) fn(cs, ce, pointerKey(event)); };
+      if (!set.aot && e.canCopy !== false && o.rename) mk(ST.rename, act((cs, ce, pointer) => askName(toolsEl, k, cs, ce.name, pointer, (n) => {
         const [s2, e2] = freshEntity(set, e);
         if (e2 && e2.canCopy !== false) o.rename(s2, e2, n);
       })));
@@ -303,7 +347,7 @@ export function createFormRender({ host, source }) {
       }));
       if (o.remove) mk(ST.remove, act((cs, ce) => o.remove(cs, ce)));
     }
-    if (nameEditor?.key === k) toolsEl.append(nameEditor.node);
+    if (nameEditors.has(k)) toolsEl.append(nameEditors.get(k).node);
     const body = el('div', 'sform-ent__body', card);
     if (e.record?.description) el('div', 'sform-ent__summary', body).textContent = label(e.record.description, '');
     if (e.record?.note) el('div', 'sform-ent__summary', body).textContent = label(e.record.note, '');
@@ -332,25 +376,16 @@ export function createFormRender({ host, source }) {
     if (advanced.length) {
       const more = el('details', 'sform-ent__advanced', body);
       more.open = expandedAdv.has(k);
-      more.addEventListener('toggle', () => {
-        if (!more.isConnected) return;
-        if (more.open) expandedAdv.add(k); else expandedAdv.delete(k);
+      const summary = el('summary', '', more);
+      summary.textContent = t(ST.advancedFields);
+      const fieldsBox = el('div', '', more);
+      disclosure(more, summary, fieldsBox, open => {
+        if (open) expandedAdv.add(k); else expandedAdv.delete(k);
       });
-      el('summary', '', more).textContent = t(ST.advancedFields);
-      for (const f of advanced) fieldRow(f, more);
+      for (const f of advanced) fieldRow(f, fieldsBox);
     }
     for (const child of e.children || []) if (visible(child)) entitiesBox(child, body, 1);
-    if (!collapsed.has(k) && !collapsed.has('open:' + k) && set.mk?.collapsed_items) collapsed.add(k);
-    const sync = () => {
-      card.toggleAttribute('data-collapsed', collapsed.has(k));
-      toggle.setAttribute('aria-expanded', String(!collapsed.has(k)));
-    };
-    toggle.addEventListener('click', () => {
-      if (collapsed.has(k)) { collapsed.delete(k); collapsed.add('open:' + k); }
-      else { collapsed.add(k); collapsed.delete('open:' + k); }
-      sync();
-    });
-    sync();
+    fold(k, card, toggle, body, set.mk?.collapsed_items);
   }
   const freshSet = (set) => (model && model.ok ? model.sets.get(set.path.join('.')) || null : null);
   function freshEntity(set, e) {
@@ -358,19 +393,24 @@ export function createFormRender({ host, source }) {
     if (!cs) return [null, null];
     return [cs, cs.aot ? cs.entities[e.index] || null : cs.entities.find((x) => x.name === e.name) || null];
   }
-  function closeName() {
-    nameEditor?.destroy();
-    nameEditor = null;
+  function closeName(key) {
+    nameEditors.get(key)?.destroy();
+    nameEditors.delete(key);
   }
-  function askName(host, key, set, initial, submit) {
-    if (nameEditor?.key !== key) {
-      closeName();
-      const canSelectDefault = set.mk?.default_ref && !set.entities.length && !model.data[set.mk.default_ref];
-      nameEditor = { key, ...entityNameEditor({ initial, getSet: () => freshSet(set), label,
-        canSelectDefault, submit, close: closeName }) };
-      host.append(nameEditor.node);
+  function askName(host, key, set, initial, pointer, submit) {
+    // Другая карточка того же указателя заменяет его прежний редактор.
+    // Редактор соседнего указателя сохраняет собственное поле и черновик.
+    for (const [other, editor] of nameEditors) {
+      if (other !== key && editor.pointer === pointer) closeName(other);
     }
-    nameEditor.focus();
+    if (!nameEditors.has(key)) {
+      const canSelectDefault = set.mk?.default_ref && !set.entities.length && !model.data[set.mk.default_ref];
+      const editor = entityNameEditor({ initial, getSet: () => freshSet(set), label,
+        canSelectDefault, submit, close: () => closeName(key) });
+      nameEditors.set(key, { ...editor, pointer });
+      host.append(editor.node);
+    }
+    nameEditors.get(key).focus(pointer);
   }
 
   // поле видно: when
@@ -410,29 +450,34 @@ export function createFormRender({ host, source }) {
 
   // --- переход к полю ---
   function reveal(key) {
-    let target = rows.get(key) ? rows.get(key).row : cards.get(key);
-    if (!target && tabs && model && model.ok) {
-      for (const tb of tabList(model)) {
-        const has = (list) => list.some((c) => (c.kind === 'field' && fieldKey(c) === key) || (c.kind === 'section' && has(c.children))
-          || (c.kind === 'entities' && (setKey(c) === key || c.entities.some((e) => entKey(c, e) === key ||
-            e.fields.some((f) => fieldKey(f) === key) || has(e.children || [])))));
-        if (has(tabChildren(model, tb.id))) { tabs.setActive(tb.id); activeTab = tb.id; break; }
+    // Уже смонтированная панель тоже может быть скрыта. Сначала
+    // показываем вкладку, затем ищем адресата в её актуальных строках.
+    if (tabs && model?.ok) {
+      const has = list => list.some(c => (c.kind === 'field' && fieldKey(c) === key) || (c.kind === 'section' && has(c.children))
+        || (c.kind === 'entities' && (setKey(c) === key || c.entities.some(e => entKey(c, e) === key ||
+          e.fields.some(f => fieldKey(f) === key) || has(e.children || [])))));
+      const tab = tabList(model).find(tb => has(tabChildren(model, tb.id)));
+      if (tab && tab.id !== activeTab) {
+        tabs.setActive(tab.id);
+        activeTab = tab.id;
       }
-      target = rows.get(key) ? rows.get(key).row : cards.get(key);
     }
+    const target = rows.get(key)?.row || cards.get(key);
     if (!target) return null;
-    let p2 = target.parentElement;
-    while (p2 && p2 !== root) { if (p2.tagName === 'DETAILS') p2.open = true; if (p2.hasAttribute && p2.hasAttribute('data-collapsed')) p2.removeAttribute('data-collapsed'); p2 = p2.parentElement; }
+    for (let p = target.parentElement; p && p !== root; p = p.parentElement) {
+      if (p.tagName === 'DETAILS') p.open = true;
+      openers.get(p)?.();
+    }
     return target;
   }
   // прокрутить к полю, мигнуть, фокус (поиск, ошибка)
-  function focusField(key) {
+  function focusField(key, pointer = null) {
     const target = reveal(key);
     if (!target) return;
     target.scrollIntoView({ block: 'center' });
     target.classList.remove('sform-field--flash'); void target.offsetWidth; target.classList.add('sform-field--flash');
     const r = rows.get(key);
-    if (r && r.ctrl.focus) r.ctrl.focus();
+    if (r && r.ctrl.focus) r.ctrl.focus(pointer);
   }
   // подсветить, пока держат (наведение на строку сводки)
   let lit = null;
@@ -449,6 +494,7 @@ export function createFormRender({ host, source }) {
   // --- страница ---
   function clear(keep = false) {
     localized.length = 0;
+    for (const action of actions.splice(0)) action.close();
     for (const [k, r] of rows) {
       r.disengage?.(); r.extra?.destroy();
       if (keep && r.ctrl.keepEditor) keptEditors.set(k, r.ctrl);
@@ -467,6 +513,7 @@ export function createFormRender({ host, source }) {
     const hadFocus = root.contains(focused);
     clear(model?.ok);
     if (!model || !model.ok) {
+      for (const key of nameEditors.keys()) closeName(key);
       const box = el('div', 'sform-error', root);
       root.scrollTop = 0;
       if (source.error) source.error(box, model && model.error, (c) => leasedAll.push(c));
@@ -474,7 +521,8 @@ export function createFormRender({ host, source }) {
     }
     const page = model.page;
     const head = el('div', 'sform-head', root);
-    if (source.head) source.head(head, (c) => leasedAll.push(c));
+    const cleanup = source.head?.(head, c => leasedAll.push(c));
+    if (cleanup) actions.push({ close: cleanup });
     if (page.help) setLabel(el('div', 'sform-head__help', head), () => label(page.help, ''));
     for (const e of model.errors) setLabel(el('div', 'sform-note sform-note--err', head), () => t(ST.markupError, { line: e.line, message: tomlMessage(e) }));
     if (!head.childNodes.length) head.remove();
@@ -501,7 +549,7 @@ export function createFormRender({ host, source }) {
       editor.destroy();
     }
     keptEditors.clear();
-    if (nameEditor && !nameEditor.node.isConnected) closeName();
+    for (const [key, editor] of nameEditors) if (!editor.node.isConnected) closeName(key);
     root.scrollTop = top;
     if (hadFocus && !root.contains(document.activeElement)) {
       (root.contains(focused) ? focused : root).focus({ preventScroll: true });
@@ -575,6 +623,9 @@ export function createFormRender({ host, source }) {
     setModel, updateField, focusField, highlight,
     rerender() { if (model) setModel(model, true); },
     paintInvalid(key) { const r = rows.get(key); if (r) paintErr(r); },
-    destroy() { closeName(); offLang(); clear(); root.remove(); },
+    destroy() {
+      for (const key of nameEditors.keys()) closeName(key);
+      offLang(); clear(); scroll?.close(); root.remove();
+    },
   };
 }

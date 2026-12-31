@@ -11,6 +11,7 @@
    Ошибки значений (вне диапазона, не тот формат) — у поля; с ними не сохраняется. Ctrl+Z / Ctrl+Y вне полей ввода —
    отмена и повтор черновика. */
 
+import { bindAction, bindScroll, inputPort, pointerKey, popupOwner } from '../../../vendor/controls/l1/input.js';
 import { ContextMenu } from '../../../vendor/controls/l4/contextmenu.js';
 import { Button } from '../../../vendor/controls/l4/button.js';
 import { Tooltip } from '../../../vendor/controls/l4/tooltip.js';
@@ -32,9 +33,9 @@ export const settingsFormView = {
   create(ctx) { return createForm(ctx); },
 };
 
-export function openSettingsField(panel, id, key) {
+export function openSettingsField(panel, id, key, pointer = null) {
   panel.open('file', id, { pin: true });
-  if (key) panel.contentOf('file', id)?.focusSetting(key);
+  if (key) panel.contentOf('file', id)?.focusSetting(key, pointer);
 }
 
 function createForm({ host, tools, sdoc, file, commands, files, panel }) {
@@ -101,26 +102,39 @@ function createForm({ host, tools, sdoc, file, commands, files, panel }) {
   }
 
   // --- выбор пути: меню либы по шагам — корни (рабочая папка, диски) → папки → файл или «эта папка» ---
-  function pickPath(kind, anchor) {
+  const pickers = new Set();
+  function pickPath(kind, anchor, pointer, signal) {
     return new Promise((resolve) => {
-      let done = false;
-      const finish = (v) => { if (!done) { done = true; resolve(v); } };
       const r = anchor.getBoundingClientRect();
-      const at = { x: r.left, y: r.bottom + 4 };
       const roots = files.roots.filter((x) => x.kind === 'w' || x.kind === 'v');
-      // меню закрывается и при выборе (onDismiss приходит и тогда) — «отмена» только если за ним ничего не открылось
-      let navigating = false;
+      // Пока идёт запрос, та же панель принимает Esc и закрытие снаружи.
+      // После закрытия её ответ не может заменить меню того же указателя.
+      let navigate, chosen = null;
+      const cancel = () => ContextMenu.close(pointer);
+      pickers.add(cancel);
+      signal.addEventListener('abort', cancel);
+      ContextMenu.open({
+        x: r.left, y: r.bottom + 4, source: anchor, pointerKey: pointer, items: [],
+        onNavigate(id) { navigate?.(id); return chosen === null; },
+        onDismiss() {
+          pickers.delete(cancel);
+          signal.removeEventListener('abort', cancel);
+          resolve(chosen);
+        },
+      });
+      if (!pickers.has(cancel)) return;
       function show(items, onPick) {
-        navigating = false;
-        ContextMenu.open({ ...at, source: anchor, items, onSelect: (id) => { navigating = true; onPick(id); },
-          onDismiss: () => setTimeout(() => { if (!navigating && !ContextMenu.isOpen()) finish(null); }, 0) });
+        navigate = onPick;
+        ContextMenu.update(items, pointer);
       }
       function showRoots() {
         show([{ kind: 'header', label: t(ST.pickRoots) }, ...roots.map((x) => ({ id: 'r' + x.id, label: x.name }))],
           (id) => { const x = roots.find((q) => 'r' + q.id === id); if (x) openDir(x.id, x.name, null); });
       }
       async function openDir(id, path, up) {
+        show([{ kind: 'header', label: path }]);
         const res = await commands.send(INTENT.FS_LIST, { id }).catch(() => null);
+        if (!pickers.has(cancel)) return;
         const entries = res && res.status === 'done' && res.value ? res.value.entries : [];
         const dirs = entries.filter((e) => e[2] === 'd').sort((a, b) => a[3].localeCompare(b[3]));
         const fls = kind === 'file' ? entries.filter((e) => e[2] === 'f').sort((a, b) => a[3].localeCompare(b[3])) : [];
@@ -132,11 +146,11 @@ function createForm({ host, tools, sdoc, file, commands, files, panel }) {
         for (const f of fls) items.push({ id: 'f' + f[0], label: f[3] });
         show(items, (sel) => {
           if (sel === 'up') { if (up) openDir(up.id, up.path, up.up); else showRoots(); return; }
-          if (sel === 'this') { navigating = false; finish(path); return; }
+          if (sel === 'this') { chosen = path; return; }
           const e = entries.find((x) => 'd' + x[0] === sel || 'f' + x[0] === sel);
           if (!e) return;
           const p = path.replace(/[\\/]+$/, '') + '/' + e[3];
-          if (e[2] === 'd') openDir(e[0], p, { id, path, up }); else { navigating = false; finish(p); }
+          if (e[2] === 'd') openDir(e[0], p, { id, path, up }); else chosen = p;
         });
       }
       if (roots.length === 1) openDir(roots[0].id, roots[0].name, null); else showRoots();
@@ -176,13 +190,14 @@ function createForm({ host, tools, sdoc, file, commands, files, panel }) {
     refOptions,
     secretInvalidated: () => sdoc.secretInvalidated?.(),
     secretEditing: (k, editing) => sdoc.secretEditing?.(k, editing),
-    pickPath: files ? (kind, anchor) => pickPath(kind, anchor) : null,
+    pickPath: files ? pickPath : null,
     // шапка: поиск по всем настройкам, «нет разметки» (название модуля — уже в шапке вкладки)
     head(h, keep) {
-      searchBox(h, keep);
+      const cleanup = searchBox(h, keep);
       const m = R.model;
       const anyMarkup = !!m.page.title || [...m.fields.values()].some((f) => f.title);
       if (!anyMarkup) el('div', 'sform-note', h).textContent = t(ST.noMarkup);
+      return cleanup;
     },
     error(box) {
       el('div', 'sform-error__text', box).textContent = t(ST.readFailed, { text: '' });
@@ -210,11 +225,17 @@ function createForm({ host, tools, sdoc, file, commands, files, panel }) {
     tf.mount(wrap, { value: searchText, placeholder: t(ST.search), onInput: (v) => { searchText = v; run(v); } });
     wrap.prepend(tf.node);
     keep({ c: tf, Ctor: TextField });
+    const scroll = bindScroll(out);
+    const hitsActions = [];
+    function clearHits() {
+      for (const action of hitsActions.splice(0)) action.close();
+      out.replaceChildren();
+    }
     let seq = 0;
     async function run(q) {
       const my = ++seq;
       const s = q.trim().toLowerCase();
-      out.replaceChildren();
+      clearHits();
       if (s.length < 2) return;
       const all = await loadCorpus();
       if (my !== seq || !alive) return;
@@ -235,14 +256,15 @@ function createForm({ host, tools, sdoc, file, commands, files, panel }) {
         b.type = 'button';
         b.textContent = h.text;
         b.title = h.f.path.join('.');
-        b.addEventListener('click', () => {
+        hitsActions.push(bindAction(b, e => {
           const key = R.fieldKey(h.f);
-          if (h.entry.id === file.id) { R.focusField(key); return; }
-          openSettingsField(panel, h.entry.id, key);
-        });
+          if (h.entry.id === file.id) R.focusField(key, pointerKey(e));
+          else openSettingsField(panel, h.entry.id, key, pointerKey(e));
+        }, () => shown && alive));
       }
     }
     if (searchText) run(searchText);
+    return () => { seq++; clearHits(); scroll?.close(); };
   }
 
   // --- сводка «было → стало»: черновик против копии ---
@@ -276,12 +298,26 @@ function createForm({ host, tools, sdoc, file, commands, files, panel }) {
     if (pop) paintPop();
   }
   // всплывающий список изменений — свой (меню либы не умеет «наведение — подсветить»); живёт в body, тема и форма — корня
-  let changesBtn = null, pop = null;
+  let changesBtn = null, pop = null, owner = null, release = null, scroll;
+  const popRows = new Map();
+  const owns = e => popupOwner(owner, e);
+  function clearPop() {
+    for (const [row, action] of popRows) {
+      action.close();
+      Tooltip.detach(row);
+    }
+    popRows.clear();
+    R.highlight(null);
+  }
   function closePop() {
     if (!pop) return;
-    for (const r of pop.querySelectorAll('.sform-pop__row')) Tooltip.detach(r);
-    pop.remove(); pop = null;
-    R.highlight(null);
+    release?.();
+    release = null;
+    scroll?.close();
+    clearPop();
+    pop.remove();
+    pop = null;
+    owner = null;
     document.removeEventListener('pointerdown', onOutside, true);
     document.removeEventListener('keydown', onPopKey, true);
   }
@@ -289,7 +325,7 @@ function createForm({ host, tools, sdoc, file, commands, files, panel }) {
   const onPopKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); closePop(); } };
   function paintPop() {
     if (!changes.length) { closePop(); return; }
-    for (const r of pop.querySelectorAll('.sform-pop__row')) Tooltip.detach(r);
+    clearPop();
     pop.replaceChildren();
     el('div', 'sform-pop__title', pop).textContent = t(ST.changesTitle);
     for (const c of changes.slice(0, 60)) {
@@ -298,29 +334,52 @@ function createForm({ host, tools, sdoc, file, commands, files, panel }) {
       r.textContent = c.text;
       if (sdoc.readOnly) r.disabled = true;
       Tooltip.attach(r, t(ST.changeRevert));
-      r.addEventListener('mouseenter', () => R.highlight(c.hl));
-      r.addEventListener('mouseleave', () => R.highlight(null));
-      r.addEventListener('click', () => { R.highlight(null); sdoc.revert(c.key); });
+      const enter = () => R.highlight(c.hl);
+      const leave = () => R.highlight(null);
+      if (owner) r.tabIndex = -1;
+      else {
+        r.addEventListener('mouseenter', enter);
+        r.addEventListener('mouseleave', leave);
+      }
+      popRows.set(r, bindAction(r, () => sdoc.revert(c.key), () => !sdoc.readOnly, null, {
+        preserveFocus: true, accept: owns, enter, leave(e) { if (owns(e)) leave(); },
+      }));
     }
     const b = changesBtn.node.getBoundingClientRect();
     pop.style.left = Math.max(8, Math.min(b.left, window.innerWidth - pop.offsetWidth - 8)) + 'px';
     pop.style.top = (b.bottom + 4) + 'px';
   }
-  function openPop() {
-    if (pop) { closePop(); return; }
+  function openPop(e) {
+    if (pop) { if (owns(e)) closePop(); return; }
+    if (!changes.length || !shown) return;
+    owner = pointerKey(e);
     pop = el('div', 'sform-pop', document.body);
+    if (owner) {
+      release = inputPort(document)?.popup(owner, {
+        followTaps: true,
+        contains: target => pop.contains(target) || changesBtn.node.contains(target),
+        close: closePop,
+        key(event) {
+          if (event.type === 'keydown' && event.code === 'Escape') closePop();
+          return true;
+        },
+      });
+      if (!release) { closePop(); return; }
+    } else {
+      document.addEventListener('pointerdown', onOutside, true);
+      document.addEventListener('keydown', onPopKey, true);
+    }
+    scroll = bindScroll(pop, owns);
     paintPop();
-    document.addEventListener('pointerdown', onOutside, true);
-    document.addEventListener('keydown', onPopKey, true);
   }
   function syncChangesBtn() {
     if (!tools) return;
     if (!changesBtn) {
       changesBtn = Button.lease();
-      changesBtn.mount(tools, { variant: 'ghost', onClick: () => openPop() });
+      changesBtn.mount(tools, { variant: 'ghost', onClick: openPop });
     }
     changesBtn.node.hidden = !changes.length;
-    changesBtn.update({ label: t(ST.changes, { n: changes.length }), title: t(ST.changesHint) });
+    changesBtn.update({ disabled: !changes.length, label: t(ST.changes, { n: changes.length }), title: t(ST.changesHint) });
   }
 
   // --- пересборка из копии и черновика ---
@@ -353,7 +412,13 @@ function createForm({ host, tools, sdoc, file, commands, files, panel }) {
 
   return {
     onShow() { shown = true; sdoc.setShown(true); rebuild(false); },
-    onHide() { shown = false; stopRefs(); sdoc.setShown(false); },
+    onHide() {
+      shown = false;
+      closePop();
+      for (const cancel of pickers) cancel();
+      stopRefs();
+      sdoc.setShown(false);
+    },
     focusSetting: R.focusField,
     focus() { root.focus({ preventScroll: true }); },
     get model() { return model; },

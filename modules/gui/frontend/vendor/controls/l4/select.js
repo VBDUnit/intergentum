@@ -6,7 +6,7 @@
 // закрывает без выбора. Клик снаружи закрывает.
 //
 // Opts: {options: [{value, label, icon, disabled}], value, disabled,
-//        placeholder, onChange(value)}
+//        placeholder, onChange(value, pointer)}
 //
 // v1: без виртуализации выпадашки (нужна при >50 позиций — оставлено
 // на потом, когда придёт virt.js).
@@ -140,9 +140,10 @@ function factory() {
       const opts = (this.opts && this.opts.options) || [];
       const it = opts[i];
       if (!it || it.disabled) return;
+      const owner = this._owner;
       this._close();
       const o = this.opts;
-      if (o && o.onChange) o.onChange(it.value);
+      if (o && o.onChange) o.onChange(it.value, owner);
     },
 
     _key(e) {

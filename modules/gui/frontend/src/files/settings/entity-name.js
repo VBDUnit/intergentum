@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+import { bindAction, pointerKey } from '../../../vendor/controls/l1/input.js';
 import { Button } from '../../../vendor/controls/l4/button.js';
 import { Select } from '../../../vendor/controls/l4/select.js';
 import { TextField } from '../../../vendor/controls/l4/textfield.js';
@@ -23,7 +24,7 @@ export function entityNameEditor({ initial, getSet, label, canSelectDefault, sub
   const taken = name => getSet().entities.some(e => e.name !== initial && folded(e.name) === folded(name));
   const types = presets.length ? mount(Select, {
     options: presets.map(([id, p]) => ({ value: id, label: label(p.title, id) })),
-    placeholder: t(ST.selectType), onChange(id) {
+    placeholder: t(ST.selectType), onChange(id, pointer) {
       preset = getSet().mk.presets[id];
       if (!field.input.value.trim() || field.input.value === suggested) {
         suggested = preset.name || id;
@@ -31,14 +32,14 @@ export function entityNameEditor({ initial, getSet, label, canSelectDefault, sub
         field.input.value = suggested;
       }
       error.hidden = true;
-      field.input.focus();
-      field.input.select();
+      field.focus(pointer);
+      if (!pointer) field.input.select();
     },
   }) : null;
   const field = mount(TextField, { value: initial ?? '', placeholder: t(ST.newName), onEnter: confirm,
     onInput() { field.update({ invalid: false }); error.hidden = true; } });
   field.input.setAttribute('aria-label', t(ST.newName));
-  let choose = null;
+  let choose = null, chooseAction;
   if (creating && canSelectDefault) {
     const caption = document.createElement('label');
     choose = document.createElement('input');
@@ -46,6 +47,9 @@ export function entityNameEditor({ initial, getSet, label, canSelectDefault, sub
     choose.checked = true;
     caption.append(choose, document.createTextNode(t(ST.makeDefault)));
     node.append(caption);
+    chooseAction = bindAction(caption, e => {
+      if (pointerKey(e)) choose.checked = !choose.checked;
+    }, () => true);
   }
   const error = document.createElement('span');
   error.className = 'sform-note sform-note--err';
@@ -70,8 +74,13 @@ export function entityNameEditor({ initial, getSet, label, canSelectDefault, sub
   node.addEventListener('keydown', e => {
     if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); close(); }
   });
-  return { node, focus() { (types?.node || field.input).focus(); if (!types) field.input.select(); },
+  return { node,
+    focus(pointer) {
+      (types || field).focus(pointer);
+      if (!types && !pointer) field.input.select();
+    },
     destroy() {
+      chooseAction?.close();
       field.input.removeAttribute('aria-label');
       for (const [Ctor, control] of leased) Ctor.release(control);
       node.remove();

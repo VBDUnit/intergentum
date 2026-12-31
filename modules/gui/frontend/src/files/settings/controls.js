@@ -12,6 +12,7 @@
 
    Текстовые поля пишут значение при уходе из поля и по Enter (а не на каждую букву): одна правка — один шаг отмены. */
 
+import { pointerKey } from '../../../vendor/controls/l1/input.js';
 import { Toggle } from '../../../vendor/controls/l4/toggle.js';
 import { TextField } from '../../../vendor/controls/l4/textfield.js';
 import { TextArea } from '../../../vendor/controls/l4/textarea.js';
@@ -58,7 +59,7 @@ registerType('bool', (host, field, api) => {
       if (api.switchLabel) for (const name of ['role', 'aria-label', 'aria-checked']) node.removeAttribute(name);
       free([tg]);
     },
-    focus() { node.focus(); },
+    focus(key) { tg.c.focus(key); },
   };
 });
 
@@ -107,7 +108,7 @@ function numberControl(host, field, api) {
       if (sl && typeof f.value === 'number') sl.c.update({ value: toS(Math.min(mk.max, Math.max(mk.min, f.value))), disabled: api.disabled });
     },
     destroy() { free(all); },
-    focus() { tf.c.input.focus(); },
+    focus(key) { tf.c.focus(key); },
   };
 }
 registerType('int', numberControl);
@@ -122,7 +123,7 @@ registerType('enum', (host, field, api) => {
   const sel = leased('select', Select, host, { options: options(), value: field.value, disabled: api.disabled, onChange: (v) => { if (!sameValue(v, cur.value) || !cur.node) api.set(v); } });
   all.push(sel);
   let cur = field;
-  return { update(f) { cur = f; sel.c.update({ options: options(), value: f.value, disabled: api.disabled }); }, destroy() { free(all); } };
+  return { update(f) { cur = f; sel.c.update({ options: options(), value: f.value, disabled: api.disabled }); }, destroy() { free(all); }, focus(key) { sel.c.focus(key); } };
 });
 
 // --- вариант: как перечисление, но смена тянет за собой поля варианта (edit.setVariant) ---
@@ -133,7 +134,7 @@ registerType('variant', (host, field, api) => {
   const options = () => (mk.values || []).map((v) => ({ value: v, label: (mk.labels && mk.labels[v] && api.label(mk.labels[v], String(v))) || String(v) }));
   const sel = leased('select', Select, host, { options: options(), value: field.value, disabled: api.disabled, onChange: (v) => { if (v !== cur.value) api.setVariant(v); } });
   all.push(sel);
-  return { update(f) { cur = f; sel.c.update({ options: options(), value: f.value, disabled: api.disabled }); }, destroy() { free(all); } };
+  return { update(f) { cur = f; sel.c.update({ options: options(), value: f.value, disabled: api.disabled }); }, destroy() { free(all); }, focus(key) { sel.c.focus(key); } };
 });
 
 // --- строка ---
@@ -149,7 +150,7 @@ function stringControl(host, field, api, { password = false } = {}) {
   const tf = leased('textfield', TextField, host, { value: field.value ?? '', placeholder: mk.placeholder ? api.label(mk.placeholder, '') : '', maxLength: mk.max_len, disabled: api.disabled, onChange: commit, onEnter: commit });
   if (password) tf.c.input.type = 'password';
   all.push(tf);
-  return { update(f) { cur = f; tf.c.update({ value: f.value ?? '', disabled: api.disabled }); }, destroy() { tf.c.input.type = 'text'; free(all); }, focus() { tf.c.input.focus(); } };
+  return { update(f) { cur = f; tf.c.update({ value: f.value ?? '', disabled: api.disabled }); }, destroy() { tf.c.input.type = 'text'; free(all); }, focus(key) { tf.c.focus(key); } };
 }
 registerType('string', (h, f, a) => stringControl(h, f, a));
 
@@ -158,12 +159,24 @@ registerType('path', (host, field, api) => {
   const mk = mkOf(field);
   const inner = stringControl(host, field, api);
   if (!api.pickPath) return inner;
+  let picker;
   const btn = leased('button', Button, host, { label: t(ST.pick), variant: 'ghost', disabled: api.disabled,
-    onClick: async () => { const v = await api.pickPath(mk.kind === 'dir' ? 'dir' : 'file', btn.c.node); if (v != null) api.set(v); } });
+    async onClick(e) {
+      if (picker) return;
+      picker = new AbortController();
+      try {
+        const v = await api.pickPath(mk.kind === 'dir' ? 'dir' : 'file', btn.c.node, pointerKey(e), picker.signal);
+        if (v != null && !picker.signal.aborted && !api.disabled) api.set(v);
+      } finally { picker = null; }
+    } });
   return {
-    update(f) { inner.update(f); btn.c.update({ disabled: api.disabled }); },
-    destroy() { inner.destroy(); free([btn]); },
-    focus() { inner.focus(); },
+    update(f) {
+      if (api.disabled) picker?.abort();
+      inner.update(f);
+      btn.c.update({ disabled: api.disabled });
+    },
+    destroy() { picker?.abort(); inner.destroy(); free([btn]); },
+    focus(key) { inner.focus(key); },
   };
 });
 
@@ -199,7 +212,7 @@ registerType('text', (host, field, api) => {
       if (select) select.c.update({ disabled: api.disabled });
     },
     destroy() { free(all); },
-    focus() { ta.c.input.focus(); },
+    focus(key) { ta.c.focus(key); },
   };
 });
 
@@ -224,7 +237,7 @@ function unitControl(kind) {
     const tf = leased('textfield', TextField, host, { value: show(field.value), disabled: api.disabled, onChange: commit, onEnter: commit });
     tf.c.node.title = `${field.value} ${name(unit)}`;
     all.push(tf);
-    return { update(f) { cur = f; tf.c.update({ value: show(f.value), disabled: api.disabled }); tf.c.node.title = `${f.value} ${name(unit)}`; }, destroy() { free(all); }, focus() { tf.c.input.focus(); } };
+    return { update(f) { cur = f; tf.c.update({ value: show(f.value), disabled: api.disabled }); tf.c.node.title = `${f.value} ${name(unit)}`; }, destroy() { free(all); }, focus(key) { tf.c.focus(key); } };
   };
 }
 registerType('size', unitControl('size'));
@@ -353,7 +366,7 @@ registerType('secret', (host, field, api) => {
   function onKey(e) {
     if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); cancel(); }
   }
-  function startEdit() {
+  function startEdit(event) {
     free(buttons);
     const label = api.label(cur.mk?.submit_title, t(ST.secretWrite));
     state.textContent = t(cur.newOwner ? ST.secretWithCardHint : ST.secretHint, { button: label });
@@ -370,7 +383,7 @@ registerType('secret', (host, field, api) => {
     submitButton.update({ disabled: true });
     button(t(ST.secretCancel), cancel);
     api.secretEditing(true);
-    editor.c.input.focus();
+    editor.c.focus(pointerKey(event));
   }
   function update(f) {
     const invalidated = editor && (f.binding !== cur.binding || f.newOwner !== cur.newOwner ||

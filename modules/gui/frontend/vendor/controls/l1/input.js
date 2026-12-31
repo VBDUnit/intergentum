@@ -16,6 +16,22 @@ export function wheelUnit(e, line, page) {
   return e.deltaMode === 1 ? line : e.deltaMode === 2 ? page : 1;
 }
 
+// Вложенная область на границе отдаёт колесо предку.
+// Штатное колесо по-прежнему обрабатывает браузер.
+export function bindScroll(node, accept) {
+  return inputPort(node.ownerDocument)?.register(node, {
+    observe: true,
+    wheel(e) {
+      if (accept && !accept(e)) return true;
+      const line = e.deltaMode === 1 ? parseFloat(getComputedStyle(node).lineHeight) || 16 : 1;
+      const x = node.scrollLeft, y = node.scrollTop;
+      if (e.deltaY) node.scrollTop += e.deltaY * wheelUnit(e, line, node.clientHeight);
+      if (e.deltaX) node.scrollLeft += e.deltaX * wheelUnit(e, line, node.clientWidth);
+      return x !== node.scrollLeft || y !== node.scrollTop;
+    },
+  });
+}
+
 export function editableAt(target) {
   return target?.closest?.('textarea,[contenteditable="true"],[contenteditable="plaintext-only"]');
 }
@@ -124,6 +140,7 @@ export function bindAction(node, activate, enabled, ctrl, options = {}) {
     pointerleave(e) {
       previous?.delete(e.pointerId);
       hover.pointerleave(e);
+      options.leave?.(e);
     },
     key(e) {
       if (e.type !== 'keydown' || !allowed(e)) return false;

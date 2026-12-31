@@ -323,7 +323,7 @@ body { background: var(--app-bg); }
 .insp-count { padding: 0 var(--sp-2) var(--sp-1); color: var(--ink-dim); }
 .insp-list { flex: 1 1 auto; overflow: auto; min-height: 0; }
 .insp-row { padding: 1px var(--sp-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: default; }
-.insp-row:hover { color: var(--ink); }
+.insp-row:is(:hover, [data-pointer-hover]) { color: var(--ink); }
 .insp-row.is-sel { color: var(--ink); background: var(--app-bar-line); }
 .insp-row.is-ghost { color: var(--ink-dim); }
 .insp-feed { flex: 1 1 auto; overflow: auto; min-height: 0; padding: var(--sp-2) var(--sp-3); }
@@ -588,7 +588,7 @@ body { background: var(--app-bg); }
 .sform-sec__bar { display: flex; align-items: center; padding-inline-end: var(--sp-2); }
 .sform-sec__bar > .sform-sec__head { flex: 1; min-width: 0; }
 .sform-sec__bar .sform-sec__title { min-width: 0; overflow-wrap: anywhere; }
-.sform-sec__head:focus-visible { outline: 1px solid var(--ink-dim); }
+:is(.sform-sec__head, .sform-ent__toggle, .sform-ent__advanced > summary, .sform-field__reset, .sform-search__hit, .insp-body):is(:focus-visible, [data-pointer-focus]) { outline: 1px solid var(--ink-dim); }
 .sform-sec__chev { display: inline-block; width: 1em; color: var(--ink-dim); transform: rotate(90deg); }
 .sform-sec[data-collapsed] > :is(.sform-sec__head, .sform-sec__bar) .sform-sec__chev,
 .sform-ent[data-collapsed] > .sform-ent__head .sform-sec__chev { transform: none; }
@@ -606,7 +606,7 @@ body { background: var(--app-bg); }
 .sform-field[data-changed] .sform-field__dot { background: var(--own-tone-strong, var(--ink)); }
 .sform-field[data-absent] .sform-field__label { color: var(--ink-mut); font-style: italic; }
 .sform-field__reset { all: unset; cursor: pointer; color: var(--ink-dim); padding: 0 4px; border-radius: var(--radius-xs, 3px); }
-.sform-field__reset:hover { color: var(--ink); background: var(--bg-sunk); }
+.sform-field__reset:is(:hover, [data-pointer-hover]) { color: var(--ink); background: var(--bg-sunk); }
 .sform-field__reset[hidden] { display: none; }
 .sform-field__ctl { min-width: 0; display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
 .sform-field__ctl > .ctrl-textfield, .sform-field__ctl > .ctrl-select, .sform-field__ctl > .ctrl-textarea { flex: 1 1 160px; min-width: 0; }
@@ -671,7 +671,7 @@ body { background: var(--app-bg); }
 .sform-ent__head--switch .sform-ent__name { min-width: 0; overflow-wrap: anywhere; }
 .sform-ent__name { font-family: var(--font-mono); font-weight: 600; }
 .sform-ent__label { color: var(--ink-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sform-ent__tools { display: flex; flex-wrap: wrap; gap: 2px; flex: none; margin-left: auto; }
+.sform-ent__tools { max-width: 100%; display: flex; flex-wrap: wrap; gap: 2px; flex: none; margin-left: auto; }
 .sform-ent__body { padding: 0 var(--sp-2) var(--sp-1); }
 .sform-ent__summary { padding-bottom: var(--sp-1); overflow-wrap: anywhere; font-size: var(--sz-xs); }
 .sform-field--in-header { display: flex; align-items: center; gap: var(--sp-2); padding: 0; border: 0; }
@@ -692,7 +692,7 @@ body { background: var(--app-bg); }
 .sform-search__out { display: flex; flex-direction: column; max-height: 260px; overflow: auto; }
 .sform-search__out:empty { display: none; }
 .sform-search__hit { all: unset; cursor: pointer; padding: 4px var(--sp-2); border-radius: var(--radius-xs, 3px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sform-search__hit:hover, .sform-search__hit:focus-visible { background: var(--bg-sunk); }
+.sform-search__hit:is(:hover, [data-pointer-hover]), .sform-search__hit:focus-visible { background: var(--bg-sunk); }
 .sform-search__none { color: var(--ink-dim); padding: 4px var(--sp-2); }
 .sform-field--flash { animation: sform-flash 1.2s ease-out; }
 @keyframes sform-flash { from { background: color-mix(in oklab, var(--own-tone, var(--ink)) 28%, transparent); } to { background: transparent; } }
@@ -702,7 +702,7 @@ body { background: var(--app-bg); }
 .sform-pop__title { padding: 6px 8px 4px; font-size: var(--sz-xs); color: var(--ink-dim); text-transform: uppercase; letter-spacing: 0.04em; }
 .sform-pop__row { all: unset; box-sizing: border-box; display: block; width: 100%; padding: 6px 8px; border-radius: var(--radius-xs, 3px);
   cursor: pointer; font-size: var(--sz-sm); overflow-wrap: anywhere; }
-.sform-pop__row:hover, .sform-pop__row:focus-visible { background: var(--bg-sunk); }
+.sform-pop__row:is(:hover, [data-pointer-hover]), .sform-pop__row:focus-visible { background: var(--bg-sunk); }
 .sform-pop__row:disabled { cursor: default; color: var(--ink-dim); }
 .sform-field.sform-hl, .sform-ent.sform-hl { background: color-mix(in oklab, var(--ink) 9%, transparent); outline: 1px solid color-mix(in oklab, var(--ink) 30%, transparent); }
 
