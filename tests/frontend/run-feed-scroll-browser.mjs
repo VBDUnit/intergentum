@@ -192,6 +192,9 @@ try {
   }
   const structure = baseline ? null : await call('structureCases');
   const graph = baseline ? null : await call('graphCase');
+  if (!baseline) assert.deepEqual(await call('editorSelections'), {
+    selected: [['milk', 1, true], ['**', 1, true]], text: ['milk', '**milk**'],
+  });
   const waiting = await call('waitingBounds');
   const editor = baseline ? null : await call('editorClipboard');
   const plain = baseline ? null : await call('editorPlain');

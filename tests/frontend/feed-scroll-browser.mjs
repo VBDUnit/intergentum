@@ -420,6 +420,20 @@ globalThis.feedProbe = {
     } finally { narrow.remove(); }
     return checks;
   },
+  editorSelections() {
+    const rows = [EditorRow.lease(), EditorRow.lease()];
+    try {
+      for (const [i, row] of rows.entries()) {
+        row.mount(host, { msg: { id: 'editor-' + i, chunks: [{ type: 'text', text: '**milk**' }] }, rich: !i });
+      }
+      const selected = rows.map(({ composer: c }, i) => {
+        c.setSelection(0, i ? 2 : 4);
+        const selection = window.getSelection();
+        return [selection.toString(), selection.rangeCount, document.activeElement === c.body];
+      });
+      return { selected, text: rows.map(r => r.composer.body.textContent) };
+    } finally { for (const row of rows) EditorRow.release(row); }
+  },
   async editorClipboard() {
     const msg = { id: 'edited', chunks: [{type: 'text', text: '**bold** and *italic*'}] };
     const row = EditorRow.lease();

@@ -52,6 +52,34 @@ for (const count of [1, 15, 16, 17, 32, 100, 1000]) test('Независимая
   }
 });
 
+test('Прямое удержание и разделение контакта после отпускания', () => {
+  for (const [prio, expected] of [[[1, 0], [0, 100]], [[0, 1], [-20, 80]], [[1, 1], [-10, 90]]]) {
+    const b = boxes(2);
+    b.cx.set([0, 80]); b.tx.set(b.cx); b.role.fill(3); b.prio.set(prio);
+    BP.step(b, { drivenPairSplit: true, stuckPushesDriven: true });
+    assert.deepEqual([...b.cx], [0, 80]);
+    b.role.fill(1);
+    BP.step(b, { drivenPairSplit: true, stuckPushesDriven: true });
+    for (const k of [0, 1]) assert.ok(Math.abs(b.cx[k] - expected[k]) <= .001, String(b.cx));
+  }
+});
+
+test('Первая стабилизация комнаты с тремя пинами и одним текущим выбором', () => {
+  for (const [pin, choice, dx] of [[1, 0, 40], [1, 1, -40], [1001, -1, 0], [0, 0, 0]]) {
+    const u = universe({ stabAvg: 'median', pinPriorityWeight: 1000 });
+    const r = body(u, ROOM, -1, 0, 0, { w: 1200, h: 650 });
+    const a = body(u, GUI, r, 200, 200, { pin, fx: 240 });
+    const c = body(u, AGENT, r, 620, 200, { pin, fx: 580 });
+    body(u, AGENT, r, 400, 400, { pin: 1 });
+    const selected = [a, c][choice] ?? -1;
+    u.set_priority_body(selected);
+    scoped(u, 'targets', () => new G.Stabilizer(u).tick());
+    assert.equal(u.get_target_anchor_x(r), dx);
+    assert.equal(u.get_priority_body(), selected);
+    if (!pin) assert.equal(u.get_pin_effective_weight(a), 0);
+  }
+});
+
 function physical(u) {
   return G.PhysProbes.overlaps(u, { physical: true }).площадь;
 }
