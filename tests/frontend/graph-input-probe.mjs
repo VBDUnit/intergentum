@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 // node tests/frontend/graph-input-probe.mjs
-// Диагностика ограничений e9ba30ba. Старые ошибки не являются условиями успеха тестов.
-import { G, GUI, ROOM, body, boxes, BP, world } from './graph-fixture.mjs';
+// Стенд ввода. Прямые опыты Boxes переставляют слоты, в движке порядок задаёт Director.
+import { AGENT, G, GUI, ROOM, body, boxes, BP, world } from './graph-fixture.mjs';
 import { scene } from './graph-input-fixture.mjs';
 
 function run(trace) {
@@ -15,6 +15,51 @@ function run(trace) {
       scale: camera.scale, A: u.instant_get_node_place(a), B: u.instant_get_node_place(b) });
   }
   return { snapshots, actions };
+}
+
+function report({ director, fullTick }, ids = []) {
+  fullTick();
+  const trace = director.physicsProbe();
+  for (const room of trace.rooms) for (const q of room.bodies) {
+    if (ids.length) q.name = 'ABCDEF'[ids.indexOf(q.i)];
+    q.target = director._targetWorldBox(q.i, []);
+    q.fact = director._factWorldBox(q.i, []);
+  }
+  return trace;
+}
+
+function resizeTrace(both) {
+  const s = scene();
+  s.send('down', 1, 100, 200, 10);
+  if (both) s.send('down', 2, 300, 200, 20);
+  s.send('move', 1, 70, 200, 60);
+  if (both) s.send('move', 2, 530, 200, 70);
+  return report(s);
+}
+
+function roomTrace(nested) {
+  const s = scene({ config: { enableAnimations: false, frameL: 0, frameT: 0, frameR: 0, frameB: 0 } });
+  const { u, send } = s;
+  for (const [k, x] of [180, 680].entries()) {
+    const r = body(u, ROOM, nested ? s.r : -1, x, 430, { w: 240 });
+    const i = body(u, AGENT, r, 0, 0);
+    u.set_resize_attrs(i, true, 10, 10, 1500, 1000);
+    body(u, AGENT, r, 120, 0, { pin: 1 });
+    send('down', k, x, 399, 10);
+    send('move', k, x + 40, 399, 60);
+  }
+  return report(s);
+}
+
+function reuseTrace() {
+  const { u } = scene();
+  const i = u.alloc(), gen = u.gen[i];
+  u.instant_set_node_place(i, 100, 100, 100, 100);
+  u.free(i);
+  const next = u.alloc(), inherited = u.instant_get_node_place(next), visits = [];
+  u.instant_set_node_place(next, 140, 100, 100, 100);
+  u.instant_for_each((id, p) => visits.push({ id, gen: u.gen[id], x: p[0] }), []);
+  return { i, gen, next, inherited, visits };
 }
 
 function still(zoom) {
@@ -82,6 +127,25 @@ function cases(y) {
   return counts;
 }
 
+// Слева B зажата между A и C. Справа D толкает E, при chain возникает
+// дополнительный контакт E–F. Обе половины проходят один stable_tick.
+function gestureTrace(chain) {
+  const s = scene(), { u, r, a, b, send } = s;
+  u.set_pin_weight(a, 0); u.set_pin_weight(b, 0);
+  const starts = [65, 180, 295, 565, 685];
+  if (chain) starts.push(795);
+  const ids = starts.map(x => {
+    const i = body(u, AGENT, r, x, 400, { pin: 1 });
+    u.set_resize_attrs(i, true, 10, 10, 1500, 1000);
+    return i;
+  });
+  for (const [k, x] of [[3, 600], [2, 260], [0, 100]]) {
+    send('down', k, starts[k], 366, 10);
+    send('move', k, x, 366, 60);
+  }
+  return report(s, ids);
+}
+
 function latency() {
   const { send, tick } = scene(), ms = [];
   send('down', 21, 200, 137, 100);
@@ -101,5 +165,8 @@ console.log(JSON.stringify({
     ['move', 11, 80, 200, 150], ['move', 22, 340, 200, 162], ['move', 33, 960, 325, 190]]),
   pan: still(false), zoom: still(true), speed21: trail(),
   visits: reassign(), childFirst: nested(true), parentFirst: nested(false),
-  free: solve('DE', 0), jam: cases(0), escape: cases(10), moveAndTickMsP95: latency(),
+  rawSlots: { free: solve('DE', 0), jam: cases(0), escape: cases(10) },
+  gestures: { single: resizeTrace(false), edges: resizeTrace(true), jam: gestureTrace(false),
+    chain: gestureTrace(true), roots: roomTrace(false), nested: roomTrace(true), reuse: reuseTrace() },
+  moveAndTickMsP95: latency(),
 }, null, 2));

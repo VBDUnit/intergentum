@@ -278,144 +278,388 @@
     return sw;
   };
 
-  // ════════════════════ СЕССИЯ ФИЗИКИ (Р13–Р15, TZ §4.3) ════════════════════
-  // Буферы box-physics в МИРОВЫХ над телами СВОЕЙ комнаты ресайзнутой: она — роль 3 (толкает, её не
-  // толкают, сама не едет — её место задаёт курсор); запиненные члены комнаты в поле зрения — роль 0
-  // (пассивные, едут только реакцией); вложенная комната с пином в поддереве — одним ящиком роли 0.
-  // Незапиненных не заливаем — их переложит укладчик на up. Толкнутым → instant с новым центром (тот же
-  // канал, что у ресайзнутой); вложенной комнате-ящику — instant её телу (рамка производная, но якорь её
-  // тела — координата; дети едут с ней — Р16).
-  // Пополнение идемпотентно (Set), удаления нет (Р15).
-  Director.prototype._physOpen = function (S) {
-    const cap = 64;
-    S.P = { n: 0, idx: [], cx: new Float64Array(cap), cy: new Float64Array(cap), ex: new Float64Array(cap), ey: new Float64Array(cap),
-            role: new Int8Array(cap), tx: new Float64Array(cap), ty: new Float64Array(cap), stuck: new Int8Array(cap), slot: new Map() };
-    for (const b of S.held) this._physAdd(S, b.i, 3);
-    this._physFill(S);
-  };
-  Director.prototype._physGrow = function (P) {
-    const cap = P.cx.length * 2;
-    const g = (a, C) => { const b = new C(cap); b.set(a); return b; };
-    P.cx = g(P.cx, Float64Array); P.cy = g(P.cy, Float64Array); P.ex = g(P.ex, Float64Array); P.ey = g(P.ey, Float64Array);
-    P.tx = g(P.tx, Float64Array); P.ty = g(P.ty, Float64Array); P.role = g(P.role, Int8Array); P.stuck = g(P.stuck, Int8Array);
-    P._sx = null; P._grid = null;   // внутренние буферы движка пересоберутся
-  };
-  Director.prototype._physAdd = function (S, j, role) {
-    const P = S.P;
-    if (P.slot.has(j)) return false;
-    if (P.n >= P.cx.length) this._physGrow(P);
-    const k = P.n++;
-    P.idx[k] = j; P.slot.set(j, k); P.role[k] = role; P.stuck[k] = 0;
-    this._physSync(S, k);
-    S.participants.set(j, this.u.gen[j]);
-    this.u.set_relax_request(j, 0);                       // Р19
-    // ПРИБИТЬ ГВОЗДЯМИ СРАЗУ (найдено автором на Wacom, воспроизведено в лаборатории). Слот ребёнка — относительно
-    // родителя; ресайз двигает центр родителя → мировые цели всех потомков едут за ним. Пин держит тело только в
-    // кадре перекладки (фаза 2); между перекладками «стоит» умеет только instant. Замер: без этого запиненный
-    // ребёнок уезжал на +50 при росте родителя на 100 без единой перекладки. Поэтому каждый запиненный участник
-    // получает instant своей фактической коробкой в момент добавления, а не при первом касании. На up — сняться всем,
-    // перекладка, пины удержат на факте, напряжение — стравит Director потом. Незапиненные потомки едут (Р16).
-    if (role === 0 && P.role[k] !== 2) {
-      const b4 = this._b4;
-      const u = this.u;
-      if (u.cls[j] === Graph.Universe.CLS.ROOM) { this._factWorldBox(j, b4); u.instant_set_node_place(j, b4[0], b4[1], b4[2], b4[3]); }
-      else u.instant_set_node_place(j, P.cx[k], P.cy[k], P.ex[k] * 2, P.ey[k] * 2);
-      this.stats.instantЗаписей++;
+  // ════════════════════ ФИЗИКА ЗАХВАТОВ ════════════════════
+  // У комнаты один набор прямоугольников в мировых координатах. Индекс
+  // членов общий для всех комнат, собирается при смене состава дерева.
+  // Вложенная комната участвует в родителе своей рамкой ровно один раз.
+  Director.prototype._indexRooms = function () {
+    const u = this.u, index = new Map(), order = u.parentOrder();
+    for (let i = 0; i < u.count; i++) {
+      if (!(u.flags[i] & 1)) continue;
+      if (u.cls[i] === Graph.Universe.CLS.ROOM && !index.has(i))
+        index.set(i, { members: [], frame: [], pinned: false });
+      const r = u.roomIdx[i];
+      if (!index.has(r)) index.set(r, { members: [], frame: [], pinned: false });
+      index.get(r).members.push(i);   // порядок мира, независимо от порядка захватов
     }
+    for (let k = u._orderN - 1; k >= 0; k--) {
+      const i = order[k];
+      if (index.get(i)?.pinned || this.bodyFor(i) || (u.get_pin_weight(i) > 0 && !u.is_bead(i)))
+        index.get(u.roomIdx[i]).pinned = true;
+    }
+    this._roomIndex = index;
+    this._indexedHolds = [...this.bodies.values()];
+    this._treeVersion = u.orderVersion;
+  };
+
+  Director.prototype._physOpen = function (S, previous) {
+    const u = this.u, ids = new Map(), R = Graph.RoomPhysics;
+    for (const b of S.held) ids.set(b.i, b.gen);
+    const direct = ids.size;
+    for (const i of this._roomIndex.get(S.room).members) {
+      if (ids.has(i)) continue;
+      if (u.cls[i] === Graph.Universe.CLS.ROOM) {
+        if (!this._roomIndex.get(i)?.pinned) continue;
+      } else {
+        if (u.is_bead(i) || (u.flags[i] & Graph.Universe.F_FLOAT)) continue;
+        if (!(u.get_pin_weight(i) > 0) && !u.detached[i]) continue;
+        // При пане пополняем состав, уже удерживаемый сосед не отпускается.
+        if (previous?.participants.get(i) !== u.gen[i] && !this.screenSizeIfVisible(i)) continue;
+      }
+      ids.set(i, u.gen[i]);
+    }
+    S.participants = ids;
+    const P = S.P = R.level(S, ids.size);
+    P.slot ||= new Map();
+    P.slot.clear();
+    let k = 0;
+    for (const i of ids.keys()) {
+      P.idx[k] = i; P.slot.set(i, k);
+      P.role[k] = k < direct ? 3 : 0;
+      u.set_relax_request(i, 0);
+      k++;
+    }
+    P.opts.project = (w, blocked) => this._projectGroup(S, blocked);
+  };
+
+  // Указания мировые, локальные ленты хранят Float32. Готовим позу,
+  // которая переживёт обе записи. x0/y0 — исходное место тела, ref —
+  // центр проверяемого прямоугольника, slot — предложение для instant.
+  Director.prototype._physSync = function (S) {
+    const u = this.u, P = S.P, a = this._b4 || (this._b4 = []);
+    const driver = S.held.some(b => b.resize);
+    if (S.room >= 0) Graph.math.getWorldPos(u, S.room, a);
+    S.x = S.room < 0 ? 0 : a[0]; S.y = S.room < 0 ? 0 : a[1];
+    for (let k = 0; k < P.n; k++) {
+      const i = P.idx[k], b = this.bodyFor(i);
+      const q = b ? b.box : u.detached[i] ? this._targetWorldBox(i, a) : this._factWorldBox(i, a);
+      P.x0[k] = P.slotX[k] = Math.fround(q[0]); P.y0[k] = P.slotY[k] = Math.fround(q[1]);
+      P.tx[k] = Math.fround(q[2]); P.ty[k] = Math.fround(q[3]);
+      // Рамку без прямого внешнего захвата ведут изменения её содержимого.
+      const nested = this.rooms.has(i) && !driver;
+      P.role[k] = !(q[2] > 0 && q[3] > 0) ? 2 : b || nested ? 3 : 0;
+    }
+  };
+
+  function geometry(owner, n) {
+    if (!owner.view || owner.view.cap < n) {
+      const v = owner.view = { cap: Graph.Boxes.capacity(n) };
+      Graph.RoomPhysics.fields(v, Float64Array, 'cx cy ex ey');
+      v.role = new Uint8Array(v.cap);
+    }
+    owner.view.n = n;
+    return owner.view;
+  }
+
+  // При переносе рамки свободные члены наследуют её движение. Для
+  // удерживаемых известна мировая точка, вычитаем уже новое начало.
+  // Внутреннюю геометрию проверяем до того, как примем сдвиг снаружи.
+  Director.prototype._projectFrame = function (r, x, y, check, work, initial) {
+    const u = this.u, row = this._roomIndex.get(r), slots = this.rooms.get(r)?.P;
+    const BP = Graph.Boxes, M = Graph.math, a = this._s2;
+    if (!row) return null;
+    if (!BP.spend(work, 4 * row.members.length)) return null;
+    const v = geometry(row, row.members.length);
+    let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+    row.blocked = false;
+    for (let k = 0; k < v.n; k++) {
+      const i = row.members[k], j = slots?.slot.get(i);
+      if ((u.flags[i] & Graph.Universe.F_FLOAT) || u.is_bead(i)) { v.role[k] = 2; continue; }
+      v.role[k] = 0;
+      const fixed = j != null && slots.role[j] !== 2;
+      const box = fixed ? null : this.bodyFor(i)?.box;
+      let lx = u.get_fact_pos_x(i), ly = u.get_fact_pos_y(i);
+      if (fixed || box) {
+        M.worldFactToLocal(u, i, fixed ? slots.slotX[j] : Math.fround(box[0]),
+          fixed ? slots.slotY[j] : Math.fround(box[1]), a, x, y);
+        lx = Math.fround(a[0]); ly = Math.fround(a[1]);
+      }
+      let w, h;
+      if (u.cls[i] === Graph.Universe.CLS.ROOM) {
+        const f = this._projectFrame(i, x + lx, y + ly, check, work, initial);
+        if (!f) return null;
+        row.blocked ||= f.blocked;
+        lx += f.frame[0] + f.frame[2] / 2; ly += f.frame[1] + f.frame[3] / 2;
+        w = f.frame[2]; h = f.frame[3];
+      } else {
+        if (fixed || box) {
+          M.worldToLocalSize(u, i, fixed ? slots.tx[j] : Math.fround(box[2]),
+            fixed ? slots.ty[j] : Math.fround(box[3]), a);
+          M.localToWorldSize(u, i, Math.fround(a[0]), Math.fround(a[1]), a);
+        } else M.localToWorldSize(u, i, u.get_fact_size_w(i), u.get_fact_size_h(i), a);
+        w = a[0]; h = a[1];
+      }
+      v.cx[k] = lx; v.cy[k] = ly; v.ex[k] = w / 2; v.ey[k] = h / 2;
+      if (!(w > 0 && h > 0)) v.role[k] = 2;
+      left = Math.min(left, lx - w / 2); top = Math.min(top, ly - h / 2);
+      right = Math.max(right, lx + w / 2); bottom = Math.max(bottom, ly + h / 2);
+    }
+    // В исходном положении запоминаем прямоугольники, а не только
+    // общую площадь. Компенсация не должна создать новую пару внутри.
+    if (initial) row.bounds = [x + left, x + right, y + top, y + bottom];
+    const ref = geometry(row.reference ||= {}, v.n);
+    if (!check) {
+      Graph.RoomPhysics.copy(v, v.cx, v.cy, ref.cx, ref.cy);
+      Graph.RoomPhysics.copy(v, v.ex, v.ey, ref.ex, ref.ey);
+    } else {
+      const s = BP.inspect(v, work, true);
+      if (!s.complete) { work.frameStop = s.stop; return null; }
+      if (s.overlapping) {
+        if (!BP.spend(work, v.n + s.overlapping)) return null;
+        let active = 0;
+        for (let i = 0; i < v.n; i++) active += v._contact[i];
+        if (active > work.activeCap) { work.frameStop = 'cap'; return null; }
+      }
+      for (let p = 0; p < s.overlapping * 2; p += 2) {
+        const i = v._pairs[p], j = v._pairs[p + 1];
+        if (BP.overlapArea(v, i, j) > Math.max(BP.TOL, BP.overlapArea(ref, i, j))) row.blocked = true;
+      }
+    }
+    this.d.projectFactFrame(r, this._frameDt, left !== Infinity, Math.fround(left), Math.fround(top),
+      Math.fround(right), Math.fround(bottom), row.frame);
+    return row;
+  };
+
+  Director.prototype._projectGroup = function (S, blocked, initial = false) {
+    const P = S.P, u = this.u, M = Graph.math, work = this._boxBudget;
+    if (!Graph.Boxes.spend(work, 3 * P.n)) return null;
+    const v = blocked ? geometry(S, P.n) : P, a = this._s2;
+    for (let k = 0; k < P.n; k++) {
+      const i = P.idx[k];
+      v.role[k] = P.role[k];
+      if (P.role[k] === 2) continue;
+      if (blocked) {
+        P.slotX[k] = Math.fround(P.x0[k] + (P.cx[k] - P.refX[k]));
+        P.slotY[k] = Math.fround(P.y0[k] + (P.cy[k] - P.refY[k]));
+      }
+      M.worldFactToLocal(u, i, P.slotX[k], P.slotY[k], a, S.x, S.y);
+      let x = S.x + Math.fround(a[0]), y = S.y + Math.fround(a[1]);
+      if (u.cls[i] === Graph.Universe.CLS.ROOM) {
+        const moved = blocked && (P.slotX[k] !== P.x0[k] || P.slotY[k] !== P.y0[k]);
+        const f = this._projectFrame(i, x, y, moved, work, initial);
+        if (!f) return null;
+        if (moved && f.blocked) blocked[k] = 1;
+        v.ex[k] = f.frame[2] / 2; v.ey[k] = f.frame[3] / 2;
+        x += f.frame[0] + v.ex[k]; y += f.frame[1] + v.ey[k];
+      } else {
+        M.worldToLocalSize(u, i, P.tx[k], P.ty[k], a);
+        M.localToWorldSize(u, i, Math.fround(a[0]), Math.fround(a[1]), a);
+        v.ex[k] = a[0] / 2; v.ey[k] = a[1] / 2;
+      }
+      v.cx[k] = x; v.cy[k] = y;
+      if (blocked && S.guard) {
+        const [l, r, t, b] = this._roomIndex.get(S.room).bounds;
+        if (((S.guard & 1) && x - v.ex[k] < l) || ((S.guard & 2) && x + v.ex[k] > r) ||
+            ((S.guard & 4) && y - v.ey[k] < t) || ((S.guard & 8) && y + v.ey[k] > b)) blocked[k] = 1;
+      }
+      if (!blocked) { P.refX[k] = x; P.refY[k] = y; }
+    }
+    return v;
+  };
+
+  function restoreGroup(S, reason) {
+    const P = S.P;
+    Graph.RoomPhysics.copy(P, P.x0, P.y0, P.slotX, P.slotY);
+    S.moved = false;
+    S.result = { complete: false, stop: reason, moved: 0 };
+    for (const child of S.children) restoreGroup(child, reason);
+  }
+
+  // Наружная стенка ограничивает только выросшую грань рамки. Передаём
+  // ограничение вниз, где Boxes отзовёт связанные с ней сдвиги. Остальные
+  // пары в той же комнате могут разойтись. Каждая грань добавляется один раз.
+  Director.prototype._guardFrame = function (S, mask) {
+    if (!S.moved || !(mask & ~S.guard)) return false;
+    S.guard |= mask;
+    for (const child of S.children) this._guardFrame(child, mask);
+    this._physStep(S);
     return true;
   };
-  // координаты тела k из мира (факт) — при добавлении; дальше сессия ведёт свои центры сама
-  Director.prototype._physSync = function (S, k) {
-    const P = S.P, j = P.idx[k], u = this.u, b4 = this._b4 || (this._b4 = [0, 0, 0, 0]);
-    if (u.cls[j] === Graph.Universe.CLS.ROOM) {
-      // комната: центр — мировая позиция её тела (как в фазе 2), размер — коробка рамки (уже мировая)
-      this._factWorldBox(j, b4);
-      P.cx[k] = b4[0]; P.cy[k] = b4[1]; P.ex[k] = u.get_target_box_w(j) / 2; P.ey[k] = u.get_target_box_h(j) / 2;
-      P.tx[k] = 0; P.ty[k] = 0;
-    } else {
-      // ОТОРВАННАЯ (замер хуком в сцене автора 15.10.2026): её место — ЦЕЛЬ, не факт. По факту
-      // «прибить гвоздями» в _physAdd ставил ей цель = факт: факт ещё догонял цель — оторванная сдвигалась при начале
-      // переноса ЛЮБОЙ ноды комнаты, и СОХРАНИТЬ записывал это как новое место. Остальным — как было (факт).
-      if (u.detached && u.detached[j]) this._targetWorldBox(j, b4); else this._factWorldBox(j, b4);
-      P.cx[k] = b4[0]; P.cy[k] = b4[1]; P.ex[k] = b4[2] / 2; P.ey[k] = b4[3] / 2;
-      P.tx[k] = 0; P.ty[k] = 0;
+
+  Director.prototype._checkFrames = function (S, result) {
+    if (!S.children.length || !result.overlapping) return false;
+    const v = S.view, base = S.before.view, BP = Graph.Boxes;
+    if (!BP.spend(this._boxBudget, result.overlapping)) {
+      restoreGroup(S, 'budget');
+      return false;
     }
-    if (!(P.ex[k] > 0 && P.ey[k] > 0)) P.role[k] = 2;
-  };
-  // заливка соседей: члены комнаты R (прямые), запиненные и видимые; вложенные комнаты — если в них есть пин
-  Director.prototype._physFill = function (S) {
-    const u = this.u, R = S.room, N = u.count, CLSR = Graph.Universe.CLS.ROOM;
-    let added = 0;
-    for (let j = 0; j < N; j++) {
-      if (S.P.slot.has(j) || !(u.flags[j] & 1) || u.roomIdx[j] !== R) continue;
-      if (u.cls[j] === CLSR) {
-        if (!this._subtreeHasPin(j)) continue;
-      } else {
-        // оторванная — сосед сессии как запиненная: её толкает перенос чужой ноды
-        if (u.is_bead(j)) continue;   // П-4: узелок без коллайдера — не ящик сессии, даже запиненный
-        if (!(u.get_pin_weight(j) > 0) && !(u.detached && u.detached[j])) continue;
-        if (!this.screenSizeIfVisible(j)) continue;
+    let retry = false;
+    for (let p = 0; p < result.overlapping * 2; p += 2) {
+      const i = v._pairs[p], j = v._pairs[p + 1];
+      if (BP.overlapArea(v, i, j) <= Math.max(BP.TOL, BP.overlapArea(base, i, j))) continue;
+      for (const k of [i, j]) {
+        const child = this.rooms.get(S.P.idx[k]);
+        if (!child?.moved) continue;
+        const other = k === i ? j : i;
+        const left = v.cx[k] > v.cx[other], top = v.cy[k] > v.cy[other];
+        const dx = (v.cx[k] - base.cx[k]) * (left ? -1 : 1) + v.ex[k] - base.ex[k];
+        const dy = (v.cy[k] - base.cy[k]) * (top ? -1 : 1) + v.ey[k] - base.ey[k];
+        const mask = (dx > 0 ? left ? 1 : 2 : 0) | (dy > 0 ? top ? 4 : 8 : 0);
+        if (this._guardFrame(child, mask)) retry = true;
       }
-      if (this._physAdd(S, j, 0)) added++;
     }
-    return added;
+    return retry;
   };
-  Director.prototype._subtreeHasPin = function (room) {
-    const u = this.u, N = u.count;
-    for (let j = 0; j < N; j++) {
-      if (!(u.flags[j] & 1) || !(u.get_pin_weight(j) > 0) || u.is_bead(j)) continue;   // П-4: пин узелка комнату не держит
-      let cur = u.roomIdx[j], g = 0;
-      while (cur >= 0 && g++ < 32) { if (cur === room) return true; cur = u.roomIdx[cur]; }
-    }
-    return false;
-  };
-  // В одной комнате все управляемые коробки уже известны до первого контакта.
+
   Director.prototype._physStep = function (S) {
-    const CFG = this.cfg;
-    const P = S.P, BP = Graph.Boxes;
-    for (const b of S.held) {
-      const k = P.slot.get(b.i), [x, y, w, h] = b.box;
-      P.cx[k] = x; P.cy[k] = y; P.ex[k] = w / 2; P.ey[k] = h / 2;
+    const P = S.P, BP = Graph.Boxes, work = this._boxBudget;
+    if (P.n < 2) {
+      S.result = { complete: true, stop: 'clear', moved: 0, overlapping: 0, depth: 0, area: 0 };
+      S.moved = S.children.some(c => c.moved);
+      return;
     }
-    if (!BP || P.n < 2) return 0;
-    P.stuck.fill(0, 0, P.n);
-    const snapX = P._snapX && P._snapX.length >= P.n ? P._snapX : (P._snapX = new Float64Array(P.cx.length));
-    const snapY = P._snapY && P._snapY.length >= P.n ? P._snapY : (P._snapY = new Float64Array(P.cx.length));
+    Graph.RoomPhysics.configure(P, this.cfg, work, true);
+    // Четверть доступного остатка защищена для проекции и проверки смеси.
+    P.opts.checkFloor = work.floor;
+    do {
+      if (!work.outer) return restoreGroup(S, 'limit');
+      Graph.RoomPhysics.copy(P, P.x0, P.y0, P.slotX, P.slotY);
+      if (!this._projectGroup(S, null)) return restoreGroup(S, 'budget');
+      work.outer--;
+      this.stats.физИтераций++;
+      work.floor += (work.left - work.floor) >>> 2;
+      try { S.result = BP.step(P, P.opts); }
+      finally { work.floor = P.opts.checkFloor; }
+      if (!S.result.complete) return restoreGroup(S, work.frameStop || S.result.stop);
+    } while (this._checkFrames(S, S.result));
+    if (S.guard && S.result.reverted) S.result.stop = 'frame';
+    S.moved = S.result.moved > 0 || S.children.some(c => c.moved);
+  };
+
+  // Пассивный запиненный сосед получает ручное место даже без толчка:
+  // иначе при росте родителя его мировой центр уедет вместе со слотом.
+  Director.prototype._publishNeighbors = function (S) {
+    const P = S.P, u = this.u, prev = this._b4;
     for (let k = 0; k < P.n; k++) {
-      const j = P.idx[k];
-      if (!(this.u.flags[j] & 1) || S.participants.get(j) !== this.u.gen[j]) P.role[k] = 2;
-      snapX[k] = P.cx[k]; snapY[k] = P.cy[k];
+      const i = P.idx[k];
+      if (P.role[k] === 2 || this.bodyFor(i) || u.gen[i] !== S.participants.get(i) || !(u.flags[i] & 1)) continue;
+      const x = P.slotX[k], y = P.slotY[k], w = P.tx[k], h = P.ty[k];
+      if (u.instant_get_node_place(i, prev) && prev[0] === x && prev[1] === y && prev[2] === w && prev[3] === h) continue;
+      if (!u.instant_set_node_place(i, x, y, w, h)) continue;
+      this.stats.instantЗаписей++;
+      if (x !== P.x0[k] || y !== P.y0[k]) this.stats.толчков++;
     }
-    const opts = P._gestureOpts || (P._gestureOpts = {});
-    opts.budget = BP.begin(P, CFG);
-    opts.drivenPairSplit = CFG.boxDrivenPairSplit !== false;
-    opts.stuckPushesDriven = CFG.boxStuckPushesDriven !== false;
-    const outer = BP.limit(CFG.gesturePhysOuter, 32);
-    let it = 0;
-    while (it < outer) {
-      it++;
-      const r = BP.step(P, opts);
-      if (!r.complete || !r.moved || !r.overlapping) break;
+  };
+
+  // Публикация сдвига требует проверки всей цепочки до корня. До спуска
+  // оставляем по шагу для каждого уровня с соседями. Сначала проверяем
+  // детей, затем родителя. Отдельный бюджет ни на одном уровне не заводим.
+  Director.prototype._physBranch = function (S) {
+    const work = this._boxBudget, reserve = S.P.n > 1 && S.children.length > 0;
+    if (reserve) {
+      if (!work.outer) { restoreGroup(S, 'limit'); return false; }
+      const before = geometry(S.before, S.P.n);
+      if (!this._projectGroup(S, null, true)) { restoreGroup(S, 'budget'); return false; }
+      Graph.RoomPhysics.copy(S.P, S.P.cx, S.P.cy, before.cx, before.cy);
+      Graph.RoomPhysics.copy(S.P, S.P.ex, S.P.ey, before.ex, before.ey);
+      work.outer--;
     }
-    // Удерживаемые тела уже опубликованы. Из физики берём только сдвиги соседей.
-    let moved = 0;
-    const u = this.u, CLSR = Graph.Universe.CLS.ROOM;
-    for (let k = 0; k < P.n; k++) {
-      if (P.role[k] !== 0) continue;
-      const dx = P.cx[k] - snapX[k], dy = P.cy[k] - snapY[k];
-      if (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6) continue;
-      const j = P.idx[k];
-      if (u.cls[j] === CLSR) {
-        // тело комнаты: мировой центр его логической коробки = центр рамки + запомненный сдвиг; размер — текущий
-        const b4 = this._b4; this._factWorldBox(j, b4);
-        u.instant_set_node_place(j, P.cx[k] + P.tx[k], P.cy[k] + P.ty[k], b4[2], b4[3]);
-      } else {
-        u.instant_set_node_place(j, P.cx[k], P.cy[k], P.ex[k] * 2, P.ey[k] * 2);
+    const done = !S.children.length || this._physBranches(S, S.children);
+    if (reserve) work.outer++;
+    work.frameStop = '';
+    this._physStep(S);
+    return done && S.result.stop !== 'limit' && S.result.stop !== 'budget';
+  };
+
+  // При следующем изменении входа первой идёт отложенная ветвь. Если
+  // даже ей одной лимита мало, дадим ход соседней. Индекс может ожить
+  // в другом поколении, тогда очередность снова определяется миром.
+  Director.prototype._physBranches = function (owner, list) {
+    const cursor = owner._deferred;
+    const start = cursor ? Math.max(0, list.findIndex(s => s.room === cursor.room && s.gen === cursor.gen)) : 0;
+    owner._deferred = null;
+    for (let k = 0; k < list.length; k++) {
+      const S = list[(start + k) % list.length];
+      if (!this._physBranch(S) && !owner._deferred) {
+        const next = k === 0 ? list[(start + 1) % list.length] : S;
+        owner._deferred = { room: next.room, gen: next.gen };
       }
-      this.stats.instantЗаписей++; moved++;
     }
-    this.stats.толчков += moved; this.stats.физИтераций += it;
-    return moved;
+    return !owner._deferred;
+  };
+
+  Director.prototype._physics = function (groups, cameraChanged, dt) {
+    const previous = this.rooms, u = this.u, wanted = new Set();
+    for (const [r, held] of groups) {
+      if (!held.some(b => b.resize)) continue;
+      for (let p = r; !wanted.has(p); p = u.roomIdx[p]) {
+        wanted.add(p);
+        if (p < 0 || u.roomIdx[p] < 0) break;
+      }
+    }
+    if (!wanted.size) {
+      this.rooms = new Map(); this._roomIndex = this._indexedHolds = this._deferred = null;
+      return;
+    }
+    u.parentOrder();
+    // Удержание содержимого внутри ещё не затронутой комнаты тоже может
+    // сделать её рамку участником расчёта родителя. Пан меняет только отсев.
+    const reindex = !this._roomIndex || this._treeVersion !== u.orderVersion ||
+      this.bodies.size !== this._indexedHolds.length || this._indexedHolds.some(b => b !== this.bodyFor(b.i));
+    let rebuild = reindex || cameraChanged || previous.size !== wanted.size;
+    for (const r of wanted) {
+      const old = previous.get(r), held = groups.get(r) || [];
+      if (!old || old.held.length !== held.length || held.some((b, k) => b !== old.held[k])) rebuild = true;
+    }
+    if (reindex) this._indexRooms();
+    const rooms = this.rooms = new Map(), changed = new Set();
+    for (const room of wanted) {
+      const old = previous.get(room), held = groups.get(room) || [];
+      const S = rebuild ? { room, gen: u.gen[room], held, children: [],
+        level: old?.level, view: old?.view, before: old?.before || {},
+        _deferred: old?.gen === u.gen[room] ? old?._deferred : null } : old;
+      if (rebuild) {
+        this._physOpen(S, old);
+        S.root = room;
+        for (let k = 0; S.root >= 0 && u.roomIdx[S.root] >= 0 && k < u.count; k++) S.root = u.roomIdx[S.root];
+      }
+      rooms.set(room, S);
+      if (rebuild || held.some(b => b.changed)) changed.add(S.root);
+    }
+    if (!changed.size) return;
+    const roots = [], ordered = [...rooms.values()].filter(s => changed.has(s.root))
+      .sort((a, b) => a.room - b.room);
+    const work = Graph.Boxes.begin(this, this.cfg);
+    work.outer = Graph.Boxes.limit(this.cfg.gesturePhysOuter, 32);
+    this._frameDt = Math.min(dt || this.cfg.dt, this.cfg.dtCap);
+    for (const S of ordered) {
+      if (S.room === S.root) roots.push(S);
+      else if (rebuild) rooms.get(u.roomIdx[S.room]).children.push(S);
+      this._physSync(S);
+      S.moved = false; S.guard = 0;
+    }
+    this._physBranches(this, roots);
+    for (const S of ordered) this._publishNeighbors(S);
+  };
+
+  // Снимок для стенда по запросу, без копирования лент на каждом кадре.
+  Director.prototype.physicsProbe = function () {
+    const work = this._boxBudget;
+    const rect = (v, k) => [v.cx[k], v.cy[k], v.ex[k] * 2, v.ey[k] * 2];
+    return { budget: work && { total: work.total, left: work.left, cuts: work.cuts, scans: work.scans },
+      rooms: [...this.rooms.values()].map(({ room, gen, participants, P, before, view, children, result }) => ({
+        room, gen, ...result,
+        bodies: Array.from({ length: P.n }, (_, k) => ({
+          i: P.idx[k], gen: participants.get(P.idx[k]), role: P.role[k],
+          input: [P.x0[k], P.y0[k], P.tx[k], P.ty[k]],
+          collider: result.independent && P.role[k] !== 2 ?
+            (children.length ? rect(before.view, k) : [P.refX[k], P.refY[k], 2 * P.ex[k], 2 * P.ey[k]]) : null,
+          group: result.independent && P.role[k] === 0 ? P.idx[Graph.Boxes.movementGroup(P, k)] : null,
+          reverted: !!result.independent && P._touch[k] === 2,
+          checked: result.independent && P.role[k] !== 2 ? rect(view, k) : null,
+          output: [P.slotX[k], P.slotY[k]],
+        })),
+      })) };
   };
 
   Director.prototype.cameraChanged = function () {
@@ -486,6 +730,7 @@
   Director.prototype._finish = function () {
     const bodies = this.bodies, rooms = this.rooms;
     this.grabs.clear();
+    this._roomIndex = this._indexedHolds = this._deferred = null;
     this.bodies = new Map();
     this.rooms = new Map();
     for (const b of bodies.values()) {
@@ -497,7 +742,7 @@
     }
   };
 
-  Director.prototype._applyGrabs = function () {
+  Director.prototype._applyGrabs = function (dt) {
     const cam = this.camera, m = this._cam, u = this.u;
     const cameraChanged = this._cameraDirty || m.x !== cam.x || m.y !== cam.y || m.scale !== cam.scale;
     this._cameraDirty = false;
@@ -521,18 +766,7 @@
       b.published = b.kind === 'ending' && b.box.every((v, k) => v === b.last[k]);
     }
     const previous = this.rooms;
-    this.rooms = new Map();
-    for (const [room, held] of groups) {
-      if (!held.some(b => b.resize)) continue;
-      let group = previous.get(room);
-      const rebuild = !group || group.held.length !== held.length || held.some((b, k) => group.held[k] !== b);
-      if (rebuild) {
-        group = { room, held, participants: new Map() };
-        this._physOpen(group);
-      } else if (cameraChanged) this._physFill(group);
-      this.rooms.set(room, group);
-      if (rebuild || cameraChanged || held.some(b => b.changed)) this._physStep(group);
-    }
+    this._physics(groups, cameraChanged, dt);
     for (const [r, group] of previous) {
       if (this.rooms.get(r) === group) continue;
       for (const [i, gen] of group.participants) this._release(i, gen);
@@ -572,7 +806,7 @@
   Director.prototype.tick = function (dt) {
     const CFG = this.cfg;
     if (this.grabs.size || this.bodies.size || this.rooms.size) {
-      this._applyGrabs();
+      this._applyGrabs(dt);
       this._rememberCamera();
       return;
     }

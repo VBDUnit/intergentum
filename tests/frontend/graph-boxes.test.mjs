@@ -73,6 +73,38 @@ test('Сетка равносильна полному перебору при �
   assert.equal(w._grid.pool, pool);
 });
 
+test('После отката каждая остаточная пара стоит на входных местах', () => {
+  let seed = 83951, aborts = 0, partial = 0;
+  const rand = () => (seed = Math.imul(1664525, seed) + 1013904223 >>> 0) / 4294967296;
+  const w = boxes(22);
+  for (let pass = 0; pass < 256; pass++) {
+    w.n = 3 + Math.floor(20 * rand());
+    for (let i = 0; i < w.n; i++) {
+      w.cx[i] = Math.floor(rand() * 500); w.cy[i] = Math.floor(rand() * 350);
+      w.ex[i] = 10 + Math.floor(rand() * 81); w.ey[i] = 10 + Math.floor(rand() * 81);
+      w.role[i] = !i || rand() < .3 ? 3 : 0;
+    }
+    const x = w.cx.slice(), y = w.cy.slice();
+    const r = BP.step(w, {
+      innerMax: Math.floor(rand() * 12), boxPairLimit: pass % 50 ? 512 : 2,
+      boxWorkLimit: pass % 5 ? 100000 : Math.floor(rand() * 2400), boxActiveCap: pass % 7 ? 128 : 7
+    });
+    const final = verify(w);
+    if (!r.complete) aborts++;
+    else {
+      assert.equal(r.overlapping, final.overlapping);
+      assert.equal(r.area, final.area);
+      if (r.moved && r.reverted) partial++;
+    }
+    for (let i = 0; i < w.n; i++) {
+      if (r.complete && !w.role[i] && !w._contact[i]) continue;
+      assert.equal(w.cx[i], x[i]);
+      assert.equal(w.cy[i], y[i]);
+    }
+  }
+  assert.ok(aborts && partial);
+});
+
 test('Первичные контакты сохраняются отдельно от конечных, свободный шаг строит две сетки', () => {
   const w = boxes(16), inputContacts = new Uint8Array(w.n);
   w.role.fill(1);

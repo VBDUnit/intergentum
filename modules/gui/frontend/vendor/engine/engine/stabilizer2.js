@@ -8,7 +8,7 @@
   const M = Graph.math, BP = Graph.Boxes, U = Graph.Universe, ROOM = U.CLS.ROOM;
   const point = [0, 0], size = [0, 0], frame = [0, 0, 0, 0];
 
-  // Общая часть двух потребителей Boxes. Поле на ленту, рост только по ёмкости.
+  // Общая часть потребителей Boxes. Поле на ленту, рост только по ёмкости.
   function fields(t, Type, names) {
     for (const name of names.split(' ')) t[name] = new Type(t.cap);
   }
@@ -31,11 +31,13 @@
     };
     return t;
   }
-  function configure(t, cfg, budget) {
+  function configure(t, cfg, budget, independent = false) {
     const o = t.opts;
     o.drivenPairSplit = cfg.boxDrivenPairSplit !== false;
     o.stuckPushesDriven = cfg.boxStuckPushesDriven !== false;
     o.budget = budget;
+    // Автоматические фазы оценивают цель, пины и всю ветвь у себя.
+    o.independent = independent;
     o.emergency = o.axis = o.settleOnSplit = false;
     t.stuck.fill(0, 0, t.n);
   }

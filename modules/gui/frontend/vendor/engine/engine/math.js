@@ -312,9 +312,9 @@
   function unwalkFromWorld(u, i, kind, wx, wy, out2, parentX, parentY) {
     const up = (kind === KIND.FACT) ? u.roomIdx[i] : u.parentIdx[i];
     if (up < 0 || !(u.flags[up] & 1)) { out2[0] = wx; out2[1] = wy; return out2; }
-    // Для ещё не принятой цели вызывающий уже спроецировал её родителя.
+    // Для пробы позиции вызывающий уже спроецировал родителя цели или комнату факта.
     // Дерево и ленты вселенной при пробе остаются неизменными.
-    if (kind === KIND.TARGET && parentX !== undefined) {
+    if ((kind === KIND.TARGET || kind === KIND.FACT) && parentX !== undefined) {
       out2[0] = wx - parentX; out2[1] = wy - parentY; return out2;
     }
     const t = u._unwalkScratch || (u._unwalkScratch = [0, 0]);
@@ -330,8 +330,8 @@
     walkChainToWorld(u, r, KIND.FACT, out2);
     out2[0] += lx; out2[1] += ly; return out2;
   }
-  function worldFactToLocal(u, i, wx, wy, out2) {
-    return unwalkFromWorld(u, i, KIND.FACT, wx, wy, out2);
+  function worldFactToLocal(u, i, wx, wy, out2, roomX, roomY) {
+    return unwalkFromWorld(u, i, KIND.FACT, wx, wy, out2, roomX, roomY);
   }
   function localTargetToWorld(u, i, out2, parentX, parentY) {
     // При обходе от родителя к детям его мировая цель уже получена

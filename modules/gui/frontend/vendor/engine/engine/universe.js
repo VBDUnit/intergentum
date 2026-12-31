@@ -171,10 +171,13 @@
     // Дефект был пойман на вложенной комнате (тело 13, родитель 20): факт 179 при цели 159, разрыв 20 px,
     // и стабилизатор этот уже уехавший факт УЗАКОНИВАЛ — отсюда дрейф пина при нулевой невязке прибора.
     this._order = new Int32Array(cap);
+    this._orderRank = new Int32Array(cap);
+    this._byParent = (a, b) => this._orderRank[a] - this._orderRank[b];
     this._orderSeen = new Uint8Array(cap);
     this._orderStack = new Int32Array(cap);
     this._orderN = 0;
     this._orderDirty = 1;
+    this.orderVersion = 0;
 
     // ОСТАТКИ ВЫПИЛЕННОЙ ФИЗИКИ УДАЛЕНЫ: силы (forceX/forceY),
     // подвижность (mobility — множитель фовеального трения), позиционная развязка MTV (sepX/sepY),
@@ -253,6 +256,11 @@
     // ФЛАГ ОТДЕЛЬНОЙ ЛЕНТОЙ, а не «ноль = выключено»: координаты бывают отрицательными
     // и законно нулевыми (корневые комнаты штатно уходят в отрицательный Top).
     this.instant_node_mode = new Uint8Array(cap);
+    // Указание можно снять и вернуть между двумя обходами. Место в списке
+    // остаётся за индексом до уплотнения, само указание живёт до сброса.
+    this._instantListed = new Uint8Array(cap);
+    this._instantGen = new Int32Array(cap);
+    this._instantDirty = false;
     this.instantList = [];                  // кого исполнять (как relaxList) — шаги instant не сканируют мир
     this.instant_world_node_x = new Float32Array(cap);
     this.instant_world_node_y = new Float32Array(cap);
@@ -338,6 +346,7 @@
   };
   Universe.prototype.free = function (i) {
     if (this.inFree[i]) return;   // П-3: двойной free запрещён
+    if (this.instant_node_mode[i]) this.instant_reset_node_place(i);
     this._orderDirty = 1;
     // M6·NaN: обнулить цепи (не оставлять мусорные ссылки), чтобы чужие обходы видели -1, а не бывшего соседа.
     this.parentIdx[i] = -1; this.roomIdx[i] = -1;
@@ -689,7 +698,12 @@
     this.instant_world_node_y[i] = Y;
     this.instant_world_node_width[i] = W;
     this.instant_world_node_height[i] = H;
-    if (!this.instant_node_mode[i]) this.instantList.push(i);   // кого исполнять — не сканировать мир (как relaxList)
+    if (!this._instantListed[i]) {
+      this._instantListed[i] = 1;
+      this.instantList.push(i);
+      this._instantDirty = true;
+    }
+    this._instantGen[i] = this.gen[i];
     this.instant_node_mode[i] = 1;
     return true;
   };
@@ -702,14 +716,32 @@
     this.instant_world_node_width[i] = 0; this.instant_world_node_height[i] = 0;
   };
 
+  Universe.prototype.instant_clear = function () {
+    for (const i of this.instantList) {
+      this.instant_reset_node_place(i);
+      this._instantListed[i] = 0;
+    }
+    this.instantList.length = 0;
+  };
+
   // Обойти тела под instant (живые, режим вкл): fn(i, out4). По списку, не по миру — на 10k тел два полных
   // скана в кадр (цели + факт) стоили 0.23 мс (замер стенда Д-12). Выключенные и мёртвые уплотняются на ходу.
   Universe.prototype.instant_for_each = function (fn, out4) {
     const L = this.instantList;
+    // Цель зависит от всей цепочки родителей, факт — от охватывающих
+    // комнат. И те, и другие уже предшествуют ребёнку в parentOrder.
+    if (L.length > 1 && (this._orderDirty || this._instantDirty)) {
+      this.parentOrder();
+      L.sort(this._byParent);
+      this._instantDirty = false;
+    }
     let w = 0;
     for (let k = 0; k < L.length; k++) {
       const i = L[k];
-      if (!this.instant_node_mode[i] || !(this.flags[i] & 1)) { if (!this.instant_node_mode[i]) continue; this.instant_node_mode[i] = 0; continue; }
+      if (!this.instant_node_mode[i] || this._instantGen[i] !== this.gen[i] || !(this.flags[i] & 1)) {
+        this._instantListed[i] = this.instant_node_mode[i] = 0;
+        continue;
+      }
       L[w++] = i;
       this.instant_get_node_place(i, out4);
       fn(i, out4);
@@ -720,7 +752,7 @@
   // Прочитать. Выключено → null. Включено → числа кладутся в out4 (без аллокаций в горячем
   // пути) и возвращается out4; без out4 создаётся объект (удобно для ручных замеров).
   Universe.prototype.instant_get_node_place = function (i, out4) {
-    if (!this.instant_node_mode[i]) return null;
+    if (!this.instant_node_mode[i] || this._instantGen[i] !== this.gen[i]) return null;
     if (out4) {
       out4[0] = this.instant_world_node_x[i];
       out4[1] = this.instant_world_node_y[i];
@@ -1070,6 +1102,7 @@
     this.settle = I(this.settle);
     // INSTANT-СЛОЙ — тоже растёт (забытая лента в реестре уже стоила NaN на 10k тел)
     { const im = new Uint8Array(n); im.set(this.instant_node_mode); this.instant_node_mode = im; }
+    { const a = new Uint8Array(n); a.set(this._instantListed); this._instantListed = a; }
     { const cr = new Uint8Array(n); cr.set(this.canResize); this.canResize = cr; }
     for (const k of ['resizeMinW', 'resizeMinH', 'resizeMaxW', 'resizeMaxH', 'resizeAspect'])
       { const a = new Float32Array(n); a.set(this[k]); this[k] = a; }
@@ -1085,7 +1118,8 @@
     for (const k of ['intentX', 'intentY', 'intentW', 'intentH'])
       { const a = new Float64Array(n); a.set(this[k]); this[k] = a; }
     { const ie = new Int32Array(n).fill(-1); ie.set(this.intentEmitter); this.intentEmitter = ie; }
-    this._order = I(this._order); this._orderStack = I(this._orderStack);
+    this._instantGen = I(this._instantGen);
+    this._order = I(this._order); this._orderStack = I(this._orderStack); this._orderRank = I(this._orderRank);
     { const os = new Uint8Array(n); os.set(this._orderSeen); this._orderSeen = os; }
     this._orderDirty = 1;
     this.gen = I(this.gen);                               // M6·NaN П-3
@@ -1175,12 +1209,14 @@
     while (sp > 0) {
       const v = stack[--sp];
       if (seen[v]) continue;
-      seen[v] = 1; ord[m++] = v;
+      seen[v] = 1; this._orderRank[v] = m; ord[m++] = v;
       for (let c = fc[v]; c >= 0; c = ns[c])
         if ((fl[c] & F_ALIVE) && !seen[c] && sp < stack.length) stack[sp++] = c;
     }
-    for (let i = 0; i < n; i++) if ((fl[i] & F_ALIVE) && !seen[i]) ord[m++] = i;
+    for (let i = 0; i < n; i++) if ((fl[i] & F_ALIVE) && !seen[i]) { this._orderRank[i] = m; ord[m++] = i; }
+    this._instantDirty = true;
     this._orderN = m; this._orderDirty = 0;
+    this.orderVersion++;
   };
 
   // разбудить тело (Демиург зовёт при спауне/смене целей у соседей)

@@ -58,5 +58,11 @@ export function scene({ win = new Surface(), host = new Surface(), inputPort, co
     director.consumed();
     engine._flushEvents();
   }
-  return { u, d, r, a, b, engine, input, director, camera, host, win, send, tick, actions };
+  // Включая команды, укладку, анимацию и рамки. Без вывода в DOM.
+  function fullTick() {
+    const write = engine.dom.writeFrame;
+    engine.dom.writeFrame = () => {};
+    try { engine.step(1 / 60); } finally { engine.dom.writeFrame = write; }
+  }
+  return { u, d, r, a, b, engine, input, director, camera, host, win, send, tick, fullTick, actions };
 }

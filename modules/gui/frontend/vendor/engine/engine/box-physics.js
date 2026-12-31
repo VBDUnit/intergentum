@@ -28,7 +28,8 @@
      stuck              Int8Array (опционально): 1 = ведомый выбыл по зажатию, не тянем
 
    Один вызов step(W) = ОДИН шаг внешнего цикла: сдвинуть ведомых на шаг → развести пересечения →
-   при неудаче откатить по возрастающей. Внешний цикл (бюджет, мера, лучший слепок) — за вызывающим:
+   при неудаче отозвать связанные сдвиги (ручная геометрия) или откатить по возрастающей (тяга).
+   Внешний цикл (бюджет, мера, лучший слепок) — за вызывающим:
    в песочнице это кадр rAF, в движке это такт стабилизации. */
 (function (root) {
   'use strict';
@@ -252,16 +253,85 @@
     r.advanced = r.moved = 0;
     return failure(r, reason);
   }
-  function activate(w, b, r, cap) {
+  function activate(w, b, r, cap, contacts = w._contact) {
     if (!spend(b, w.n)) return false;
     for (let i = 0; i < w.n; i++) {
-      if (w._contact[i] && !w._active[i]) {
+      if (contacts[i] && !w._active[i]) {
         if (r.active >= cap) return false;
         w._active[i] = 1; r.active++;
       }
     }
     b.peak = Math.max(b.peak, r.active);
     return true;
+  }
+
+  // В неподвижную стенку реакция не передаётся. Связь между пассивными
+  // телами сохраняется до конца шага, даже если толчок уже развёл пару.
+  // В корне хранится отрицательная мощность множества.
+  function component(links, i) {
+    while (links[i] >= 0) {
+      const p = links[i];
+      if (links[p] >= 0) links[i] = links[p];
+      i = p;
+    }
+    return i;
+  }
+  function connect(links, i, j) {
+    let a = component(links, i), b = component(links, j);
+    if (a === b) return false;
+    if (links[a] > links[b]) { const t = a; a = b; b = t; }
+    links[a] += links[b]; links[b] = a;
+    return true;
+  }
+
+  // Для диагностики завершённого независимого шага. Номер группы — слот
+  // одного из подвижных тел, он имеет смысл только в текущем наборе.
+  function movementGroup(w, i) {
+    return w.role[i] === 0 ? component(w._links, i) : -1;
+  }
+
+  // Для одних стенок и пассивных тел все сдвиги — ответ на контакты.
+  // Отзываем каждую связанную группу с остатком целиком. После возврата
+  // появляется новая смесь позиций, проверяем её той же сеткой заново.
+  // Каждый повтор снимает хотя бы один сдвиг. При обрыве общий abort
+  // восстанавливает вход, в том числе у ещё не проверенной части.
+  function verifyMoves(w, opts, b, r, cap, s) {
+    const links = w._links, blocked = w._jam, n = w.n;
+    let repeat = false;
+    do {
+      if (!spend(b, 3 * n)) return failure(s, 'budget');
+      blocked.fill(0, 0, n);
+      // Проекция даёт фактически представимые прямоугольники, не изменяя
+      // координат поиска. Хозяин может отозвать сдвиг по внешней связи.
+      const v = opts.project ? opts.project(w, blocked) : w;
+      if (!v) return failure(s, 'budget');
+      if (repeat || v !== w) s = inspect(v, b, true);
+      r.checks++;
+      if (!s.complete) return s;
+      if (s.overlapping && !activate(w, b, r, cap, v._contact))
+        return failure(s, r.active >= cap ? 'cap' : 'budget');
+      // Пара могла появиться только после округления или возврата соседей.
+      if (!spend(b, s.overlapping)) return failure(s, 'budget');
+      for (let p = 0; p < s.overlapping * 2; p += 2) {
+        const i = v._pairs[p], j = v._pairs[p + 1];
+        if (!w.role[i] && !w.role[j] && connect(links, i, j)) r.merges++;
+      }
+      for (let i = 0; i < n; i++) {
+        if (w.role[i] === 0 && (blocked[i] || v._contact[i])) blocked[component(links, i)] = 1;
+      }
+      repeat = false;
+      for (let i = 0; i < n; i++) {
+        if (w.role[i] || !blocked[component(links, i)]) continue;
+        if (w.cx[i] === w._sx[i] && w.cy[i] === w._sy[i]) continue;
+        w.cx[i] = w._sx[i]; w.cy[i] = w._sy[i];
+        w._touch[i] = 2;   // сдвиг был отозван
+        r.reverted++; repeat = true;
+      }
+    } while (repeat);
+    if (r.reverted) r.rolled = 'связанные сдвиги';
+    if (s.overlapping) r.stop = r.pushes ? 'residual' : 'blocked';
+    else if (r.reverted) r.stop = 'projection';
+    return s;
   }
 
   // Второй режим использует те же пары и формулу выхода. При заторе
@@ -273,6 +343,7 @@
       const i = w._pairs[p], j = w._pairs[p + 1], before = overlapArea(w, i, j);
       if (before <= TOL) continue;
       const ri = w.role[i], rj = w.role[j];
+      if (r.independent && !ri && !rj && connect(w._links, i, j)) r.merges++;
       const pi = w.prio && w.prio[i] === 1, pj = w.prio && w.prio[j] === 1;
       const priority = ri === 1 && rj === 1 && pi !== pj;
       const split = ri === 1 && rj === 1 && !priority && (opts.emergency || opts.drivenPairSplit !== false);
@@ -323,6 +394,8 @@
     r.journal = r.logLimit ? [] : NO_LOG;
     r.iters = r.active = r.advanced = r.moved = r.signFlips = r.pushes = r.locks = r.driven = 0;
     r.rolled = 'нет'; r.stop = 'ok'; r.complete = false; r.inputArea = NaN;
+    r.independent = false;
+    r.checks = r.merges = r.reverted = 0;
     // Резервируем снимок, полный возврат, разметку и выход до первой записи.
     if (!spend(b, n * 7)) return abort(w, r, 'budget', false);
     let s = inspect(w, b, true);
@@ -336,9 +409,17 @@
     }
     w._active.fill(0, 0, n); w._touch.fill(0, 0, n);
     if (s.overlapping && !activate(w, b, r, cap)) return abort(w, r, r.active >= cap ? 'cap' : 'budget', false);
+    let wall = false, driven = false;
     for (let i = 0; i < n; i++) {
       w._sx[i] = w.cx[i]; w._sy[i] = w.cy[i];
+      if (w.role[i] === 3) wall = true;
+      if (w.role[i] === 1) driven = true;
       if (w.role[i] === 1) { w._tx[i] = w.tx[i]; w._ty[i] = w.ty[i]; }
+    }
+    r.independent = !driven && !opts.emergency && (opts.independent ?? wall);
+    if (r.independent) {
+      if (!w._links || w._links.length < n) w._links = new Int32Array(capacity(n));
+      w._links.fill(-1, 0, n);
     }
     let changed = false;
     if (!opts.emergency) for (let i = 0; i < n; i++) {
@@ -368,7 +449,13 @@
       if (max < eps || opts.emergency) break; // выбор лучшего аварийного шага снаружи
     }
     if (!s.complete) return abort(w, r, s.stop, true);
-    if (s.overlapping && !opts.emergency) {
+    if (r.independent) {
+      const floor = b.floor;
+      if (opts.checkFloor != null) b.floor = opts.checkFloor;
+      try { s = verifyMoves(w, opts, b, r, cap, s); }
+      finally { b.floor = floor; }
+      if (!s.complete) return abort(w, r, s.stop, true);
+    } else if (s.overlapping && !opts.emergency) {
       for (let i = 0; i < n; i++) w._jam[i] = w._contact[i] && w.role[i] === 1 ? 1 : 0;
       r.stop = 'зажат';
       for (let stage = 1; stage <= 3; stage++) {
@@ -425,6 +512,6 @@
     _grid(w) { const g = w._grid; return g && { ячеек: g.nc, размерЯчейки: Math.round(g.cell), записей: g.used, крупных: g.big }; },
     profOn(w) { w._prof = { pairsCalls: 0, pairsMs: 0, cands: 0, resolveMs: 0, overlapMs: 0, overlapCalls: 0 }; },
     profOff(w) { const p = w._prof; w._prof = null; return p; },
-    TOL, length2D, separationDistance, overlapArea, step, solve, begin, spend, inspect, limit, capacity
+    TOL, length2D, separationDistance, overlapArea, step, solve, begin, spend, inspect, limit, capacity, movementGroup
   };
 })(typeof window !== 'undefined' ? window : globalThis);
