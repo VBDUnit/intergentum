@@ -13,6 +13,7 @@
 
    Подпись вкладки — имя файла (данные). */
 
+import { inputPort, pointerKey } from '../../vendor/controls/l1/input.js';
 import { INTENT } from '../link/commands.js';
 import { t, format, bindText, T, Lang } from '../core/lang/index.js';
 import { Button } from '../../vendor/controls/l4/button.js';
@@ -221,15 +222,15 @@ export function defineFileKind(panel, { files, commands }) {
       // Видов больше одного: два — кнопка-переключатель (подпись — куда переключит; Ctrl+/), больше — меню «Открыть как…»
       const viewName = (v) => { const l = v.label && v.label(desc); return l ? `${t(v.title)} (${l})` : t(v.title); };
       const other = () => (choice && choice.list.length === 2 && cur ? choice.list.find((v) => v !== cur.view) : null);
-      function switchTo(v) {
+      function switchTo(v, key) {
         remember(choice.rule, v === choice.auto ? null : v.id);
-        if (!cur || cur.view !== v) show(v).then(() => { if (cur && cur.view === v && cur.inst.focus) cur.inst.focus(); });
+        if (!cur || cur.view !== v) show(v).then(() => { if (cur && cur.view === v && cur.inst.focus) cur.inst.focus(key); });
       }
       function syncAs() {
         const many = !!choice && choice.list.length > 1;
         if (many && !asBtn) {
           asBtn = Button.lease();
-          asBtn.mount(asSlot, { variant: 'ghost', onClick: () => { const o = other(); if (o) switchTo(o); else openAs(); } });
+          asBtn.mount(asSlot, { variant: 'ghost', onClick: e => { const o = other(), key = pointerKey(e); if (o) switchTo(o, key); else openAs(key); } });
         }
         if (asBtn) {
           asBtn.node.hidden = !many;
@@ -261,15 +262,17 @@ export function defineFileKind(panel, { files, commands }) {
           .finally(() => { dlBusy = false; if (alive) syncDownload(); });
       }
       // Ctrl+/ — переключить (у md свой Ctrl+/ внутри вида: у md один вид, переключателя нет)
-      el.addEventListener('keydown', (e) => {
+      const switchKey = e => {
         if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === '/' || e.code === 'Slash')) {
           const o = other();
           if (!o) return;
           e.preventDefault(); e.stopPropagation();
-          switchTo(o);
+          if (!e.repeat) switchTo(o, pointerKey(e));
         }
-      }, true);
-      function openAs() {
+      };
+      el.addEventListener('keydown', switchKey, true);
+      const offKeys = inputPort(el.ownerDocument)?.listenKeys?.(el, switchKey);
+      function openAs(key) {
         const r = asBtn.node.getBoundingClientRect();
         const items = [
           { kind: 'header', label: t(FT.openAsTitle) },
@@ -277,12 +280,12 @@ export function defineFileKind(panel, { files, commands }) {
           { kind: 'divider' },
           { id: '\u0000auto', label: t(FT.openAsAuto, { name: viewName(choice.auto) }) },
         ];
-        ContextMenu.open({ x: r.left, y: r.bottom + 4, source: asBtn.node, items, onSelect: (vid) => {
+        ContextMenu.open({ pointerKey: key, x: r.left, y: r.bottom + 4, source: asBtn.node, items, onSelect: (vid) => {
           const auto = vid === '\u0000auto';
           const v = auto ? choice.auto : choice.list.find((x) => x.id === vid);
           if (!v) return;
           if (auto) remember(choice.rule, null);
-          switchTo(v);
+          switchTo(v, key);
         } });
       }
       const offLang = Lang.watch(() => { syncAs(); syncHead(); });
@@ -307,6 +310,7 @@ export function defineFileKind(panel, { files, commands }) {
         // несохранённые правки — спросить перед закрытием (панель покажет вкладку)
         requestClose(done) { if (fdoc) fdoc.requestClose(done); else if (sdoc) sdoc.requestClose(done); else done(true); },
         destroy() {
+          offKeys?.();
           alive = false; gen++;
           off(); offLang();
           if (cur) cur.inst.destroy();

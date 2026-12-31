@@ -19,6 +19,7 @@
    Спойлеры служебного (право, запрет, вызов тула; владелец, 29.10 и 30.10) — складка нашими маркерами с захватом «код|имя»
    (chunks.js), заголовок — foldTitle на языке окна. */
 
+import { bindAction, bindInputTarget } from '../../../vendor/controls/l1/input.js';
 import { ChunkRegistry } from '../../../vendor/controls/l4/chunk_host.js';
 import { TextChunk } from '../../../vendor/controls/l4/chunk_text.js';
 import { ImageChunk } from '../../../vendor/controls/l4/chunk_image.js';
@@ -230,7 +231,7 @@ function imageComplex(bodies) {
     let inner = null, opts = null, want = null;
     const loadButton = document.createElement('button');
     loadButton.textContent = t(feedTexts.loadPreview); loadButton.hidden = true;
-    loadButton.addEventListener('click', () => { if (want) bodies.releaseImage(want); want = null; load(true); });
+    let retry;
     const described = ref => ref && (bodies.imageNow(ref) || bodies.imageGeometry?.(ref));
     const view = () => {
       const ch = opts.chunk, geometry = described(ch?.ref);
@@ -258,6 +259,11 @@ function imageComplex(bodies) {
         if (ch && ch.ref && bodies.imageNow(ch.ref)) inner.node.style.setProperty('--chunk-img-fade', '0s');
         else inner.node.style.removeProperty('--chunk-img-fade');
         inner.mount(host, view());
+        retry = bindAction(loadButton, () => {
+          if (want) bodies.releaseImage(want);
+          want = null;
+          load(true);
+        }, () => !loadButton.hidden && !!inner);
         host.appendChild(loadButton);
         load();
       },
@@ -272,7 +278,7 @@ function imageComplex(bodies) {
       },
       // клик по картинке — смена вида у просмотрщика либы (банк состояний по id чанка)
       toggleView() { return inner && inner.toggleView ? inner.toggleView() : false; },
-      unmount() { if (want) bodies.releaseImage(want); want = null; loadButton.remove(); if (inner) { ImageChunk.release(inner); inner = null; } opts = null; },
+      unmount() { if (want) bodies.releaseImage(want); want = null; retry?.close(); loadButton.remove(); if (inner) { ImageChunk.release(inner); inner = null; } opts = null; },
       reset() { this.unmount(); },
     };
   }
@@ -335,15 +341,17 @@ function cardComplex(bodies) {
     const down = document.createElement('button'); down.type = 'button'; down.className = 'ctrl-btn fv-card__down';
     row.append(open, down); node.append(name, meta, row);
     let ch = null, pending = false;
-    open.addEventListener('click', (e) => {
-      e.stopPropagation();
+    let openAction, download;
+    function openViewer(e) {
+      e.stopPropagation?.();
       if (ch) moduleViewers()?.open(ch.cid, { hint: ch.mime, name: ch.name, size: ch.size });
-    });
-    down.addEventListener('click', (e) => {
-      e.stopPropagation();
+    }
+    function save(e) {
+      e.stopPropagation?.();
       if (ch && ch.ref) bodies.download(ch.ref, ch.name, ch.mime).catch((err) => console.warn('[лента] тело не пришло:', err && err.message));
-    });
+    }
     const paint = () => {
+      bindInputTarget(node, ch?.cid);
       name.textContent = ch ? ch.name : '';
       meta.textContent = ch ? [ch.mime, ch.size != null ? format.bytes(ch.size) : null,
         pending ? t(feedTexts.viewerPreparing) : null].filter(Boolean).join(' · ') : '';
@@ -351,10 +359,22 @@ function cardComplex(bodies) {
     };
     return {
       node,
-      mount(host, o) { ch = o && o.chunk; paint(); host.appendChild(node); },
+      mount(host, o) {
+        ch = o && o.chunk;
+        paint();
+        openAction = bindAction(open, openViewer, () => !!ch && !pending);
+        download = bindAction(down, save, () => !!ch?.ref && !pending);
+        host.appendChild(node);
+      },
       update(o) { ch = o && o.chunk; paint(); },
       setPending(value) { pending = value; paint(); },
-      unmount() { node.remove(); ch = null; pending = false; },
+      unmount() {
+        openAction?.close();
+        download?.close();
+        node.remove();
+        ch = null;
+        pending = false;
+      },
       reset() { this.unmount(); },
     };
   }

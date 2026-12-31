@@ -21,6 +21,7 @@
       пару секунд). Дальше строку ведёт фаза генерации агента (мета модуля инференса inference.phase): готовит запрос,
       отправляет модели, модель читает контекст (с долей, если есть), сбой — повтор. Пошли токены — строка гаснет. */
 
+import { bindAction, pointerKey } from '../../../vendor/controls/l1/input.js';
 import { Composer } from '../../../vendor/controls/l4/composer.js';
 import { Lang, T, t, bindText, bindAttr, format } from '../../core/lang/index.js';
 import { feedTexts } from './texts.js';
@@ -45,7 +46,7 @@ const WAIT_TEXTS = { queued: 'phaseQueued', preparing: 'phasePreparing', sending
    onDelivered() — подтверждена отправка из текущего черновика;
    awaitReply() → { promise, cancel } | null — ждать ответа адресата после доставки;
    onStop() → Promise | null — квадрат «Стоп» при пустом черновике и отменяемой работе агента. */
-export function createComposerBox(host, { send, uploads, onState = () => {}, onDelivered = null, awaitReply = () => null, onStop = null }) {
+export function createComposerBox(host, { send, uploads, enabled = () => true, onState = () => {}, onDelivered = null, awaitReply = () => null, onStop = null }) {
   const box = document.createElement('div');
   box.className = 'fv__input';
   const note = document.createElement('div');
@@ -80,12 +81,15 @@ export function createComposerBox(host, { send, uploads, onState = () => {}, onD
   let waitReply = null, deliveredTimer = 0;
   const locked = () => phase === 'upload' || phase === 'send';
 
+  const history = new Map();
   const composer = Composer.lease();
-  let canStop = false, stopping = null;
+  let canStop = false, stopping = null, sendAction, pickerRecord;
   const showStop = () => canStop && composer.getLength() === 0;
   function paintSend() {
     const empty = composer.getLength() === 0, stop = canStop && empty;
     const pending = stop && stopping !== null;
+    if (sendAction && (stop !== box.hasAttribute('data-stop') || locked() || pending || empty && !stop))
+      sendAction.cancelPresses('command');
     box.toggleAttribute('data-empty', empty);
     box.toggleAttribute('data-stop', stop);
     box.toggleAttribute('data-stopping', pending);
@@ -94,6 +98,12 @@ export function createComposerBox(host, { send, uploads, onState = () => {}, onD
   }
   composer.mount(row, {
     placeholder: t(feedTexts.placeholder),
+    enabled, onKey: command,
+    onEditing(active) {
+      if (!rec) return;
+      if (!active) dropRemoved();
+      onState();
+    },
     endInset: SEND_INSET,                         // место под стрелку «отправить» внутри поля (Л-41)
     dnd: !!uploads,                               // нет мешка — файлов не принимаем
     onChange: () => { if (!note.hidden) note.hidden = true; dropRemoved(); paintSend(); onState(); },
@@ -107,13 +117,17 @@ export function createComposerBox(host, { send, uploads, onState = () => {}, onD
   const picker = document.createElement('input');
   picker.type = 'file'; picker.multiple = true; picker.hidden = true;
   box.appendChild(picker);
-  picker.addEventListener('change', () => { if (picker.files.length) { composer.body.focus(); attach(picker.files); } picker.value = ''; });
+  picker.addEventListener('change', () => {
+    if (picker.files.length && pickerRecord === rec && composer.canEdit(null)) attach(picker.files);
+    pickerRecord = null;
+    picker.value = '';
+  });
   const libMenu = { items: composer._menuItems, pick: composer._menuPick };
   if (uploads) {
     composer._menuItems = function () {
       return [...libMenu.items.call(this), { id: '-attach', kind: 'divider' }, { id: 'attach', label: t(feedTexts.attachFile) }];
     };
-    composer._menuPick = function (id) { if (id === 'attach') picker.click(); else libMenu.pick.call(this, id); };
+    composer._menuPick = function (id) { if (id === 'attach') { pickerRecord = rec; picker.click(); } else libMenu.pick.call(this, id); };
   }
   // кнопка не забирает фокус у поля: нажатие мышью не должно гасить каретку
   sendBtn.addEventListener('pointerdown', (e) => e.preventDefault());
@@ -129,19 +143,28 @@ export function createComposerBox(host, { send, uploads, onState = () => {}, onD
       if (stopping === request) { stopping = null; paintSend(); }
     });
   }
-  sendBtn.addEventListener('click', () => (showStop() ? stopNow() : submit()));
-  box.addEventListener('keydown', (e) => { if (e.key === 'Escape' && phase === 'upload') { e.preventDefault(); e.stopPropagation(); setPhase(null); } }, true);
+  sendAction = bindAction(sendBtn, () => showStop() ? stopNow() : submit(), () => enabled() && !sendBtn.disabled, null, {
+    preserveFocus: true,
+    accept: e => composer.canEdit(pointerKey(e)),
+  });
   box.addEventListener('focusin', () => onState());
   box.addEventListener('focusout', () => setTimeout(onState, 0));
 
-  // Enter в поле отправляет черновик. Фокус на кнопке оставляет её штатное действие.
-  box.addEventListener('keydown', (e) => {
-    if (locked() && !(e.key === 'Escape')) { e.preventDefault(); e.stopPropagation(); return; }   // поле недоступно
-    if (e.target === sendBtn || e.key !== 'Enter' || e.shiftKey || e.isComposing || e.altKey) return;
-    e.preventDefault();
-    e.stopPropagation();
-    submit();
-  }, true);
+  // Общая команда DOM и порта. Состояние отправки принадлежит этому полю.
+  function command(e) {
+    if (!enabled() || !composer.canEdit(pointerKey(e)) || e.target === sendBtn || e.isComposing || e.keyCode === 229) return false;
+    if (e.key === 'Escape' && phase === 'upload') {
+      e.preventDefault(); e.stopPropagation();
+      if (!e.repeat) setPhase(null);
+      return true;
+    }
+    if (locked()) { e.preventDefault(); e.stopPropagation(); return true; }
+    if (e.key !== 'Enter' || e.shiftKey || e.altKey) return false;
+    e.preventDefault(); e.stopPropagation();
+    if (!e.repeat) submit();
+    return true;
+  }
+  box.addEventListener('keydown', command, true);
 
   function say(ref) { bindText(note, ref); note.hidden = false; onState(); }
 
@@ -154,43 +177,63 @@ export function createComposerBox(host, { send, uploads, onState = () => {}, onD
     if (!list.length) return;
     const atoms = stamped || composer.replaceSelection(list.map((f) => ({
       id: f.name || `file-${++pasted}${extOf(f.type)}`, type: /^image\//.test(f.type || '') ? 'image' : 'blob', mime: f.type || '', file: f, loading: true,
-      ...(/^image\//.test(f.type || '') ? { src: URL.createObjectURL(f) } : {}),
-    })));
+    })), {preserveFocus: true});
     atoms.forEach((a, i) => track(rec, a.id, list[i], a.id));
   }
 
   function track(owner, atomId, file, name) {
     const up = uploads.start(file, name, (p) => {
-      if (rec !== owner) return;
+      if (rec !== owner || !owner.atoms.has(atomId)) return;
       composer.updateChunk(atomId, { progress: p });
       if (phase === 'upload') paintUpload();
     });
     up.size = file.size;
     owner.atoms.set(atomId, up);
+    observeUpload(owner, atomId, up, name);
+  }
+
+  function observeUpload(owner, atomId, up, name) {
+    const current = () => rec === owner && owner.atoms.get(atomId) === up;
     up.done.then(
-      () => { if (rec === owner) composer.updateChunk(atomId, { loading: false, progress: null }); },
+      () => { if (current()) composer.updateChunk(atomId, { loading: false, progress: null }); },
       (r) => {
-        if (rec !== owner || !owner.atoms.has(atomId)) return;
+        if (!current()) return;
         composer.updateChunk(atomId, { loading: false, progress: null, failed: true });
         say(T(feedTexts.uploadFailed, { name, reason: reasonRef(r) }));
       });
   }
 
-  // Атом убрали из поля — загрузку выбросить.
+  // Локальная отмена может вернуть удалённый атом вместе с его загрузкой.
+  // Пока он только в истории, не учитываем его в отправке и прогрессе.
   function dropRemoved() {
-    if (!rec.atoms.size) return;
-    const present = new Set(composer.getChunks().filter(isAtom).map((c) => c.id));
-    for (const [id, up] of rec.atoms) if (!present.has(id)) { up.cancel(); rec.atoms.delete(id); }
+    if (!rec.atoms.size && !history.size) return;
+    const present = new Set(composer.getChunks().filter(isAtom).map(c => c.id));
+    for (const [id, up] of rec.atoms) if (!present.has(id)) {
+      rec.atoms.delete(id);
+      if (composer.retainsAtom(id) && !up.state().failed) history.set(id, up);
+      else up.cancel();
+    }
+    for (const [id, up] of history) {
+      if (present.has(id)) {
+        history.delete(id);
+        rec.atoms.set(id, up);
+        const s = up.state();
+        composer.updateChunk(id, {loading: s.loading, failed: s.failed, progress: s.progress});
+      } else if (!composer.retainsAtom(id)) {
+        history.delete(id);
+        up.cancel();
+      }
+    }
   }
 
   // --- отправка ---
 
-  async function outgoing() {
+  async function outgoing(owner) {
     const out = [];
     for (const c of composer.getChunks()) {
       if (!c) continue;
       if (c.type === 'text') { if (c.text && c.text.trim()) out.push({ kind: 'text', text: c.text }); continue; }
-      const up = rec.atoms.get(c.id);
+      const up = owner.atoms.get(c.id);
       if (!up || up.state().failed) throw { reason: 'upload_failed' };
       out.push({ kind: 'upload', upload: await up.ready, name: c.id, hint: c.mime || null });
     }
@@ -205,7 +248,7 @@ export function createComposerBox(host, { send, uploads, onState = () => {}, onD
     if (next !== phase) phaseRun++;
     phase = next;
     if (phase) box.dataset.phase = phase; else delete box.dataset.phase;
-    composer.body.contentEditable = locked() ? 'false' : 'true';
+    composer.setLocked(locked());
     status.hidden = !phase;
     statusBar.hidden = phase !== 'upload';
     statusSpin.hidden = phase === 'upload' || phase === 'delivered';
@@ -249,7 +292,10 @@ export function createComposerBox(host, { send, uploads, onState = () => {}, onD
     if (pending.length) await Promise.all(pending.map((up) => up.done.catch(() => {})));
     if (run !== phaseRun || rec !== owner) return;     // отменил (Esc) или поле показывает другой черновик
     let chunks;
-    try { chunks = await outgoing(); } catch (r) { setPhase(null); say(T(feedTexts.notSent, { reason: reasonRef(r) })); return; }
+    try { chunks = await outgoing(owner); } catch (r) {
+      if (run !== phaseRun || rec !== owner) return;
+      setPhase(null); say(T(feedTexts.notSent, { reason: reasonRef(r) })); return;
+    }
     if (run !== phaseRun || rec !== owner) return;
     if (!chunks.length) { setPhase(null); return; }
     // 2. вызов тула отправки — ждём итог
@@ -287,7 +333,8 @@ export function createComposerBox(host, { send, uploads, onState = () => {}, onD
     /* Файлы снаружи (брошены на ноду, а не в само поле) — как через «Вложить…»: фокус в поле, атомы, загрузки. */
     attachFiles(files) {
       if (!uploads || !files || !files.length) return false;
-      composer.body.focus();
+      if (locked()) return false;
+      if (!composer.hasAnyFocus() && (!document.activeElement || document.activeElement === document.body)) composer.focus();
       attach(files);
       onState();
       return true;
@@ -302,13 +349,15 @@ export function createComposerBox(host, { send, uploads, onState = () => {}, onD
     },
     /* Поле занято — прятать нельзя: в нём фокус, черновик, идёт отправка или висит надпись. */
     busy() {
-      return !!phase || !note.hidden || composer.getLength() > 0 || box.contains(document.activeElement);
+      return composer.hasAnyFocus() || !!phase || !note.hidden || composer.getLength() > 0 || box.contains(document.activeElement);
     },
     /* Забрать черновик из поля (поле пустеет). → черновик | null (пусто). */
     draft() {
       if (phase) setPhase(null);                       // поле уходит другому черновику — отправка этого не показывается
       const chunks = composer.getChunks();
-      const out = { chunks, atoms: rec.atoms };
+      const out = { chunks, atoms: rec.atoms, rich: composer.rich };
+      composer.endEditing();
+      sendAction.cancel('draft');
       rec = { chunks: [], atoms: new Map() };
       composer.setChunks([]);
       note.hidden = true;
@@ -317,10 +366,14 @@ export function createComposerBox(host, { send, uploads, onState = () => {}, onD
     },
     /* Положить черновик в поле (null — пустое поле). Состояние загрузок — на сейчас. */
     restore(d) {
+      composer.endEditing();
+      sendAction.cancel('draft');
       rec = d || { chunks: [], atoms: new Map() };
+      composer.update({ displayRich: rec.rich !== false });
       composer.setChunks(rec.chunks || []);
       for (const [id, up] of rec.atoms) {
         const s = up.state();
+        if (s.loading) observeUpload(rec, id, up, id);
         composer.updateChunk(id, s.failed ? { loading: false, failed: true } : { loading: s.loading, progress: s.loading ? s.progress : null });
       }
       paintSend();
@@ -330,9 +383,13 @@ export function createComposerBox(host, { send, uploads, onState = () => {}, onD
       phaseRun++;
       if (waitReply) waitReply.cancel();
       clearTimeout(deliveredTimer);
-      composer.body.contentEditable = 'true';
+      sendAction.close();
+      pickerRecord = null;
       offLang();
       for (const up of rec.atoms.values()) up.cancel();
+      for (const up of history.values()) up.cancel();
+      history.clear();
+      rec = null;
       composer._menuItems = libMenu.items; composer._menuPick = libMenu.pick;
       Composer.release(composer);
       box.remove();

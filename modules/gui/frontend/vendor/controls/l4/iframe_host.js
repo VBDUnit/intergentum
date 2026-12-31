@@ -51,6 +51,7 @@
 // viewer.onLang(fn). Тот же intergentum:lang шлётся на каждую загрузку кадра: язык
 // мог смениться между созданием и onload.
 
+import {bindAction, bindInputTarget, inputPort} from '../l1/input.js';
 import {Pool}   from '../l1/pool.js';
 import {Ticker} from '../l1/ticker.js';
 import {Heavy, HeavyCaps} from '../l1/heavy.js';
@@ -201,7 +202,7 @@ function factory() {
   node.appendChild(poster);
 
   const revive = (e) => {
-    e.preventDefault();
+    e.preventDefault?.();
     if (ctrl.heavyFrozen) return;      // слепок не оживает
     if (typeof ctrl.opts?.onLoadRequest === 'function') ctrl.opts.onLoadRequest();
     ctrl.heavyPinned = true;
@@ -215,8 +216,8 @@ function factory() {
   const onPosterDbl = (e) => {
     const o = ctrl.opts || {};
     if (typeof o.onOpen !== 'function') return;
-    e.preventDefault();
-    e.stopPropagation();   // слот не должен открыть второй раз
+    e.preventDefault?.();
+    e.stopPropagation?.();   // слот не должен открыть второй раз
     o.onOpen(o.chunk);
   };
 
@@ -359,6 +360,7 @@ function factory() {
       Ticker.request();
     },
     onHide() {
+      this._action?.cancel('hide');
       if (!this._iframe) return this._state;
       this._post({type: 'intergentum:hide'});
       return new Promise((res) => {
@@ -369,6 +371,7 @@ function factory() {
     onLODChanged(lod) {
       // Опция тоже: иначе следующий update() строки вернул бы старый LOD.
       if (this.opts && this.opts.lod != null) this.opts.lod = lod | 0;
+      if (lod < 2) this._action?.cancel('lod');
       this._lod = this.heavyLod = lod | 0;
       this._post({type: 'intergentum:lod', lod: this._lod});
       Ticker.request();
@@ -381,8 +384,11 @@ function factory() {
       node.addEventListener('pointerenter', used);
       node.addEventListener('pointerdown', used);
       node.addEventListener('focusin', used);
-      poster.addEventListener('click', revive);
-      poster.addEventListener('dblclick', onPosterDbl);
+      // Граница документа. Только постер и обрамление принадлежат окну.
+      this._boundary = inputPort(node.ownerDocument)?.register(node, {
+        preserveFocus: true, pointerdown: () => false,
+      });
+      this._action = bindAction(poster, revive, () => this._lod === 2, this, {double: onPosterDbl});
       poster.addEventListener('keydown', onKey);
       this.update(opts);
       Ticker.request();
@@ -390,6 +396,7 @@ function factory() {
 
     update(opts) {
       const o = this.opts = Object.assign({}, this.opts || {}, opts || {});
+      bindInputTarget(poster, o.chunk?.cid ?? o.chunk?.id ?? this._key);
       // LOD строки ленты приходит опцией — тоже вход распорядителя.
       if (o.lod != null) this._lod = this.heavyLod = o.lod | 0;
       // Размер содержимого — из меты чанка (тело не нужно). Жирное само не
@@ -507,8 +514,8 @@ function factory() {
       node.removeEventListener('pointerenter', used);
       node.removeEventListener('pointerdown', used);
       node.removeEventListener('focusin', used);
-      poster.removeEventListener('click', revive);
-      poster.removeEventListener('dblclick', onPosterDbl);
+      this._action?.close();
+      this._boundary?.close();
       poster.removeEventListener('keydown', onKey);
       this._abortCalls();
       if (this._iframe) { node.removeChild(this._iframe); this._iframe = null; }

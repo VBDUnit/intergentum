@@ -40,7 +40,7 @@
 import { Feed } from '../../../vendor/controls/l4/feed.js';
 import { trashIcon } from '../../../vendor/controls/l4/message_actions.js';
 import { writeClipboardText } from '../../../vendor/controls/l1/clipboard.js';
-import { editableAt, inputPort, scrollEditable } from '../../../vendor/controls/l1/input.js';
+import { bindAction, editableAt, inputPort, scrollEditable } from '../../../vendor/controls/l1/input.js';
 import { Lifecycle } from '../../../vendor/controls/l1/lifecycle.js';
 import { Ticker } from '../../../vendor/controls/l1/ticker.js';
 import { format, bindAttr, bindText, t, Lang } from '../../core/lang/index.js';
@@ -134,6 +134,7 @@ export function createFeedView(models, { send = null, edit = null, remove = null
     },
     actionsFor: messageActions,
     editorRich: models.editorRich,
+    editorModel: () => model,
     onEditCommit: edit ? commitEdit : undefined,
     onDeleteCommit: remove ? commitDelete : undefined,
     // Хвост размышления (Л-43): пока складка не закрыта — две последние строки под шапкой
@@ -198,7 +199,7 @@ export function createFeedView(models, { send = null, edit = null, remove = null
     }
     if (edit && (message.editable || message.meta?.edit)) {
       actions.push({id: 'edit', icon: '✎', label: () => t(feedTexts.editMessage),
-        disabled: !message.editable, run: id => feed.startEdit(id)});
+        disabled: !message.editable, run: (id, pointer) => feed.startEdit(id, pointer)});
     }
     if (remove && message.deletable) {
       actions.push({id: 'delete', icon: trashIcon, label: () => t(feedTexts.deleteMessage),
@@ -290,7 +291,8 @@ export function createFeedView(models, { send = null, edit = null, remove = null
       cancel() { replyWaits.delete(done); if (offWatch) { offWatch(); offWatch = null; } listeners.clear(); },
     };
   }
-  if (send) box = createComposerBox(dock, { send: (chunks) => { sendMark = tail.modelLen; return send(act, chunks); }, uploads: models.uploads, onState: syncDock, awaitReply,
+  if (send) box = createComposerBox(dock, { enabled: () => shown && lod === 2 && !ended,
+    send: (chunks) => { sendMark = tail.modelLen; return send(act, chunks); }, uploads: models.uploads, onState: syncDock, awaitReply,
     onDelivered: followOnSend ? () => feed.scrollToEnd() : null,
     onStop: stop ? () => (act && models.canStop(act) ? stop(act) : null) : null });
   const syncStop = () => { if (box && stop) box.setStop(!!act && models.canStop(act)); };
@@ -378,13 +380,14 @@ export function createFeedView(models, { send = null, edit = null, remove = null
   toEnd.className = 'fv__to-end';
   toEnd.appendChild(document.createElement('span'));
   bindAttr(toEnd, ['title', 'aria-label'], feedTexts.toEnd);
-  toEnd.addEventListener('click', () => feed.scrollToEnd());
+  const endAction = bindAction(toEnd, () => feed.scrollToEnd(), () => shown && lod === 2 && toEnd.hasAttribute('data-on'));
   feedHost.appendChild(toEnd);
   let offToEnd = null;
   function syncToEnd() {
     const r = feed.reel;
     const want = lod === 2 && !waiting && feed.msgs.length > TO_END_MIN && r && !r.stick;
-    if (want) toEnd.dataset.on = ''; else delete toEnd.dataset.on;
+    if (want) toEnd.dataset.on = '';
+    else if (toEnd.hasAttribute('data-on')) { endAction.cancel('hide'); delete toEnd.dataset.on; }
   }
 
   // --- поле выросло (вторая-третья строка, надпись) — заслонка той же высоты ---
@@ -454,7 +457,13 @@ export function createFeedView(models, { send = null, edit = null, remove = null
   function forgetAuthors() { for (const n of authorNo.values()) el.style.removeProperty('--a-' + n); authorNo.clear(); }
   const offColors = models.colors ? models.colors.watch((ids) => { if (act && (!ids || ids.includes(act))) paintHue(); paintAuthors(ids); }) : null;
 
-  const setLod = (l) => { lod = l; el.dataset.lod = String(l); syncDock(); syncReserve(); };
+  const setLod = (l) => {
+    if (lod === 2 && l !== 2) inputPort(el.ownerDocument)?.cancelWithin(el, 'lod');
+    lod = l;
+    el.dataset.lod = String(l);
+    syncDock();
+    syncReserve();
+  };
   let offPhase = null;
 
   return {
@@ -592,6 +601,7 @@ export function createFeedView(models, { send = null, edit = null, remove = null
 
     destroy() {
       this.unbind();
+      endAction.close();
       surface?.close();
       el.removeEventListener('pointerenter', enter);
       el.removeEventListener('pointerleave', leave);

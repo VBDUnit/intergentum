@@ -26,6 +26,7 @@
 
    Нода тула с видом: вид и под ним запасной чат (кнопка в углу переключает); вид сломался — чат. */
 
+import { bindAction } from '../../../vendor/controls/l1/input.js';
 import { Button } from '../../../vendor/controls/l4/button.js';
 import { TextField } from '../../../vendor/controls/l4/textfield.js';
 import { TextArea } from '../../../vendor/controls/l4/textarea.js';
@@ -169,7 +170,10 @@ export function createToolViewControl({ view, activityId, toolName, mirror, comm
     toggle.textContent = t(mode === 'view' ? TT.toChat : TT.toView);
     toggle.title = t(mode === 'view' ? TT.toChatHint : TT.toViewHint);
   }
-  toggle.addEventListener('click', (e) => { e.stopPropagation(); setMode(mode === 'view' ? 'chat' : 'view'); });
+  const toggleInput = bindAction(toggle, e => {
+    e.stopPropagation?.();
+    setMode(mode === 'view' ? 'chat' : 'view');
+  }, () => alive && !toggle.hidden);
 
   function failed(err) {
     console.error(`[вид тула ${view.id}]`, err);
@@ -256,6 +260,7 @@ export function createToolViewControl({ view, activityId, toolName, mirror, comm
     inputShown() { return mode === 'chat' && chat && chat.inputShown ? chat.inputShown() : false; },
     destroy() {
       alive = false;
+      toggleInput.close();
       unmountView();
       closeFeed(); offWatch(); offLang(); themeObs.disconnect();
       if (chat) { chat.view.unbind(); chat.view.destroy(); chat = null; }

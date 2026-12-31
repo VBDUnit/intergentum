@@ -372,7 +372,7 @@ registerType('secret', (host, field, api) => {
     state.textContent = t(cur.newOwner ? ST.secretWithCardHint : ST.secretHint, { button: label });
     state.removeAttribute('title');
     wrap.setAttribute('data-editing', '');
-    editor = leased('textfield', TextField, wrap, { value: '', onEnter: submit,
+    editor = leased('textfield', TextField, wrap, { value: '', onEnter: submit, onKey,
       onInput: (s) => submitButton?.update({ disabled: !s }) });
     editor.c.input.type = 'password';
     editor.c.input.autocomplete = 'new-password';

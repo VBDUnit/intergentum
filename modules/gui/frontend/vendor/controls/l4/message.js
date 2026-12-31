@@ -23,7 +23,7 @@
 // комплексов — шаг 4; сигнатура слота уже та, что будет у ChunkHost.
 
 import {Pool}   from '../l1/pool.js';
-import {bindAction, bindInputTarget} from '../l1/input.js';
+import {bindAction, bindInputTarget, pointerKey} from '../l1/input.js';
 import {ChunkHost, ChunkRegistry} from './chunk_host.js';
 import {Composer} from './composer.js';
 import {Spinner}  from './spinner.js';
@@ -469,15 +469,18 @@ function editorFactory() {
   bubble.append(hdr, body, acts);
   node.appendChild(bubble);
 
-  let comp = null, o = null;
+  let comp = null, o = null, accept, dismiss;
 
   const commit = () => { if (o && o.onCommit) o.onCommit(o.msg.id, comp ? comp.getChunks() : []); };
   const cancel = () => { if (o && o.onCancel) o.onCancel(o.msg.id); };
-  const onOk = (e) => { e.preventDefault(); commit(); };
-  const onNo = (e) => { e.preventDefault(); cancel(); };
-  const onKey = (e) => {
-    if (e.key === 'Escape') { e.preventDefault(); cancel(); return; }
-    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); commit(); }
+  const onKey = e => {
+    if (!comp?.canEdit(pointerKey(e)) || e.isComposing || e.keyCode === 229) return false;
+    const fn = e.key === 'Escape' ? cancel : e.key === 'Enter' && (e.ctrlKey || e.metaKey) ? commit : null;
+    if (!fn) return false;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.repeat) fn();
+    return true;
   };
 
   return {
@@ -491,6 +494,10 @@ function editorFactory() {
       comp = Composer.lease();
       comp.mount(body, {
         rich: opts?.rich !== false,
+        model: opts.editModel,
+        enabled: opts.enabled,
+        onKey,
+        onEditing(editing, key, rich) { o?.onEditing?.(editing, key, rich); },
         dnd: true,
         placeholder: '',
         // Черновик уезжает НАРУЖУ на каждое изменение — именно поэтому
@@ -498,10 +505,13 @@ function editorFactory() {
         onChange: () => { if (o && o.onDraft) o.onDraft(o.msg.id, comp.getChunks()); },
       });
       node.addEventListener('keydown', onKey);
-      ok.addEventListener('click', onOk);
-      no.addEventListener('click', onNo);
+      const action = { preserveFocus: true, accept: e => comp.canEdit(pointerKey(e)) };
+      const enabled = () => !!o && o.enabled?.() !== false;
+      accept = bindAction(ok, commit, enabled, null, action);
+      dismiss = bindAction(no, cancel, enabled, null, action);
       this.update(opts);
-      comp.body.focus({preventScroll: true});
+      // Виртуализация может вернуть строку из пула без нового входа.
+      if (opts.focusEdit) opts.focusEdit(comp);
     },
 
     setSide(s) { if (o) o.side = s; node.dataset.side = sideOf({side: s, own: o && o.own}); },
@@ -532,8 +542,8 @@ function editorFactory() {
       liveEditors.delete(this);
       bindInputTarget(node, null);
       node.removeEventListener('keydown', onKey);
-      ok.removeEventListener('click', onOk);
-      no.removeEventListener('click', onNo);
+      accept?.close(); dismiss?.close();
+      accept = dismiss = null;
       if (comp) { Composer.release(comp); comp = null; }
       if (node.parentNode) node.parentNode.removeChild(node);
     },

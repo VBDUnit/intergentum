@@ -370,12 +370,12 @@ body { background: var(--app-bg); }
   opacity: 0.85; transition: opacity 120ms ease-out; }
 .fv__send > span { width: 18px; height: 18px; background: currentColor;
   -webkit-mask: url('../icons/send.svg') center / contain no-repeat; mask: url('../icons/send.svg') center / contain no-repeat; }
-.fv__send:hover { opacity: 1; }
+.fv__send:is(:hover, [data-pointer-hover]) { opacity: 1; }
 .fv__send:active { color: color-mix(in oklab, var(--own-tone-strong), var(--press-ink) var(--press-mix)); }
 .fv__input[data-empty] .fv__send { color: var(--ink-dim); opacity: 0.5; cursor: default; }
 /* «Стоп» (composer-box.js): пока агент генерирует, стрелка — квадрат; пустое поле его не приглушает; ждёт ответа — тусклый */
 .fv__input[data-stop] .fv__send { color: var(--own-tone-strong); opacity: 0.85; cursor: pointer; }
-.fv__input[data-stop] .fv__send:hover { opacity: 1; }
+.fv__input[data-stop] .fv__send:is(:hover, [data-pointer-hover]) { opacity: 1; }
 .fv__input[data-stop] .fv__send > span { width: 11px; height: 11px; border-radius: 2px; -webkit-mask: none; mask: none; }
 .fv__input[data-stopping] .fv__send { opacity: 0.4; pointer-events: none; }
 /* кнопка «к последним»: круглая, справа внизу ленты, появляется плавно */

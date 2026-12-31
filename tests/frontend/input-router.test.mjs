@@ -634,3 +634,104 @@ test('Вложенный ввод проходит решение графа о�
   outer.close();
   router.dispose();
 });
+
+test('Модификаторы объединяются только у клавиатур одного указателя', () => {
+  const {router, doc} = setup();
+  const src = router.connect(), p = src.pointer('pen'), q = src.pointer('mouse');
+  const a = src.keyboard(1), b = src.keyboard(2), c = src.keyboard(3);
+  const surface = new Surface(), received = [];
+  doc.elementFromPoint = () => surface;
+  const target = router.port.register(surface, {
+    key(e) { if (e.code === 'KeyX') received.push([!!e.shiftKey, !!e.ctrlKey]); return true; },
+    pointermove(e) { received.push([!!e.shiftKey, !!e.ctrlKey]); },
+  });
+  target.focus(p.key);
+  target.focus(q.key);
+  a.bind(p); b.bind(p); c.bind(q);
+  const down = (k, code) => k.send({type: 'keydown', code});
+  down(a, 'ShiftLeft'); down(b, 'ShiftRight'); down(c, 'ControlLeft');
+  a.send({type: 'keyup', code: 'ShiftLeft'});
+  down(a, 'KeyX'); down(c, 'KeyX');
+  p.send(event('pointermove', 2, 2, {buttons: 0}));
+  b.close();
+  p.send(event('pointermove', 2, 2, {buttons: 0}));
+  q.send(event('pointermove', 2, 2, {buttons: 0}));
+  assert.deepEqual(received, [[true,false],[false,true],[true,false],[false,false],[false,true]]);
+  router.dispose();
+});
+
+test('Привязка, повтор и композиция не пересекают адреса', () => {
+  const {router} = setup();
+  const src = router.connect(), p = src.pointer(1), q = src.pointer(2);
+  const kb = src.keyboard(5), events = [];
+  const field = name => router.port.register(new Surface(), {
+    key(e) { events.push([name, e.type, e.code || e.text]); return true; },
+    cancelKey(e) { events.push([name, 'cancel', e.code]); },
+  });
+  const a = field('a'), b = field('b');
+  a.focus(p.key); b.focus(q.key);
+  assert.equal(kb.send({type:'text', text:'?'}), false);
+  kb.bind(p);
+  const binding = kb.binding;
+  kb.send({type:'keydown', code:'Enter'});
+  kb.bind(q);
+  assert.equal(kb.send({type:'text', text:'stale', binding}), false);
+  assert.equal(kb.send({type:'keydown', code:'Enter', repeat:true}), false);
+  assert.equal(kb.send({type:'text', text:'early'}), false);
+  kb.send({type:'keyup', code:'Enter'});
+  assert.ok(kb.send({type:'text', text:'Я'}));
+  kb.send({type:'compositionstart'});
+  kb.send({type:'keydown', code:'Enter', isComposing:true});
+  kb.send({type:'keyup', code:'Enter'});
+  a.focus(q.key);
+  assert.equal(kb.send({type:'compositionend'}), false);
+  kb.send({type:'keydown', code:'ArrowRight'});
+  b.focus(q.key);
+  assert.equal(kb.send({type:'keydown', code:'ArrowRight', repeat:true}), false);
+  assert.equal(kb.send({type:'keyup', code:'ArrowRight'}), false);
+  assert.deepEqual(events, [
+    ['a','keydown','Enter'], ['a','cancel','Enter'], ['b','text','Я'],
+    ['b','compositionstart',undefined], ['a','keydown','ArrowRight'], ['a','cancel','ArrowRight'],
+  ]);
+  router.dispose();
+});
+
+test('Два пробела на одном жесте удерживаются независимо', () => {
+  const {graph, doc, router} = setup();
+  const {host, input} = graph(11);
+  doc.elementFromPoint = () => host;
+  const src = router.connect(), p = src.pointer(1);
+  const a = src.keyboard(1), b = src.keyboard(2);
+  a.bind(p); b.bind(p);
+  p.send(event('pointerdown'));
+  for (const k of [a, b]) assert.ok(k.send({type:'keydown', code:'Space'}));
+  a.send({type:'keyup', code:'Space'});
+  assert.ok(input.states.get(p.key).space);
+  b.close();
+  assert.ok(!input.states.get(p.key).space);
+  router.dispose();
+});
+
+test('Команда вызывается один раз, с остановкой на первом обработчике и отменой до демонтажа', () => {
+  const {router} = setup();
+  const src = router.connect(), p = src.pointer(1), k = src.keyboard(1);
+  k.bind(p);
+  const node = new Surface(), pane = node.parentNode = new Surface();
+  const calls = [];
+  const editor = router.port.register(node, {key: e => e.code === 'KeyB'});
+  const listen = router.port.listenKeys(pane, e => {
+    calls.push(e.type); e.preventDefault();
+  }, e => calls.push('cancel-' + e.code));
+  router.port.listenKeys(pane, () => calls.push('another'));
+  editor.focus(p.key);
+  for (const code of ['KeyB', 'KeyS']) {
+    k.send({type:'keydown', code, ctrlKey:true});
+    k.send({type:'keyup', code, ctrlKey:true});
+  }
+  k.send({type:'keydown', code:'Equal'});
+  listen();
+  assert.equal(k.send({type:'keydown', code:'Equal', repeat:true}), false);
+  editor.close();
+  assert.deepEqual(calls, ['keydown','keydown','cancel-Equal']);
+  router.dispose();
+});

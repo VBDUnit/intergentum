@@ -33,7 +33,7 @@ export function bindScroll(node, accept) {
 }
 
 export function editableAt(target) {
-  return target?.closest?.('textarea,[contenteditable="true"],[contenteditable="plaintext-only"]');
+  return target?.closest?.('textarea,.ctrl-composer__body,[contenteditable="true"],[contenteditable="plaintext-only"]');
 }
 
 export function scrollEditable(e) {
@@ -131,6 +131,7 @@ export function bindAction(node, activate, enabled, ctrl, options = {}) {
   }
   const surface = bindControl(ctrl, node, {
     preserveFocus: options.preserveFocus,
+    focusWithin: options.focusWithin,
     focusable: () => !options.preserveFocus && enabled(),
     pointerenter(e) {
       if (!allowed(e)) return;
@@ -183,8 +184,8 @@ export function bindAction(node, activate, enabled, ctrl, options = {}) {
       if (options.double && !pair && !e.pointerId.temporary) {
         (previous ??= new WeakMap()).set(e.pointerId, {time: e.timeStamp, x: e.clientX, y: e.clientY});
       }
-      activate(e);
-      if (pair) twice(e);
+      if (pair) { activate(e, true); twice(e); }
+      else activate(e);
     },
     reset() {
       hover.reset();

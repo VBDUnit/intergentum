@@ -24,6 +24,7 @@
 // Позиция принадлежит виду: ID сообщения, точка внутри и её экранная Y.
 // При скрытии сохраняются также координаты соседних видимых элементов.
 
+import { inputPort, pointerKey } from '../l1/input.js';
 import { attachTouchScroll } from '../l1/touch_scroll.js';
 import {Ticker}       from '../l1/ticker.js';
 import {DragSource}   from '../l1/drag_source.js';
@@ -53,6 +54,10 @@ const TEXT_OPTS = new Set(['forwardedLabel', 'waitLabel', 'svcLabel', 'svcLabelO
 
 // Дескриптор служебной группы (_bundleOf) — один на всё.
 const SVC_BUNDLE = Object.freeze({key: 'svc', title: null, service: true});
+
+// Одна правка уже отправленного сообщения на общую модель ленты.
+// У самостоятельных лент без общей модели совпадение id ничего не значит.
+const edits = new WeakMap();
 
 export class Feed {
   constructor(opts) {
@@ -190,7 +195,7 @@ export class Feed {
 
     // Клик мимо пузыря в правке — поведение из enum.
     this._onDown = (e) => {
-      if (this.editId == null || this.opts.editOutside === 'ignore') return;
+      if (this.editId == null || this.opts.editOutside === 'ignore' || this._edit?.pointer !== pointerKey(e)) return;
       const b = e.target.closest && e.target.closest('.ctrl-msg__bubble');
       if (b && b.closest('.ctrl-msg--edit')) return;
       const id = this.editId;
@@ -361,6 +366,7 @@ export class Feed {
     const anchorId = this.rowIdOf(this.reel.anchor);
     this.msgs = list.slice();
     if (this.editId != null && !this.msgs.some(m => m.id === this.editId)) {
+      this._releaseEdit();
       this.drafts.delete(this.editId);
       this.editId = null;
       this.reel.pauseStick = false;
@@ -609,7 +615,7 @@ export class Feed {
     if (o.actionsFor) return o.actionsFor(message) || [];
     const actions = [];
     if (message.editable && o.onEditCommit) {
-      actions.push({id: 'edit', icon: '✎', label: () => Texts.t('message.edit'), run: id => this.startEdit(id)});
+      actions.push({id: 'edit', icon: '✎', label: () => Texts.t('message.edit'), run: (id, pointer) => this.startEdit(id, pointer)});
     }
     if (o.onReply) actions.push({id: 'reply', icon: '↰', label: () => Texts.t('message.reply'), run: id => o.onReply(id)});
     if (o.onForward) actions.push({id: 'forward', icon: '↱', label: () => Texts.t('message.forward'), run: id => o.onForward(id)});
@@ -645,7 +651,18 @@ export class Feed {
     const tone = o.toneOf ? (o.toneOf(it) || null) : null;
     if (r.kind === 'editor') {
       return {
-        msg: it, own, side, tone, rich: o.editorRich?.() !== false,
+        msg: it, own, side, tone, rich: this._edit?.rich ?? (o.editorRich?.() !== false),
+        editModel: this._edit,
+        enabled: () => this.lod === 2 && !this._hidden && this.editId === it.id,
+        focusEdit: comp => {
+          const edit = this._edit;
+          if (!edit?.focus || this.lod !== 2 || this._hidden) return;
+          edit.focus = false;
+          comp.focus(edit.pointer);
+        },
+        onEditing: (active, key, rich) => {
+          if (active && this._edit) { this._edit.pointer = key; this._edit.rich = rich; }
+        },
         draft: this.drafts.get(it.id) || null,
         onDraft: (id, chunks) => { this.drafts.set(id, chunks); },
         onCommit: (id, chunks) => this._finishEdit(id, chunks),
@@ -726,10 +743,28 @@ export class Feed {
 
   // ── Правка ──────────────────────────────────────────────────
   // Черновик живёт здесь, а не в строке: строку в правке можно отдать в пул.
-  startEdit(id) {
-    if (this.editId === id) return;
+  _releaseEdit() {
+    this._edit?.registry.delete(this.editId);
+    this._edit = null;
+  }
+
+  _claimEdit(id, pointer, focus, rich) {
+    const model = this.opts.editorModel?.() || this;
+    let registry = edits.get(model);
+    if (!registry) edits.set(model, registry = new Map());
+    if (registry.has(id)) return false;
+    this._releaseEdit();
+    this._edit = { registry, pointer, focus, rich };
+    registry.set(id, this._edit);
+    return true;
+  }
+
+  startEdit(id, pointer = null) {
+    if (this.editId === id || (this._edit && this._edit.pointer !== pointer) || !this._idx.has(id)) return false;
+    if (!this._claimEdit(id, pointer, true, this.opts.editorRich?.() !== false)) return false;
     this.reel.pauseStick = true;
     this._keepInPlace(id, () => { this.editId = id; });
+    return true;
   }
 
   _finishEdit(id, chunks) {
@@ -737,6 +772,7 @@ export class Feed {
     this._keepInPlace(id, () => {
       if (chunks && this.opts.onEditCommit) this.opts.onEditCommit(id, chunks);
       this.drafts.delete(id);
+      this._releaseEdit();
       this.editId = null;
     });
     this.reel.pauseStick = false;
@@ -860,7 +896,7 @@ export class Feed {
       stick: !!r.stick,
       frac: +r.fraction().toFixed(5),
       expanded: Array.from(this.expanded),
-      editId: this.editId,
+      editId: this.editId, editRich: this._edit?.rich,
       draft: this.editId != null ? (this.drafts.get(this.editId) || null) : null,
     };
   }
@@ -868,7 +904,8 @@ export class Feed {
   restoreView(s) {
     if (!s) return;
     if (s.expanded) this.expanded = new Set(s.expanded);
-    if (s.editId != null && this._findIdx(s.editId) != null) {
+    if (s.editId != null && this._findIdx(s.editId) != null &&
+        (this._edit && this.editId === s.editId || this._claimEdit(s.editId, null, false, s.editRich))) {
       this.editId = s.editId;
       if (s.draft) this.drafts.set(s.editId, s.draft);
       this.reel.pauseStick = true;
@@ -912,6 +949,7 @@ export class Feed {
     this._cancelScroll();
     const s = this.captureView();
     this._hidden = true;
+    if (this._edit) this._edit.focus = false;
     this.reel.setSuspended(true);   // жители — в пул, позиция — в модели
     return s;
   }
@@ -920,7 +958,11 @@ export class Feed {
 
   _setLod(lod) {
     const was = this.lod;
-    if (was === 2 && lod !== 2) this._cancelScroll();
+    if (was === 2 && lod !== 2) {
+      this._cancelScroll();
+      if (this._edit) this._edit.focus = false;
+      inputPort(this.node.ownerDocument)?.cancelWithin(this.node, 'lod');
+    }
     this.lod = lod;
     this.node.dataset.lod = String(lod);
     // LOD 0 — прямоугольник без жителей. Выше — жители есть, высоты другие.
@@ -1038,6 +1080,7 @@ export class Feed {
   }
 
   destroy() {
+    this._releaseEdit();
     this.node.removeEventListener('feed-fold-toggle', this._onFold);
     clearTimeout(this._wheelTimer);
     this.touch.destroy();

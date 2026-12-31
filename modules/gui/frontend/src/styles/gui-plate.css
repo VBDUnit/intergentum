@@ -27,7 +27,7 @@
 .g-file__pct { opacity: .7; font-variant-numeric: tabular-nums; }
 .g-file[data-state='failed'] { color: #e8a28a; }
 .g-file__x { border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 15px; line-height: 1; padding: 0 4px; opacity: .7; }
-.g-file__x:hover { opacity: 1; }
+.g-file__x:is(:hover, [data-pointer-hover]) { opacity: 1; }
 [data-theme="light"] .g-file { background: rgba(0,0,0,0.08); color: #3a2a12; }
 .g-note { flex: 1 1 auto; min-width: 0; font-size: 13px; color: #e8a28a; }
 /* просьба (не ошибка): «Введите задачу для агента» — цветом текста плашки; поле коротко вспыхивает кромкой */
@@ -42,7 +42,7 @@
          padding: 9px 18px 10px; white-space: nowrap; cursor: pointer; user-select: none; -webkit-user-select: none; box-sizing: border-box;
          border: 0; border-top: 0.5px solid rgba(232,204,140,0.55); border-bottom: 0.75px solid rgba(0,0,0,0.55);
          border-left: 0.5px solid rgba(255,250,232,0.3); border-right: 0.5px solid rgba(58,30,6,0.18); }
-.g-btn:hover { background: rgba(226,192,122,0.22); }
+.g-btn:is(:hover, [data-pointer-hover]) { background: rgba(226,192,122,0.22); }
 .g-btn:active { background: rgba(0,0,0,0.3); border-top: 0.75px solid rgba(0,0,0,0.55); border-bottom: 0.5px solid rgba(226,192,122,0.35);
                 border-left: 0.5px solid rgba(58,30,6,0.18); border-right: 0.5px solid rgba(255,250,232,0.3); }
 [data-ctrl-lod="1"] .g-root, [data-ctrl-lod="0"] .g-root { visibility: hidden; }
@@ -53,7 +53,7 @@
 [data-theme="light"] .g-ta { color: #2e210e; }
 [data-theme="light"] .g-ta::placeholder { color: #8a7046; }
 [data-theme="light"] .g-btn { background: rgba(255,252,240,0.45); color: #3a2a12; border-top-color: rgba(255,255,255,0.95); border-bottom-color: rgba(80,56,20,0.45); }
-[data-theme="light"] .g-btn:hover { background: rgba(255,252,240,0.65); }
+[data-theme="light"] .g-btn:is(:hover, [data-pointer-hover]) { background: rgba(255,252,240,0.65); }
 [data-theme="light"] .g-btn:active { background: rgba(110,79,28,0.14); border-top-color: rgba(80,56,20,0.45); border-bottom-color: rgba(255,252,240,0.9); }
 
 

@@ -26,6 +26,7 @@
 // Таблицы (В-4): ячейки правятся на месте, Tab / Shift+Tab — соседняя ячейка,
 // в последней — новая строка; строки и столбцы — applyFormat('tableRowAdd'…).
 
+import {pointerKey} from '../l1/input.js';
 import {SyntaxView, hitCls} from './syntax_view.js';
 import {MdSyntax}   from './syntax_md.js';
 import * as Cmd     from './md_commands.js';
@@ -243,20 +244,21 @@ export class RichMd extends SyntaxView {
   // Чекбокс — переключить; ссылка с Ctrl/⌘ — хозяину (onLink).
   _tap(e) {
     const task = e.target.closest('.rmd-task');
-    if (task && !this._ro_()) {
-      e.preventDefault(); e.stopPropagation();
+    if (task && this.canEdit(pointerKey(e)) && !this._ro_()) {
+      e.preventDefault?.(); e.stopPropagation?.();
       const h = this._handleOf(task.closest('.syn-row'));
       if (!h) return;
       const s = this.doc.lineStart(h.l) + +task.dataset.s;
       const on = task.dataset.on != null;
       this.doc.apply({from: s + 1, to: s + 2, text: on ? ' ' : 'x'}, {origin: 'format'});
       this.doc.breakGroup();
-      return;
+      return true;
     }
     const a = e.target.closest('[data-href]');
     if (a && (e.ctrlKey || e.metaKey) && this.opts.onLink) {
-      e.preventDefault(); e.stopPropagation();
+      e.preventDefault?.(); e.stopPropagation?.();
       this.opts.onLink(a.dataset.href, e);
+      return true;
     }
   }
 

@@ -20,7 +20,12 @@
   /* Вся рамка — как поле: щелчок в отступе ставит каретку (composer.js). */
   cursor: text;
 }
-.ctrl-composer:focus-within {
+.ctrl-composer[data-edit-busy] .ctrl-composer__body {
+  cursor: not-allowed;
+  outline: 1px dashed var(--own-tone-strong);
+  outline-offset: -1px;
+}
+.ctrl-composer[data-writing], .ctrl-composer:focus-within {
   border-color: color-mix(in oklab, var(--own-tone-strong), var(--line) 40%);
 }
 /* Файл ведут над полем: подсветка от счётчика enter/leave в JS. */

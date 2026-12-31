@@ -50,6 +50,7 @@ export function mountPaletteSearch(feed) {
       tf.input.value = ''; run('', 0);
     }
   };
+  tf.update({ onKey });
   tf.input.addEventListener('keydown', onKey);
 
   return {

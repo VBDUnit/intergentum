@@ -10,7 +10,7 @@
 
 import {Pool}    from '../l1/pool.js';
 import {Ticker}  from '../l1/ticker.js';
-import {bindControl, scrollEditable} from '../l1/input.js';
+import {bindField} from '../l1/field_input.js';
 import {Capture} from '../l1/capture.js';
 
 const dirty = new Set();
@@ -49,15 +49,6 @@ function factory() {
     mount(host, opts) {
       this.unmount();
       host.appendChild(node);
-      this._surface = bindControl(this, ta, {
-        focusWithin(key, target) {
-          if (target) Capture.hold(node, key);
-          else Capture.release(node, key);
-        },
-        focusable: () => !ta.disabled,
-        wheel: scrollEditable,
-        pointerdown: e => e.button === 0 && !ta.disabled,
-      });
       const onFocus = () => Capture.hold(node);
       const onBlur  = () => {
         Capture.release(node);
@@ -70,6 +61,15 @@ function factory() {
         const o = this.opts;
         if (o && o.onInput) o.onInput(ta.value);
       };
+      this._surface = bindField(this, node, ta, {
+        input: onInput, commit: () => this.opts?.onChange?.(ta.value),
+        command: e => {
+          if (this.opts?.onKey?.(e) || e.defaultPrevented) return true;
+          if (e.key !== 'Enter' || !this.opts?.onEnter) return false;
+          if (!e.repeat) this.opts.onEnter(ta.value);
+          return true;
+        },
+      });
       ta.addEventListener('focus', onFocus);
       ta.addEventListener('blur',  onBlur);
       ta.addEventListener('input', onInput);

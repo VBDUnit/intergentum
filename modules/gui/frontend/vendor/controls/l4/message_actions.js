@@ -122,7 +122,7 @@ export function makeMessageActions(bubble) {
       actions.find(action => action.id === id && !action.disabled);
     const action = available();
     if (!action || confirmation) return;
-    if (!action.confirm) { action.run(currentMessage); return; }
+    if (!action.confirm) { action.run(currentMessage, pointerKey(e)); return; }
     // Вопрос замещает обе панели. Адрес клавиатуры остаётся у
     // вызвавшей его кнопки, чужие начатые нажатия уже недействительны.
     for (const bar of [top, bottom]) {
@@ -131,7 +131,7 @@ export function makeMessageActions(bubble) {
     confirmation = openConfirmation(node, button, action.confirm, pointerKey(e), confirmed => {
       confirmation = null;
       const item = confirmed && available();
-      if (item) item.run(currentMessage);
+      if (item) item.run(currentMessage, pointerKey(e));
     });
   }
 

@@ -23,6 +23,8 @@
    Экземпляр — из пула движка: состояние (поле, вложения) живёт в экземпляре, пул его не сбрасывает; bind(id) / unbind()
    — чья GUI-нода сейчас (от неё — получатели «всем»). */
 
+import { bindAction, inputPort, pointerKey } from '../../../vendor/controls/l1/input.js';
+import { bindField } from '../../../vendor/controls/l1/field_input.js';
 import { T, bindText, bindAttr, unbindAttr } from '../../core/lang/index.js';
 import { Bus } from '../../core/bus.js';
 import { openSettingsField } from '../../files/settings/form-view.js';
@@ -82,9 +84,17 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
   const hush = () => { note.hidden = true; note.removeAttribute('title'); delete note.dataset.tone; };
   // просьба ввести задачу — не ошибка: спокойная строка, фокус и вспышка поля
   const field = root.querySelector('.g-field');
-  function askTask() {
+  const task = {}, actions = [];
+  function action(node, run, options) {
+    actions.push(bindAction(node, run, () => !node.disabled && !node.hidden, null, options));
+  }
+  function cancelInput() {
+    inputPort(root.ownerDocument)?.cancelWithin(root, 'hidden');
+    if (root.contains(document.activeElement)) document.activeElement.blur();
+  }
+  function askTask(key) {
     say(T(guiTexts.enterTask), null, 'hint');
-    ta.focus();
+    task.focus(key);
     field.removeAttribute('data-ask'); void field.offsetWidth; field.setAttribute('data-ask', '');
   }
   field.addEventListener('animationend', () => field.removeAttribute('data-ask'));
@@ -99,6 +109,7 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
   }
 
   function addFile(file) {
+    if (busy) return;
     const el = document.createElement('div');
     el.className = 'g-file';
     el.innerHTML = '<span class="g-file__name"></span><span class="g-file__pct"></span><button class="g-file__x" type="button">×</button>';
@@ -106,7 +117,8 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
     bindAttr(el.querySelector('.g-file__x'), ['title', 'aria-label'], guiTexts.removeFile);
     const f = { file, el, up: uploads.start(file, file.name, () => renderFile(f)) };
     f.up.done.then(() => renderFile(f), (r) => { renderFile(f); say(T(guiTexts.uploadFailed, { name: file.name, reason: reasonRef(r) })); });
-    el.querySelector('.g-file__x').addEventListener('click', () => removeFile(f, true));
+    f.remove = bindAction(el.querySelector('.g-file__x'), () => removeFile(f, true),
+      () => !busy && files.includes(f));
     files.push(f);
     filesEl.appendChild(el);
     filesEl.hidden = false;
@@ -118,6 +130,7 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
     if (discard) f.up.cancel();
     const i = files.indexOf(f);
     if (i >= 0) files.splice(i, 1);
+    f.remove.close();
     f.el.remove();
     filesEl.hidden = files.length === 0;
     syncAll();
@@ -143,16 +156,24 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
   async function submit(send) {
     if (busy || !commands) return null;
     if (c.node) { engine.stopFlash(c.node, true); engine.flashNode(c.node, { count: 1 }); }
-    busy = true; btn.disabled = true; syncAll();
+    busy = true;
+    ta.readOnly = true;
+    clip.disabled = btn.disabled = true;
+    for (const action of actions) action.cancelPresses('sending');
+    syncAll();
     let r;
     try { r = await send(await attachments()); } catch (e) {
       r = e && e.reason ? e : { status: 'error', reason: null, text: String((e && e.message) || e) };
     }
-    busy = false; syncCreate(); syncAll();
+    busy = false;
+    ta.readOnly = root.dataset.ctrlLod !== '2';
+    clip.disabled = !uploads;
+    syncCreate();
+    syncAll();
     return r;
   }
   function cleared() {
-    ta.value = ''; hush();
+    ta.value = ''; fieldInput.reset(); hush();
     for (const f of files.slice()) removeFile(f, false);   // загрузки ушли получателям — не выбрасывать
     syncAll();
   }
@@ -169,9 +190,9 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
   const offCaps = links && typeof links.watch === 'function' ? links.watch((what) => { if (what === 'caps') syncCreate(); }) : null;
   syncCreate();
 
-  async function create() {
+  async function create(key) {
     if (!canCreate()) return;
-    if (empty() && links && links.caps.emptyTask === false) { askTask(); return; }
+    if (empty() && links && links.caps.emptyTask === false) { askTask(key); return; }
     const r = await submit((chunks) => commands.send(INTENT.CREATE_AGENT, { task: ta.value, chunks }));
     if (!r) return;
     if (r.status === 'done') {
@@ -179,7 +200,7 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
       if (r.value && r.value.activity) selectWhenKnown(r.value.activity);
       return;
     }
-    if (r.reason === 'task_required') { askTask(); return; }
+    if (r.reason === 'task_required') { askTask(key); return; }
     say(T(guiTexts.notCreated, { reason: reasonRef(r) }));
   }
 
@@ -210,11 +231,23 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
     cleared();
     if (lost.length) say(T(guiTexts.sentPart, { sent: sent.length, total: sent.length + lost.length }), lost.map(nameOf).join(', '));
   }
-  btnAll.addEventListener('click', writeAll);
-  btnAll.addEventListener('pointerenter', () => setHover(true));
-  btnAll.addEventListener('pointerleave', () => setHover(false));
-  btnAll.addEventListener('focus', () => setHover(true));
-  btnAll.addEventListener('blur', () => setHover(false));
+  const ownsTask = e => !busy && !setup && task.canEdit(pointerKey(e));
+  const hovered = new Set();
+  const hover = (key, on) => {
+    if (on) hovered.add(key); else hovered.delete(key);
+    setHover(hovered.size > 0);
+  };
+  action(btnAll, writeAll, {
+    accept: ownsTask,
+    enter: e => hover(e.pointerId, true),
+    leave: e => hover(e.pointerId, false),
+    focusWithin: (key, target) => hover(key, !!target),
+    reset() { hovered.clear(); setHover(false); },
+  });
+  btnAll.addEventListener('pointerenter', () => hover(btnAll, true));
+  btnAll.addEventListener('pointerleave', () => hover(btnAll, false));
+  btnAll.addEventListener('focus', () => hover(ta, true));
+  btnAll.addEventListener('blur', () => hover(ta, false));
 
   c.bind = (id) => {
     if (boundId === id) return;
@@ -227,6 +260,7 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
   };
   c.unbind = () => {
     if (offReach) { offReach(); offReach = null; }
+    cancelInput();
     boundId = null; targets = [];
     setHover(false); syncAll();
   };
@@ -246,22 +280,31 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
     selectWaits.add(stop);
   }
 
-  btn.addEventListener('click', () => { if (!setup) create(); });
-  ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); if (!setup) create(); } });
-  ta.addEventListener('input', () => { hush(); syncAll(); });
+  action(btn, e => create(pointerKey(e)), {accept: ownsTask});
+  const input = () => { hush(); syncAll(); };
+  const command = e => {
+    if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey) || e.isComposing || e.keyCode === 229) return false;
+    e.preventDefault();
+    if (!e.repeat && ownsTask(e)) create(pointerKey(e));
+    return true;
+  };
+  const fieldInput = bindField(task, field, ta, {input, command, enabled: () => !setup});
+  ta.addEventListener('keydown', command);
+  ta.addEventListener('input', input);
 
   // --- провайдер не выбран: выбор вместо поля ---
   bindText(setupText, guiTexts.chooseProvider);
   bindText(cfgBtn, guiTexts.configureProviders);
   bindText(retryBtn, guiTexts.retryStatus);
-  retryBtn.addEventListener('click', refreshProvider);
+  action(retryBtn, refreshProvider);
   const configure = (key) => { if (panel) openSettingsField(panel, INFERENCE_SETTINGS, key); };
   let settingKey = 'set:providers';
-  cfgBtn.addEventListener('click', () => configure(settingKey));
+  action(cfgBtn, () => configure(settingKey));
   cfgBtn.hidden = !panel;
   let setup = false;
   function setSetup(on) {
     if (setup === on) return;
+    cancelInput();
     setup = on;
     setupEl.hidden = !on;
     for (const el of mainParts) if (el) el.hidden = on;
@@ -270,7 +313,7 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
   }
   let visible = false, revision = 0, retryTimer;
   let quickProvider = '';
-  quickBtn.addEventListener('click', async () => {
+  action(quickBtn, async () => {
     if (!visible || !quickProvider || quickBtn.disabled) return;
     quickBtn.disabled = true;
     const requested = revision;
@@ -321,16 +364,30 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
   const offSettings = mirror.listen('notice', ({ kind, value }) => {
     if (kind === 'hello' || (kind === NOTICE.SETTINGS_CHANGED && value?.target === 'inference')) refreshProvider();
   });
-  c.destroy = () => { clock?.destroy(); visible = false; revision++; clearTimeout(retryTimer); offProvider(); offSettings(); if (offCaps) offCaps(); for (const stop of [...selectWaits]) stop(); };
+  c.destroy = () => {
+    cancelInput();
+    fieldInput.close();
+    for (const a of actions) a.close();
+    for (const f of files) f.remove.close();
+    clock?.destroy();
+    visible = false;
+    revision++;
+    clearTimeout(retryTimer);
+    offProvider();
+    offSettings();
+    offCaps?.();
+    for (const stop of [...selectWaits]) stop();
+  };
 
   const setLod = (lod) => {
     root.setAttribute('data-ctrl-lod', String(lod));
-    ta.readOnly = lod !== 2;
+    if (lod !== 2) cancelInput();
+    ta.readOnly = busy || lod !== 2;
     ta.tabIndex = lod === 2 ? 0 : -1;
     clock?.setShown(lod === 2);
   };
   c.onShow = (nodeId, ctx) => { c.node = nodeId; setLod(ctx.lod); visible = true; refreshProvider(); };
-  c.onHide = () => { visible = false; revision++; clearTimeout(retryTimer); c.node = null; clock?.setShown(false); };
+  c.onHide = () => { cancelInput(); visible = false; revision++; clearTimeout(retryTimer); c.node = null; clock?.setShown(false); };
   c.onLODChanged = setLod;
   c.canScroll = () => ta.scrollHeight > ta.clientHeight + 1;
   // файлы из ОС, брошенные на ноду GUI (file-drop.js) — вложениями к задаче, как через скрепку; на мелком LOD и в выборе
@@ -341,7 +398,7 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
     if (!uploads || setup || ta.readOnly) return false;
     for (const file of list) addFile(file);
     hush();
-    ta.focus();
+    if (document.activeElement === document.body && task.canEdit(null)) ta.focus();
     return true;
   };
   return c;

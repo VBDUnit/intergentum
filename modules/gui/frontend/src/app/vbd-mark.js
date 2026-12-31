@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 /* Знак автора и карточка «О системе» в экранном слое графа. */
 
+import { bindAction, inputPort, pointerKey, popupOwner } from '../../vendor/controls/l1/input.js';
 import { APP } from '../core/app-name.js';
 import { bindAttr, bindText } from '../core/lang/index.js';
 import { vbdAboutTexts as AT } from './texts.js';
@@ -110,6 +111,8 @@ export function installVbdMark(overlay, mirror) {
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let expanded = false, generation = 0, sliding = null, closeOnLeave = false;
 
+  const port = inputPort(document);
+  let owner = null, release;
   function slide(show, done) {
     const wasHidden = card.hidden;
     card.hidden = false;
@@ -144,7 +147,10 @@ export function installVbdMark(overlay, mirror) {
     card.inert = true;
     document.removeEventListener('pointerdown', outside, true);
     document.removeEventListener('keydown', escape, true);
-    if (restoreFocus) button.focus();
+    release?.(restoreFocus);
+    release = null;
+    if (restoreFocus && !owner) button.focus();
+    owner = null;
     if (immediate || card.hidden) {
       sliding?.cancel();
       sliding = null;
@@ -161,13 +167,21 @@ export function installVbdMark(overlay, mirror) {
     close({ restoreFocus: true });
   }
   async function open(event) {
+    owner = pointerKey(event);
+    if (owner) {
+      release = port.popup(owner, {
+        followTaps: true, contains: n => host.contains(n), close: () => close(),
+        key(e) { if (e.type === 'keydown') escape(e); return e.defaultPrevented; },
+      });
+      if (!release) { owner = null; return; }
+    }
     expanded = true;
     const current = ++generation;
     closeOnLeave = event.pointerType !== 'touch'
       && (event.detail !== 0 || host.hasAttribute('data-hover'));
     button.setAttribute('aria-expanded', 'true');
-    document.addEventListener('pointerdown', outside, true);
-    document.addEventListener('keydown', escape, true);
+    if (!owner) document.addEventListener('pointerdown', outside, true);
+    if (!owner) document.addEventListener('keydown', escape, true);
     host.setAttribute('data-turned', '');
     const turn = art.getAnimations().find(animation => animation.transitionProperty === 'transform');
     if (turn) {
@@ -179,24 +193,32 @@ export function installVbdMark(overlay, mirror) {
       if (current === generation && !reducedMotion.matches) host.setAttribute('data-shine', '');
     });
   }
-  button.addEventListener('click', (event) => {
+  const action = bindAction(button, event => {
     if (expanded) close();
     else open(event);
-  });
-  host.addEventListener('pointerenter', (event) => {
+  }, () => true, null, { accept: e => !expanded || popupOwner(owner, e), reset: () => close({immediate: true}) });
+  const hover = new Set();
+  function pointerenter(event) {
     if (event.pointerType === 'touch') return;
+    hover.add(event.pointerId);
     host.setAttribute('data-hover', '');
-    if (expanded) closeOnLeave = true;
-  });
-  host.addEventListener('pointerleave', (event) => {
+    if (expanded && popupOwner(owner, event)) closeOnLeave = true;
+  }
+  function pointerleave(event) {
     if (event.pointerType === 'touch' || (event.relatedTarget instanceof Node && host.contains(event.relatedTarget))) return;
-    host.removeAttribute('data-hover');
-    if (closeOnLeave) close();
-  });
+    hover.delete(event.pointerId);
+    if (!hover.size) host.removeAttribute('data-hover');
+    if (closeOnLeave && popupOwner(owner, event)) close();
+  }
+  const observe = port?.register(host, {observe: true, pointerenter, pointerleave, reset: () => hover.clear()});
+  host.addEventListener('pointerenter', pointerenter);
+  host.addEventListener('pointerleave', pointerleave);
 
   function hide() {
+    action.cancel('hidden');
+    hover.clear();
     host.removeAttribute('data-hover');
     close({ immediate: true });
   }
-  return { hide, destroy() { offVersion?.(); hide(); host.remove(); } };
+  return { hide, destroy() { offVersion?.(); hide(); observe?.close(); action.close(); host.remove(); } };
 }

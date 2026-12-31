@@ -4,6 +4,7 @@
    ссылки md (md-assets.js): относительная ссылка — открыть файл во вкладке, #якорь — к заголовку, внешняя — с
    подтверждением. */
 
+import { pointerKey } from '../../../vendor/controls/l1/input.js';
 import { MdEditor } from '../../../vendor/controls/l4/md_editor.js';
 import { Button } from '../../../vendor/controls/l4/button.js';
 import { t, Lang } from '../../core/lang/index.js';
@@ -25,7 +26,7 @@ export const mdView = {
       onLink: (href) => openLink(href),
       onModeChange: (m) => { rememberMdMode(m); sync(); } });
     const modeBtn = Button.lease();
-    modeBtn.mount(tools, { variant: 'ghost', onClick: () => { view.toggleMode(); view.focus(); } });
+    modeBtn.mount(tools, { variant: 'ghost', onClick: e => { view.toggleMode(); view.focus(pointerKey(e)); } });
     const sync = () => modeBtn.update({ label: t(view.mode === 'code' ? FT.modeRich : FT.modeCode), title: t(FT.modeHint) });
     sync();
     const offLang = Lang.watch(sync);
@@ -54,7 +55,7 @@ export const mdView = {
     return {
       onShow() { view.onShow('file:' + file.id, { lod: 2, state }); },
       onHide() { state = view.onHide(); },
-      focus() { view.focus(); },
+      focus(key) { view.focus(key); },
       get editor() { return view; },
       destroy() {
         offLang(); offRo();

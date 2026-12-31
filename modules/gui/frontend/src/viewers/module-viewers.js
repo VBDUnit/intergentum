@@ -22,6 +22,7 @@
    not-found · timeout · failed · bad-request · no-session · too-large · changed (файл поменялся под открытым
    просмотром — хозяин источника открывает его заново: chunk.onChanged). */
 
+import { bindAction } from '../../vendor/controls/l1/input.js';
 import { T } from '../stream/codec078/format.js';
 import { encodeBlock } from '../stream/codec078/writer.js';
 import { decodeBlock } from '../stream/codec078/reader.js';
@@ -382,11 +383,11 @@ export function createModuleViewers(mirror, commands) {
   // не спрашиваем — человек сам открыл). Документ ещё не пришёл — ждём его.
   function mount(host, { entry, source, key, name, size, onChanged, onError, onReady }) {
     let alive = true;
-    let ctrl, binding, retry, request;
+    let ctrl, binding, retry, retryInput, request;
     let version;
     const openedAt = connection;
     function release() {
-      if (retry) { unbind(retry); retry.remove(); retry = null; }
+      if (retry) { retryInput.close(); unbind(retry); retry.remove(); retry = null; }
       const closed = binding?.close();
       if (ctrl) IframeHost.release(ctrl);
       ctrl = binding = null;
@@ -398,12 +399,12 @@ export function createModuleViewers(mirror, commands) {
       retry.type = 'button';
       retry.className = 'panel-file__preview-retry';
       bindText(retry, previewTexts.loadLarger);
-      retry.addEventListener('click', async () => {
+      retryInput = bindAction(retry, async () => {
         const current = request;
         const text = documentNow(entry.viewer);
         await release();
         if (alive && request === current && text !== null) start(text, true);
-      });
+      }, () => alive);
       host.append(retry);
     }
     function start(text, manual = false) {

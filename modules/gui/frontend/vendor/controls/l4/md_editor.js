@@ -13,6 +13,7 @@
 //
 // Ручки — раздел «MdEditor» в CONTROLS_GUIDE.md.
 
+import {pointerKey} from '../l1/input.js';
 import {TextDoc}     from '../l1/text_doc.js';
 import {Texts}       from '../l1/texts.js';
 import {SyntaxView}  from './syntax_view.js';
@@ -61,6 +62,7 @@ export class MdEditor {
       doc: this.doc, readOnly: o.readOnly, claimPointer: o.claimPointer, wheelMode: o.wheelMode,
       onSelectionChange: (sel) => { if (this.opts.onSelectionChange && this.mode === who) this.opts.onSelectionChange(sel); },
       onKey: (e, v) => this._key(e, v),
+      onMenu: e => this._contextMenu(e),
     });
     this.rich = new RichMd(Object.assign(common('rich'), {host: this._hostRich, resolveAsset: o.resolveAsset, onLink: o.onLink}));
     this.code = new SyntaxView(Object.assign(common('code'), {host: this._hostCode, syntax: new MdSyntax(), wrap: o.wrap, lineNumbers: o.lineNumbers}));
@@ -90,7 +92,7 @@ export class MdEditor {
       return true;
     }
     const from = this.active, to = m === 'code' ? this.code : this.rich;
-    const focused = from._focused;
+    const focused = from._focused, key = from.focusPointer;
     // Смысловая позиция: строка каретки, если видна, иначе верхняя строка.
     const st = from.captureView();
     const v = from.virt, head = from.getSelection().head;
@@ -103,7 +105,7 @@ export class MdEditor {
     this.mode = m;
     this._hostOf(to).style.display = '';
     to.onShow('mde', {lod: this._lod, state: {sel: st.sel, folds: st.folds, top: {line: anchor.line, dy: -anchor.y}}});
-    if (focused) to.focus();
+    if (focused) to.focus(key);
     if (this.opts.onModeChange) this.opts.onModeChange(m);
     return true;
   }
@@ -120,7 +122,7 @@ export class MdEditor {
   redo() { this.active.redo(); }
   get canUndo() { return this.doc.canUndo; }
   get canRedo() { return this.doc.canRedo; }
-  focus() { this.active.focus(); }
+  focus(key) { this.active.focus(key); }
   scrollToLine(n, a) { this.active.scrollToLine(n, a); }
   scrollToOffset(o, a) { this.active.scrollToOffset(o, a); }
   scrollbarRect() { return this.active.scrollbarRect(); }
@@ -200,7 +202,9 @@ export class MdEditor {
   _contextMenu(e) {
     const ids = this.opts.menu;
     if (!ids || !ids.length || this._lod < 2) return;
-    e.preventDefault();
+    e.preventDefault?.();
+    const key = pointerKey(e);
+    if (!this.active.canEdit(key)) return;
     const q = this.queryFormat(), ro = this.active._ro_();
     const items = [];
     for (const id of ids) {
@@ -212,7 +216,7 @@ export class MdEditor {
         disabled: id === 'undo' ? !this.canUndo : id === 'redo' ? !this.canRedo : ro});
     }
     if (items.length && items[items.length - 1].kind === 'divider') items.pop();
-    ContextMenu.open({x: e.clientX, y: e.clientY, items, source: this.node,
-      onSelect: (id) => { this.applyFormat(id); this.active.focus(); }});
+    ContextMenu.open({pointerKey: key, x: e.clientX, y: e.clientY, items, source: this.node,
+      onSelect: (id) => { if (this.active.canEdit(key)) { this.applyFormat(id); this.active.focus(key); } }});
   }
 }

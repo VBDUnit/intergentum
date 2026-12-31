@@ -9,6 +9,7 @@
      у макета), картинка показывается из Blob, без base64.
    Выбор — через шину (selected = {kind: 'activity', id}), чтобы граф и дерево потом подхватили его сами. */
 
+import { bindField } from '../../../vendor/controls/l1/field_input.js';
 import { bindAction, bindScroll } from '../../../vendor/controls/l1/input.js';
 import { Bus } from '../../core/bus.js';
 import { AF } from '../../world/world.js';
@@ -31,7 +32,9 @@ export const createInspectorView = instrumentView({
     const left = el('div', 'insp-left');
     s.input = el('input', 'insp-filter');
     s.input.placeholder = 'фильтр: id или имя тула';
-    s.input.addEventListener('input', () => { s.filter = s.input.value.trim().toLowerCase(); s.listDirty = true; api.invalidate(); });
+    const filter = () => { s.filter = s.input.value.trim().toLowerCase(); s.listDirty = true; api.invalidate(); };
+    s.input.addEventListener('input', filter);
+    s.field = bindField(null, left, s.input, { input: filter });
     s.count = el('div', 'insp-count');
     s.list = el('div', 'insp-list');
     s.listScroll = bindScroll(s.list);
@@ -66,6 +69,7 @@ export const createInspectorView = instrumentView({
   },
   unmount(s) {
     s.offMirror(); s.offBus();
+    s.field.close();
     s.listScroll?.close();
     s.feedScroll?.close();
     clearRows(s);

@@ -399,14 +399,16 @@ function createForm({ host, tools, sdoc, file, commands, files, panel }) {
   });
 
   // отмена и повтор вне полей ввода — история черновика
-  root.addEventListener('keydown', (e) => {
+  const historyKey = e => {
     const tag = e.target && e.target.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
     if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
     const k = e.key.toLowerCase();
     if (k === 'z' && !e.shiftKey) { e.preventDefault(); sdoc.undo(); }
     else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); sdoc.redo(); }
-  });
+  };
+  const offKeys = inputPort(root.ownerDocument)?.listenKeys?.(root, historyKey);
+  root.addEventListener('keydown', historyKey);
 
   rebuild(true);
 
@@ -420,11 +422,11 @@ function createForm({ host, tools, sdoc, file, commands, files, panel }) {
       sdoc.setShown(false);
     },
     focusSetting: R.focusField,
-    focus() { root.focus({ preventScroll: true }); },
+    focus: R.focus,
     get model() { return model; },
     destroy() {
       alive = false;
-      offDoc(); offCheck(); stopRefs();
+      offKeys?.(); offDoc(); offCheck(); stopRefs();
       closePop();
       if (changesBtn) Button.release(changesBtn);
       R.destroy();

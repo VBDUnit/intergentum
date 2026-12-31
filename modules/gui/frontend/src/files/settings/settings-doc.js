@@ -18,6 +18,7 @@
        save(), writeSecret(k, v), reload(), banner(), clearBanner(), onReadOnly(fn), addCheck(fn), requestClose(done),
        destroy() } */
 
+import { inputPort } from '../../../vendor/controls/l1/input.js';
 import { Button } from '../../../vendor/controls/l4/button.js';
 import { t, T, bindText, Lang } from '../../core/lang/index.js';
 import { filesTexts as FT } from '../../views/files/texts.js';
@@ -305,6 +306,7 @@ export function createSettingsDoc({ id, first, els, files, panel, writable = tru
       save();
     }
   };
+  const offKeys = inputPort(els.host.ownerDocument)?.listenKeys?.(els.host, onKey);
   els.host.addEventListener('keydown', onKey, true);
   syncTools();
   els.banner.hidden = true;
@@ -344,6 +346,7 @@ export function createSettingsDoc({ id, first, els, files, panel, writable = tru
       alive = false;
       dirtyDocs.delete(api);
       clearTimeout(flashTimer);
+      offKeys?.();
       els.host.removeEventListener('keydown', onKey, true);
       offLang();
       if (offSettings) offSettings();

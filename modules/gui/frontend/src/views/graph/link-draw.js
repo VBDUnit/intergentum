@@ -38,6 +38,8 @@
    Поле описания: Esc закрывает его, где бы ни был фокус (кроме чужого поля ввода); после пана фокус возвращается в
    поле, если никуда больше не ушёл. */
 
+import { bindField } from '../../../vendor/controls/l1/field_input.js';
+import { pointerKey } from '../../../vendor/controls/l1/input.js';
 import { Registry } from '../../core/registry.js';
 import { Bus } from '../../core/bus.js';
 import { Clock } from '../../core/clock.js';
@@ -314,7 +316,7 @@ export function installLinkDraw({ engine, host, binding, mirror, links, layer, c
     if (field) closeField(true);
     const stamp = layer.setPending(x, y, mode === 'two');   // одна линия на пару — её рисует слой (обязанность хозяина)
     layer.reconcileNow(performance.now());
-    openField(x, y, mode === 'two');
+    openField(x, y, mode === 'two', pointerKey(info.event || {}));
     if (field) field.stamp = stamp;
     return { keepMode: true, keepLink: false };
   };
@@ -327,8 +329,9 @@ export function installLinkDraw({ engine, host, binding, mirror, links, layer, c
 
   // Клавиши. Esc: открыто поле — закрыть его (где бы ни был фокус, кроме чужого поля ввода); иначе — выход из режима.
   // A / Shift+A / E (по физической клавише — раскладка не важна): режимы, дважды — постоянный; в полях ввода — нет.
-  const editable = (t) => !!(t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)));
+  const editable = (t) => !!(t && (t.isContentEditable || t.closest?.('[data-text-editor]') || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)));
   const onKey = (e) => {
+    if (e.defaultPrevented || e.isComposing || (field && field.owner !== pointerKey(e))) return;
     const t = e.target, foreign = editable(t) && !(field && t === field.input);
     if (e.key === 'Escape') {
       if (foreign) return;
@@ -345,6 +348,7 @@ export function installLinkDraw({ engine, host, binding, mirror, links, layer, c
     e.preventDefault();
     Bus.emit(DRAW, 'toggle:' + m, 'key');
   };
+  const offKeys = engine.inputPort?.listenKeys?.(host, onKey);
   window.addEventListener('keydown', onKey);
 
   // Пан при открытом поле: фокус уходит с поля; отпустили холст — вернуть, если фокус никуда больше не ушёл
@@ -355,14 +359,14 @@ export function installLinkDraw({ engine, host, binding, mirror, links, layer, c
     refocus = false;
     setTimeout(() => {
       const a = document.activeElement;
-      if (field && !field.busy && (!a || a === document.body || host.contains(a))) field.input.focus({ preventScroll: true });
+      if (field && !field.owner && !field.busy && (!a || a === document.body || host.contains(a))) field.input.focus({ preventScroll: true });
     }, 0);
   };
   window.addEventListener('pointerdown', onDown, true);
   window.addEventListener('pointerup', onUp, true);
 
   // --- поле «зачем эта связь?» (С-18) ---
-  function openField(x, y, both) {
+  function openField(x, y, both, owner) {
     const box = document.createElement('div');
     box.className = 'link-note';
     const input = document.createElement('input');
@@ -383,13 +387,28 @@ export function installLinkDraw({ engine, host, binding, mirror, links, layer, c
     box.append(input, hint);
     box.addEventListener('pointerdown', (e) => e.stopPropagation());
     document.body.appendChild(box);                    // вне хоста движка (его нажатия — не наши), координаты — окна
-    field = { box, input, hint, x, y, both, busy: false, raf: 0, offLang };
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (!field.busy) closeField(true); }
-      else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); submit(); }
-    });
+    const ctrl = {};
+    const command = e => {
+      if (!field || field.input !== input || e.isComposing || e.keyCode === 229) return false;
+      if (e.key !== 'Escape' && e.key !== 'Enter') return false;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!field.busy && !e.repeat) {
+        if (e.key === 'Escape') closeField(true);
+        else submit();
+      }
+      return true;
+    };
+    const surface = bindField(ctrl, box, input, {command});
+    field = { box, input, hint, x, y, both, owner, surface, busy: false, raf: 0, offLang };
+    input.addEventListener('keydown', command);
     place();
-    requestAnimationFrame(() => { input.focus(); input.select(); });
+    requestAnimationFrame(() => {
+      if (field?.input !== input || !ctrl.canEdit(owner)) return;
+      if (owner) ctrl.focus(owner);
+      else input.focus({preventScroll: true});
+      surface.selectAll(owner);
+    });
   }
 
   // Поле — над серединой ВИДИМОЙ части дуги, каждый кадр (владелец, 13.10.2026: агенты далеко — середина всей дуги
@@ -425,6 +444,7 @@ export function installLinkDraw({ engine, host, binding, mirror, links, layer, c
     if (!field) return;
     const f = field; field = null;
     cancelAnimationFrame(f.raf);
+    f.surface.close();
     f.offLang();
     f.box.remove();
     if (cancel) layer.clearPending(f.x, f.y, f.stamp);
@@ -486,6 +506,7 @@ export function installLinkDraw({ engine, host, binding, mirror, links, layer, c
     destroy() {
       stop();
       for (const off of offs) off();
+      offKeys?.();
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('pointerdown', onDown, true);
       window.removeEventListener('pointerup', onUp, true);

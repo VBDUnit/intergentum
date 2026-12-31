@@ -17,6 +17,7 @@ import { Tooltip } from '../../../vendor/controls/l4/tooltip.js';
 import { Clock } from '../../core/clock.js';
 import { bindAttr } from '../../core/lang/index.js';
 import { tip, untip } from '../../app/tips.js';
+import { bindControl, pointerHover } from '../../../vendor/controls/l1/input.js';
 import { zoomTexts as ZT } from './texts.js';
 
 const V0 = 0.8;        // ln масштаба в секунду на старте (×2,2 за секунду)
@@ -36,7 +37,8 @@ export function installGraphZoom(engine, overlay) {
   group.className = 'graph-zoom';
   overlay.append(group);
 
-  const held = new Map();
+  const held = new Map(), surfaces = [];
+  const hover = pointerHover(group);
   const pointerKey = Symbol('zoom pointer');
   let dir = 0, since = 0, v = 0, last = 0, limit = null;
   let press = null, visible = false;
@@ -54,7 +56,7 @@ export function installGraphZoom(engine, overlay) {
     held.clear();
     dir = v = last = 0;
     limit = null;
-    if (pointer?.button.hasPointerCapture(pointer.id)) pointer.button.releasePointerCapture(pointer.id);
+    if (pointer && typeof pointer.id === 'number' && pointer.button.hasPointerCapture(pointer.id)) pointer.button.releasePointerCapture(pointer.id);
   }
 
   function release(event, click) {
@@ -62,7 +64,7 @@ export function installGraphZoom(engine, overlay) {
     const { button, direction, id, started } = press;
     press = null;
     group.removeAttribute('data-pressed');
-    if (button.hasPointerCapture(id)) button.releasePointerCapture(id);
+    if (typeof id === 'number' && button.hasPointerCapture(id)) button.releasePointerCapture(id);
     if (held.delete(pointerKey)) {
       if (!click) { v = 0; last = 0; }
       sync(performance.now());
@@ -85,13 +87,25 @@ export function installGraphZoom(engine, overlay) {
       if (event.detail === 0) engine.zoomBy(STEP ** direction);
       else Tooltip.hide(); // Касание может породить совместимое мышиное наведение перед click.
     });
-    button.addEventListener('pointerdown', (event) => {
-      if (!visible || press || !event.isPrimary || event.button !== 0) return;
-      button.setPointerCapture(event.pointerId);
+    const down = event => {
+      if (!visible || press || event.button !== 0) return false;
+      if (typeof event.pointerId === 'number') button.setPointerCapture(event.pointerId);
       press = { button, direction, id: event.pointerId, deadline: performance.now() + HOLD_MS, started: false };
       group.setAttribute('data-pressed', '');
       Clock.wake();
-    });
+      return true;
+    };
+    button.addEventListener('pointerdown', down);
+    surfaces.push(bindControl(null, button, {
+      focusable: () => visible,
+      pointerenter: hover.pointerenter, pointerleave: hover.pointerleave,
+      pointerdown: down, pointerup: e => release(e, true), pointercancel: e => release(e, false),
+      key(e) {
+        if (e.type !== 'keydown' || !['Enter', 'Space'].includes(e.code)) return false;
+        if (!e.repeat) engine.zoomBy(STEP ** direction);
+        return true;
+      },
+    }));
     button.addEventListener('pointerup', (event) => release(event, true));
     button.addEventListener('pointercancel', (event) => release(event, false));
     button.addEventListener('lostpointercapture', (event) => release(event, false));
@@ -105,18 +119,21 @@ export function installGraphZoom(engine, overlay) {
   });
   group.addEventListener('pointerleave', () => group.removeAttribute('data-hover'));
 
+  const zoomId = e => e.keyboard ? e.keyboard.generation + ':' + e.code : e.code;
   const onDown = (event) => {
     const d = KEYS[event.code];
-    if (!visible || !d || event.ctrlKey || event.metaKey || event.altKey || editable(event.target)) return;
+    if (!visible || event.defaultPrevented || !d || event.ctrlKey || event.metaKey || event.altKey || editable(event.target) || event.target?.closest?.('[data-text-editor]')) return false;
     event.preventDefault();
     if (event.repeat) return;
-    held.delete(event.code);
-    held.set(event.code, d);
+    const id = zoomId(event);
+    held.delete(id);
+    held.set(id, d);
     sync(performance.now());
   };
-  const onUp = (event) => { if (held.delete(event.code)) sync(performance.now()); };
+  const onUp = (event) => { if (held.delete(zoomId(event))) sync(performance.now()); };
   const onBlur = () => { cancel(); group.removeAttribute('data-hover'); };
   const onVisibility = () => { if (document.hidden) onBlur(); };
+  const offKeys = engine.inputPort?.listenKeys?.(overlay.parentNode, onDown, onUp, onUp);
   window.addEventListener('keydown', onDown);
   window.addEventListener('keyup', onUp);
   window.addEventListener('blur', onBlur);
@@ -157,10 +174,17 @@ export function installGraphZoom(engine, overlay) {
 
   return {
     show() { visible = true; },
-    hide() { visible = false; onBlur(); },
+    hide() {
+      visible = false;
+      for (const surface of surfaces) surface?.cancel('hide');
+      hover.reset();
+      onBlur();
+    },
     destroy() {
       onBlur();
       off();
+      offKeys?.();
+      for (const surface of surfaces) surface?.close();
       for (const button of buttons) untip(button);
       group.remove();
       window.removeEventListener('keydown', onDown);

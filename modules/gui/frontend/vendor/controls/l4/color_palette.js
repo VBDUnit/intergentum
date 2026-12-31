@@ -11,6 +11,7 @@
 // LOD: 2 — выбор; 1 — только показ (без наведения и щелчков); 0 — силуэт
 // (одна плашка текущего цвета, сетки в DOM нет).
 
+import {bindControl} from '../l1/input.js';
 import {Pool}  from '../l1/pool.js';
 import {Texts} from '../l1/texts.js';
 import {parseHex, toHex, toCss, isLight, NAMED_COLORS, STANDARD_COLORS} from '../l1/color.js';
@@ -50,6 +51,42 @@ function factory() {
 
     mount(host, opts) {
       host.appendChild(node);
+      let current, presses;
+      const at = e => e.target?.closest('.ctrl-cpal__sw');
+      const set = (key, b) => {
+        const old = current?.get(key);
+        current?.delete(key);
+        if (old && ![...current.values()].includes(old)) old.removeAttribute('data-pointer-focus');
+        if (b) {
+          (current ??= new Map()).set(key, b);
+          b.setAttribute('data-pointer-focus', '');
+        }
+      };
+      this._surface = bindControl(this, node, {
+        focusable: () => this.lod === 2 && !this.opts.disabled,
+        focusWithin(key, target) {
+          set(key, target && (current?.get(key) || cells.find(b => b.tabIndex === 0)));
+        },
+        pointerdown(e) {
+          const b = at(e);
+          if (!b || e.button !== 0 || this.lod < 2 || this.opts.disabled) return false;
+          (presses ??= new Map()).set(e.pointerId, b);
+          set(e.pointerId, b);
+          return true;
+        },
+        pointercancel(e) { presses?.delete(e.pointerId); },
+        pointerup: e => {
+          const b = presses?.get(e.pointerId);
+          presses?.delete(e.pointerId);
+          if (b && b === at(e)) this._pick(b.dataset.hex);
+        },
+        key: e => {
+          const b = current?.get(e.pointerId);
+          if (e.type !== 'keydown' || !b) return false;
+          this._onKey(e, b, next => set(e.pointerId, next));
+          return e.defaultPrevented;
+        },
+      });
       this._click = (e) => {
         const b = e.target.closest('.ctrl-cpal__sw');
         if (!b || this.lod < 2 || (this.opts && this.opts.disabled)) return;
@@ -71,6 +108,7 @@ function factory() {
       let std = o.standard === false ? [] : (o.standard || STANDARD_COLORS);
       if (o.alpha && o.standard !== false && !std.some((c) => /^#[0-9A-F]{6}00$/i.test(c.hex))) std = [{hex: '#FFFFFF00', name: Texts.t('color.transparent')}].concat(std);
       const key = (o.alpha ? 'a' : '') + main.map((c) => c.hex).join() + '|' + std.map((c) => c.hex).join();
+      if (key !== built || o.disabled) this._surface?.cancel('palette');
       if (key !== built && this.lod > 0) {
         built = key;
         gridA.textContent = ''; gridS.textContent = '';
@@ -108,9 +146,8 @@ function factory() {
       if (o.onChange) o.onChange(v);
     },
 
-    _onKey(e) {
+    _onKey(e, b = e.target.closest('.ctrl-cpal__sw'), move) {
       if (this.lod < 2) return;
-      const b = e.target.closest('.ctrl-cpal__sw');
       if (!b) return;
       const i = cells.indexOf(b), cols = this.opts.columns;
       let j = -1;
@@ -120,10 +157,11 @@ function factory() {
       else if (e.key === 'ArrowUp') j = i - cols;
       else if (e.key === 'Home') j = 0;
       else if (e.key === 'End') j = cells.length - 1;
-      else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (!this.opts.disabled) this._pick(b.dataset.hex, b); return; }
+      else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (!e.repeat && !this.opts.disabled) this._pick(b.dataset.hex, move ? null : b); return; }
       else return;
       e.preventDefault();
       j = Math.max(0, Math.min(cells.length - 1, j));
+      if (move) return move(cells[j]);
       b.tabIndex = -1; cells[j].tabIndex = 0; cells[j].focus({preventScroll: true});
     },
 
@@ -135,6 +173,7 @@ function factory() {
     onLODChanged(lod) {
       const l = lod | 0;
       if (l === this.lod) return;
+      if (l < 2) this._surface?.cancel('lod');
       this.lod = l;
       node.dataset.lod = String(l);
       if (l === 0) { gridA.textContent = ''; gridS.textContent = ''; cells = []; built = ''; }
@@ -142,6 +181,7 @@ function factory() {
     },
 
     unmount() {
+      this._surface?.close();
       node.removeEventListener('click', this._click);
       node.removeEventListener('keydown', this._key);
       node.remove();

@@ -35,6 +35,7 @@
 // Ноль кнопок в самом контроле: оформление через контекстное меню, решение о
 // составе меню принимает тот, кто контрол использует.
 
+import {composerInput} from './composer_input.js';
 import {Pool}        from '../l1/pool.js';
 import {ContextMenu} from './contextmenu.js';
 import {Spinner}     from './spinner.js';
@@ -161,7 +162,7 @@ function factory() {
   // нагрузка лежит в map по id, а у текста адреса нет — флаги храним отдельно.
   let textProto = {};
   let protoTaken = false;
-  let opts = null;
+  let opts = null, input = null, rich = true;
   let sel = {start: 0, length: 0};
   let composing = false;
   let menuIds = null;
@@ -344,6 +345,13 @@ function factory() {
     // в сотнях сообщений ленты — штамп идентичности утёк бы наружу и все
     // картинки переписки получили бы один id, то есть ОДИН ключ банка (§16).
     const ch = Object.assign({}, src);
+    // В черновике хранится File. Локальный URL живёт ровно до смены
+    // содержимого. При переносе в другой экземпляр выдаём свежий URL.
+    // Показываем только в img, никогда не открываем его как страницу.
+    if (ch.type === 'image' && ch.file instanceof Blob && (!ch.src || ch.src.startsWith('blob:')) && !blobs.has(ch.src)) {
+      ch.src = URL.createObjectURL(ch.file);
+      blobs.add(ch.src);
+    }
     let id = ch.id || ('c' + (++uid));
     // Коллизия считается по ЗАНЯТОСТИ id, а не по тождеству объекта: самый
     // частый случай — повторная вставка ТОГО ЖЕ чанка, а такие атомы должны
@@ -359,7 +367,7 @@ function factory() {
     ch.id = id;
     map.set(id, ch);
     if (stamped) stamped.push(ch);
-    const busy = ch.loading ? ' data-loading=""' : '';
+    const busy = ch.loading ? ' data-loading=""' : ch.failed ? ' data-failed=""' : '';
     if (isImage(ch)) {
       return `<span class="${ATOM}" contenteditable="false" data-chunk-id="${esc(id)}" ` +
              `data-kind="image"${busy}><img src="${esc(ch.src || '')}" alt=""></span>`;
@@ -394,7 +402,7 @@ function factory() {
   function syncAllSpins() {
     for (const [id, sp] of spins) {
       const ch = map.get(id);
-      if (!ch || !ch.loading || !atomNode(id)) { Spinner.release(sp); spins.delete(id); }
+      if (!ch || !ch.loading || !atomNode(id)?.contains(sp.node)) { Spinner.release(sp); spins.delete(id); }
     }
     for (const el of body.querySelectorAll('.' + ATOM + '[data-loading]')) {
       const id = el.dataset.chunkId;
@@ -425,17 +433,6 @@ function factory() {
       file: f,
       loading: true,
     };
-    if (img && !heavy) {
-      // createObjectURL синхронен — значит вставка остаётся ОДНИМ undo-шагом
-      // и позиция сброса не теряется.
-      //
-      // ВАЖНО: blob-URL наследует НАШ origin. Показывать его можно только
-      // в <img> — там и SVG инертен (ни скриптов, ни внешних загрузок).
-      // Открывать такой URL как СТРАНИЦУ нельзя никогда: скрипт внутри SVG
-      // исполнится с нашими правами.
-      ch.src = URL.createObjectURL(f);
-      blobs.add(ch.src);
-    }
     return ch;
   }
 
@@ -573,7 +570,7 @@ function factory() {
         // Разбираем разметку всегда, КРОМЕ явно сырого чанка: markdown —
         // инвариант, raw — исключение. У сырого вставляем буквально — тогда
         // оформление в DOM появляется только по действию пользователя.
-        html += opts?.rich === false || ch.raw ? rawToHtml(ch.text) : textToHtml(ch.text);
+        html += !rich || ch.raw ? rawToHtml(ch.text) : textToHtml(ch.text);
       } else {
         html += atomHtml(ch, stamped);
       }
@@ -581,7 +578,7 @@ function factory() {
     return html;
   };
 
-  // ── Правки: только через execCommand, чтобы undo остался родным ──
+  // ── Нативные правки через execCommand сохраняют историю браузера ──
   function restore() {
     if (document.activeElement !== body) body.focus({preventScroll: true});
     if (!readSel()) writeSel(sel.start, sel.length);
@@ -638,6 +635,89 @@ function factory() {
     document.addEventListener('mousemove', move, true);
     document.addEventListener('mouseup', up, true);
   };
+  // DOM Range не подключён к глобальному Selection. Ни постановка
+  // каретки, ни вставка атома не требуют активации чужого редактора.
+  function localRange(from, to) {
+    const us = units();
+    const a = unitToPoint(us, from), b = unitToPoint(us, to);
+    const r = document.createRange();
+    r.setStart(a.node, a.offset);
+    r.setEnd(b.node, b.offset);
+    return r;
+  }
+
+  function insert(r, html) {
+    const tmp = document.createElement('template');
+    tmp.innerHTML = html;
+    const last = tmp.content.lastChild;
+    r.deleteContents();
+    if (last) r.insertNode(tmp.content);
+    return last;
+  }
+
+  function rebuild(list) {
+    map.clear();
+    textProto = {};
+    protoTaken = false;
+    body.replaceChildren();
+    body.innerHTML = chunksToHtml(list, null, true);
+    syncAllSpins();
+  }
+
+  function selectedRange() {
+    const { start, length } = input.local.selection;
+    return localRange(start, start + length);
+  }
+
+  function localFormat(name) {
+    const tag = { bold: 'b', italic: 'i', mono: 'code', list: 'li', codeblock: 'code' }[name];
+    const { start, length } = input.local.selection;
+    if (!tag || !length) return;
+    input.local.change((a, b) => {
+      const r = localRange(a, b);
+      const current = closestTag(r.commonAncestorContainer, tag.toUpperCase());
+      if (current && current.textContent === r.toString()) current.replaceWith(...current.childNodes);
+      else {
+        const part = document.createElement(tag);
+        part.append(r.extractContents());
+        if (tag === 'li') {
+          const list = document.createElement('ul');
+          list.append(part);
+          r.insertNode(list);
+        } else r.insertNode(part);
+      }
+      return b;
+    });
+    input.local.select(start, start + length);
+  }
+
+  const model = {
+    rich: () => rich,
+    mode(next) {
+      if (next === rich) return;
+      const list = serialize(body);
+      rich = next;
+      rebuild(list);
+    },
+    length: () => units().total,
+    parts: () => units().map(u => u.kind === 'text' ? u.node.data : u.kind === 'br' ? '\n' : null),
+    range: localRange,
+    hit(x, y) {
+      const r = caretNear(x, y);
+      return r && body.contains(r.startContainer) ? pointToUnit(units(), r.startContainer, r.startOffset) : units().total;
+    },
+    snapshot: () => serialize(body),
+    restore(list) { rebuild(list.map(ch => ch.type === 'text' ? ch : map.get(ch.id) || ch)); },
+    replace(a, b, text) {
+      const r = localRange(a, b);
+      const before = units().total;
+      insert(r, rich ? textToHtml(text) : rawToHtml(text));
+      body.normalize();
+      return b + units().total - before;
+    },
+    changed() { ctrl._h?.onInput(); },
+  };
+
   let endInset = 0;
 
   const ctrl = {
@@ -647,6 +727,7 @@ function factory() {
       host.appendChild(node);
       live.add(this);
       this.update(o);
+      input = composerInput(this, model);
 
       const onInput = () => {
         editRevision++;
@@ -658,6 +739,7 @@ function factory() {
         opts && opts.onChange && opts.onChange();
       };
       const onSelChange = () => {
+        if (input?.local) return;
         markSelectedAtoms();
         const s = readSel();
         if (!s) return;
@@ -666,16 +748,17 @@ function factory() {
       };
       const onPaste = (e) => {
         e.preventDefault();
+        if (input.local) return;
         const dt = e.clipboardData;
         if (!dt) return;
         // Файлы решает СНАРУЖИ: превращение в чанк — не наша забота.
         if (dt.files && dt.files.length && opts && opts.onFiles) { opts.onFiles(dt.files); return; }
         const html = dt.getData('text/html');
-        if (html && opts?.rich !== false) exec('insertHTML', sanitize(html));
+        if (html && rich) exec('insertHTML', sanitize(html));
         else exec('insertText', dt.getData('text/plain'));
       };
       const onBeforeInput = (e) => {
-        if (e.inputType !== 'deleteContentBackward') return;
+        if (e.defaultPrevented || input.local || e.inputType !== 'deleteContentBackward') return;
         const s = window.getSelection();
         if (!s || !s.isCollapsed || !s.rangeCount) return;
         const r = s.getRangeAt(0);
@@ -712,11 +795,12 @@ function factory() {
       const onDragEnd = () => { dragAtom = null; };
       const onCtx = (e) => {
         e.preventDefault();
+        if (input.local) return;
         const s = readSel();
         if (s) sel = s;
         ContextMenu.open({
           x: e.clientX, y: e.clientY, source: node,
-          items: this._menuItems(),
+          items: this._menuItems(), onDismiss: input.nativeMenu(),
           onSelect: (id) => this._menuPick(id),
         });
       };
@@ -745,7 +829,9 @@ function factory() {
         if (t - caretT < 16) return;
         caretT = t;
         const r = caretAt(e.clientX, e.clientY);
-        if (r && body.contains(r.startContainer)) {
+        if (r && input.local && body.contains(r.startContainer)) {
+          input.local.select(pointToUnit(units(), r.startContainer, r.startOffset));
+        } else if (r && body.contains(r.startContainer)) {
           const s = window.getSelection();
           s.removeAllRanges();
           s.addRange(r);
@@ -787,8 +873,11 @@ function factory() {
           const after = document.createRange();
           after.setStartAfter(src);
           after.collapse(true);
-          const s = window.getSelection();
-          s.removeAllRanges(); s.addRange(after);
+          if (input.local) input.local.select(pointToUnit(units(), after.startContainer, after.startOffset));
+          else {
+            const s = window.getSelection();
+            s.removeAllRanges(); s.addRange(after);
+          }
           if (this._h) this._h.onInput();
           return;
         }
@@ -810,7 +899,9 @@ function factory() {
         // Каретка под курсором — до вставки (на dragover она уже ехала,
         // но последние пиксели могли быть съедены троттлингом).
         const r = caretAt(e.clientX, e.clientY);
-        if (r && body.contains(r.startContainer)) {
+        if (r && input.local && body.contains(r.startContainer)) {
+          input.local.select(pointToUnit(units(), r.startContainer, r.startOffset));
+        } else if (r && body.contains(r.startContainer)) {
           const s = window.getSelection();
           s.removeAllRanges(); s.addRange(r);
           const cur = readSel();
@@ -851,7 +942,10 @@ function factory() {
     update(o) {
       opts = this.opts = Object.assign({}, opts || {}, o || {});
       ph.textContent = opts.placeholder || '';
-      body.contentEditable = opts.rich === false ? 'plaintext-only' : 'true';
+      if (!input) rich = opts.rich !== false;
+      else if ('displayRich' in (o || {}) && !input.active) model.mode(o.displayRich);
+      else if ('rich' in (o || {}) && !input.active) model.mode(opts.rich !== false);
+      input?.sync();
       if (opts.menu) menuIds = opts.menu;
       // Место справа под чужую кнопку (px): поле держит полосу само, щелчок
       // в ней мимо кнопки — как в теле (см. mousedown выше).
@@ -865,20 +959,21 @@ function factory() {
 
     // ── Содержимое ──
     setChunks(list) {
-      // Полная замена — единственный момент (кроме reset), когда отзыв blob-URL
-      // безопасен: старого содержимого больше нет и undo его не воскресит.
       dropBlobs();
-      map.clear();
-      textProto = {};
-      protoTaken = false;
-      // Старый DOM сносим ДО сборки: иначе проверка занятости id нашла бы
-      // ещё живые атомы и минтила суффиксы на каждом круговороте.
-      body.innerHTML = '';
-      body.innerHTML = chunksToHtml(list, null, true);
+      rebuild(list);
       sel = {start: 0, length: 0};
-      this._h && this._h.onInput();
+      input?.local?.reset();
+      this._h?.onInput();
     },
+    setLocked(value) { input?.setLocked(value); },
+    endEditing() { input?.release(); },
+    canEdit(key) { return !input || input.can(key); },
+    get editingPointer() { return input?.owner; },
+    get rich() { return rich; },
     getChunks() { return serialize(body); },
+    retainsAtom(id) {
+      return !!input?.local?.retains(list => list.some(ch => ch.type !== 'text' && ch.id === id));
+    },
     getLength() { return units().total; },
 
     // Подменить нагрузку чанка, НЕ трогая DOM-структуру. Загрузка файла в ядро
@@ -893,6 +988,7 @@ function factory() {
       const el = atomNode(id);
       if (!el) return true;
       syncSpin(id, ch, el);
+      el.toggleAttribute('data-failed', !!ch.failed);
       const img = el.querySelector('img');
       if (img && ch.src && img.getAttribute('src') !== ch.src) img.setAttribute('src', ch.src);
       if (!img && !isImage(ch)) {
@@ -907,13 +1003,15 @@ function factory() {
     },
 
     // ── Выделение ──
-    getSelection() { return readSel() || sel; },
+    getSelection() { return input?.local?.selection || readSel() || sel; },
     setSelection(start, length) {
+      if (input?.local) return input.local.select(start, start + (length || 0));
       sel = {start: start | 0, length: length | 0};
       restore();
       writeSel(sel.start, sel.length);
     },
     getSelectedChunks() {
+      if (input?.local) return serialize(selectedRange().cloneContents());
       const s = window.getSelection();
       if (!s || !s.rangeCount) return [];
       const r = s.getRangeAt(0);
@@ -930,20 +1028,28 @@ function factory() {
     // один его текст — чанк превращался в буквы. Теперь у нас ОДИН примитив
     // вставки атома на все пути (вставка, сброс файлов, перенос) — DOM.
     // Цена та же, что у переноса: шаг не попадает в родной undo.
-    replaceSelection(chunks) {
+    replaceSelection(chunks, {preserveFocus = false} = {}) {
+      const stamped = [];
+      if (input?.local) {
+        input.local.change((a, b) => {
+          const before = units().total;
+          insert(localRange(a, b), chunksToHtml(chunks, stamped));
+          return b + units().total - before;
+        });
+        return stamped;
+      }
+      if (preserveFocus && document.activeElement !== body) {
+        const end = units().total;
+        insert(localRange(end, end), chunksToHtml(chunks, stamped));
+        this._h?.onInput();
+        return stamped;
+      }
       restore();
       const s = window.getSelection();
       if (!s || !s.rangeCount) return [];
       const r = s.getRangeAt(0);
       if (!body.contains(r.startContainer)) return [];
-      const stamped = [];
-      const tmp = document.createElement('div');
-      tmp.innerHTML = chunksToHtml(chunks, stamped);
-      const frag = document.createDocumentFragment();
-      let last = null;
-      while (tmp.firstChild) { last = tmp.firstChild; frag.appendChild(last); }
-      r.deleteContents();
-      if (last) r.insertNode(frag);
+      const last = insert(r, chunksToHtml(chunks, stamped));
       if (last) {
         const after = document.createRange();
         after.setStartAfter(last);
@@ -958,6 +1064,11 @@ function factory() {
 
     // ── Оформление ──
     queryFormat() {
+      if (input?.local) {
+        const target = selectedRange().commonAncestorContainer;
+        const has = tag => !!closestTag(target, tag);
+        return {bold: has('B') || has('STRONG'), italic: has('I') || has('EM'), mono: has('CODE'), list: has('LI')};
+      }
       const q = (c) => { try { return document.queryCommandState(c); } catch (_) { return false; } };
       const s = window.getSelection();
       let mono = false;
@@ -969,7 +1080,8 @@ function factory() {
       return {bold: q('bold'), italic: q('italic'), mono, list: q('insertUnorderedList')};
     },
     applyFormat(name, on) {
-      if (opts?.rich === false) return;
+      if (!rich) return;
+      if (input?.local) return localFormat(name);
       if (name === 'bold')   { exec('bold');   return; }
       if (name === 'italic') { exec('italic'); return; }
       if (name === 'list')   { exec('insertUnorderedList'); return; }
@@ -987,8 +1099,8 @@ function factory() {
         return;
       }
     },
-    undo() { exec('undo'); },
-    redo() { exec('redo'); },
+    undo() { if (input?.local) input.local.undo(); else exec('undo'); },
+    redo() { if (input?.local) input.local.redo(); else exec('redo'); },
 
     // ── Контекстное меню (состав — снаружи) ──
     setMenu(ids) { menuIds = ids && ids.length ? ids : null; },
@@ -1003,7 +1115,7 @@ function factory() {
         {id: 'undo', label: Texts.t('composer.undo'), shortcut: SC.undo},
         {id: 'redo', label: Texts.t('composer.redo'), shortcut: SC.redo},
       ];
-      const formatting = opts?.rich === false ? [] : [
+      const formatting = !rich ? [] : [
         {id: 'bold',      label: Texts.t('composer.bold'),      shortcut: SC.bold, checked: f.bold},
         {id: 'italic',    label: Texts.t('composer.italic'),    shortcut: SC.italic, checked: f.italic},
         {id: 'mono',      label: Texts.t('composer.mono'),      checked: f.mono},
@@ -1018,7 +1130,7 @@ function factory() {
     async _clipboard(id) {
       restore();
       const selection = this.getSelection(), revision = editRevision;
-      const current = () => opts && revision === editRevision;
+      const current = () => opts && revision === editRevision && document.activeElement === body && !input.local;
       const apply = (command, value) => {
         if (!current()) return;
         this.setSelection(selection.start, selection.length);
@@ -1028,7 +1140,7 @@ function factory() {
         if (id !== 'paste' && document.execCommand(id)) return;
         if (id === 'paste') {
           const clipboard = navigator.clipboard;
-          if (opts?.rich !== false && clipboard?.read) {
+          if (rich && clipboard?.read) {
             let items;
             try { items = await clipboard.read(); } catch (_) { /* обычный текст может иметь отдельное разрешение */ }
             const html = items?.find(item => item.types.includes('text/html'));
@@ -1068,6 +1180,8 @@ function factory() {
     },
 
     unmount() {
+      input?.close();
+      input = null;
       live.delete(this);
       editRevision++;
       clipboardStatus.hidden = true;
@@ -1099,6 +1213,7 @@ function factory() {
     reset() {
       this.unmount();
       opts = this.opts = null;
+      body.contentEditable = 'true';
       dropBlobs();
       map.clear();
       for (const sp of spins.values()) Spinner.release(sp);

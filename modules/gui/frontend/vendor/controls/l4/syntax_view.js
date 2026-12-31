@@ -32,7 +32,8 @@
 // Ручки: см. CONTROLS_GUIDE.md раздел «SyntaxView».
 
 import { attachTouchScroll } from '../l1/touch_scroll.js';
-import {inputPort, wheelUnit} from '../l1/input.js';
+import {writer} from '../l1/writer.js';
+import {inputPort, pointerKey, wheelUnit} from '../l1/input.js';
 import {Ticker}    from '../l1/ticker.js';
 import {Virt}      from '../l1/virt.js';
 import {TextDoc}   from '../l1/text_doc.js';
@@ -101,6 +102,7 @@ export class SyntaxView {
     this._drag = null;
 
     const node = this.node = document.createElement('div');
+    node.dataset.textEditor = '';
     node.className = 'ctrl-syn';
     node.dataset.lod = '2';
     const view = this.view = document.createElement('div');
@@ -182,6 +184,7 @@ export class SyntaxView {
 
   // ── Модель и синтаксис ────────────────────────────────────────
   setDoc(doc, syntax) {
+    if (this.doc && this.doc !== doc) this._blur();
     if (this._offDoc) { this._offDoc(); this._offLines(); }
     if (this.hl) this.hl.destroy();
     if (this._sel) { this._sel.a.dispose(); this._sel.h.dispose(); }
@@ -238,7 +241,13 @@ export class SyntaxView {
   get canUndo() { return this.doc.canUndo; }
   get canRedo() { return this.doc.canRedo; }
 
-  focus() { if (this.lod >= 2) this.ta.focus({preventScroll: true}); }
+  focus(key) {
+    if (this._hidden || this.lod < 2) return;
+    if (key != null) return this._surface?.focus(key);
+    if (this._writer.can(null)) this.ta.focus({preventScroll: true});
+  }
+  get focusPointer() { return this._writer.pointer; }
+  canEdit(key) { return this._writer.can(key); }
 
   // ── Прокрутка ─────────────────────────────────────────────────
   scrollToLine(n, align) {
@@ -406,7 +415,8 @@ export class SyntaxView {
   }
 
   destroy() {
-    this._wheelSurface?.close();
+    this._blur();
+    this._surface?.close();
     this.touch.destroy();
     this._offApply(); this._offRelax(); this._offWrite(); this._offMeasure();
     if (this._offDoc) { this._offDoc(); this._offLines(); }
@@ -745,25 +755,40 @@ export class SyntaxView {
     this._setSel(caret, caret, {reveal: true});
   }
 
-  _blur() { if (document.activeElement === this.ta) this.ta.blur(); }
+  _blur() {
+    this._surface?.cancel('editor');
+    if (document.activeElement === this.ta) this.ta.blur();
+    this._writer.close();
+    if (this._drag) this._onUp({pointerId: this._drag.id});
+    this._lastClick = null;
+  }
 
   // ── Ввод ──────────────────────────────────────────────────────
   _bindInput() {
     const ta = this.ta, view = this.view;
     const on = (el, ev, fn, opt) => { el.addEventListener(ev, fn, opt); (this._ls = this._ls || []).push([el, ev, fn, opt]); };
-    on(ta, 'focus', () => { this._focused = true; this.node.dataset.focus = ''; this._markCaret(); });
-    on(ta, 'blur', () => { this._focused = false; delete this.node.dataset.focus; this._markCaret(); this.doc.breakGroup(); });
+    const lock = this._writer = writer(this.node, () => this.doc, {
+      start: () => { this._focused = true; this.node.dataset.focus = ''; this._markCaret(); },
+      end: () => {
+        this._focused = false;
+        delete this.node.dataset.focus;
+        this._markCaret();
+        this.doc.breakGroup();
+      },
+    });
+    on(ta, 'focus', () => { if (!lock.begin(null)) ta.blur(); });
+    on(ta, 'blur', () => lock.end(null));
     on(ta, 'keydown', (e) => this._onKey(e));
     on(ta, 'compositionstart', () => { this._composing = true; this._placeInput(); this.node.dataset.composing = ''; });
     on(ta, 'compositionend', (e) => {
       this._composing = false; delete this.node.dataset.composing;
       const t = e.data || ta.value; ta.value = '';
-      if (t && !this._ro_()) this.replaceSelection(t, {origin: 'input'});
+      if (t && lock.can(null) && !this._ro_()) this.replaceSelection(t, {origin: 'input'});
     });
     on(ta, 'input', () => {
       if (this._composing) return;
       const t = ta.value; ta.value = '';
-      if (t && !this._ro_()) this.replaceSelection(t, {origin: 'input'});
+      if (t && lock.can(null) && !this._ro_()) this.replaceSelection(t, {origin: 'input'});
     });
     on(ta, 'copy', (e) => { e.preventDefault(); e.clipboardData.setData('text/plain', this.selectedText); });
     on(ta, 'cut', (e) => {
@@ -774,7 +799,7 @@ export class SyntaxView {
     on(ta, 'paste', (e) => {
       e.preventDefault();
       const t = this._pasteText(e.clipboardData);
-      if (t && !this._ro_()) { this.doc.breakGroup(); this.replaceSelection(t, {origin: 'paste'}); this.doc.breakGroup(); }
+      if (t && lock.can(null) && !this._ro_()) { this.doc.breakGroup(); this.replaceSelection(t, {origin: 'paste'}); this.doc.breakGroup(); }
     });
     this.touch = attachTouchScroll(view, {
       accepts: e => !this._sb.dragging && !this._hidden && this.lod > 0 && this.opts.claimPointer?.(e, this) !== false,
@@ -787,7 +812,34 @@ export class SyntaxView {
     on(view, 'pointerup', (e) => this._onUp(e));
     on(view, 'pointercancel', (e) => this._onUp(e));
     const wheel = e => this._onWheel(e);
-    this._wheelSurface = inputPort(this.node.ownerDocument)?.register(this.node, {observe: true, wheel});
+    this._surface = inputPort(this.node.ownerDocument)?.register(this.node, {
+      wheel,
+      focusable: () => !this._hidden && this.lod >= 2,
+      focusWithin: (key, target) => target ? lock.begin(key) : lock.end(key),
+      pointerdown: e => {
+        if (this._hidden || this.lod < 2 || !lock.can(e.pointerId)) return false;
+        if (e.button === 2) return !!this.opts.onMenu;
+        if (e.button !== 0 || !view.contains(e.target)) return false;
+        if (!this._tap?.(e)) this._onDown(e);
+        return true;
+      },
+      pointermove: e => this._onMove(e),
+      pointerup: e => {
+        this._onUp(e);
+        if (e.button === 2 && lock.owns(e.pointerId)) this.opts.onMenu?.(e);
+      },
+      pointercancel: e => this._onUp(e),
+      key: e => {
+        if (!lock.owns(e.pointerId)) return false;
+        if (e.type === 'text' && !this._ro_()) {
+          this.replaceSelection(e.text, {origin: 'input'});
+          return true;
+        }
+        if (e.type !== 'keydown') return false;
+        this._onKey(e);
+        return e.defaultPrevented;
+      },
+    });
     on(this.node, 'wheel', wheel, {passive: false});
   }
   _unbind() { for (const [el, ev, fn, opt] of this._ls || []) el.removeEventListener(ev, fn, opt); this._ls = []; }
@@ -864,16 +916,17 @@ export class SyntaxView {
   }
 
   _onDown(e) {
-    if (this._hidden || this.lod === 0 || e.button !== 0) return;
+    if (this._hidden || this.lod === 0 || e.button !== 0 || this._drag) return;
+    if (!this._writer.can(pointerKey(e))) { e.preventDefault?.(); return; }
     if (this.opts.claimPointer && this.opts.claimPointer(e, this) === false) return;
     const chev = e.target.closest('.syn-chev, .syn-foldpill');
     if (chev && chev.dataset.line != null && (chev.textContent || chev.classList.contains('syn-foldpill'))) {
-      e.preventDefault(); this.toggleFold(+chev.dataset.line); return;
+      e.preventDefault?.(); this.toggleFold(+chev.dataset.line); return;
     }
     const off = this._hit(e.clientX, e.clientY);
     if (off == null) return;
-    e.preventDefault();
-    if (this.lod >= 2) this.ta.focus({preventScroll: true});
+    e.preventDefault?.();
+    if (!pointerKey(e)) this.focus();
     const word = (o) => {
       const l = this.doc.lineAt(o), ls = this.doc.lineStart(l), t = this.doc.line(l), c = o - ls;
       let a = c, b = c;
@@ -892,8 +945,9 @@ export class SyntaxView {
       this._drag = {mode: 'char', x: e.clientX, y: e.clientY};
     }
     this._drag.word = word;
+    this._drag.id = e.pointerId;
     this.doc.breakGroup();
-    try { this.view.setPointerCapture(e.pointerId); } catch (_) {}
+    if (!pointerKey(e)) try { this.view.setPointerCapture(e.pointerId); } catch (_) {}
   }
   // Счёт щелчков. У PointerEvent detail по спецификации 0 (счёт щелчков есть
   // только у mouse- и click-событий), а mousedown после preventDefault на
@@ -902,15 +956,15 @@ export class SyntaxView {
   _clicks(e) {
     if (e.detail > 0) return e.detail;
     const p = this._lastClick, t = e.timeStamp;
-    const n = p && p.id === e.pointerType && t - p.t < 450 &&
+    const n = p && p.id === (pointerKey(e) || e.pointerType) && t - p.t < 450 &&
       Math.abs(e.clientX - p.x) <= 4 && Math.abs(e.clientY - p.y) <= 4 ? (p.n % 3) + 1 : 1;
-    this._lastClick = {t, x: e.clientX, y: e.clientY, n, id: e.pointerType};
+    this._lastClick = {t, x: e.clientX, y: e.clientY, n, id: pointerKey(e) || e.pointerType};
     return n;
   }
 
   _onMove(e) {
     const d = this._drag;
-    if (!d) return;
+    if (!d || d.id !== e.pointerId) return;
     d.x = e.clientX; d.y = e.clientY;
     const vr = this.view.getBoundingClientRect();
     d.edge = e.clientY < vr.top ? (e.clientY - vr.top) / 2 : (e.clientY > vr.bottom ? (e.clientY - vr.bottom) / 2 : 0);
@@ -924,9 +978,9 @@ export class SyntaxView {
     if (d.edge) Ticker.request();
   }
   _onUp(e) {
-    if (!this._drag) return;
+    if (this._drag?.id !== e.pointerId) return;
     this._drag = null;
-    try { this.view.releasePointerCapture(e.pointerId); } catch (_) {}
+    if (!pointerKey(e)) try { this.view.releasePointerCapture(e.pointerId); } catch (_) {}
   }
 
   // ── Клавиатура ────────────────────────────────────────────────

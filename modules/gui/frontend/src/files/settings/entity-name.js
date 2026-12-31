@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+import { inputPort } from '../../../vendor/controls/l1/input.js';
 import { bindAction, pointerKey } from '../../../vendor/controls/l1/input.js';
 import { Button } from '../../../vendor/controls/l4/button.js';
 import { Select } from '../../../vendor/controls/l4/select.js';
@@ -71,15 +72,18 @@ export function entityNameEditor({ initial, getSet, label, canSelectDefault, sub
   }
   mount(Button, { label: t(creating ? ST.addPlain : ST.rename), onClick: confirm });
   mount(Button, { label: t(ST.secretCancel), variant: 'ghost', onClick: close });
-  node.addEventListener('keydown', e => {
+  const escape = e => {
     if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); close(); }
-  });
+  };
+  node.addEventListener('keydown', escape);
+  const offKeys = inputPort(node.ownerDocument)?.listenKeys?.(node, escape);
   return { node,
     focus(pointer) {
       (types || field).focus(pointer);
       if (!types && !pointer) field.input.select();
     },
     destroy() {
+      offKeys?.();
       chooseAction?.close();
       field.input.removeAttribute('aria-label');
       for (const [Ctor, control] of leased) Ctor.release(control);

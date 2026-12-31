@@ -19,6 +19,8 @@
 // LOD: 2 — правка; 1 — только показ; 0 — силуэт (одна плашка цвета).
 
 import {Pool}  from '../l1/pool.js';
+import {bindField} from '../l1/field_input.js';
+import {bindAction} from '../l1/input.js';
 import {bindDrag} from '../l1/drag.js';
 import {Texts} from '../l1/texts.js';
 import {parseHex, toHex, toCss, rgbToHsv, hsvToRgb} from '../l1/color.js';
@@ -54,12 +56,13 @@ function factory() {
       if (this._axes) this.unmount();
       host.appendChild(node);
       this._axes = new Map();
+      const editor = this._editor = {};
       const on = (t, ev, fn) => { t.addEventListener(ev, fn); (this._ls = this._ls || []).push([t, ev, fn]); };
       for (const [t, kind] of [[sv, 'sv'], [hue, 'hue'], [al, 'alpha']]) {
         // Все оси меняют один цвет и подтверждают одно значение hex.
-        this._axes.set(kind, bindDrag({}, t, {
+        this._axes.set(kind, bindDrag(kind === 'sv' ? this : {}, t, {
           enabled: () => this.lod === 2 && !this.opts.disabled && (kind !== 'alpha' || this.opts.alpha),
-          claim: () => !drag,
+          claim: e => !drag && (!editor.hasAnyFocus() || editor.hasFocus(typeof e.pointerId === 'number' ? null : e.pointerId)),
           start: e => {
             e.preventDefault?.();
             if (typeof e.pointerId === 'number') t.focus({preventScroll: true});
@@ -74,13 +77,21 @@ function factory() {
           key: e => this._key(e, kind),
         }));
       }
-      on(hex, 'input', () => this._hexInput());
-      on(hex, 'keydown', (e) => {
-        if (e.key === 'Enter') { e.preventDefault(); this._hexInput(true); }
-        else if (e.key === 'Escape' && orig) { e.preventDefault(); hex.value = toHex(color(), this.opts.alpha); delete hex.dataset.bad; }
-      });
-      on(hex, 'blur', () => { delete hex.dataset.bad; hex.value = toHex(color(), this.opts.alpha); });
-      on(prev, 'click', (e) => { if (e.target === pOld && orig && this.lod >= 2 && !drag && !this.opts.disabled) { this._set(orig, true); this._emit(true); } });
+      const input = () => this._hexInput();
+      const command = e => {
+        if (e.key === 'Enter') { e.preventDefault(); if (!e.repeat) this._hexInput(true); }
+        else if (e.key === 'Escape' && orig) { e.preventDefault(); restore(); }
+        else return false;
+        this._field.reset();
+        return true;
+      };
+      const restore = () => { delete hex.dataset.bad; hex.value = toHex(color(), this.opts.alpha); };
+      this._field = bindField(editor, node, hex, {input, command, commit: restore, enabled: () => !drag});
+      on(hex, 'input', input);
+      on(hex, 'keydown', command);
+      on(hex, 'blur', restore);
+      this._old = bindAction(pOld, () => { this._set(orig, true); this._emit(true); },
+        () => !!orig && this.lod >= 2 && !drag && !this.opts.disabled, null, {preserveFocus: true});
       this.update(opts);
     },
 
@@ -89,14 +100,14 @@ function factory() {
       this.opts = Object.assign({}, this.opts || {}, p);
       const o = this.opts;
       if (o.lod != null && o.lod !== this.lod) this.onLODChanged(o.lod);
-      if (o.disabled) this.cancelDrag();
+      if (o.disabled) { this.cancelDrag(); this._field.cancel('disabled'); }
       if (!o.alpha) this._axes?.get('alpha').reset('alpha');
       node.toggleAttribute('disabled', !!o.disabled);
       node.toggleAttribute('data-alpha', !!o.alpha);
       hex.readOnly = !!o.disabled || this.lod < 2;
       hex.maxLength = o.alpha ? 12 : 10;
       // Цвет — только если его прислали и не тащат (захват, как у полей).
-      if ('value' in p && !drag) {
+      if ('value' in p && !drag && !this._editor.hasAnyFocus()) {
         const c = parseHex(o.value, o.alpha) || {r: 0, g: 0, b: 0, a: 1};
         orig = c;
         this._set(c, true);
@@ -127,13 +138,13 @@ function factory() {
       sv.setAttribute('aria-valuetext', Math.round(hsv.s * 100) + '%, ' + Math.round(hsv.v * 100) + '%');
       hue.setAttribute('aria-valuenow', String(Math.round(hsv.h)));
       al.setAttribute('aria-valuenow', String(Math.round(a * 100)));
-      if (writeHex && document.activeElement !== hex) { hex.value = toHex(c, this.opts.alpha); delete hex.dataset.bad; }
+      if (writeHex && !this._editor.hasAnyFocus()) { hex.value = toHex(c, this.opts.alpha); delete hex.dataset.bad; }
     },
 
     _emit(final) {
       const o = this.opts, v = toHex(color(), o.alpha);
       o.value = v;
-      if (document.activeElement !== hex) hex.value = v;
+      if (!this._editor.hasAnyFocus()) hex.value = v;
       if (final) { if (o.onChange) o.onChange(v); }
       else if (o.onInput) o.onInput(v);
     },
@@ -153,7 +164,7 @@ function factory() {
 
     // Клавиатура: стрелки — шаг 1% (тон — 1°), с Shift — 10.
     _key(e, kind) {
-      if (drag || this.lod < 2 || this.opts.disabled || (kind === 'alpha' && !this.opts.alpha)) return false;
+      if (drag || this._editor.hasAnyFocus() || this.lod < 2 || this.opts.disabled || (kind === 'alpha' && !this.opts.alpha)) return false;
       const key = e.key || e.code;
       const k = e.shiftKey ? 10 : 1;
       const dx = key === 'ArrowRight' ? 1 : key === 'ArrowLeft' ? -1 : 0;
@@ -191,11 +202,13 @@ function factory() {
       if (l === this.lod) return;
       this.lod = l;
       node.dataset.lod = String(l);
-      if (l < 2) { this.cancelDrag(); if (document.activeElement && node.contains(document.activeElement)) document.activeElement.blur(); }
+      if (l < 2) { this._field?.cancel('lod'); this.cancelDrag(); if (document.activeElement && node.contains(document.activeElement)) document.activeElement.blur(); }
       hex.readOnly = !!(this.opts && this.opts.disabled) || l < 2;
     },
 
     unmount() {
+      this._field?.close();
+      this._old?.close();
       for (const [t, ev, fn] of this._ls || []) t.removeEventListener(ev, fn);
       this._ls = [];
       for (const axis of this._axes?.values() || []) axis.close();

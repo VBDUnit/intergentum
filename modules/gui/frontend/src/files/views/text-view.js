@@ -26,7 +26,7 @@ export const textView = {
     return {
       onShow() { view.onShow('file:' + file.id, { lod: 2, state }); },
       onHide() { state = view.onHide(); },
-      focus() { view.focus && view.focus(); },
+      focus(key) { view.focus?.(key); },
       // к строке (с 1): ошибка разбора при сохранении
       goTo(line) {
         const i = Math.max(0, Math.min(fdoc.doc.lineCount - 1, line - 1));

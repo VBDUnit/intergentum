@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 /* ВИД «СКАЧАТЬ» — запасной: просмотра нет, сведения и «Скачать» (весь файл кусками → файл у человека). */
 
+import { bindAction } from '../../../vendor/controls/l1/input.js';
 import { bindText, T } from '../../core/lang/index.js';
 import { filesTexts as FT } from '../../views/files/texts.js';
 import { reasonText } from '../../views/files/files-view.js';
@@ -21,9 +22,9 @@ export const downloadView = {
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'ctrl-btn panel-file__download';
     bindText(b, FT.download);
-    b.addEventListener('click', () => downloadFile(commands, file.id, file.name)
-      .catch((err) => bindText(p, T(FT.readError, { reason: reasonText((err && err.reason) || 'other') }))));
+    const action = bindAction(b, () => downloadFile(commands, file.id, file.name)
+      .catch((err) => bindText(p, T(FT.readError, { reason: reasonText((err && err.reason) || 'other') }))), () => true);
     host.append(p, b);
-    return { onShow() {}, onHide() {}, destroy() { p.remove(); b.remove(); } };
+    return { onShow() {}, onHide() { action.cancel('hidden'); }, destroy() { action.close(); p.remove(); b.remove(); } };
   },
 };

@@ -29,7 +29,7 @@
 }
 .ctrl-cpal__sw[data-alpha] { background: linear-gradient(var(--sw), var(--sw)), var(--c-check); }
 @media (hover: hover) { .ctrl-cpal[data-lod='2'] .ctrl-cpal__sw:hover { transform: scale(1.18); } }
-.ctrl-cpal__sw:focus-visible { box-shadow: 0 0 0 2px var(--bg-elev), 0 0 0 4px var(--own-tone-strong); }
+.ctrl-cpal__sw:is(:focus-visible, [data-pointer-focus]) { outline: 2px solid var(--own-tone-strong); outline-offset: 2px; }
 .ctrl-cpal__sw[aria-selected='true'] { box-shadow: inset 0 0 0 2px #fff, 0 0 0 2px var(--ink); }
 .ctrl-cpal__sw[aria-selected='true'][data-light] { box-shadow: inset 0 0 0 2px #000, 0 0 0 2px var(--ink); }
 .ctrl-cpal[disabled] { opacity: 0.5; pointer-events: none; }

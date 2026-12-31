@@ -22,6 +22,7 @@
    → { doc, info, readOnly, dirty, save(), banner(textRef, actions), clearBanner(), onReadOnly(fn) → снять,
        requestClose(done), destroy() } */
 
+import { inputPort, bindAction } from '../../vendor/controls/l1/input.js';
 import { TextDoc } from '../../vendor/controls/l1/text_doc.js';
 import { Button } from '../../vendor/controls/l4/button.js';
 import { t, T, bindText, format, Lang } from '../core/lang/index.js';
@@ -83,6 +84,7 @@ export function createFileDoc({ id, name, first, els, files, commands, uploads, 
 
   // --- плашка (вопрос с кнопками) ---
   const bannerBtns = [];
+  let download;
   function banner(textRef, actions = []) {
     clearBanner(true);
     const p = document.createElement('div');
@@ -97,6 +99,8 @@ export function createFileDoc({ id, name, first, els, files, commands, uploads, 
     els.banner.hidden = false;
   }
   function clearBanner(quiet) {
+    download?.close();
+    download = null;
     for (const b of bannerBtns.splice(0)) { b.unmount(); b.node.remove(); Button.release(b); }
     els.banner.replaceChildren();
     els.banner.hidden = true;
@@ -113,8 +117,8 @@ export function createFileDoc({ id, name, first, els, files, commands, uploads, 
       const b = document.createElement('button');
       b.type = 'button'; b.className = 'ctrl-btn'; b.dataset.variant = 'ghost';
       bindText(b, FT.downloadAll);
-      b.addEventListener('click', () => downloadFile(commands, id, name)
-        .catch((err) => banner(T(FT.readError, { reason: reasonText((err && err.reason) || 'other') }), [{ label: FT.cancel, onClick: () => clearBanner() }])));
+      download = bindAction(b, () => downloadFile(commands, id, name)
+        .catch((err) => banner(T(FT.readError, { reason: reasonText((err && err.reason) || 'other') }), [{ label: FT.cancel, onClick: () => clearBanner() }])), () => alive);
       els.banner.append(b);
     }
     els.banner.hidden = false;
@@ -248,6 +252,7 @@ export function createFileDoc({ id, name, first, els, files, commands, uploads, 
       save();
     }
   };
+  const offKeys = inputPort(els.host.ownerDocument)?.listenKeys?.(els.host, onKey);
   els.host.addEventListener('keydown', onKey, true);
 
   syncTools();
@@ -274,6 +279,8 @@ export function createFileDoc({ id, name, first, els, files, commands, uploads, 
       alive = false;
       dirtyDocs.delete(api);
       clearTimeout(flashTimer);
+      offKeys?.();
+      download?.close();
       els.host.removeEventListener('keydown', onKey, true);
       offDoc(); offFiles(); offLang();
       roWatchers.clear(); checks.clear();

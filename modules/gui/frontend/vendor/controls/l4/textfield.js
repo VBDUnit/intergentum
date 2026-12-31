@@ -9,7 +9,7 @@
 //   onEnter  — на Enter
 
 import {Pool}    from '../l1/pool.js';
-import {bindControl} from '../l1/input.js';
+import {bindField} from '../l1/field_input.js';
 import {Capture} from '../l1/capture.js';
 
 function factory() {
@@ -26,14 +26,6 @@ function factory() {
     mount(host, opts) {
       this.unmount();
       host.appendChild(node);
-      this._surface = bindControl(this, input, {
-        focusWithin(key, target) {
-          if (target) Capture.hold(node, key);
-          else Capture.release(node, key);
-        },
-        focusable: () => !input.disabled,
-        pointerdown: e => e.button === 0 && !input.disabled,
-      });
       const onFocus = () => Capture.hold(node);
       const onBlur = () => {
         Capture.release(node);
@@ -46,8 +38,17 @@ function factory() {
       };
       const onKey = (e) => {
         const o = this.opts;
-        if (e.key === 'Enter' && o && o.onEnter) o.onEnter(input.value);
+        if (e.key === 'Enter' && !e.repeat && !e.isComposing && e.keyCode !== 229 && o && o.onEnter) o.onEnter(input.value);
       };
+      this._surface = bindField(this, node, input, {
+        input: onInput, commit: () => this.opts?.onChange?.(input.value),
+        command: e => {
+          if (this.opts?.onKey?.(e) || e.defaultPrevented) return true;
+          if (e.key !== 'Enter' || !this.opts?.onEnter) return false;
+          if (!e.repeat) this.opts.onEnter(input.value);
+          return true;
+        },
+      });
       input.addEventListener('focus',   onFocus);
       input.addEventListener('blur',    onBlur);
       input.addEventListener('input',   onInput);

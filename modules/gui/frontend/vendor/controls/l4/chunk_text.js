@@ -16,6 +16,7 @@
 // заранее контрол НЕ обязан и не умеет: Reel читает её из DOM, а для ещё не
 // смонтированных берёт среднюю по окну.
 
+import {bindAction} from '../l1/input.js';
 import {Pool}       from '../l1/pool.js';
 import {ChunkState} from '../l1/state_bank.js';
 import {Ticker} from '../l1/ticker.js';
@@ -728,14 +729,14 @@ function factory() {
     if (sum) {
       sum.dispatchEvent(new Event('feed-fold-toggle', {bubbles: true}));
       const box = sum.parentNode;
-      e.preventDefault();
+      e.preventDefault?.();
       const on = !(box.dataset.expanded !== undefined);
       setExpanded(box, on);
       return;
     }
     const href = hit(e);
     if (!href) return;
-    e.preventDefault();
+    e.preventDefault?.();
     fire(href);
   };
   const onKey = (e) => {
@@ -795,7 +796,11 @@ function factory() {
     mount(host, opts) {
       host.appendChild(node);
       hlMounted.add(this);
-      node.addEventListener('click', onClick);
+      this._action = bindAction(node, onClick, () => true, null, {
+        preserveFocus: true,
+        target: e => e.target?.closest?.('.md-fold__sum, .md-link'),
+        accept: e => !!e.target?.closest?.('.md-fold__sum, .md-link'),
+      });
       node.addEventListener('keydown', onKey);
       this.update(opts);
     },
@@ -934,7 +939,7 @@ function factory() {
       // Снимаем ЗДЕСЬ, а не в reset: навешивает mount, значит снимать обязан
       // его пара. С откатом в reset цикл mount → unmount → mount копил слушатели
       // на одном узле — тихая утечка, видная только по деградации через час.
-      node.removeEventListener('click', onClick);
+      this._action?.close();
       node.removeEventListener('keydown', onKey);
       if (node.parentNode) node.parentNode.removeChild(node);
     },

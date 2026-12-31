@@ -18,6 +18,7 @@
 // в палитре, смена языка, LOD < 2, скрытие. Enter в HEX — применить и закрыть.
 // LOD: 2 — работает; 1 — только образец, без открытия; 0 — силуэт.
 
+import {bindAction, inputPort, pointerKey, popupOwner} from '../l1/input.js';
 import {Pool}  from '../l1/pool.js';
 import {Texts} from '../l1/texts.js';
 import {parseHex, toHex, toCss} from '../l1/color.js';
@@ -25,8 +26,8 @@ import {Tabs}  from './tabs.js';
 import {ColorPalette} from './color_palette.js';
 import {ColorField}   from './color_field.js';
 
-let openCtrl = null;   // открыта одна панель на приложение
-Texts.onChange(() => { if (openCtrl) openCtrl.close(); });
+const openPanels = new Map();
+Texts.onChange(() => { for (const ctrl of [...openPanels.values()]) ctrl.close(); });
 
 function factory() {
   const node = document.createElement('button');
@@ -46,15 +47,32 @@ function factory() {
 
   let tabs = null, pal = null, fld = null, start = null, tab = null;
 
+  let owner = null, unhook, panel, closing;
+  let port;
+  const admit = key => popupOwner(owner, {pointerId: key});
+  const blockForeign = e => { if (owner) { e.preventDefault(); e.stopPropagation(); } };
   const ctrl = {
     node, opts: null, lod: 2,
-    get isOpen() { return openCtrl === this; },
+    get isOpen() { return openPanels.get(owner) === this; },
 
     mount(host, opts) {
       host.appendChild(node);
-      this._click = () => { if (this.isOpen) this.close(); else this.open(); };
-      this._keyBtn = (e) => { if ((e.key === 'ArrowDown' || e.key === 'F4') && !this.isOpen) { e.preventDefault(); this.open(); } };
-      node.addEventListener('click', this._click);
+      port = inputPort(document);
+      this._keyBtn = e => {
+        if ((e.key === 'ArrowDown' || e.key === 'F4') && !this.isOpen) {
+          e.preventDefault();
+          this.open(pointerKey(e));
+          return true;
+        }
+      };
+      this._action = bindAction(node, e => {
+        if (this.isOpen) this.close();
+        else this.open(pointerKey(e));
+      }, () => this.lod === 2 && !node.disabled, this, {
+        accept: e => !this.isOpen || popupOwner(owner, e),
+        key: this._keyBtn,
+        reset: () => this.close(),
+      });
       node.addEventListener('keydown', this._keyBtn);
       this.update(opts);
     },
@@ -89,11 +107,28 @@ function factory() {
       else if (o.onInput) o.onInput(hex);
     },
 
-    open() {
+    open(key = null) {
       const o = this.opts;
       if (this.isOpen || o.disabled || this.lod < 2) return;
-      if (openCtrl) openCtrl.close();
-      openCtrl = this;
+      openPanels.get(key)?.close();
+      owner = key;
+      if (key) {
+        unhook = port?.popup(key, {
+          followTaps: true, focusInside: true,
+          contains: n => node.contains(n) || pop.contains(n),
+          close: () => this.close(),
+          key: e => {
+            if (e.type !== 'keydown') return false;
+            if (e.code === 'Escape') { this._esc(e); return true; }
+            if (e.code === 'Enter' && e.target?.classList?.contains('ctrl-cfield__hex')) this._esc(e);
+            return false;
+          },
+        });
+        if (!unhook) { owner = null; return; }
+      }
+      openPanels.set(owner, this);
+      panel = port?.register(pop, {observe: true, admit});
+      if (owner) for (const type of ['pointerdown', 'click', 'keydown', 'beforeinput']) pop.addEventListener(type, blockForeign, true);
       start = o.value;
       tab = tab || (o.tab === 'field' ? 'field' : 'palette');
       const th = node.closest('[data-theme]');
@@ -114,7 +149,7 @@ function factory() {
           if (id === 'palette') {
             pal = ColorPalette.lease();
             pal.mount(el, {value: o.value, alpha: o.alpha, colors: o.colors, standard: o.standard,
-              onChange: (hex) => { this._set(hex, true); if (fld) fld.update({value: hex}); this.close(); node.focus(); }});
+              onChange: (hex) => { this._set(hex, true); if (fld) fld.update({value: hex}); this.close(true); }});
           } else {
             fld = ColorField.lease();
             fld.mount(el, {value: o.value, alpha: o.alpha,
@@ -128,16 +163,20 @@ function factory() {
       this._place();
       this._doc = (e) => { if (!pop.contains(e.target) && !node.contains(e.target)) this.close(); };
       this._esc = (e) => {
-        if (e.key === 'Escape') { e.preventDefault(); if (o.value !== start) this._set(start, true); this.close(); node.focus(); }
-        else if (e.key === 'Enter' && e.target.classList && e.target.classList.contains('ctrl-cfield__hex')) { setTimeout(() => { if (this.isOpen) { this.close(); node.focus(); } }, 0); }
+        if (e.key === 'Escape') { e.preventDefault(); if (o.value !== start) this._set(start, true); this.close(true); }
+        else if (e.key === 'Enter' && e.target.classList && e.target.classList.contains('ctrl-cfield__hex')) {
+          clearTimeout(closing);
+          closing = setTimeout(() => this.close(true), 0);
+        }
       };
-      document.addEventListener('pointerdown', this._doc, true);
+      if (!key) document.addEventListener('pointerdown', this._doc, true);
       pop.addEventListener('keydown', this._esc);
       this._onWin = () => this._place();
       window.addEventListener('resize', this._onWin);
       window.addEventListener('scroll', this._onWin, true);
       const first = pop.querySelector(tab === 'palette' ? '.ctrl-cpal__sw[tabindex="0"]' : '.ctrl-cfield__sv');
-      if (first) first.focus({preventScroll: true});
+      if (key) (tab === 'palette' ? pal : fld)?.focus(key);
+      else if (first) first.focus({preventScroll: true});
       // Л-32. Парой с onClose: close() — единственный путь закрытия.
       this._opened = true;
       if (o.onOpen) o.onOpen();
@@ -152,9 +191,16 @@ function factory() {
       pop.style.transform = 'translate(' + Math.max(4, x).toFixed(0) + 'px,' + Math.max(4, y).toFixed(0) + 'px)';
     },
 
-    close() {
+    close(restore = false) {
       if (!this.isOpen) return;
-      openCtrl = null;
+      const key = owner;
+      openPanels.delete(key);
+      clearTimeout(closing);
+      unhook?.(restore);
+      unhook = null;
+      panel?.close();
+      owner = null;
+      if (key) for (const type of ['pointerdown', 'click', 'keydown', 'beforeinput']) pop.removeEventListener(type, blockForeign, true);
       document.removeEventListener('pointerdown', this._doc, true);
       pop.removeEventListener('keydown', this._esc);
       window.removeEventListener('resize', this._onWin);
@@ -166,6 +212,7 @@ function factory() {
       pop.remove();
       node.setAttribute('aria-expanded', 'false');
       delete node.dataset.open;
+      if (restore && !key) node.focus();
       // Л-32. Любая причина (выбор, щелчок мимо, Escape, смена языка, LOD < 2,
       // другой ColorPicker открылся, release / скрытие) — здесь; зовётся
       // ровно в пару к onOpen. Хозяйский колбэк — последним, когда панель уже убрана.
@@ -188,7 +235,7 @@ function factory() {
 
     unmount() {
       this.close();
-      node.removeEventListener('click', this._click);
+      this._action?.close();
       node.removeEventListener('keydown', this._keyBtn);
       node.remove();
     },

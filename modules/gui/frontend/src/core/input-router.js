@@ -4,10 +4,10 @@
 // доходит до обработчика синхронно. Для остальных источников попадание определяет
 // браузер, продолжение нажатия принадлежит поверхности, принявшей его начало.
 
+import { createKeyboardRoute } from './keyboard.js';
 import { pointerCursor } from './pointer-cursor.js';
 
 const pointerTypes = new Set(['mouse', 'pen', 'touch']);
-const keyEvents = new Set(['keydown', 'keyup', 'text', 'compositionstart', 'compositionupdate', 'compositionend']);
 const pointerEvents = new Set(['pointerenter', 'pointerleave', 'pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'wheel']);
 
 export function createInputRouter(win, wake, trackHover) {
@@ -16,6 +16,15 @@ export function createInputRouter(win, wake, trackHover) {
   const nativeWheel = {}, bindings = new WeakMap();
   const keys = new Set(), focused = new Map();
   const popups = new Map();
+  const keyboardRoute = createKeyboardRoute({
+    doc, surfaces, focus: focused, address, moveFocus, menus: popups, wake, available, modalRoot,
+    cancelPress(key) {
+      const press = held.get(key);
+      if (!press) return false;
+      cancel(press, 'escape');
+      return true;
+    },
+  });
   // Список, открытый касанием, ждёт следующий тап на той же поверхности.
   // Между тапами нет ни фокуса клавиатуры, ни живого ID контакта.
   const tapPopups = new Set();
@@ -101,9 +110,19 @@ export function createInputRouter(win, wake, trackHover) {
     return path;
   }
 
-  function available(surface) {
-    if (!live(surface) || surface.handlers.focusable?.() === false) return false;
-    const modal = doc.activeElement?.closest?.(':modal');
+  // Вложенные контролы всплывающей панели доступны её указателю.
+  // В том числе при обходе Tab в обход попадания по координатам.
+  function admits(path, key) {
+    return path.every(s => s.handlers.admit?.(key) !== false);
+  }
+  // После blur последнего поля фокус оказывается на body. Модальное
+  // окно при этом остаётся открытым, в том числе во время обхода Tab.
+  function modalRoot() {
+    const active = doc.activeElement;
+    return active?.closest?.(':modal') || (active === doc.body && doc.querySelector?.('dialog:modal'));
+  }
+  function available(surface, key, modal = modalRoot()) {
+    if (!live(surface) || surface.handlers.focusable?.() === false || !admits(pathTo(surface.node), key)) return false;
     return !modal || modal.contains(surface.node);
   }
 
@@ -120,9 +139,11 @@ export function createInputRouter(win, wake, trackHover) {
       return () => tapPopups.delete(entry);
     }
     popups.get(key)?.close();
+    keyboardRoute.changed(key);
     popups.set(key, handlers);
     return (restore = false) => {
       if (popups.get(key) !== handlers) return;
+      keyboardRoute.changed(key);
       popups.delete(key);
       if (restore && anchor.target.isConnected !== false && anchor.guards.every(valid => valid()) &&
           (!anchor.binding || bindings.get(anchor.binding.node) === anchor.binding)) {
@@ -132,7 +153,7 @@ export function createInputRouter(win, wake, trackHover) {
   }
 
   function moveFocus(key, surface, target = surface?.node, binding = bindingAt(target)) {
-    if (!keys.has(key) || (surface && !available(surface))) return false;
+    if (!keys.has(key) || (surface && !available(surface, key))) return false;
     let prev = focused.get(key);
     if (prev?.surface === surface && prev?.binding === binding && prev?.target === target) return true;
     // У панели с собственными контролами адрес может перейти внутрь.
@@ -142,6 +163,7 @@ export function createInputRouter(win, wake, trackHover) {
       menu.close();
       prev = focused.get(key);
     }
+    keyboardRoute.changed(key);
     const path = surface ? pathTo(surface.node) : [];
     if (surface) {
       const guards = [];
@@ -170,7 +192,7 @@ export function createInputRouter(win, wake, trackHover) {
   function address(key) {
     const cur = focused.get(key);
     if (!cur) return null;
-    if (available(cur.surface) && cur.target.isConnected !== false && cur.guards.every(valid => valid()) &&
+    if (available(cur.surface, key) && cur.target.isConnected !== false && cur.guards.every(valid => valid()) &&
         (!cur.binding || bindings.get(cur.binding.node) === cur.binding)) return cur.surface;
     moveFocus(key);
     return null;
@@ -211,6 +233,7 @@ export function createInputRouter(win, wake, trackHover) {
   }
 
   function reset(reason) {
+    keyboardRoute.reset();
     for (const popup of [...tapPopups]) popup.close();
     for (const press of [...held.values()]) cancel(press, reason);
     releaseFocus(() => true);
@@ -324,7 +347,7 @@ export function createInputRouter(win, wake, trackHover) {
       if (!pointers.delete(p.handle)) return;
       p.group.delete(p.key.id);
       if (!p.group.size) devices.delete(p.key.device);
-      for (const kb of keyboards.values()) if (kb.pointer === p) kb.pointer = null;
+      for (const kb of keyboards.values()) if (kb.pointer === p) kb.bind(null);
       const press = held.get(p.key);
       if (press) cancel(press, reason);
       if (live(p.hover)) p.hover.handlers.pointerleave?.(p.last);
@@ -367,14 +390,16 @@ export function createInputRouter(win, wake, trackHover) {
         }
         if (doc.hidden) return false;
         const target = doc.elementFromPoint(e.clientX, e.clientY);
-        const modal = doc.activeElement?.closest?.(':modal');
+        const modal = e.type === 'pointerdown' || press ? modalRoot() : doc.activeElement?.closest?.(':modal');
         if (modal && press && !modal.contains(press.surface.node)) {
           cancel(press, 'modal');
           return false;
         }
         Object.assign(e, { pointerId: key, pointerType, target });
+        keyboardRoute.decorate(e, key);
         const outside = modal && (!target || !modal.contains(target));
-        const path = e.type === 'pointerleave' || outside ? [] : pathTo(target);
+        let path = e.type === 'pointerleave' || outside ? [] : pathTo(target);
+        if (!admits(path, key)) path = [];
         if (p.wheelView && (!path.includes(p.wheelView) || e.type === 'pointerdown')) {
           p.wheelView.handlers.wheelLeave(key);
           p.wheelView = null;
@@ -437,35 +462,20 @@ export function createInputRouter(win, wake, trackHover) {
     function keyboard(id) {
       if (!sources.has(source) || id == null || keyboards.has(id)) throw new Error('Invalid keyboard');
       const key = Object.freeze({ source: generation, id, generation: ++serial });
-      const kb = { pointer: null };
+      const kb = keyboardRoute.create(key, stamp);
       keyboards.set(id, kb);
       return {
         key,
+        get binding() { return kb.binding; },
         bind(handle) {
           if (keyboards.get(id) !== kb || (handle != null && !pointers.has(handle))) return false;
-          const next = pointers.get(handle) || null;
-          if (kb.pointer && kb.pointer !== next) address(kb.pointer.key)?.handlers.unbind?.(kb.pointer.key);
-          kb.pointer = next;
+          kb.bind(pointers.get(handle) || null);
           return true;
         },
-        send(raw) {
-          if (keyboards.get(id) !== kb || !keyEvents.has(raw.type)) return false;
-          const e = stamp(raw), p = kb.pointer;
-          if (!e || !p || doc.hidden) return false;
-          const destination = address(p.key);
-          if (!destination) return false;
-          e.pointerId = p.key;
-          e.keyboard = key;
-          const menu = popups.get(p.key);
-          const ok = menu?.key?.(e) === true ||
-            ((!menu || menu.focusInside === true) && destination.handlers.key?.(e) === true);
-          if (ok) wake?.();
-          return ok;
-        },
+        send(raw) { return keyboards.get(id) === kb && kb.send(raw); },
         close() {
           if (keyboards.get(id) !== kb) return;
-          address(kb.pointer?.key)?.handlers.unbind?.(kb.pointer.key);
-          kb.pointer = null;
+          kb.close();
           keyboards.delete(id);
         },
       };
@@ -476,6 +486,7 @@ export function createInputRouter(win, wake, trackHover) {
         if (!sources.delete(source)) return;
         for (const popup of [...tapPopups]) if (popup.source === generation) popup.close();
         for (const p of [...pointers.values()]) remove(p, 'source');
+        for (const kb of keyboards.values()) kb.close();
         keyboards.clear();
       },
     };
@@ -488,7 +499,7 @@ export function createInputRouter(win, wake, trackHover) {
   win.addEventListener('blur', blur);
   doc.addEventListener('visibilitychange', visibility);
   return {
-    port: { register, bindTarget, popup, cancelWithin }, connect, reset,
+    port: { register, bindTarget, popup, cancelWithin, listenKeys: keyboardRoute.listen }, connect, reset,
     get captures() { return held.size; },
     dispose() {
       if (closed) return;

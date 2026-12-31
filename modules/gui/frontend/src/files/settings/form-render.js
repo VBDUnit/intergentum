@@ -621,6 +621,7 @@ export function createFormRender({ host, source }) {
     root, invalid, label, fieldKey, entKey, tabList, tabChildren,
     get model() { return model; },
     setModel, updateField, focusField, highlight,
+    focus(key) { if (key == null) root.focus({preventScroll: true}); else scroll?.focus(key); },
     rerender() { if (model) setModel(model, true); },
     paintInvalid(key) { const r = rows.get(key); if (r) paintErr(r); },
     destroy() {

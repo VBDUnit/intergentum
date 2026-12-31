@@ -25,6 +25,7 @@
 // и вся машинерия его проверки: без обещания нечему врать.
 // Комплексу достаточно уметь рисовать.
 
+import {bindAction, bindInputTarget, pointerKey} from '../l1/input.js';
 import {Pool} from '../l1/pool.js';
 import {Texts, liveSet} from '../l1/texts.js';
 
@@ -138,7 +139,7 @@ function fbFactory() {
   };
 
   const fire = (e) => {
-    e.preventDefault();
+    e.preventDefault?.();
     const fname = fileNameOf(chunk);
     if (onDownload) { onDownload(chunk, fname); return; }
     const src = chunk && (chunk.src || chunk.url);
@@ -159,7 +160,7 @@ function fbFactory() {
     mount(host, opts) {
       host.appendChild(node);
       liveFb.add(this);
-      node.addEventListener('click', fire);
+      this._action = bindAction(node, fire, () => !node.hasAttribute('data-dead'));
       node.addEventListener('keydown', onKey);
       this.update(opts);
     },
@@ -175,7 +176,7 @@ function fbFactory() {
     _relabel() { paint(); },
     unmount() {
       liveFb.delete(this);
-      node.removeEventListener('click', fire);
+      this._action?.close();
       node.removeEventListener('keydown', onKey);
       if (node.parentNode) node.parentNode.removeChild(node);
     },
@@ -236,16 +237,16 @@ function hostFactory() {
   // Смена вида, сделанная ПЕРВЫМ щелчком двойного: двойной её откатывает,
   // чтобы «открыть» не оставляло чанк в другом виде. Без задержки одинарного.
   let toggledBy = null;
-  const onSlotClick = (e) => {
+  const onSlotClick = (e, pair) => {
     if (!inner || typeof inner.toggleView !== 'function') return;
     // Второй щелчок двойного — не смена вида (иначе вид мигнул бы туда-обратно).
-    if (e.detail >= 2 && canOpen()) return;
+    if ((e.detail >= 2 || pair) && canOpen()) return;
     const t = e.target;
     if (t && t.closest && t.closest(INTERACTIVE)) return;
     // Выделяли текст, а не кликали — не наше событие.
-    const sel = window.getSelection && window.getSelection();
+    const sel = !pointerKey(e) && window.getSelection?.();
     if (sel && !sel.isCollapsed && sel.toString().length > 0) return;
-    if (inner.toggleView()) { e.preventDefault(); toggledBy = e.timeStamp; }
+    if (inner.toggleView()) { e.preventDefault?.(); toggledBy = {key: pointerKey(e), time: e.timeStamp}; }
   };
 
   // Л-16: двойной щелчок по НЕтекстовому чанку — «открыть крупно» (onOpen).
@@ -261,11 +262,11 @@ function hostFactory() {
     if (!canOpen()) return;
     const t = e.target;
     if (t && t.closest && t.closest(INTERACTIVE)) return;
-    if (toggledBy != null && e.timeStamp - toggledBy < 1000 && inner && inner.toggleView) inner.toggleView();
+    if (toggledBy?.key === pointerKey(e) && e.timeStamp - toggledBy.time < 1000 && inner && inner.toggleView) inner.toggleView();
     toggledBy = null;
-    const sel = window.getSelection && window.getSelection();
+    const sel = !pointerKey(e) && window.getSelection?.();
     if (sel && !sel.isCollapsed) sel.removeAllRanges();   // двойной выделил слово — снять
-    e.preventDefault();
+    e.preventDefault?.();
     ctrl.opts.onOpen(ctrl.opts.chunk);
   };
   const paintOpenHint = () => {
@@ -290,8 +291,8 @@ function hostFactory() {
       // Двойной клик — слота, а не просмотрщика: слот владеет узлом и живёт
       // всю жизнь строки, а внутренний просмотрщик пересоздаётся при смене
       // типа и ездит в свой пул — его слушатель легко теряется.
-      node.addEventListener('click', onSlotClick);
-      node.addEventListener('dblclick', onSlotDbl);
+      this._action = bindAction(node, onSlotClick, () => !!this.opts && (this.opts.lod ?? 2) === 2,
+        null, {preserveFocus: true, double: onSlotDbl, accept: e => !e.target?.closest?.(INTERACTIVE)});
       this.update(opts);
     },
 
@@ -299,6 +300,7 @@ function hostFactory() {
       const o = opts || {};
       this.opts = o;
       const ch = o.chunk || {};
+      bindInputTarget(node, ch.cid ?? ch.id ?? ch.type);
       const want = types.get(ch.type) || fallbackComplex;
       // Смена типа — вернуть прежнее тело в его пул и взять новое.
       if (want !== complex) {
@@ -365,8 +367,7 @@ function hostFactory() {
 
     unmount() {
       hosts.delete(this);
-      node.removeEventListener('click', onSlotClick);
-      node.removeEventListener('dblclick', onSlotDbl);
+      this._action?.close();
       toggledBy = null;
       this._dropInner();
       node.style.removeProperty('order');

@@ -138,7 +138,7 @@
         if (e.code !== 'Space' || !['keydown', 'keyup'].includes(e.type)) return false;
         const rec = self.pointers.get(e.pointerId);
         if (rec && ['content', 'claim'].includes(rec.role)) return false;
-        self._space(e.pointerId, e.type === 'keydown');
+        self._keyboardSpace(e, e.type === 'keydown');
         return true;
       },
       cursor: key => self.states.get(key)?.cursor,
@@ -152,6 +152,7 @@
         return () => (u.flags[i] & 1) && u.gen[i] === gen && self._slotBody(target) === i;
       },
       focusWithin(id, target) { self._setFocusBody(self._slotBody(target), id); },
+      cancelKey(e) { if (e.code === 'Space') self._keyboardSpace(e, false); },
       unbind(id) { self._space(id, false); },
       pointerdown(e) {
         self._down(e);
@@ -244,7 +245,7 @@
     }, { capture: true, passive: false });
 
     this._on(window, 'keydown', (e) => {
-      if (e.code !== 'Space' || !self._keysMine(e) || self._typing(e.target)) return;
+      if (e.defaultPrevented || e.code !== 'Space' || !self._keysMine(e) || self._typing(e.target)) return;
       // фокус внутри слота ноды — клавиши принадлежат контролу, движок их не трогает вообще (контракт §7ж)
       const ae = document.activeElement;
       if (ae && ae.closest && self.host.contains(ae) && ae.closest('[data-intergentum-slot]')) return;
@@ -384,11 +385,18 @@
     const q = this.states.get(id);
     if (q) { q.out = true; q.point = null; this._publish(id, -1, -1, 'grab'); }
     this.e.overlay?.hover(null, null, id);
-    if (!this.pointers.has(id)) this.states.delete(id);
+    if (!this.pointers.has(id) && !q?.space) this.states.delete(id);
     if (id !== this._domPointer) return;
     this._over = false;
     this._edgeSlot(-1);
     if (this.e.draw) this.e.draw.leave();
+  };
+  Input.prototype._keyboardSpace = function (e, down) {
+    const q = this.states.get(e.pointerId) || (down && this._state(e.pointerId));
+    if (!q) return;
+    if (down) (q.keyboards ??= new Set()).add(e.keyboard);
+    else q.keyboards?.delete(e.keyboard);
+    this._space(e.pointerId, !!q.keyboards?.size);
   };
   Input.prototype._space = function (id, on) {
     if (id == null) return;
@@ -402,6 +410,7 @@
     }
     if (!on && rec && rec.role !== 'pan' && !rec.mid) this._releaseCamera(rec);
     this._cursor(id);
+    if (!on && q.out && !rec) this.states.delete(id);
   };
   Input.prototype.cameraBusy = function () {
     if (this._wheelEnd && performance.now() >= this._wheelEnd) {
