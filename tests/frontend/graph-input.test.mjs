@@ -107,7 +107,7 @@ test('Подлёт к краю: скорость и отказ от случай
   const { send, input, u, a } = scene({ config: { gestureMaxApproachSpeedPx: 300 } });
   send('move', 21, 1100, 200, 100, { buttons: 0 });
   send('move', 21, 300, 200, 110, { buttons: 0 });
-  assert.equal(input._approachSpeed(120), 80000);
+  assert.equal(input._approachSpeed(120, 21), 80000);
   send('down', 21, 300, 200, 120);
   assert.notEqual(input.pointers.get(21).role, 'gesture');
   send('up', 21, 350, 200, 150);
@@ -125,4 +125,31 @@ test('Контекстное меню и двойной щелчок адрес�
   send('dblclick', 21, 200, 137, 100);
   assert.deepEqual(actions, [['onNodeContextMenu', a], ['onNodeClick', a], ['onNodeClick', a],
     ['onNodeDblClick', a], ['fly', 'mouse'], ['flyTo', a]]);
+});
+
+test('Подлёт и наведение независимы даже при чередовании движений', () => {
+  const { send, input, a, b } = scene();
+  for (const [id, x, t] of [[21, 200, 100], [33, 1900, 110], [21, 201, 120], [33, 600, 130]]) {
+    send('move', id, x, 137, t, { buttons: 0 });
+  }
+  assert.equal(input._approachSpeed(120, 21), 50);
+  assert.deepEqual([21, 33].map(id => input.states.get(id).hover), [a, b]);
+  send('down', 21, 201, 137, 140);
+  assert.equal(input.pointers.get(21).role, 'gesture');
+  send('cancel', 21, 201, 137, 150);
+  assert.equal(input.states.get(33).hover, b);
+});
+
+test('Конкурирующий пан продолжает с актуальной точки, без скачка', () => {
+  const { send, camera, input } = scene();
+  send('down', 21, 800, 400, 100);
+  send('down', 33, 900, 400, 110);
+  send('move', 21, 802, 400, 120);
+  send('move', 33, 500, 300, 130);
+  assert.deepEqual([camera.x, camera.y, camera.scale], [-2, 0, 1]);
+  send('up', 21, 803, 400, 140);
+  send('move', 33, 510, 305, 150);
+  assert.deepEqual([camera.x, camera.y, camera.scale], [-13, -5, 1]);
+  send('cancel', 33, 0, 0, 160);
+  assert.equal(input.cameraBusy(), false);
 });

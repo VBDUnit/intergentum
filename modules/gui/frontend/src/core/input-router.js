@@ -223,8 +223,14 @@ export function createInputRouter(win, wake) {
         if (ok) wake?.();
         if (p.wait && !e.buttons && e.type === 'pointerup') p.wait = null;
         if (e.type === 'pointerdown') {
+          if (p.address && p.address !== owner) p.address.handlers.unbind?.(key);
           p.address = ok && live(owner) ? owner : null;
           p.binding = held.get(key)?.binding;
+        }
+        if (press && e.type === 'pointerup' && p.hover !== surface && !temporary) {
+          p.hover?.handlers.pointerleave?.(e);
+          p.hover = surface;
+          surface?.handlers.pointerenter?.(e);
         }
         if (temporary && (e.type === 'pointerup' || (press && !held.has(key)))) remove(p, 'end');
         return ok;
@@ -244,7 +250,9 @@ export function createInputRouter(win, wake) {
         key,
         bind(handle) {
           if (keyboards.get(id) !== kb || (handle != null && !pointers.has(handle))) return false;
-          kb.pointer = pointers.get(handle) || null;
+          const next = pointers.get(handle) || null;
+          if (kb.pointer && kb.pointer !== next) kb.pointer.address?.handlers.unbind?.(kb.pointer.key);
+          kb.pointer = next;
           return true;
         },
         send(raw) {
@@ -258,7 +266,12 @@ export function createInputRouter(win, wake) {
           if (ok) wake?.();
           return ok;
         },
-        close() { if (keyboards.get(id) === kb) keyboards.delete(id); },
+        close() {
+          if (keyboards.get(id) !== kb) return;
+          kb.pointer?.address?.handlers.unbind?.(kb.pointer.key);
+          kb.pointer = null;
+          keyboards.delete(id);
+        },
       };
     }
     const source = {

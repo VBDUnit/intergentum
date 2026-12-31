@@ -296,3 +296,43 @@ test('Сбойные координаты, отсутствие ID и устар
   assert.equal(router.captures, 0);
   assert.deepEqual([camera.x, camera.y, camera.scale], [0, 0, 1]);
 });
+
+test('Две сенсорные поверхности, перо и мышь не смешивают контакты', () => {
+  const { graph, doc, router } = setup();
+  const { host, camera, input } = graph(11);
+  doc.elementFromPoint = () => host;
+  const src = router.connect();
+  const touch = (id, device) => src.pointer(id, { device, pointerType: 'touch' });
+  const a = touch(1, 'a'), b = touch(1, 'b'), c = touch(2, 'a'), d = touch(3, 'a');
+  const pen = src.pointer(7, { pointerType: 'pen' }), mouse = src.pointer(8);
+  for (const [i, p] of [pen, mouse, a, b, c, d].entries()) p.send(event('pointerdown', 750 + 50 * i, 420));
+  assert.equal(input.pointers.get(c.key).pinch.a.id, a.key);
+  for (const p of [pen, mouse, b, d]) assert.equal(input.pointers.get(p.key).role, 'pan');
+  c.send(event('pointermove', 960, 420));
+  c.send(event('pointermove', 982, 420));
+  assert.equal(camera.scale, 1.2);
+  a.send(event('pointerup', 850, 420));
+  const x = camera.x;
+  c.send(event('pointermove', 994, 420));
+  assert.equal(camera.x, x - 10);
+  src.close();
+  assert.equal(input.pointers.size + input.states.size + router.captures, 0);
+});
+
+test('Привязанная клавиатура приостанавливает только свой захват', () => {
+  const { graph, doc, router } = setup();
+  const { host, camera, input } = graph(11);
+  doc.elementFromPoint = () => host;
+  const src = router.connect(), m = src.pointer(1), kb = src.keyboard(1);
+  kb.bind(m);
+  m.send(event('pointerdown'));
+  assert.ok(kb.send({ type: 'keydown', code: 'Space' }));
+  m.send(event('pointermove', 230));
+  assert.equal(camera.x, -19);
+  kb.close();
+  assert.ok(!input.states.get(m.key).space);
+  assert.equal(input.cameraBusy(), false);
+  m.send(event('pointermove', 260));
+  assert.equal(camera.x, -19);
+  src.close();
+});

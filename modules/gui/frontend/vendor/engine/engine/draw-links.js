@@ -125,7 +125,7 @@
   P._refresh = function () {
     this._dimGen = (this._dimGen | 0) + 1; this.e.dom._dimDirty = true;
     const inp = this.e.input;
-    if (!this.ses && this._px != null && this._out === false && inp && inp.primaryId < 0 && inp._hover) inp._hover({ sx: this._px, sy: this._py });
+    if (!this.ses && this._px != null && this._out === false && inp && !inp.pointers.size && inp._hover) inp._hover({ sx: this._px, sy: this._py });
     this.e.wakeUpDude();
   };
   // курсор: пока «от кого» не пришёл — «подождите»
@@ -326,7 +326,7 @@
     const S = this.ses; if (!S) return;
     // автопан у края: скорость растёт к краю (квадратично), потолок panMax экранных px/с
     // Д-34: общий помощник engine._edgeAutoPan — край видимой части (setViewInsets), те же настройки; пробел / средняя — пан
-    if (!(this.e.input && (this.e.input.space || this.e.input._midPan))) this.e._edgeAutoPan(S.sx, S.sy, dt, this.o.edgePx, this.o.panMax);
+    if (!(this.e.input && (this.e.input._draw?.state.space || this.e.input._draw?.mid))) this.e._edgeAutoPan(S.sx, S.sy, dt, this.o.edgePx, this.o.panMax);
     this._track();
     this.e.wakeUpDude();   // протяжка: линия перерисовывается каждый кадр
   };

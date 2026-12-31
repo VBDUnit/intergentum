@@ -93,7 +93,7 @@ export async function testFeedFrustum(host) {
     }));
     const stationary = engine.getCamera();
     touch('pointerdown', 1, 0);
-    check(engine.input.primaryRole === 'content', 'open feed owns touch');
+    check(engine.input.pointers.get(1)?.role === 'content', 'open feed owns touch');
     touch('pointerdown', 2, 15);
     touch('pointermove', 2, 30);
     touch('pointermove', 2, 55);

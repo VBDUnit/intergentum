@@ -316,7 +316,8 @@
     this._camGestureFlush();
 
     // 6½. Наведённое тело ушло из-под неподвижного курсора (уехало, сжалось, умерло) — сообщить уход (как у оверлея).
-    if (this._hoverBody >= 0) this._hoverRecheck();
+    if (this.input) this.input.refreshHover();
+    else if (this._hoverBody >= 0) this._hoverRecheck();
 
     // 7. Вывод в DOM.
     this.telemetry.counters.reactRenders = this.hostRenders | 0;
@@ -786,6 +787,7 @@
     return vx !== 0 || vy !== 0;
   };
   Engine.prototype._edgeAutoPan = function (sx, sy, dt, edgePx, maxPx) {
+    if (this.input?.cameraBusy()) return false;
     const v = this._apv || (this._apv = [0, 0]), max = Math.max(0, maxPx != null ? +maxPx : (+this.cfg.drawAutoPanMaxPx || 480));
     if (!this._edgeAutoPanSpeed(sx, sy, v, edgePx) || !(max > 0)) return false;
     this.camera.pan(-v[0] * max * dt, -v[1] * max * dt);

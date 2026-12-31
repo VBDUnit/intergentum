@@ -38,8 +38,7 @@ export function createCameraOwner(engine, host) {
     const r = host.getBoundingClientRect();
     return engine.nodeAt(e.clientX - r.left, e.clientY - r.top) !== null;
   };
-  const onDown = (e) => { if (onNode(e)) userMoved('node'); };
-  const onWheel = (e) => { if (onNode(e)) userMoved('node'); };
+  engine.onGraphInput = (e) => { if (onNode(e)) userMoved('node'); };
   const onKey = (e) => {
     if (e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt' || e.key === 'Meta') return;   // одни модификаторы — не ввод
     const a = document.activeElement;
@@ -47,8 +46,6 @@ export function createCameraOwner(engine, host) {
   };
   const opt = { capture: true, passive: true };
   if (host) {
-    host.addEventListener('pointerdown', onDown, opt);
-    host.addEventListener('wheel', onWheel, opt);
     host.addEventListener('keydown', onKey, opt);
   }
 
@@ -57,7 +54,8 @@ export function createCameraOwner(engine, host) {
     userMoved,
     destroy() {
       subs.clear(); engine.onCameraUser = null;
-      if (host) { host.removeEventListener('pointerdown', onDown, opt); host.removeEventListener('wheel', onWheel, opt); host.removeEventListener('keydown', onKey, opt); }
+      engine.onGraphInput = null;
+      if (host) { host.removeEventListener('keydown', onKey, opt); }
     },
   };
 }
