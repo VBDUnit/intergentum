@@ -104,6 +104,7 @@
     this._hoverBody = -1; this._hoverGen = -1; this._hoverP = null;
     // DIRECTOR: жесты над нодами; tick — первым шагом такта (Р3).
     this.director = Graph.Director ? new Graph.Director(this.universe, this.demiurge, this.camera) : null;
+    if (this.director) this.director.onResizeEnd = (i, w, h) => this._queueResized(i, w, h);
     this._raf = 0;
     this._prevTick = 0;      // время последнего ИСПОЛНЕННОГО тика
     this._minInterval = 0;   // дроссель покоя (сек)
@@ -280,6 +281,7 @@
     // 4. СКОУП ФАКТА: единственное место, где двигается факт. Возвращает «все цели достигнуты».
     const an0 = performance.now();
     const goals = this.animate_fact_to_targets_calculation(dtAnim, dtFade);
+    this.director?.consumed();
     // РАСПИСАНИЕ ДЕРЖИТ МИР БОДРСТВУЮЩИМ. Отложенное событие (разворот узелка в ноду, суд узелка)
     // ждёт СИМУЛИРОВАННОГО времени, а оно растёт только когда тик исполняется. Если считать мир
     // спящим, пока цели достигнуты, стартовая сцена застывает узелками навсегда: узелок стоит
@@ -497,7 +499,6 @@
       this._scrubSaved = { a: CFG.enableAnimations };
       CFG.enableAnimations = false;
       u.stabSuppress = (u.stabSuppress | 0) | 1;
-      if (this.director && this.director.session) this.director._finish();
       for (let i = 0; i < u.count; i++) if ((u.flags[i] & 1) && u.get_pin_weight(i) > 0) u.set_pin_weight(i, 0);
       u.clear_relax_requests();
     } else {
@@ -622,7 +623,7 @@
     const CFG = this.cfg;
     const u = this.universe, req = this._arrangeOnce, CLSR = Graph.Universe.CLS.ROOM;
     this._arrangeOnce = null;
-    if (this.director && this.director.session) this.director._finish();
+    this.cancelInput('arrange');
     // УПОРЯДОЧИТЬ ВСЁ = полная перекладка леса при выключенной стабилизации: цели = чистая укладка, рамки по свежим членам,
     // стопка корневых сомкнута (автор: «корневые должны выравниваться» — стравливание к устаревшим размерам комнат
     // разрывов не смыкало). ВИДИМОЕ — стравливанием долей 1 (перекладка сдвинула бы и невидимое).
@@ -1230,9 +1231,9 @@
   Engine.prototype._flushEvents = function () {
     const u = this.universe, cur = u.get_priority_body(), cg = cur >= 0 ? u.gen[cur] | 0 : -1;
     if (cur !== this._prioLast || cg !== this._prioLastGen) {
-      const prev = this._prioLast, S = this.director && this.director.session;
+      const prev = this._prioLast, S = this.director?.bodyFor(cur);
       let why = this._prioHint;
-      if (!why) why = cur < 0 ? 'death' : (S && S.i === cur && S.kind === 'gesture' ? 'resize' : 'pointer');
+      if (!why) why = cur < 0 ? 'death' : (S?.resize ? 'resize' : 'pointer');
       this._prioLast = cur; this._prioLastGen = cg; this._prioHint = null;
       const f = this.onPriorityChanged;
       if (typeof f === 'function') { try { f(cur >= 0 ? this.nodeIdOf(cur) : null, { i: cur, activityId: this._actOf(cur), reason: why, prev }); } catch (e) { console.error('[Intergentum] onPriorityChanged:', e); } }
@@ -1480,6 +1481,7 @@
   // Здесь только создание слоя; без input.js остаётся минимальный пан (лаборатория/стенды без мыши его не зовут).
   Engine.prototype.cancelInput = function (reason) {
     if (this.input) this.input.cancel(reason);
+    else this.director?._finish();
   };
   Engine.prototype._bindInput = function (host) {
     if (Graph.Input) { this.input = new Graph.Input(this, host); return; }

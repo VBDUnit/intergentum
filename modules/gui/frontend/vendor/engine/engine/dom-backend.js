@@ -1877,8 +1877,7 @@
   // Зум размер слота не меняет вовсе (логические px). Запись — только при изменении (кэш _sw/_sh).
   DomBackend.prototype._slotSize = function (el, i, u) {
     const s = el._slot; if (!s) return;
-    const S = this.engine && this.engine.director && this.engine.director.session;
-    const live = !!(S && S.kind === 'gesture' && S.i === i);
+    const live = this.engine?.director?.bodyFor(i)?.kind === 'gesture';
     const w = live ? u.get_fact_size_w(i) : u.get_target_size_w(i);
     const hh = el._frameless ? 0 : (this.cfg.nodeHeaderPx || 16);
     const h = Math.max(0, (live ? u.get_fact_size_h(i) : u.get_target_size_h(i)) - hh);
@@ -2485,10 +2484,11 @@
     if (this._txt.relax) {
       const R = u.stats.relax;
       if (this._txt.gesture) {
-        const D = u.stats.director, dir = this.engine && this.engine.director, pr = dir && dir.probe();
-        this._txt.gesture.textContent2 = (pr ? (pr.kind + ' · тело ' + pr.i + (pr.zone ? ' · ' + pr.zone : '') + (pr.symmetric ? ' · симм' : '') + ' · в физике ' + pr.phys) : '—') +
+        const D = u.stats.director, gestures = this.engine?.director?.probe() || [];
+        this._txt.gesture.textContent2 = (gestures.map(pr => pr.kind + ' · тело ' + pr.i +
+          (pr.zone ? ' · ' + pr.zone : '') + (pr.symmetric ? ' · симм' : '') + ' · в физике ' + pr.phys).join(' / ') || '—') +
           (D ? ' · жестов ' + D.жестов + ' · толчков ' + D.толчков + ' · перекладок ' + D.перекладокЗапрошено : '');
-        this._txt.gesture.style.color = pr ? '#e6a763' : '#cdbfa6';
+        this._txt.gesture.style.color = gestures.length ? '#e6a763' : '#cdbfa6';
       }
       if (this._txt.director) {
         const D = u.stats.director;

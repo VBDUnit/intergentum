@@ -17,19 +17,6 @@ function run(trace) {
   return { snapshots, actions };
 }
 
-function directors() {
-  const { send, tick, d, u, camera, b } = scene();
-  const other = new G.Director(u, d, camera);
-  send('down', 21, 200, 137, 100);
-  const p = { sx: 600, sy: 137, buttons: 1, type: 'mouse', id: 33, timeStamp: 110 };
-  other.down(p);
-  other.move({ ...p, sx: 646, timeStamp: 160 }, { force: true });
-  const held = u.instant_get_node_place(b);
-  send('up', 21, 200, 137, 180);
-  tick(); tick();
-  return { held, after: u.instant_get_node_place(b), expected: held };
-}
-
 function still(zoom) {
   const { send, camera, tick, u, a, director } = scene();
   send('down', 21, 200, 137, 100);
@@ -112,7 +99,7 @@ console.log(JSON.stringify({
     ['move', 33, 630, 137, 166], ['up', 21, 200, 137, 180]]),
   three: run([['down', 11, 100, 200, 101], ['down', 22, 300, 200, 111], ['down', 33, 930, 310, 121],
     ['move', 11, 80, 200, 150], ['move', 22, 340, 200, 162], ['move', 33, 960, 325, 190]]),
-  directors: directors(), pan: still(false), zoom: still(true), speed21: trail(),
+  pan: still(false), zoom: still(true), speed21: trail(),
   visits: reassign(), childFirst: nested(true), parentFirst: nested(false),
   free: solve('DE', 0), jam: cases(0), escape: cases(10), moveAndTickMsP95: latency(),
 }, null, 2));

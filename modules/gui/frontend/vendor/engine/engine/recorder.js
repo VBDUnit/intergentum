@@ -181,7 +181,7 @@
     if (live <= cap) { for (let i = 0; i < u.count; i++) if (u.flags[i] & 1) out.push(i); return out; }
     const seen = this._seen || (this._seen = new Set()); seen.clear();
     const add = (i) => { if (i >= 0 && (u.flags[i] & 1) && !seen.has(i) && out.length < cap) { seen.add(i); out.push(i); } };
-    const S = e.director && e.director.session; if (S) add(S.i);
+    for (const g of e.director?.probe() || []) add(g.i);
     add(u.get_priority_body ? u.get_priority_body() : -1);
     for (let i = 0; i < u.count && out.length < cap; i++) if ((u.flags[i] & 1) && u.cls[i] === CLSR && u.roomIdx[i] < 0) add(i);
     for (let i = 0; i < u.count && out.length < cap; i++) if ((u.flags[i] & 1) && e.isVisible(i)) add(i);
@@ -241,9 +241,13 @@
     if (ran) f.ran = 1;
     const c = e.camera, cam = [r1(c.x), r1(c.y), r3(c.scale)];
     if (!this._cam || cam[0] !== this._cam[0] || cam[1] !== this._cam[1] || cam[2] !== this._cam[2]) { f.cam = cam; this._cam = cam; any = true; }
-    const S = e.director && e.director.session;
-    const sk = S ? S.kind + ':' + S.i + ':' + (S.zone || '') : '';
-    if (sk !== this._sess) { f.s = S ? { kind: S.kind, k: S.i >= 0 && (u.flags[S.i] & 1) ? this._obj(S.i) : -1, zone: S.zone || null } : null; this._sess = sk; any = true; }
+    const gestures = e.director?.probe() || [];
+    const sk = gestures.map(g => [g.kind, g.i, g.gen, g.zone, +g.symmetric].join(':')).join('|');
+    if (sk !== this._sess) {
+      f.gestures = gestures.map(g => ({ kind: g.kind, k: this._obj(g.i), zone: g.zone || null, symmetric: g.symmetric }));
+      f.s = f.gestures[0] || null;   // прежнее поле для читателей записей одного жеста
+      this._sess = sk; any = true;
+    }
     const ds = (e.director && e.director.stats) || {};
     const st = [ds.пинов | 0, ds.стравливается | 0, u.activeCount | 0, r3(+e._minInterval || 0)], sts = st.join(',');
     if (sts !== this._st) { f.st = st; this._st = sts; any = true; }

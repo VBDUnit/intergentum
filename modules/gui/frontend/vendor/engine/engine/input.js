@@ -91,7 +91,7 @@
   };
   Input.prototype._valid = function (rec) {
     const S = rec && rec.session, u = this.e.universe;
-    return !!rec && (!S || (S === this.director.session && (u.flags[S.i] & 1) && u.gen[S.i] === S.gen));
+    return !!rec && (!S || (S === this.director.grabs.get(rec.id) && (u.flags[S.i] & 1) && u.gen[S.i] === S.gen));
   };
   // Индекс может освободиться между событиями неподвижного указателя.
   Input.prototype.checkTargets = function () {
@@ -147,7 +147,7 @@
         const rec = self.pointers.get(e.pointerId);
         if (!rec) return false;
         rec.start = e;
-        if (['gesture', 'content', 'click'].includes(rec.role)) rec.session = self.director.session;
+        if (['gesture', 'content', 'click'].includes(rec.role)) rec.session = self.director.grabs.get(e.pointerId);
         return { bindTarget: rec.role === 'content' || rec.role === 'claim' };
       },
       pointermove(e) { self._move(e); },
@@ -457,7 +457,7 @@
     }
     // Д-27: нажатие в зону ресайза, которую взяло содержимое — жест содержимого: ни ресайза, ни переноса, ни пана, без
     // захвата и без preventDefault (у тумба свой захват); до отпускания движок в этот указатель не вмешивается
-    const pick = Graph.ResizeHit?.pick(this.e.universe, this.camera, p.sx, p.sy);
+    const pick = this.director?.pick(p);
     if (pick && e.button === 0) {
       const pk = pick;
       if (pk && pk.hit && pk.hit.zone !== 'center' && this.e.universe.get_target_morph(pk.body) >= 0.5 && this._edgeClaim(pk.body, pk.hit.zone, p, e, 'down')) {
@@ -467,14 +467,10 @@
       }
     }
     if ((!pick || pick.hit.zone !== 'center') && this._joinPinch(rec)) return;
-    if (pick && this.director?.session && this.director.session.kind !== 'ending') {
-      rec.role = 'busy'; this._cursor(id); return;
-    }
     const r = this.director && pick ? this.director.down(p, { noGesture: fast, pick }) : 'none';
     if (fast) this.stats.быстрыхDown = (this.stats.быстрыхDown | 0) + 1;
     rec.role = r;
-    // ресайз наружу (onNodeResized, патч 3): размер на нажатии — сравнится после такта отпускания
-    if (r === 'gesture' && this.director.session) { const si = this.director.session.i, u = this.e.universe; rec.rsz = [si, u.get_target_size_w(si), u.get_target_size_h(si)]; }
+    if (r === 'busy') { e.preventDefault?.(); this._cursor(id); return; }
     // жест рамки: родное поведение под курсором (выделение текста, захват полосы прокрутки поля) — не начинать
     if (r === 'gesture') { e.preventDefault?.(); this._capture(e.pointerId); this._cursor(id); }
     else if (r === 'none') this._startPan(e, rec);
@@ -575,13 +571,13 @@
     }
     let clickBody = -1;
     if (tap && rec.role === 'click' && rec.btn === 0 && Graph.ResizeHit) {
-      const pk = Graph.ResizeHit.pick(this.e.universe, this.camera, p.sx, p.sy), S = this.director && this.director.session;
+      const pk = Graph.ResizeHit.pick(this.e.universe, this.camera, p.sx, p.sy), S = rec.session;
       if (pk && S && S.i === pk.body) clickBody = pk.body;
     }
     // Быстрый подход к краю отдаёт down пану ('pan') — клик без увода по ноде всё равно клик.
     if (tap && rec.btn === 0 && !rec.state.space && Graph.ResizeHit &&
         (rec.role === 'gesture' || rec.role === 'content' || rec.role === 'pan')) {
-      const pk = Graph.ResizeHit.pick(this.e.universe, this.camera, p.sx, p.sy), S = this.director && this.director.session;
+      const pk = Graph.ResizeHit.pick(this.e.universe, this.camera, p.sx, p.sy), S = rec.session;
       if (pk && this.e.universe.get_target_morph(pk.body) >= 0.5) {
         const pk0 = rec.role === 'pan' ? Graph.ResizeHit.pick(this.e.universe, this.camera, rec.x0, rec.y0) : null;
         if (rec.role === 'pan' ? (pk0 && pk0.body === pk.body) : (S && S.i === pk.body)) clickBody = pk.body;
@@ -590,9 +586,9 @@
     // значок шапки (Д-12): клик по ноде, и нажатие, и отпускание — над значком; решается до director.up (тот может
     // начать перекладку — значок уедет из-под курсора)
     const iconClick = clickBody >= 0 && this.e.onNodeIconClick && this.e.dom.headerIconAt(clickBody, rec.x0, rec.y0, this.e._hostRect) && this.e.dom.headerIconAt(clickBody, p.sx, p.sy, this.e._hostRect);
-    if (rec.session && rec.session === this.director.session) {
+    if (rec.session && this._valid(rec)) {
       const accept = why === 'up' && (rec.role !== 'click' || clickBody >= 0);
-      this.director.up(accept ? p : null, { paused: rec.state.space || !!paired });
+      this.director.up(accept ? p : null, { id, paused: rec.state.space || !!paired });
     }
     // Интервал двойного щелчка определяет источник. Две успешные пары down/up
     // обязаны принадлежать одному указателю и одному поколению тела.
@@ -606,13 +602,11 @@
     if (click) this.e._emitBody('onNodeClick', clickBody, p);
     if (!native && click?.pair && e.detail === 2 && this.e.flyTo) this._doubleClick(clickBody, p);
     if (iconClick) this.e._emitBody('onNodeIconClick', clickBody, p, { x: p.sx, y: p.sy, event: e });
-    if (why === 'up' && rec.rsz && this._valid(rec)) this.e._queueResized(rec.rsz[0], rec.rsz[1], rec.rsz[2]);
     if (why === 'up' && rec.type !== 'touch' && !rec.state.out) this._hover(p);
     else this._leave(id);
   };
   Input.prototype._endAll = function (why) {
     if (why === 'blur') this.stats.blur++;
-    if (this.director && this.director.session) this.director.up(null);
     if (this.e.draw) this.e.draw.cancel();   // протяжка стрелки сорвалась (blur и т.п.) — без событий
     this.pointers.forEach((rec, id) => {
       this.e._camGestureEnd(rec);
@@ -624,7 +618,7 @@
     this._clicks = null; this._domClick = null;
     this._edgeSlot(-1);
     this.e._setHover(-1, null);
-    if (this.director && this.director.session) this.director._finish();
+    this.director?._finish();
     this.pointers.clear();
     this._curEl().style.cursor = 'grab'; this._lastCursor = 'grab';
   };
@@ -697,7 +691,7 @@
     }
     if (q.space) cur = 'grab';
     else if (Graph.ResizeHit && this.e._hostRect) {
-      const pk = Graph.ResizeHit.pick(this.e.universe, this.camera, p.sx, p.sy);
+      const pk = this.director?.pick(p);
       if (pk) {
         hov = pk.body;
         const bead = this.e.universe.get_target_morph(pk.body) < 0.5;
@@ -720,7 +714,7 @@
       if (this.states.get(id)?.space || rec?.mid || rec?.role === 'pan') cur = 'grabbing';
       else if (rec?.role === 'draw') cur = this.e.draw.cursor();
       else if (rec?.role === 'busy') cur = 'not-allowed';
-      else if (rec?.role === 'gesture') cur = Graph.ResizeHit.CURSOR?.[this.director.session?.zone] || 'grabbing';
+      else if (rec?.role === 'gesture') cur = Graph.ResizeHit.CURSOR?.[this.director.grabs.get(id)?.zone] || 'grabbing';
       else cur = 'grab';
       this._publish(id, -1, -1, cur);
     }

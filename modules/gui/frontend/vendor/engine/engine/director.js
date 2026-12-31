@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 /* Intergentum · director.js — DIRECTOR: управляющий положением нод ради пользователя.
 
-   ЧТО ЭТО. Единственная сущность, которая решает, КОГДА и КОГО
-   держать на месте ради человека: ведёт жесты (сейчас — ресайз; потом — перемещение), позже
-   будет ставить/снимать пины по полю зрения и раздавать стравливание напряжения.
+   Один Director на мир. Захват принадлежит указателю, прямоугольник — телу,
+   сессия физики — комнате. Смена состава захватов фиксирует промежуточную
+   геометрию в памяти. В мир попадает только общий результат полного такта.
 
    ЧЕГО ОН НЕ ДЕЛАЕТ (решение автора Р4). Не открывает скоупов и не пишет цели/факт напрямую.
    Пишет ТОЛЬКО входные ленты через двери: instant_set/reset_node_place, set_relax_request,
@@ -12,7 +12,7 @@
    set_instant_target_if_need / set_instant_facts_if_need переводят мировую коробку в слот/размер/факт.
 
    ЧЕТЫРЕ ВХОДА: down / move / up — из слоя ввода (input.js или лаборатории); tick — первым шагом
-   stable_tick, до команд и расчёта целей (Р3). Сейчас tick пуст (сторож), потом — пины и стравливание.
+   stable_tick, до команд и расчёта целей (Р3). После применения факта — consumed().
 
    ВСЯ ГЕОМЕТРИЯ ЖЕСТА — В МИРОВЫХ (Р11). Экран знает только камера: курсор → camera.screenToWorld.
    Коробка жеста хранится краями L/T/R/B в мировых. Формула абсолютная (Р7 не путать): край =
@@ -40,12 +40,14 @@
     this.cfg = universe.cfg;
     this.d = demiurge;
     this.camera = camera;
-    this.session = null;          // см. TZ §3 «Сессия жеста»
+    this.grabs = new Map();       // id указателя → захват
+    this.bodies = new Map();      // индекс → общая геометрия текущего поколения
+    this.rooms = new Map();       // комната → буферы расчёта соседей
+    this.onResizeEnd = null;      // после потребления последней коробки, до раздачи событий
     this.onBeadClick = null;      // крючок клика по бусине: function (i)
     this.focusBody = -1;          // нода, в содержимом которой фокус ввода (ставит слой ввода; контракт §7ж): не стравливается
     this._w = { x: 0, y: 0 };     // скретч: мировая точка курсора
     this._s2 = [0, 0];
-    this._last4 = [NaN, NaN, NaN, NaN];   // последняя записанная коробка (идемпотентность Я-7)
     this.stats = { жестов: 0, кликовБусины: 0, move: 0, moveПрименено: 0, moveДроссель: 0, moveПауза: 0,
                    instantЗаписей: 0, upВызовов: 0, upХолостых: 0, перекладокЗапрошено: 0, толчков: 0, физИтераций: 0,
                    // автопины: за последний тик
@@ -87,94 +89,140 @@
     };
   };
 
-  Director.prototype._place = function (i, cx, cy, w, h) {
-    const L = this._last4;
-    if (this.session && this.session.i === i &&
-        L[0] === cx && L[1] === cy && L[2] === w && L[3] === h) return false;   // та же коробка — не писать (Я-7)
-    if (!this.u.instant_set_node_place(i, cx, cy, w, h)) return false;
-    if (this.session && this.session.i === i) { L[0] = cx; L[1] = cy; L[2] = w; L[3] = h; }
-    this.stats.instantЗаписей++;
+  Director.prototype._alive = function (s) {
+    return (this.u.flags[s.i] & 1) && this.u.gen[s.i] === s.gen;
+  };
+  Director.prototype.bodyFor = function (i) {
+    const b = this.bodies.get(i);
+    return b && this._alive(b) ? b : null;
+  };
+
+  // Маска краёв в том же порядке, что AX. Угол и симметрия занимаются целиком.
+  function edges(zone, symmetric) {
+    const [l, r, t, b] = AX[zone];
+    return (symmetric && (l || r) ? 3 : l | r << 1) |
+           (symmetric && (t || b) ? 12 : t << 2 | b << 3);
+  }
+
+  Director.prototype._base = function (b) {
+    const [x, y, w, h] = b.box, cam = this.camera;
+    b.cx0 = x; b.cy0 = y; b.w0 = w; b.h0 = h; b.asp = null;
+    b.L = x - w / 2; b.R = x + w / 2; b.T = y - h / 2; b.B = y + h / 2;
+    b.sx0 = (x - cam.x) * cam.scale; b.sy0 = (y - cam.y) * cam.scale;
+    b.mask = 0;
+    for (const g of b.grabs.values()) {
+      b.mask |= g.mask;
+      const p = g.lastP, world = cam.screenToWorld(p.sx, p.sy, this._w);
+      const ax = AX[g.zone];
+      g.offX = world.x - (g.zone === 'move' ? x : ax[0] ? b.L : b.R);
+      g.offY = world.y - (g.zone === 'move' ? y : ax[2] ? b.T : b.B);
+    }
+  };
+
+  // Шапка перекрывает верхнюю кромку. Если другой захват уже исключает
+  // перенос, остаётся доступен исходный ресайз кромки, в том числе для hover.
+  Director.prototype.pick = function (p) {
+    const pk = Graph.ResizeHit?.pick(this.u, this.camera, p.sx, p.sy);
+    if (pk?.hit.zone === 'move' && pk.hit.edge === 'n') {
+      const b = this.bodyFor(pk.body);
+      if (b?.kind === 'gesture' && !(b.mask & edges(pk.hit.edge, false))) {
+        pk.hit.zone = pk.hit.edge;
+        pk.hit.cursor = Graph.ResizeHit.CURSOR[pk.hit.zone];
+      }
+    }
+    return pk;
+  };
+
+  Director.prototype.down = function (p, opts) {
+    const u = this.u, pk = opts?.pick || this.pick(p);
+    if (!pk) return 'none';
+    const previous = this.grabs.get(p.id);
+    if (previous && this._alive(previous)) return 'busy';
+    if (previous) this.grabs.delete(p.id);
+    const i = pk.body, gen = u.gen[i], zone = pk.hit.zone;
+    if (u.get_target_morph(i) < 0.5) {
+      this.grabs.set(p.id, { kind: 'click', i, gen });
+      return 'click';
+    }
+    const kind = zone === 'center' ? 'content' : 'gesture';
+    const symmetric = !!(p.buttons & 2) && zone !== 'move';
+    const mask = edges(zone, symmetric);
+    let b = this.bodyFor(i);
+    if (b?.grabs.size && (b.kind !== kind || (mask & b.mask))) return 'busy';
+    if (opts?.noGesture && kind === 'gesture') {
+      this.stats.быстрыхПромахов = (this.stats.быстрыхПромахов | 0) + 1;
+      return 'none';
+    }
+    if (!b) {
+      if (!this.bodies.size) { this._rememberCamera(); this._cameraDirty = false; }
+      b = { i, gen, grabs: new Map(), box: this._factWorldBox(i, []), last: [], mask: 0 };
+      this.bodies.set(i, b);
+    } else if (b.grabs.size) this._solve(b, true);
+    // До применения финала следующий хват продолжает с принятой коробки.
+    if (b.consumed) b.resize = null;
+    b.kind = kind; b.consumed = b.published = false;
+    const g = { i, gen, kind, zone, mask, symmetric, lastTs: p.timeStamp, lastP: p, accepted: p, paused: false };
+    this.grabs.set(p.id, g);
+    b.grabs.set(p.id, g);
+    this._base(b);
+    if (kind === 'gesture') {
+      if (!b.resize) b.resize = [i, u.get_target_size_w(i), u.get_target_size_h(i)];
+      this.stats.жестов++;
+    }
+    u.set_priority_body(i);
+    u.set_relax_request(i, 0);
+    return kind;
+  };
+
+  // Дроссель у каждого указателя свой. На границах жестов и при изменении
+  // камеры всегда учитывается последняя полученная экранная точка.
+  Director.prototype.move = function (p, opts) {
+    const g = this.grabs.get(p.id);
+    if (!g || g.kind !== 'gesture' || !this._alive(g)) return false;
+    this.stats.move++;
+    if (opts?.paused) {
+      if (!g.paused) {
+        const b = this.bodyFor(g.i);
+        this._solve(b, true);
+        g.paused = true;
+        this._base(b);
+      }
+      this.stats.moveПауза++;
+      return false;
+    }
+    g.lastP = p;
+    if (!opts?.force && p.timeStamp - g.lastTs < (this.cfg.gestureMoveMinDt || 0) * 1000) {
+      this.stats.moveДроссель++;
+      return false;
+    }
+    g.lastTs = p.timeStamp;
+    g.accepted = p;
     return true;
   };
 
-  // ═══════════════════════════ DOWN ═══════════════════════════
-  // p = { sx, sy, buttons, timeStamp } — экран ВНУТРИ ХОЛСТА. Возвращает 'gesture' | 'content' | 'click' | 'none'.
-  // opts.noGesture — слой ввода считает подход быстрым (защита от случайного ресайза): down на край ноды = пан ('none'),
-  // содержимое и бусина — как обычно.
-  Director.prototype.down = function (p, opts) {
-    if (this.session) this._finish();                    // потерянный up или незавершённая сессия — закрыть (страховка)
-    const u = this.u, cam = this.camera;
-    if (!Graph.ResizeHit) return 'none';
-    const pk = Graph.ResizeHit.pick(u, cam, p.sx, p.sy);
-    if (!pk) return 'none';
-    const i = pk.body;
-    if (u.get_target_morph(i) < 0.5) {                   // бусина: только клик
-      this.session = { kind: 'click', i: i, gen: u.gen[i], participants: null };
-      return 'click';
+  Director.prototype._solve = function (S, flush) {
+    if (S.kind !== 'gesture') return;
+    const u = this.u, M = Graph.math, cam = this.camera;
+    let L = S.L, R = S.R, T = S.T, B = S.B, active = 0;
+    for (const g of S.grabs.values()) {
+      if (g.paused) continue;
+      if (flush) g.accepted = g.lastP;
+      const p = g.accepted || g.lastP;
+      const w = cam.screenToWorld(p.sx, p.sy, this._w);
+      const x = w.x - g.offX, y = w.y - g.offY;
+      if (g.zone === 'move') {
+        S.box[0] = x; S.box[1] = y;
+        return;
+      }
+      active |= g.mask;
+      const ax = AX[g.zone];
+      if (ax[0]) { L = x; if (g.symmetric) R = 2 * S.cx0 - L; }
+      if (ax[1]) { R = x; if (g.symmetric) L = 2 * S.cx0 - R; }
+      if (ax[2]) { T = y; if (g.symmetric) B = 2 * S.cy0 - T; }
+      if (ax[3]) { B = y; if (g.symmetric) T = 2 * S.cy0 - B; }
     }
-    const b4 = [0, 0, 0, 0]; this._factWorldBox(i, b4);
-    if (opts && opts.noGesture && pk.hit.zone !== 'center') { this.stats.быстрыхПромахов = (this.stats.быстрыхПромахов | 0) + 1; return 'none'; }
-    const S = {
-      kind: pk.hit.zone === 'center' ? 'content' : 'gesture',
-      i: i, zone: pk.hit.zone, symmetric: !!(p.buttons & 2),
-      cx0: b4[0], cy0: b4[1], w0: b4[2], h0: b4[3],
-      L: b4[0] - b4[2] / 2, T: b4[1] - b4[3] / 2, R: b4[0] + b4[2] / 2, B: b4[1] + b4[3] / 2,
-      offX: 0, offY: 0, lastTs: -Infinity, gen: u.gen[i], participants: new Map([[i, u.gen[i]]]), lastP: p
-    };
-    this.session = S;
-    this._last4[0] = NaN;
-    this._place(i, b4[0], b4[1], b4[2], b4[3]);          // Р5: тебя трогают — замерла
-    if (u.set_priority_body) u.set_priority_body(i);     // приоритет: последняя тронутая (решение автора 05.10.2026)
-    u.set_relax_request(i, 0);                           // Р19
-    if (S.kind === 'content') return 'content';
-    // grabOffset: мировая точка курсора минус схваченный край (по осям зоны)
-    const w = cam.screenToWorld(p.sx, p.sy, this._w);
-    const ax = AX[S.zone] || AX.center;
-    if (S.zone === 'move') { S.offX = w.x - S.cx0; S.offY = w.y - S.cy0; S.symmetric = false; }   // хват от центра
-    else {
-      if (ax[1]) S.offX = w.x - S.R; else if (ax[0]) S.offX = w.x - S.L;
-      if (ax[2]) S.offY = w.y - S.T; else if (ax[3]) S.offY = w.y - S.B;
-    }
-    S.lastTs = p.timeStamp;                              // дроссель считает от последнего принятого события, down — событие
-    this._physOpen(S);                                   // Р13–Р15: сессия физики соседей
-    this.stats.жестов++;
-    return 'gesture';
-  };
-
-  // ═══════════════════════════ MOVE ═══════════════════════════
-  // opts.paused — камера панорамируется (пробел / средняя / второй палец): коробка не меняется (Р17).
-  // opts.force  — без дросселя (финальный move из up).
-  Director.prototype.move = function (p, opts) {
-    const CFG = this.cfg;
-    const S = this.session;
-    if (!S || S.kind !== 'gesture') return false;
-    this.stats.move++;
-    S.lastP = p;
-    if (opts && opts.paused) { this.stats.moveПауза++; return false; }
-    if (!(opts && opts.force)) {
-      const minDt = (CFG.gestureMoveMinDt || 0) * 1000;
-      if (p.timeStamp - S.lastTs < minDt) { this.stats.moveДроссель++; return false; }
-    }
-    S.lastTs = p.timeStamp;
-
-    const u = this.u, M = Graph.math, cam = this.camera, ax = AX[S.zone] || AX.center;
-    const w = cam.screenToWorld(p.sx, p.sy, this._w);
-    // ПЕРЕМЕЩЕНИЕ (зона move, решение автора 05.10.2026): тот же _place, что у ресайза — новый центр, прежний размер. Без клампа
-    // и симметрии. Всё дальше (instant → слот, сессия физики, up → перекладка, приоритет) — общее с ресайзом: ресайз за край и так
-    // двигает центр (координата тела — центр), ничего нового в записи нет.
-    if (S.zone === 'move') {
-      const wrote = this._place(S.i, w.x - S.offX, w.y - S.offY, S.w0, S.h0);
-      if (wrote) { this.stats.moveПрименено++; this._physStep(S, w.x - S.offX, w.y - S.offY, S.w0, S.h0); }
-      return wrote;
-    }
-    let L = S.L, T = S.T, R = S.R, B = S.B;
-    const hasW = !!ax[0], hasE = !!ax[1], hasN = !!ax[2], hasS = !!ax[3];
-    if (hasE) { R = w.x - S.offX; if (S.symmetric) L = 2 * S.cx0 - R; }
-    else if (hasW) { L = w.x - S.offX; if (S.symmetric) R = 2 * S.cx0 - L; }
-    if (hasN) { T = w.y - S.offY; if (S.symmetric) B = 2 * S.cy0 - T; }
-    else if (hasS) { B = w.y - S.offY; if (S.symmetric) T = 2 * S.cy0 - B; }
-
-    // Размер → логический → кламп → мировой. Перетянул через стоящий край → размер отрицательный → минимум.
+    if (!active) return;
+    const hasW = active & 1, hasE = active & 2, hasN = active & 4, hasS = active & 8;
     const lim = this._limits(S.i), s = this._s2;
     M.worldToLocalSize(u, S.i, R - L, B - T, s);
     let lw = s[0], lh = s[1];
@@ -193,18 +241,21 @@
     if (!(lh > lim.minH)) lh = lim.minH; if (lh > lim.maxH) lh = lim.maxH;
     M.localToWorldSize(u, S.i, lw, lh, s);
     const ww = s[0], wh = s[1];
-    // Стоящий край остаётся стоящим (или центр — при симметрии / по оси вне зоны).
-    let cx, cy;
-    if (S.symmetric || !(hasE || hasW)) cx = S.cx0;
-    else if (hasE) cx = S.L + ww / 2;
-    else cx = S.R - ww / 2;
-    if (S.symmetric || !(hasN || hasS)) cy = S.cy0;
-    else if (hasN) cy = S.B - wh / 2;
-    else cy = S.T + wh / 2;
+    // Два края сохраняют середину даже при пересечении. Свободная ось
+    // следует за камерой, движение указателя вдоль края на неё не влияет.
+    const center = cam.screenToWorld(S.sx0, S.sy0, this._w);
+    S.box[0] = hasW && hasE ? (L + R) / 2 : hasW ? R - ww / 2 : hasE ? L + ww / 2 : center.x;
+    S.box[1] = hasN && hasS ? (T + B) / 2 : hasN ? B - wh / 2 : hasS ? T + wh / 2 : center.y;
+    S.box[2] = ww; S.box[3] = wh;
+  };
 
-    const wrote = this._place(S.i, cx, cy, ww, wh);
-    if (wrote) { this.stats.moveПрименено++; this._physStep(S, cx, cy, ww, wh); }
-    return wrote;
+  Director.prototype._place = function (b) {
+    if (b.box.every((v, k) => v === b.last[k])) return false;
+    if (!this.u.instant_set_node_place(b.i, ...b.box)) return false;
+    if (b.last.length) this.stats.moveПрименено++;
+    b.last = b.box.slice();
+    this.stats.instantЗаписей++;
+    return true;
   };
 
   // ════════════════════ ПОЛЕ ЗРЕНИЯ (Р21) ════════════════════
@@ -236,13 +287,10 @@
   // тела — координата; дети едут с ней — Р16).
   // Пополнение идемпотентно (Set), удаления нет (Р15).
   Director.prototype._physOpen = function (S) {
-    const u = this.u;
-    const R = u.roomIdx[S.i];
-    S.room = R;
     const cap = 64;
     S.P = { n: 0, idx: [], cx: new Float64Array(cap), cy: new Float64Array(cap), ex: new Float64Array(cap), ey: new Float64Array(cap),
             role: new Int8Array(cap), tx: new Float64Array(cap), ty: new Float64Array(cap), stuck: new Int8Array(cap), slot: new Map() };
-    this._physAdd(S, S.i, 3);
+    for (const b of S.held) this._physAdd(S, b.i, 3);
     this._physFill(S);
   };
   Director.prototype._physGrow = function (P) {
@@ -299,7 +347,7 @@
     const u = this.u, R = S.room, N = u.count, CLSR = Graph.Universe.CLS.ROOM;
     let added = 0;
     for (let j = 0; j < N; j++) {
-      if (j === S.i || !(u.flags[j] & 1) || u.roomIdx[j] !== R) continue;
+      if (S.P.slot.has(j) || !(u.flags[j] & 1) || u.roomIdx[j] !== R) continue;
       if (u.cls[j] === CLSR) {
         if (!this._subtreeHasPin(j)) continue;
       } else {
@@ -321,13 +369,15 @@
     }
     return false;
   };
-  // один шаг сессии после записи новой коробки ресайзнутой
-  Director.prototype._physStep = function (S, cx, cy, w, h) {
+  // В одной комнате все управляемые коробки уже известны до первого контакта.
+  Director.prototype._physStep = function (S) {
     const CFG = this.cfg;
-    const P = S.P, BP = window.Intergentum.graph.Boxes;
-    if (!P || !BP || P.n < 2) return 0;
-    const k0 = P.slot.get(S.i);
-    P.cx[k0] = cx; P.cy[k0] = cy; P.ex[k0] = w / 2; P.ey[k0] = h / 2;
+    const P = S.P, BP = Graph.Boxes;
+    for (const b of S.held) {
+      const k = P.slot.get(b.i), [x, y, w, h] = b.box;
+      P.cx[k] = x; P.cy[k] = y; P.ex[k] = w / 2; P.ey[k] = h / 2;
+    }
+    if (!BP || P.n < 2) return 0;
     P.stuck.fill(0, 0, P.n);
     const snapX = P._snapX && P._snapX.length >= P.n ? P._snapX : (P._snapX = new Float64Array(P.cx.length));
     const snapY = P._snapY && P._snapY.length >= P.n ? P._snapY : (P._snapY = new Float64Array(P.cx.length));
@@ -347,12 +397,11 @@
       const r = BP.step(P, opts);
       if (!r.complete || !r.moved || !r.overlapping) break;
     }
-    // ресайзнутая — роль 3, её движок не трогает; но откат мог вернуть снимок — вернём курсорную коробку
-    P.cx[k0] = cx; P.cy[k0] = cy;
+    // Удерживаемые тела уже опубликованы. Из физики берём только сдвиги соседей.
     let moved = 0;
     const u = this.u, CLSR = Graph.Universe.CLS.ROOM;
     for (let k = 0; k < P.n; k++) {
-      if (k === k0 || P.role[k] === 2) continue;
+      if (P.role[k] !== 0) continue;
       const dx = P.cx[k] - snapX[k], dy = P.cy[k] - snapY[k];
       if (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6) continue;
       const j = P.idx[k];
@@ -369,68 +418,129 @@
     return moved;
   };
 
-  // Камера сдвинулась/зум — в поле зрения могли войти новые запиненные (Р15). Идемпотентно.
   Director.prototype.cameraChanged = function () {
-    const S = this.session;
-    if (!S || S.kind !== 'gesture' || !S.P) return 0;
-    return this._physFill(S);
+    this._cameraDirty = true;
   };
 
-  // Перебазировать grabOffset по текущему курсору (многопальцевый пан/зум — мир уехал не за курсором).
   Director.prototype.rebaseGrab = function (p) {
-    const S = this.session;
-    if (!S || S.kind !== 'gesture') return false;
-    const b4 = [0, 0, 0, 0]; this._factWorldBox(S.i, b4);
-    const L = b4[0] - b4[2] / 2, T = b4[1] - b4[3] / 2, R = b4[0] + b4[2] / 2, B = b4[1] + b4[3] / 2;
-    const w = this.camera.screenToWorld(p.sx, p.sy, this._w), ax = AX[S.zone] || AX.center;
-    if (ax[1]) S.offX = w.x - R; else if (ax[0]) S.offX = w.x - L;
-    if (ax[2]) S.offY = w.y - T; else if (ax[3]) S.offY = w.y - B;
+    const g = this.grabs.get(p.id);
+    if (!g || g.kind !== 'gesture' || !this._alive(g)) return false;
+    const b = this.bodyFor(g.i);
+    this._solve(b, true);
+    g.lastP = g.accepted = p;
+    g.paused = false;
+    this._base(b);
     return true;
   };
 
-  // ═══════════════════════════ UP ═══════════════════════════
-  // Всегда идемпотентен: без сессии — ничего. p может быть null (страховки: blur, cancel).
-  //
-  // ОТЛОЖЕННОЕ ЗАВЕРШЕНИЕ (найдено стендом Д-9). Instant — вход; в цель и факт его переводит такт. Если снять
-  // instant прямо в up, финальная коробка (последний move того же кадра) до цели не дойдёт никогда —
-  // потеря последних 16 мс движения на каждом жесте. Поэтому up только переводит сессию в 'ending';
-  // снимает instant и просит перекладку tick() через один полный кадр (цена — 16 мс задержки, РР4 цела).
   Director.prototype.up = function (p, opts) {
-    const S = this.session;
+    const id = opts?.id ?? p?.id, g = this.grabs.get(id);
     this.stats.upВызовов++;
-    if (!S || S.kind === 'ending') { this.stats.upХолостых++; return false; }
-    const u = this.u;
-    if (S.kind === 'click') {
-      this.session = null;
-      if (p && Graph.ResizeHit) {
-        const pk = Graph.ResizeHit.pick(u, this.camera, p.sx, p.sy);
-        if (pk && pk.body === S.i) { this.stats.кликовБусины++; if (this.onBeadClick) this.onBeadClick(S.i); }
-      }
+    if (!g) { this.stats.upХолостых++; return false; }
+    if (!this._alive(g)) { this.grabs.delete(id); return false; }
+    if (g.kind === 'click') {
+      this.grabs.delete(id);
+      const pk = p && Graph.ResizeHit.pick(this.u, this.camera, p.sx, p.sy);
+      if (pk && pk.body === g.i) { this.stats.кликовБусины++; this.onBeadClick?.(g.i); }
       return true;
     }
-    if (S.kind === 'gesture' && p && !(opts && opts.paused)) this.move(p, { force: true });   // Р18: финал безусловно
-    S.endedKind = S.kind;   // чем была сессия до 'ending' (_finish различает «содержимое» и жест)
-    S.kind = 'ending'; S.endFrames = 0;
+    const b = this.bodyFor(g.i);
+    if (p && g.kind === 'gesture' && !opts?.paused) this.move(p, { force: true });
+    this._solve(b, true);
+    this.grabs.delete(id);
+    b.grabs.delete(id);
+    if (b.grabs.size) this._base(b);
+    else {
+      b.kind = 'ending';
+      b.confirm = !!p;
+      b.published = false;
+    }
     return true;
   };
 
-  // Завершение сессии: снять instant всем участникам, попросить перекладку (Р6).
-  Director.prototype._finish = function () {
-    const S = this.session, u = this.u;
-    if (!S) return false;
-    this.session = null;
-    this._last4[0] = NaN;
-    if (S.kind === 'click') return true;
-    S.participants.forEach((gen, j) => { if (u.gen[j] === gen) u.instant_reset_node_place(j); });
-    if (u.gen[S.i] !== S.gen) return true;
-    // КЛИК В СОДЕРЖИМОЕ (06.10.2026, решение автора — опция): cfg.relayoutOnContentClick = false → сессия «содержимое»
-    // только снимает заморозку, перекладку и перестановку корневых не просит. По умолчанию true — как было.
-    if ((S.endedKind || S.kind) === 'content' && this.cfg.relayoutOnContentClick === false) return true;
-    if (u.flags[S.i] & 1) {
-      this._reorderRootsIfNeeded(S.i);                               // перестановка корневых по месту (решение автора 05.10.2026)
-      this.d.aligner.resized(S.i); this.stats.перекладокЗапрошено++;
+  // Подтверждение после применения цели И факта. Лёгкий кадр и пропуск
+  // расчёта не снимают захват, частичное отпускание не создаёт события.
+  Director.prototype.consumed = function () {
+    for (const b of this.bodies.values()) {
+      if (!b.published || b.consumed || !this._alive(b)) continue;
+      b.consumed = true;
+      if (b.confirm && b.resize) this.onResizeEnd?.(...b.resize);
     }
-    return true;
+  };
+
+  Director.prototype._relayout = function (b) {
+    if (!this._alive(b) || (!b.resize && this.cfg.relayoutOnContentClick === false)) return;
+    this._reorderRootsIfNeeded(b.i);
+    this.d.aligner.resized(b.i);
+    this.stats.перекладокЗапрошено++;
+  };
+
+  // Освобождаем только вышедших из общего расчёта. Переход между
+  // управляемым телом и соседом не выключает instant даже на один такт.
+  Director.prototype._release = function (i, gen) {
+    if (this.u.gen[i] !== gen || this.bodyFor(i)) return;
+    const group = this.rooms.get(this.u.roomIdx[i]);
+    if (group?.participants.get(i) !== gen) this.u.instant_reset_node_place(i);
+  };
+
+  Director.prototype._finish = function () {
+    const bodies = this.bodies, rooms = this.rooms;
+    this.grabs.clear();
+    this.bodies = new Map();
+    this.rooms = new Map();
+    for (const b of bodies.values()) {
+      this._release(b.i, b.gen);
+      this._relayout(b);
+    }
+    for (const group of rooms.values()) for (const [i, gen] of group.participants) {
+      if (!bodies.has(i)) this._release(i, gen);
+    }
+  };
+
+  Director.prototype._applyGrabs = function () {
+    const cam = this.camera, m = this._cam, u = this.u;
+    const cameraChanged = this._cameraDirty || m.x !== cam.x || m.y !== cam.y || m.scale !== cam.scale;
+    this._cameraDirty = false;
+    const groups = new Map(), finished = [];
+    for (const [id, g] of this.grabs) if (!this._alive(g)) this.grabs.delete(id);
+    // Порядок задаётся телами мира, независимо от порядка прихода указателей.
+    const bodies = [...this.bodies.values()].sort((a, b) => a.i - b.i);
+    for (const b of bodies) {
+      if (!this._alive(b) || b.consumed) {
+        this.bodies.delete(b.i);
+        finished.push(b);
+        continue;
+      }
+      this._solve(b, cameraChanged);
+      const room = u.roomIdx[b.i];
+      if (!groups.has(room)) groups.set(room, []);
+      groups.get(room).push(b);
+    }
+    for (const held of groups.values()) for (const b of held) {
+      b.changed = this._place(b);
+      b.published = b.kind === 'ending' && b.box.every((v, k) => v === b.last[k]);
+    }
+    const previous = this.rooms;
+    this.rooms = new Map();
+    for (const [room, held] of groups) {
+      if (!held.some(b => b.resize)) continue;
+      let group = previous.get(room);
+      const rebuild = !group || group.held.length !== held.length || held.some((b, k) => group.held[k] !== b);
+      if (rebuild) {
+        group = { room, held, participants: new Map() };
+        this._physOpen(group);
+      } else if (cameraChanged) this._physFill(group);
+      this.rooms.set(room, group);
+      if (rebuild || cameraChanged || held.some(b => b.changed)) this._physStep(group);
+    }
+    for (const [r, group] of previous) {
+      if (this.rooms.get(r) === group) continue;
+      for (const [i, gen] of group.participants) this._release(i, gen);
+    }
+    for (const b of finished) {
+      if (!previous.get(u.roomIdx[b.i])?.participants.has(b.i)) this._release(b.i, b.gen);
+      this._relayout(b);
+    }
   };
 
   // ПЕРЕСТАНОВКА КОРНЕВЫХ ПО МЕСТУ. Порядок стопки — явное состояние (u.rootOrder), меняется СОБЫТИЕМ, не каждый кадр:
@@ -458,16 +568,13 @@
   };
 
   // ═══════════════════════════ TICK ═══════════════════════════
-  // Первый шаг stable_tick. (1) завершение сессии через кадр после up + сторож (тело умерло);
-  // (2) автопины и ставки стравливания по экранному размеру — только без живой сессии (П11).
+  // До применения команд и расчёта целей. Автопины стоят на время жеста.
   Director.prototype.tick = function (dt) {
     const CFG = this.cfg;
-    const S = this.session;
-    if (S) {
-      if (!(this.u.flags[S.i] & 1) || this.u.gen[S.i] !== S.gen) { this._finish(); return; }
-      if (S.kind === 'ending' && S.endFrames++ >= 1) this._finish();   // кадр N: такт перевёл финал в цель/факт; кадр N+1: снимаем
+    if (this.grabs.size || this.bodies.size || this.rooms.size) {
+      this._applyGrabs();
       this._rememberCamera();
-      return;                                                          // П11: пользователь взаимодействует — мир стоит
+      return;
     }
     if (CFG.directorAutoPins === false) { this._rememberCamera(); return; }   // П15: ручной режим отладки
     const t0 = performance.now();
@@ -693,12 +800,18 @@
 
   // Справка для HUD/стендов.
   Director.prototype.probe = function () {
-    const S = this.session;
-    if (!S) return null;
-    return { kind: S.kind, i: S.i, zone: S.zone, symmetric: !!S.symmetric,
-             participants: S.participants ? S.participants.size : 0,
-             phys: S.P ? S.P.n : 0,
-             box: S.kind === 'gesture' ? this._last4.slice() : null };
+    const gestures = [];
+    for (const g of this.grabs.values()) {
+      if (!this._alive(g)) continue;
+      const room = this.rooms.get(this.u.roomIdx[g.i]);
+      gestures.push({ kind: g.kind, i: g.i, gen: g.gen, zone: g.zone, symmetric: !!g.symmetric,
+        phys: room?.P.n || 0, box: this.bodyFor(g.i)?.box.slice() });
+    }
+    for (const b of this.bodies.values()) {
+      if (b.kind === 'ending' && this._alive(b)) gestures.push({ kind: b.kind, i: b.i, gen: b.gen,
+        phys: this.rooms.get(this.u.roomIdx[b.i])?.P.n || 0, box: b.box.slice() });
+    }
+    return gestures;
   };
 
   Graph.Director = Director;

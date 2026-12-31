@@ -93,7 +93,7 @@ export async function graphWaves(check, { animated = true, orientation = 'v', pi
         bubbles: true, cancelable: true, buttons: type === 'pointerup' ? 0 : 1,
       }));
       pointer('pointerdown', 0);
-      check(e.director?.session?.i === id && e.director.session.kind === 'gesture',
+      check(e.director?.bodyFor(id)?.kind === 'gesture',
         pointerType + ' capture ' + JSON.stringify(e.director?.probe()));
       pointer('pointermove', 28);
       pointer('pointerup', 28);
@@ -101,10 +101,10 @@ export async function graphWaves(check, { animated = true, orientation = 'v', pi
       // ручное место, со следующего такта вернётся автоматическая укладка.
       e.step(1 / 60); tick++;
       const placed = rect();
-      check(e.director?.session?.kind === 'ending' && u.instant_get_node_place(id), 'manual placement');
+      check(e.director?.bodyFor(id)?.kind === 'ending' && u.instant_get_node_place(id), 'manual placement');
       check(Math.abs((header ? placed.cx - r.cx : placed.w - r.w) - 28) < 1, 'cursor position');
       step(119);
-      check(!e.director.session && !u.instant_get_node_place(id), 'gesture remains');
+      check(!e.director.bodyFor(id) && !u.instant_get_node_place(id), 'gesture remains');
       check(header || u.get_target_size_w(id) > old, 'touch resize');
     }
     check(e.director.stats.физИтераций > 0, 'missing gesture physics');
@@ -128,6 +128,35 @@ export async function graphWaves(check, { animated = true, orientation = 'v', pi
       check(e.scope[name] === 0, 'unclosed scope ' + name);
     step(30);
     check(!last.actual && !e.debug.check().length, 'contacts or invariant after rebase');
+
+    // Два края и пан в одном настоящем такте со стабилизацией и отрисовкой.
+    {
+      const r = rect(), left = host.getBoundingClientRect();
+      const pointer = (type, pointerId, dx, dy = 0) => host.dispatchEvent(new PointerEvent(type, {
+        pointerType: pointerId === 12 ? 'pen' : 'mouse', pointerId, button: pointerId === 13 ? 1 : 0,
+        clientX: left.x + r.cx + dx, clientY: left.y + r.cy + dy,
+        bubbles: true, cancelable: true, buttons: type === 'pointerup' ? 0 : pointerId === 13 ? 4 : 1,
+      }));
+      const edge = r.w / 2 - 1;
+      pointer('pointerdown', 11, -edge);
+      pointer('pointerdown', 12, edge);
+      pointer('pointerdown', 13, 0);
+      pointer('pointermove', 11, -edge - 10);
+      pointer('pointermove', 12, edge + 14);
+      pointer('pointermove', 13, 15, 8);
+      e.step(1 / 60); tick++;
+      const p = rect();
+      check(e.director.bodyFor(id)?.grabs.size === 2, 'two edges');
+      check(Math.abs(p.w - r.w - 24) < 1 && Math.abs(p.cx - r.cx - 2) < 1 &&
+        Math.abs(p.cy - r.cy) < 1, 'two edges with pan ' + JSON.stringify([r, p]));
+      pointer('pointerup', 13, 15, 8);
+      pointer('pointerup', 12, edge + 14);
+      e.step(1 / 60); tick++;
+      check(e.director.bodyFor(id)?.grabs.size === 1 && Math.abs(rect().w - p.w) < 1, 'one edge');
+      pointer('pointerup', 11, -edge - 10);
+      step(120);
+      check(!e.director.bodyFor(id) && !u.instant_get_node_place(id), 'both edges released');
+    }
   }
   try {
     await send([['room', 'room'], ['gui', 'tool', 'room', 'launch_gui']]);

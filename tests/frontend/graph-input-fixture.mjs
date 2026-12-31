@@ -55,6 +55,7 @@ export function scene({ win = new Surface(), host = new Surface(), inputPort, co
     director.tick(1 / 60);
     scoped(u, 'targets', () => d.set_instant_target_if_need());
     scoped(u, 'fact', () => d.set_instant_facts_if_need());
+    director.consumed();
     engine._flushEvents();
   }
   return { u, d, r, a, b, engine, input, director, camera, host, win, send, tick, actions };
