@@ -278,11 +278,10 @@
     return on;
   };
   // приоритет без фокуса ввода: последняя тронутая нода (та же дверь, что у Director.down)
-  Input.prototype._touchPriority = function (i) {
+  Input.prototype._touchPriority = function (i, reason = 'wheel') {
     const u = this.e.universe;
     if (u.get_priority_body && u.get_priority_body() === i) return;
-    this.e._prioHint = 'wheel';   // причина для onPriorityChanged (патч 3)
-    if (u.set_priority_body) u.set_priority_body(i);
+    u._assignPriority(i, reason);
     u.set_relax_request(i, 0);
     this.e.wakeUpDude();
   };
@@ -315,7 +314,7 @@
     if (d._focusBody === i) return;
     d._focusBody = i;
     if (dir) dir.focusBody = i;
-    if (i >= 0) { if (u.get_priority_body() !== i) this.e._prioHint = 'pointer'; if (u.set_priority_body) u.set_priority_body(i); u.set_relax_request(i, 0); }
+    if (i >= 0) { u._assignPriority(i, 'pointer'); u.set_relax_request(i, 0); }
     this.e.wakeUpDude();
   };
   // КОЛЕСО → КАМЕРА в точке холста (sx, sy). Зовут колесо над холстом и сессия перетаскивания (drag-targets.js, Д-34).
@@ -461,7 +460,7 @@
     if (pick && e.button === 0) {
       const pk = pick;
       if (pk && pk.hit && pk.hit.zone !== 'center' && this.e.universe.get_target_morph(pk.body) >= 0.5 && this._edgeClaim(pk.body, pk.hit.zone, p, e, 'down')) {
-        rec.role = 'claim'; this._touchPriority(pk.body);
+        rec.role = 'claim'; this._touchPriority(pk.body, 'pointer');
         this.stats.краюСодержимого = (this.stats.краюСодержимого | 0) + 1;
         return;
       }
@@ -618,7 +617,7 @@
     this._clicks = null; this._domClick = null;
     this._edgeSlot(-1);
     this.e._setHover(-1, null);
-    this.director?._finish();
+    this.director?._finish(why);
     this.pointers.clear();
     this._curEl().style.cursor = 'grab'; this._lastCursor = 'grab';
   };

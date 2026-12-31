@@ -120,11 +120,13 @@
     return out;
   }
 
-  // Поиск тела под точкой холста: сверху вниз по индексам (позже созданные — выше).
+  // Порядок как у DomBackend: последние захваты, выбор, остальные карточки.
   // Комнаты пропускаются: их ресайз не делается (решение автора — не запрещать, а просто не делать).
   function pick(u, camera, sx, sy) {
     const CLSR = Graph.Universe.CLS.ROOM;
-    for (let i = u.count - 1; i >= 0; i--) {
+    for (let k = u._raised.length; k >= -u.count; k--) {
+      const i = k >= 0 ? u.foregroundBody(k) : u.count + k;
+      if (i < 0) continue;
       if (!(u.flags[i] & 1) || u.cls[i] === CLSR) continue;
       if (u.get_fact_opacity(i) <= 0.01) continue;
       const r = hitTest(u, i, camera, sx, sy);

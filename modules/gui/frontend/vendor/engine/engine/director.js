@@ -159,17 +159,27 @@
       this.bodies.set(i, b);
     } else if (b.grabs.size) this._solve(b, true);
     // До применения финала следующий хват продолжает с принятой коробки.
-    if (b.consumed) b.resize = null;
+    if (b.consumed) { b.resize = null; b.start = null; }
+    u._returns.delete(i);
+    const raised = u._raised, prev = raised.findIndex(item => item.i === i);
+    if (prev >= 0) raised.splice(prev, 1);
+    raised.push({ i, gen });
     b.kind = kind; b.consumed = b.published = false;
     const g = { i, gen, kind, zone, mask, symmetric, lastTs: p.timeStamp, lastP: p, accepted: p, paused: false };
     this.grabs.set(p.id, g);
     b.grabs.set(p.id, g);
     this._base(b);
     if (kind === 'gesture') {
-      if (!b.resize) b.resize = [i, u.get_target_size_w(i), u.get_target_size_h(i)];
+      if (!b.resize) {
+        // Жест начинается на видимой коробке. Во время анимации размер
+        // цели может отличаться от неё даже при простом переносе.
+        Graph.math.worldToLocalSize(u, i, b.box[2], b.box[3], this._w2);
+        b.resize = [i, this._w2[0], this._w2[1]];
+        b.start = b.box.slice();
+      }
       this.stats.жестов++;
     }
-    u.set_priority_body(i);
+    u._assignPriority(i, kind === 'gesture' ? 'resize' : 'pointer');
     u.set_relax_request(i, 0);
     return kind;
   };
@@ -708,15 +718,33 @@
     for (const b of this.bodies.values()) {
       if (!b.published || b.consumed || !this._alive(b)) continue;
       b.consumed = true;
-      if (b.confirm && b.resize) this.onResizeEnd?.(...b.resize);
+      if (b.confirm && b.resize && (b.start[2] !== b.box[2] || b.start[3] !== b.box[3]))
+        this.onResizeEnd?.(...b.resize);
     }
   };
 
+  // Подтверждение размера уже выдано. Передачу в укладку откладываем,
+  // пока физика другого захвата удерживает это тело как соседа.
   Director.prototype._relayout = function (b) {
     if (!this._alive(b) || (!b.resize && this.cfg.relayoutOnContentClick === false)) return;
-    this._reorderRootsIfNeeded(b.i);
-    this.d.aligner.resized(b.i);
-    this.stats.перекладокЗапрошено++;
+    const changed = !!(b.consumed && b.confirm && b.start &&
+      b.box.some((v, k) => Math.fround(v) !== Math.fround(b.start[k])));
+    this.u._returns.set(b.i, { gen: b.gen, changed, queued: false });
+  };
+
+  Director.prototype._queueReturns = function () {
+    const u = this.u;
+    if (!u._returns.size) return;
+    const changed = [];
+    for (const [i, entry] of u._returns) {
+      if (!(u.flags[i] & 1) || u.gen[i] !== entry.gen) { u._returns.delete(i); continue; }
+      if (entry.queued || u.instant_get_node_place(i, this._w2)) continue;
+      entry.queued = true;
+      if (entry.changed) changed.push(i);
+      this.d.aligner.resized(i);
+      this.stats.перекладокЗапрошено++;
+    }
+    if (changed.length) this._reorderRoots(changed);
   };
 
   // Освобождаем только вышедших из общего расчёта. Переход между
@@ -727,9 +755,10 @@
     if (group?.participants.get(i) !== gen) this.u.instant_reset_node_place(i);
   };
 
-  Director.prototype._finish = function () {
+  Director.prototype._finish = function (why) {
     const bodies = this.bodies, rooms = this.rooms;
     this.grabs.clear();
+    this.u._raised.length = 0;
     this._roomIndex = this._indexedHolds = this._deferred = null;
     this.bodies = new Map();
     this.rooms = new Map();
@@ -740,6 +769,8 @@
     for (const group of rooms.values()) for (const [i, gen] of group.participants) {
       if (!bodies.has(i)) this._release(i, gen);
     }
+    if (why === 'history' || why === 'world' || why === 'arrange') this.u._returns.clear();
+    else this._queueReturns();
   };
 
   Director.prototype._applyGrabs = function (dt) {
@@ -775,30 +806,41 @@
       if (!previous.get(u.roomIdx[b.i])?.participants.has(b.i)) this._release(b.i, b.gen);
       this._relayout(b);
     }
+    if (finished.length) u._raised = u._raised.filter(q => this.bodyFor(q.i)?.gen === q.gen);
+    this._queueReturns();
   };
 
-  // ПЕРЕСТАНОВКА КОРНЕВЫХ ПО МЕСТУ. Порядок стопки — явное состояние (u.rootOrder), меняется СОБЫТИЕМ, не каждый кадр:
-  // после жеста над нодой, если целевой верх рамки её корневой комнаты оказался выше/ниже соседей по стопке, комната
-  // переставляется в списке; перекладка следом кладёт стопку по новому порядку. Ключ — целевой верх (anchor + frame_ly):
-  // где комната БУДЕТ, а не где факт-рамка сейчас (она едет пружиной). В момент up рамка ещё старая (reframe — в кадре
-  // перекладки), поэтому верх берём как min(целевой верх рамки, целевой верх самой ноды).
-  Director.prototype._reorderRootsIfNeeded = function (i) {
-    const u = this.u, d = this.d, M = Graph.math;
-    if (!u.root_order_move || !d.rootRoomsOrdered) return false;
-    let r = u.roomIdx[i], g = 0; while (r >= 0 && u.roomIdx[r] >= 0 && g++ < 32) r = u.roomIdx[r];
-    if (r < 0) return false;
-    const ord = d.rootRoomsOrdered().slice();
-    const V = this.cfg.layoutOrientation === 'v';   // П-5: ключ — начало рамки по ГЛАВНОЙ оси стопки
-    const top = V ? (x) => u.get_target_anchor_x(x) + u.get_target_frame_lx(x) : (x) => u.get_target_anchor_y(x) + u.get_target_frame_ly(x);
-    const a = this._s2; M.localTargetToWorld(u, i, a);
-    const s = this._w2; M.localToWorldSize(u, i, u.get_target_size_w(i), u.get_target_size_h(i), s);
-    const myTop = Math.min(top(r), V ? a[0] - s[0] / 2 : a[1] - s[1] / 2);
-    let pos = 0;
-    for (let q = 0; q < ord.length; q++) { if (ord[q] === r) continue; if (top(ord[q]) < myTop) pos++; }
-    if (u.get_root_order().length !== ord.length) u.set_root_order(ord);
-    const moved = u.root_order_move(r, pos);
-    if (moved) this.stats.перестановокКомнат = (this.stats.перестановокКомнат | 0) + 1;
-    return moved;
+  // Один край на корневую комнату по итоговым целям. Соседи сохраняют
+  // взаимный порядок, равные края разрешаются по прежней стопке.
+  Director.prototype._reorderRoots = function (ids) {
+    const u = this.u, M = Graph.math, roots = this.d.rootRoomsOrdered().slice();
+    if (roots.length < 2) return;
+    const V = this.cfg.layoutOrientation === 'v', axis = V ? 0 : 1;
+    const edge = r => V ? u.get_target_anchor_x(r) + u.get_target_frame_lx(r)
+                        : u.get_target_anchor_y(r) + u.get_target_frame_ly(r);
+    const tops = new Map(), pos = this._s2, size = this._w2;
+    for (const i of ids) {
+      const root = u.rootOfBody(i);
+      if (root < 0) continue;
+      M.localTargetToWorld(u, i, pos);
+      M.localToWorldSize(u, i, u.get_target_size_w(i), u.get_target_size_h(i), size);
+      tops.set(root, Math.min(tops.get(root) ?? edge(root), pos[axis] - size[axis] / 2));
+    }
+    const order = roots.map((r, k) => ({ r, k, top: tops.get(r) ?? edge(r) }));
+    const byEdge = (a, b) => a.top - b.top || a.k - b.k;
+    const moved = order.filter(q => tops.has(q.r)).sort(byEdge);
+    const next = [];
+    let j = 0;
+    for (const q of order) {
+      if (tops.has(q.r)) continue;
+      while (j < moved.length && byEdge(moved[j], q) < 0) next.push(moved[j++].r);
+      next.push(q.r);
+    }
+    while (j < moved.length) next.push(moved[j++].r);
+    if (next.some((r, k) => r !== roots[k])) {
+      u.set_root_order(next);
+      this.stats.перестановокКомнат = (this.stats.перестановокКомнат | 0) + 1;
+    }
   };
 
   // ═══════════════════════════ TICK ═══════════════════════════
@@ -887,9 +929,8 @@
     let roomsCut = 0, roomsRelaxing = 0;
     const prioDiv = +CFG.priorityRelaxDivisor || 0;
     // корневая комната приоритетной ноды (цепочка roomIdx до верха)
-    let prioRoot = -1;
-    const pbI = u.get_priority_body ? u.get_priority_body() : -1;
-    { if (pbI >= 0) { let r = u.roomIdx[pbI], g = 0; while (r >= 0 && u.roomIdx[r] >= 0 && g++ < 32) r = u.roomIdx[r]; prioRoot = r; } }
+    const pbI = u.get_priority_body();
+    const prioRoot = pbI >= 0 ? u.rootOfBody(pbI) : -1;
     for (let r = 0; r < N; r++) {
       cut[r] = 0;
       if (!(u.flags[r] & 1) || u.cls[r] !== CLSR || u.roomIdx[r] >= 0) continue;

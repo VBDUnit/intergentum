@@ -146,6 +146,40 @@ function gestureTrace(chain) {
   return report(s, ids);
 }
 
+// Полный такт. Вклад в укладку виден только внутри расчёта целей.
+function handoff(kind) {
+  const { u, a, b, d, director, engine, send, fullTick } = scene();
+  const events = [], frames = [];
+  engine.onPriorityChanged = (_, { i, reason }) => events.push(['priority', i, reason]);
+  engine.onNodeResized = (_, { i, w, h }) => events.push(['resize', i, w, h]);
+  function record(phase) {
+    const bodies = [a, b].map(i => ({
+      i, gen: u.gen[i], grabs: director.bodyFor(i)?.grabs.size ?? 0,
+      instant: u.instant_get_node_place(i), layout: u.is_layout_priority(i),
+      pin: u.get_pin_weight(i), weight: u.get_pin_effective_weight(i),
+      target: director._targetWorldBox(i, []), fact: director._factWorldBox(i, []),
+      velocity: [u.get_fact_vel_x(i), u.get_fact_vel_y(i)]
+    }));
+    const roots = [...new Set(bodies.filter(p => p.layout).map(p => u.rootOfBody(p.i)))];
+    frames.push({ phase, current: u.get_priority_body(), roots, bodies, events: events.slice() });
+  }
+  const stabilize = d.stabilize_nodes_targets_calculation;
+  d.stabilize_nodes_targets_calculation = function (did) {
+    record('layout');
+    return stabilize.call(this, did);
+  };
+  const resize = kind === 'resize', y = resize ? 200 : 137;
+  const left = resize ? 75 : kind === 'overlap' ? 360 : 240;
+  const right = resize ? 730 : kind === 'overlap' ? 440 : 560;
+  send('down', 1, resize ? 100 : 200, y, 10); send('down', 2, resize ? 700 : 600, y, 20);
+  send('move', 1, left, y, 60); send('move', 2, right, y, 70);
+  fullTick(); record('held');
+  send('up', 2, right, y, 100); send('up', 1, left, y, 110);
+  fullTick(); record('ending');
+  fullTick(); record('released');
+  return frames;
+}
+
 function latency() {
   const { send, tick } = scene(), ms = [];
   send('down', 21, 200, 137, 100);
@@ -168,5 +202,6 @@ console.log(JSON.stringify({
   rawSlots: { free: solve('DE', 0), jam: cases(0), escape: cases(10) },
   gestures: { single: resizeTrace(false), edges: resizeTrace(true), jam: gestureTrace(false),
     chain: gestureTrace(true), roots: roomTrace(false), nested: roomTrace(true), reuse: reuseTrace() },
+  handoff: Object.fromEntries(['free', 'overlap', 'resize'].map(kind => [kind, handoff(kind)])),
   moveAndTickMsP95: latency(),
 }, null, 2));

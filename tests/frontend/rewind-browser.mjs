@@ -6,6 +6,7 @@ import { createMirror } from '../../modules/gui/frontend/src/mirror/mirror.js';
 import { createCommands } from '../../modules/gui/frontend/src/link/commands.js';
 import { createGraphBinding } from '../../modules/gui/frontend/src/views/graph/graph-binding.js';
 import { graphWaves } from './graph-waves-browser.mjs';
+import { testGraphPriority } from './graph-priority-browser.mjs';
 import { testGraphReplacement } from './graph-replacement-browser.mjs';
 import { testMarkerInsets } from './marker-insets-browser.mjs';
 import { testRecorderTab, testRecordingCatalog } from './recorder-tab-browser.mjs';
@@ -17,6 +18,7 @@ const check = (v, message) => { if (!v) throw new Error(message); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (fn) => { for (let n = 0; n < 400; n++) { if (fn()) return; await sleep(25); } throw new Error('timeout'); };
 try {
+  testGraphPriority(check);
   const host = document.querySelector('#app'); host.style.cssText = 'width:1000px;height:700px;position:relative';
   const engine = Intergentum.graph.createEngine({ autoRun: false, startScenario: false, hostLifecycle: true,
     config: { debugHud: false, assetsBase: '/modules/gui/frontend/vendor/engine/assets/' } });

@@ -103,6 +103,17 @@
     // Д-43: рёбра на пути связи и их наконечники — свой слой БЕЗ общей альфы рёбер (edgeOp), их непрозрачность — lineageLinkOpacity
     this.edgesLinkLayer = mkLayer(world);
     this.cardsLayer = mkLayer(world);
+    // Каждый слой ограничивает собственный z-index. Когда карточки
+    // разных комнат перекрыты, матрицу комнаты получают её прямые дети.
+    // Слот остаётся в том же DOM с фокусом, выделением и документом iframe.
+    this.cardsLayer.style.isolation = this.roomsLayer.style.isolation = 'isolate';
+    const stacking = document.createElement('style');
+    stacking.textContent = `.eng-foreground-room > * {
+      translate: var(--eng-room-offset);
+      scale: var(--eng-room-scale);
+      transform-origin: 0 0;
+    }`;
+    world.appendChild(stacking);
     // тоггл пина: один слушатель на слой (карточки переиспользуются пулом — слушатели на элементах
     // либо копились бы дублями, либо требовали снятия при освобождении)
     this.cardsLayer.addEventListener('mousedown', (ev) => {
@@ -211,23 +222,32 @@
     if (this.onThemeApplied) this.onThemeApplied(this.theme, Graph.THEMES[this.theme]);
   };
   DomBackend.prototype.toggleTheme = function () { this._applyTheme(this.theme === 'dark' ? 'light' : 'dark'); };
-  // Z-ПОРЯДОК ПРИОРИТЕТНОЙ НОДЫ (решение автора 05.10.2026): то, с чем работает пользователь (последняя тронутая,
-  // universe.get_priority_body) и вся цепочка её комнат рисуются ПОВЕРХ соседей — во время ресайза нода/комната
-  // может законно наезжать на других, и она обязана быть сверху. Карточки и рамки — в разных слоях, поэтому z-index
-  // внутри каждого: 2 — приоритетная/её комнаты, '' — остальные. DOM трогаем только при смене приоритета или
-  // пересоздании элементов (кэш _zPrio на элементе).
+  // Подъём карточек и цепочек комнат. Общий предок получает высшую
+  // отметку своих захватов. Повторный кадр не трогает неизменный DOM.
   DomBackend.prototype._raisePriority = function (u) {
-    const pb = u.get_priority_body ? u.get_priority_body() : -1;
-    const prev = this._prioPrev;
-    if (pb === prev && this._prioEls && this._prioEls.every((el) => el.isConnected && el._zPrio === 2)) return;
-    if (this._prioEls) for (const el of this._prioEls) { el.style.zIndex = ''; el._zPrio = 0; }
-    this._prioEls = []; this._prioPrev = pb;
-    if (pb < 0) { this._shadowRaise(null); return; }
-    const card = this.cards.get(pb);
-    if (card) { card.style.zIndex = '2'; card._zPrio = 2; this._prioEls.push(card); }
-    this._shadowRaise(card);
-    let r = u.roomIdx[pb], g = 0;
-    while (r >= 0 && g++ < 32) { const el = this.roomEls.get(r); if (el) { el.style.zIndex = '2'; el._zPrio = 2; this._prioEls.push(el); } r = u.roomIdx[r]; }
+    const old = this._raisedEls ||= new Map(), next = this._nextRaised ||= new Map();
+    next.clear();
+    for (let k = 0; k <= u._raised.length; k++) {
+      const i = u.foregroundBody(k);
+      if (i < 0) continue;
+      const z = k + 2, card = this.cards.get(i);
+      if (card) next.set(card, z);
+      let r = u.roomIdx[i];
+      for (let d = 0; r >= 0 && d < 32; d++, r = u.roomIdx[r]) {
+        const el = this.roomEls.get(r);
+        if (el) next.set(el, z);
+      }
+    }
+    for (const el of old.keys()) if (!next.has(el)) {
+      el.style.zIndex = '';
+      this._shadowRaise(el, '');
+    }
+    for (const [el, z] of next) {
+      if (old.get(el) !== z) el.style.zIndex = String(z);
+      if (el._chunk) el._chunk._raisedFrame = this._frameNo;
+      this._shadowRaise(el, String(z));
+    }
+    this._raisedEls = next; this._nextRaised = old;
   };
   // DIRECTOR П15 · кнопка пина в шапке видна только в ручном режиме; при переключении режима — показать/скрыть на живых карточках
   DomBackend.prototype._pinBtnVisibility = function () {
@@ -634,11 +654,11 @@
   DomBackend.prototype.writeFrame = function (camera, u, telemetry, demiurge) {
     const CFG = this.cfg;
     const t = telemetry;
-    this._raisePriority(u);
     if (camera._dirty || this._gridDirty) { this._grid(camera); camera._dirty = false; this._gridDirty = false; }
     if (t) t.mark('rooms'); this._u = u; this._roomsRd(u); this._rooms(u, demiurge, camera); if (t) t.markEnd('rooms');
     if (t) t.mark('overlays'); this._roomOverlays(camera); if (t) t.markEnd('overlays');
     if (t) t.mark('bodies'); this._bodies(u, demiurge, camera); if (t) t.markEnd('bodies');
+    this._raisePriority(u);
     // СЛОЙ ОВЕРЛЕЯ: после тел — факт свежий, вид узелков известен
     if (this.engine && this.engine.overlay && this.overlayLayer) { if (t) t.mark('links'); this.engine.overlay.frame(u, camera, this); if (t) t.markEnd('links'); }
     if (CFG.pinTrack) this._trackPin(u);   // трасса пина: одна выборка НА КАДР
@@ -685,7 +705,15 @@
       const finalTx = tx * k - cx * k;
       const finalTy = ty * k - cy * k;
       const tr = 'translate(' + finalTx.toFixed(1) + 'px,' + finalTy.toFixed(1) + 'px) scale(' + finalScale.toFixed(5) + ')';
-      if (ch._tr !== tr) { ch.style.transform = tr; ch._tr = tr; }
+      const lift = this.roomChunks.size > 1 && ch._raisedFrame === this._frameNo;
+      if (ch._tr === tr && ch._lift === lift) continue;
+      if (!!ch._lift !== lift) ch.classList.toggle('eng-foreground-room', lift);
+      ch._lift = lift; ch._tr = tr;
+      if (lift) {
+        ch.style.transform = '';
+        ch.style.setProperty('--eng-room-offset', finalTx.toFixed(1) + 'px ' + finalTy.toFixed(1) + 'px');
+        ch.style.setProperty('--eng-room-scale', finalScale.toFixed(5));
+      } else ch.style.transform = tr;
     }
   };
 
@@ -1643,13 +1671,12 @@
     }
     sh.style.display = ''; sh._chunk = ch; sh._isShadow = true; sh._owner = el;
     el._shadow = sh;
-    if (this._prioCard === el) this._shadowRaise(el);
     return sh;
   };
   DomBackend.prototype._shadowRelease = function (el) {
     const sh = el && el._shadow; if (!sh) return;
     el._shadow = null; sh._owner = null;
-    if (this._shPrio === sh) { sh.style.zIndex = ''; this._shPrio = null; }
+    sh.style.zIndex = '';
     const ch = sh._chunk;
     sh.style.display = 'none';
     if (ch && ch._sh && ch._sh.parentNode === ch) {
@@ -1661,16 +1688,14 @@
     const cold = this._shCold || (this._shCold = []);
     if (cold.length < 64) cold.push(sh);
   };
-  // тень приоритетной — в стопку карточек, сразу перед своей карточкой, с её z-index; прежнюю — обратно в подслой
-  DomBackend.prototype._shadowRaise = function (card) {
-    this._prioCard = card || null;
-    const want = card && card._shadow ? card._shadow : null;
-    const old = this._shPrio;
-    if (old && old !== want) { old.style.zIndex = ''; const ch = old._chunk; if (ch && ch._sh && old.parentNode !== ch._sh) ch._sh.appendChild(old); this._shPrio = null; }
-    if (want && card.parentNode) {
-      if (want.nextSibling !== card) card.parentNode.insertBefore(want, card);
-      want.style.zIndex = '2'; this._shPrio = want;
-    }
+  // Поднятая тень рисуется непосредственно перед своей карточкой.
+  DomBackend.prototype._shadowRaise = function (card, z) {
+    const sh = card._shadow;
+    if (!sh) return;
+    if (sh.style.zIndex !== z) sh.style.zIndex = z;
+    if (z) {
+      if (card.parentNode && sh.nextSibling !== card) card.parentNode.insertBefore(sh, card);
+    } else if (sh._chunk?._sh && sh.parentNode !== sh._chunk._sh) sh._chunk._sh.appendChild(sh);
   };
   DomBackend.prototype._acquireCard = function (i, cls, m, u) {
     const pool = this._pool || (this._pool = {});
@@ -2563,7 +2588,8 @@
     this._gridDirty = true;
     // M3 · чанки удалены вместе с cardsLayer.textContent = '' — сбросить карту и кэш transform-строки
     this.roomChunks.clear();
-    this._shCold = []; this._shPrio = null; this._shS = null;   // тени ушли вместе с чанками (и тёплый кэш атласа — перезаведётся)
+    this._raisedEls?.clear(); this._nextRaised?.clear();
+    this._shCold = []; this._shS = null;   // тени ушли вместе с чанками (и тёплый кэш атласа — перезаведётся)
     this._chunkTr = null;
     this._chunkWillChange = false;
     if (this._roomVis) this._roomVis.fill(0);

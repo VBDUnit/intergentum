@@ -880,7 +880,10 @@
     u.activeCount = 0; u._checksum = 0; u._tickNo = 0; u.dirtyN = 0;
     if (u._reap) u._reap.length = 0;
     if (u.set_root_order) u.set_root_order([]);
-    if (u.set_priority_body) u.set_priority_body(-1);
+    u._assignPriority(-1, 'host');
+    u._raised.length = 0;
+    u._returns.clear();
+    u._layoutPriority.clear();
     this.queue.length = 0;
     this.meta.length = 0;
     if (this._byAct) this._byAct.clear();
@@ -1780,6 +1783,7 @@
       this._detRootsMark();                       // ОТОРВАННЫЕ: где их корневые комнаты до укладки
       this.apply_intents_targets_calculation();   // намерения команд → ЦЕЛИ (до укладки)
       const did = this.relay_nodes_targets_calculation();
+      if (did) this._takeReturns();
       // ПОРЯДОК АВТОРА: снимок укладочных СРАЗУ после укладчика —
       // цели в этот момент тождественны укладочным; потом фазы создают напряжение; потом тяга по запросам.
       if (did) {
@@ -1829,7 +1833,28 @@
       this.set_instant_target_if_need();          // ручное место перекрывает всё посчитанное выше
       this._detSave(false);                       // ОТОРВАННЫЕ: перенос мышью → место в комнате
       return did;
-    } finally { S.targets = 0; }
+    } finally {
+      this.u._layoutPriority.clear();
+      S.targets = 0;
+    }
+  };
+
+  // Пачку расходует только фактическая перекладка соответствующих островов.
+  // Сосед, ещё удерживаемый физикой, ждёт снятия последнего instant.
+  Demiurge.prototype._takeReturns = function () {
+    const u = this.u;
+    if (!u._returns.size) return;
+    const laid = this.aligner.laid, islands = new Set(laid.islands);
+    for (const [i, entry] of u._returns) {
+      if (!(u.flags[i] & 1) || u.gen[i] !== entry.gen) { u._returns.delete(i); continue; }
+      if (!entry.queued) continue;
+      if (!laid.forest && !islands.has(u.roomIdx[i])) {
+        this.aligner.markIsland(u.roomIdx[i]);
+        continue;
+      }
+      if (entry.changed) u._layoutPriority.add(i);
+      u._returns.delete(i);
+    }
   };
 
   // СНИМОК УКЛАДОЧНЫХ. Скоуп записи укладочных вложен в скоуп целей (решение автора). Что копировать —
@@ -2002,14 +2027,16 @@
       // стравливание корневых не сходится (relax_check Л-5/Л-6: доля не половинилась на 618 px). Начало — из прошлой перекладки.
       if (keepOffset && this._stackOffset) { offX = this._stackOffset[0]; offY = this._stackOffset[1]; }
       else if (CFG.rootStackFloating !== false && roots.length) {
-        const pb = u.get_priority_body ? u.get_priority_body() : -1;
-        let prioRoot = -1; if (pb >= 0) { let r = u.roomIdx[pb], g = 0; while (r >= 0 && u.roomIdx[r] >= 0 && g++ < 32) r = u.roomIdx[r]; prioRoot = r; }
+        const uPriority = u.get_priority_body();
+        const rootsWithPriority = new Set();
+        if (uPriority >= 0) rootsWithPriority.add(u.rootOfBody(uPriority));
+        for (const i of u._layoutPriority) rootsWithPriority.add(u.rootOfBody(i));
         const wP = +CFG.pinPriorityWeight || 0;
         const dx = [], dy = [], w = [];
         for (let q = 0; q < roots.length; q++) {
           const r = roots[q];
           dx.push(u.get_target_anchor_x(r) - (V ? ys[q] : 0)); dy.push(u.get_target_anchor_y(r) - (V ? 0 : ys[q]));
-          w.push(r === prioRoot && wP > 0 ? 1 + wP : 1);
+          w.push(rootsWithPriority.has(r) && wP > 0 ? 1 + wP : 1);
         }
         const wmed = (v) => { const idx = v.map((_, k) => k).sort((a, b) => v[a] - v[b]); let tot = 0; for (const k of idx) tot += w[k]; let acc = 0; for (const k of idx) { acc += w[k]; if (acc >= tot / 2) return v[k]; } return 0; };
         offX = wmed(dx); offY = wmed(dy);

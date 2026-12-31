@@ -62,7 +62,7 @@
     // смерти комнат, не судит комнату; растворение — demiurge.dissolve. По умолчанию false (стенды движка).
     this.demiurge.hostLifecycle = options.hostLifecycle === true;
     // СОБЫТИЯ ПОСЛЕ ТАКТА (патч 3): очередь, раздаётся в конце stable_tick — вне скоупов, обработчик может класть команды.
-    this._evq = []; this._prioLast = -1; this._prioLastGen = -1; this._prioHint = null; this._inTick = false; this._clearReq = false;
+    this._evq = []; this._prioLast = -1; this._prioLastGen = -1; this._inTick = false; this._clearReq = false;
     //   onPriorityChanged(id | null, info) — info = { i, activityId, reason: 'pointer'|'resize'|'wheel'|'fly'|'host'|'death' }
     //   onNodeResized(id, info)            — info = { i, activityId, w, h } (логические), по отпусканию ресайза
     this.onPriorityChanged = null; this.onNodeResized = null;
@@ -694,8 +694,7 @@
           if (wr > 0 && wj > 0) k *= wj / wr;
         }
         if (!(opts && opts.noPriority)) {
-          if (ref !== j) this._prioHint = 'fly';
-          if (u.set_priority_body) u.set_priority_body(j);
+          u._assignPriority(j, 'fly');
           u.set_relax_request(j, 0);
         }
         const a = [0, 0]; M.localTargetToWorld(u, j, a);
@@ -709,8 +708,7 @@
     if (ids && ids.length === 1 && !(opts && opts.noPriority)) {
       const j = ids[0];
       if (j >= 0 && j < u.count && (u.flags[j] & 1) && u.cls[j] !== CLSR) {
-        if (u.get_priority_body() !== j) this._prioHint = 'fly';
-        if (u.set_priority_body) u.set_priority_body(j);
+        u._assignPriority(j, 'fly');
         u.set_relax_request(j, 0);
       }
     }
@@ -1167,8 +1165,7 @@
     const u = this.universe, i = ref == null ? -1 : this._resolve(ref);
     if (ref != null && i < 0) return false;
     if (u.get_priority_body() === i) return true;
-    this._prioHint = 'host';
-    u.set_priority_body(i);
+    u._assignPriority(i, 'host');
     if (i >= 0) u.set_relax_request(i, 0);
     this.wakeUpDude();
     return true;
@@ -1219,7 +1216,6 @@
     if (this.nodeFx) this.nodeFx.clear();
     this.demiurge.clear();
     this._hoverBody = -1; this._hoverGen = -1; this.dom._hoverBody = -1; this._hlH = -1; this._outlineH = -1;
-    this._prioHint = 'host';
     this._flushEvents();
     // Д-26: снос — одно событие на весь мир (по телам onNodeFreed не приходит)
     if (typeof this.onWorldCleared === 'function') { try { this.onWorldCleared(); } catch (e) { console.error('[Intergentum] onWorldCleared:', e); } }
@@ -1227,17 +1223,16 @@
   };
   Engine.prototype._queueResized = function (i, w0, h0) { this._evq.push({ t: 'rsz', i, g: this.universe.gen[i] | 0, w0, h0 }); };
   // РАЗДАЧА СОБЫТИЙ (конец такта; вне скоупов). Приоритет — наблюдением (дверей у него несколько: ввод, директор,
-  // перелёт, хозяин), причина — подсказкой того, кто ставит; без подсказки — по сессии директора или смерти.
+  // перелёт, хозяин), причина хранится с итоговым назначением.
   Engine.prototype._flushEvents = function () {
     const u = this.universe, cur = u.get_priority_body(), cg = cur >= 0 ? u.gen[cur] | 0 : -1;
+    const reason = u.takePriorityReason();
     if (cur !== this._prioLast || cg !== this._prioLastGen) {
-      const prev = this._prioLast, S = this.director?.bodyFor(cur);
-      let why = this._prioHint;
-      if (!why) why = cur < 0 ? 'death' : (S?.resize ? 'resize' : 'pointer');
-      this._prioLast = cur; this._prioLastGen = cg; this._prioHint = null;
+      const prev = this._prioLast, why = reason || (cur < 0 ? 'death' : 'pointer');
+      this._prioLast = cur; this._prioLastGen = cg;
       const f = this.onPriorityChanged;
       if (typeof f === 'function') { try { f(cur >= 0 ? this.nodeIdOf(cur) : null, { i: cur, activityId: this._actOf(cur), reason: why, prev }); } catch (e) { console.error('[Intergentum] onPriorityChanged:', e); } }
-    } else this._prioHint = null;
+    }
     if (!this._evq.length) return;
     const q = this._evq; this._evq = [];
     for (const ev of q) {
@@ -1481,7 +1476,7 @@
   // Здесь только создание слоя; без input.js остаётся минимальный пан (лаборатория/стенды без мыши его не зовут).
   Engine.prototype.cancelInput = function (reason) {
     if (this.input) this.input.cancel(reason);
-    else this.director?._finish();
+    else this.director?._finish(reason);
   };
   Engine.prototype._bindInput = function (host) {
     if (Graph.Input) { this.input = new Graph.Input(this, host); return; }

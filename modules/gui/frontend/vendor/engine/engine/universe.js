@@ -136,6 +136,10 @@
     // M6·NaN П-3 контракт идентичности: gen[i] инкремент НА КАЖДОЕ alloc(i) — старые пары (idx,gen) в reap-очереди видят мисматч. inFree — защита от двойного free.
     this.gen = new Int32Array(cap);
     this.inFree = new Uint8Array(cap);
+    this._priorityReason = null;
+    this._raised = [];                 // [индекс, поколение] по порядку захватов
+    this._returns = new Map();         // завершения до первой покрывающей перекладки
+    this._layoutPriority = new Set();  // действует только внутри расчёта целей
     this._prioIdx = -1; this._prioGen = -1;   // приоритетное тело (последнее тронутое), см. set_priority_body
     // ПОРЯДОК КОРНЕВЫХ КОМНАТ (решение автора 05.10.2026) — явное состояние коллекции, не производное от геометрии.
     // Спаун — в конец; Director на up после перемещения — перестановка; бекенд — той же дверью set_root_order.
@@ -347,6 +351,8 @@
   Universe.prototype.free = function (i) {
     if (this.inFree[i]) return;   // П-3: двойной free запрещён
     if (this.instant_node_mode[i]) this.instant_reset_node_place(i);
+    this._returns.delete(i);
+    this._layoutPriority.delete(i);
     this._orderDirty = 1;
     // M6·NaN: обнулить цепи (не оставлять мусорные ссылки), чтобы чужие обходы видели -1, а не бывшего соседа.
     this.parentIdx[i] = -1; this.roomIdx[i] = -1;
@@ -561,7 +567,12 @@
   // ЗАЧЕМ. После ресайза фаза 1 ставила комнату под медиану всех пинов — ресайзнутая улетала на +429 px (трасса),
   // фаза 2 не возвращала (остаток 317). С весом pinPriorityWeight усреднение фазы 1 сходится на ней; в физике ящиков
   // пара «приоритетная ↔ ведомый» — уступает ведомый. Читать только через is_priority / get_pin_effective_weight.
+  Universe.prototype._assignPriority = function (i, reason) {
+    this.set_priority_body(i);
+    this._priorityReason = reason;
+  };
   Universe.prototype.set_priority_body = function (i) {
+    this._priorityReason = null;
     if (!(i >= 0) || !(this.flags[i] & 1)) { this._prioIdx = -1; this._prioGen = -1; return; }
     this._prioIdx = i; this._prioGen = this.gen ? (this.gen[i] | 0) : 0;
   };
@@ -569,11 +580,33 @@
     return this._prioIdx === i && i >= 0 && (this.flags[i] & 1) && (!this.gen || (this.gen[i] | 0) === this._prioGen);
   };
   Universe.prototype.get_priority_body = function () { return this.is_priority(this._prioIdx) ? this._prioIdx : -1; };
+  // Причина относится к той же записи, что и выбор. Смерть между
+  // назначением и выдачей события отменяет причину прежнего поколения.
+  Universe.prototype.takePriorityReason = function () {
+    const why = this._priorityReason;
+    this._priorityReason = null;
+    return this._prioIdx >= 0 && !this.is_priority(this._prioIdx) ? 'death' : why;
+  };
+  // Общая шкала порядка для рендера и попадания. Нулевое место
+  // принадлежит текущему выбору, над ним идут явные захваты.
+  Universe.prototype.foregroundBody = function (k) {
+    if (k === 0) return this.get_priority_body();
+    const item = this._raised[k - 1];
+    return (this.flags[item.i] & 1) && this.gen[item.i] === item.gen ? item.i : -1;
+  };
+  Universe.prototype.is_layout_priority = function (i) {
+    return this.is_priority(i) || this._layoutPriority.has(i);
+  };
+  Universe.prototype.rootOfBody = function (i) {
+    let r = this.roomIdx[i];
+    for (let k = 0; r >= 0 && this.roomIdx[r] >= 0 && k < this.count; k++) r = this.roomIdx[r];
+    return r;
+  };
   // ЭФФЕКТИВНЫЙ вес пина для усреднений фазы 1: хранимый + приоритет. Булевы чтения «запинена ли» — по-прежнему get_pin_weight > 0.
   Universe.prototype.get_pin_effective_weight = function (i) {
     const w = this.pinned[i];
     if (!(w > 0)) return w;
-    return this.is_priority(i) ? w + (+this.cfg.pinPriorityWeight || 0) : w;
+    return this.is_layout_priority(i) ? w + (+this.cfg.pinPriorityWeight || 0) : w;
   };
 
   // ═══════════════ УКЛАДОЧНЫЕ · СКОУПЫ И ДВЕРИ ═══════════════

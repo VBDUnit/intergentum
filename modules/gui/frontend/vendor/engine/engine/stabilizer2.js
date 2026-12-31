@@ -101,7 +101,6 @@
     w.head.fill(-1, 0, n); w.count.fill(0, 0, n);
     w.active.fill(0, 0, n); w.pinned.fill(0, 0, n); w.changed.fill(0, 0, n);
     w.lrole.fill(-1, 0, n); w.lstuck.fill(0, 0, n);
-    const pb = u.get_priority_body();
     for (let k = 0; k < n; k++) {
       const i = order[k], p = u.parentIdx[i], r = u.roomIdx[i], room = u.cls[i] === ROOM;
       w.idx[k] = i; w.slot[i] = k; w.end[k] = k + 1;
@@ -120,7 +119,7 @@
       const pin = u.get_pin_weight(i), fixed = u.detached[i] || u.instant_get_node_place(i);
       w.rigid[k] = fixed ? 1 : 0;
       w.role[k] = skip || (fixed ? 3 : pin > 0 ? 1 : 0);
-      w.prio[k] = i === pb ? 1 : 0;
+      w.prio[k] = u.is_layout_priority(i) ? 1 : 0;
       w.hold[k] = pin > 0 && !fixed && u.is_bead(i) && !(u.flags[i] & U.F_FLOAT) ? 1 : 0;
       w.held += w.hold[k];
       if (room) {

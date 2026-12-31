@@ -218,7 +218,7 @@
     }
     R.configure(p, cfg, work);
     p.opts.settleOnSplit = true;
-    const pb = u.get_priority_body(), root = u.roomIdx[r] < 0 ? b.pos[r] : -1;
+    const root = u.roomIdx[r] < 0 ? b.pos[r] : -1;
     M.localTargetToWorld(u, r, _a);
     p.rx = _a[0]; p.ry = _a[1];
     p.mx = root < 0 ? 0 : Math.fround(p.rx + b.dx[root]) - p.rx;
@@ -236,7 +236,7 @@
       const locked = u.detached[i] || u.instant_get_node_place(i) || b.protected[i];
       const fixed = locked || (pin && cfg.relaxCompensatePinnedKids !== false);
       p.role[j] = skip || (pin || locked ? 3 : k >= 0 ? 1 : 0);
-      p.prio[j] = i === pb ? 1 : 0; p.fixed[j] = fixed ? 1 : 0; p.hold[j] = 0;
+      p.prio[j] = u.is_layout_priority(i) ? 1 : 0; p.fixed[j] = fixed ? 1 : 0; p.hold[j] = 0;
       const rootShift = (!fixed && parent < 0) || u.detached[i];
       p.cx[j] = p.tx[j] = x + (k < 0 || locked ? 0 : b.dx[k]) + (rootShift ? p.mx : 0);
       p.cy[j] = p.ty[j] = y + (k < 0 || locked ? 0 : b.dy[k]) + (rootShift ? p.my : 0);

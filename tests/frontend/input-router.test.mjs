@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createInputRouter } from '../../modules/gui/frontend/src/core/input-router.js';
 import { scene, Surface } from './graph-input-fixture.mjs';
+import { AGENT, body } from './graph-fixture.mjs';
 
 function setup() {
   const win = new Surface(), doc = new Surface();
@@ -335,4 +336,78 @@ test('Привязанная клавиатура приостанавливае
   m.send(event('pointermove', 260));
   assert.equal(camera.x, -19);
   src.close();
+});
+
+test('Одинаковая передача двух правок через DOM и программный источник', () => {
+  function run(virtual) {
+    const { router, graph, doc } = setup();
+    const s = graph(11), { engine, host, fullTick, u, a, b, d } = s;
+    doc.elementFromPoint = () => host;
+    const source = router.connect(), devices = [source.pointer(1), source.pointer(2)];
+    const events = [], batches = [], frames = [];
+    engine.onPriorityChanged = (_, info) => events.push([info.i, info.reason]);
+    const stabilize = d.stabilize_nodes_targets_calculation;
+    d.stabilize_nodes_targets_calculation = function (did) {
+      batches.push([a, b].map(i => u.get_pin_effective_weight(i)));
+      return stabilize.call(this, did);
+    };
+    const send = (type, id, x, t) => {
+      if (virtual) devices[id].send(event('pointer' + type, x + 11, 219));
+      else s.send(type, id, x, 200, t);
+    };
+    const frame = () => {
+      fullTick();
+      frames.push([u.get_priority_body(), ...[a, b].map(i => [u.get_target_size_w(i), u.get_fact_size_w(i),
+        u.get_fact_vel_x(i), !!u.instant_get_node_place(i)])]);
+    };
+    send('down', 0, 100, 10); send('down', 1, 700, 20);
+    send('move', 0, 80, 60); send('move', 1, 740, 70);
+    frame();
+    send('up', 1, 745, 95); send('up', 0, 75, 110);
+    frame(); frame();
+    assert.deepEqual(batches, [[1001, 1001]]);
+    assert.deepEqual(s.actions, [['resize', a], ['resize', b]]);
+    assert.deepEqual(events, [[b, 'resize']]);
+    assert.equal(router.captures, 0);
+    source.close(); s.input.dispose(); router.dispose();
+    return { batches, events, frames };
+  }
+  assert.deepEqual(run(true), run(false));
+});
+
+test('Выбор третьей ноды не меняет адреса двух клавиатур в графе', () => {
+  const { graph, doc, router } = setup();
+  const { engine, u, r, a, b, host, fullTick } = graph(11);
+  const c = body(u, AGENT, r, 900, 200);
+  const src = router.connect();
+  const fields = [a, b].map(i => {
+    const node = new Surface(), pointer = src.pointer(i), keyboard = src.keyboard(i);
+    node.parentNode = host;
+    const text = [];
+    router.port.bindTarget(node, i);
+    const surface = router.port.register(node, {
+      pointerdown() { engine.setPriority(i); },
+      key(e) { text.push(e.text); return true; }
+    });
+    keyboard.bind(pointer);
+    return { node, pointer, keyboard, text, surface };
+  });
+  doc.elementFromPoint = x => fields[x < 400 ? 0 : 1].node;
+  for (const [k, field] of fields.entries()) {
+    field.pointer.send(event('pointerdown', 211 + k * 400, 219));
+    field.pointer.send(event('pointerup', 211 + k * 400, 219));
+  }
+  engine.setPriority(c);
+  fullTick();
+  fields[1].keyboard.send({ type: 'text', text: 'правое' });
+  fields[0].keyboard.send({ type: 'text', text: 'левое' });
+  assert.equal(u.get_priority_body(), c);
+  assert.deepEqual(fields.map(f => f.text), [['левое'], ['правое']]);
+  engine.setPriority(null);
+  fullTick();
+  assert.ok(fields.every(f => f.keyboard.send({ type: 'text', text: '!' })));
+  assert.equal(u.get_priority_body(), -1);
+  src.close();
+  for (const field of fields) field.surface.close();
+  router.dispose();
 });
