@@ -29,7 +29,7 @@
 // Чтение раскладки — только в обработчиках событий и в open/update, не в такте.
 // Смена языка закрывает открытое меню: пункты дал вызвавший (В-3).
 
-import {inputPort} from '../l1/input.js';
+import {inputPort, popupOwner} from '../l1/input.js';
 import {Texts} from '../l1/texts.js';
 
 const DELAY = 160;          // мс до раскрытия / сворачивания ветки при наведении
@@ -65,14 +65,14 @@ function createMenu(owner, port) {
       const panel = port.register(n, {
         preserveFocus: true,
         pointerdown(e) {
-          if (e.pointerId !== owner || e.button !== 0) return false;
+          if (press || !popupOwner(owner, e) || e.button !== 0) return false;
           press = item(e);
           return true;
         },
         pointermove(e) {
-          if (e.pointerId === owner && n.contains(e.target)) onMove({target:e.target, currentTarget:n});
+          if (popupOwner(owner, e) && n.contains(e.target)) onMove({target:e.target, currentTarget:n});
         },
-        pointerleave(e) { if (e.pointerId === owner) onLeave({currentTarget:n}); },
+        pointerleave(e) { if (popupOwner(owner, e)) onLeave({currentTarget:n}); },
         pointerup(e) {
           const fire = press && press === item(e) && e.button === 0;
           press = null;
@@ -365,6 +365,7 @@ function createMenu(owner, port) {
       document.addEventListener('pointerdown', onDocDown, true);
     } else {
       release = port.popup(owner, {
+        followTaps: true,
         contains: target => state.levels.some(l => l.node.contains(target)),
         close,
         key(e) {

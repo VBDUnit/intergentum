@@ -8,13 +8,22 @@ import { Chip } from '../../modules/gui/frontend/vendor/controls/l4/chip.js';
 import { Expander } from '../../modules/gui/frontend/vendor/controls/l4/expander.js';
 import { Tabs } from '../../modules/gui/frontend/vendor/controls/l4/tabs.js';
 import { Select } from '../../modules/gui/frontend/vendor/controls/l4/select.js';
+import { ContextMenu } from '../../modules/gui/frontend/vendor/controls/l4/contextmenu.js';
+import { createSidePanel } from '../../modules/gui/frontend/src/panel/side-panel.js';
+import { createLayout } from '../../modules/gui/frontend/src/layout/layout.js';
+import { Registry } from '../../modules/gui/frontend/src/core/registry.js';
+import { contributeLangMenu } from '../../modules/gui/frontend/src/app/lang-menu.js';
+import { contributeSoundControl } from '../../modules/gui/frontend/src/app/sound-control.js';
+import { contributeWorldPauseBanner } from '../../modules/gui/frontend/src/app/world-pause.js';
+import { contributeWorldViewBanner } from '../../modules/gui/frontend/src/app/world-view.js';
+import { SoundLevel, SoundSet } from '../../modules/gui/frontend/src/core/sound-level.js';
 
 function check(ok, label) { if (!ok) throw Error(label); }
-function send(p, type, target, buttons = 0) {
+function send(p, type, target, buttons = 0, button = 0) {
   const box = target.getBoundingClientRect?.();
   const x = box ? box.left + box.width / 2 : target.x;
   const y = box ? box.top + box.height / 2 : target.y;
-  return p.send({type, clientX: x, clientY: y, button: 0, buttons});
+  return p.send({type, clientX: x, clientY: y, button, buttons});
 }
 const down = (p, target) => send(p, 'pointerdown', target, 1);
 const up = (p, target) => send(p, 'pointerup', target);
@@ -156,12 +165,164 @@ function messages(router) {
   } finally { src.close(); }
 }
 
+function testPanel(router, host, p, q) {
+  const panel = createSidePanel({});
+  const answers = [], calls = [];
+  panel.defineKind('test', {
+    title: id => id,
+    onTabClick(id) { calls.push(id); },
+    onTabDblClick(id) { calls.push('double-' + id); },
+    create(id) {
+      const el = document.createElement('div'), button = Button.lease();
+      button.mount(el, {label: 'Inside', onClick: () => calls.push('inside')});
+      return {el, button, destroy: () => Button.release(button),
+        requestClose: id === 'File' ? done => answers.push(done) : null};
+    },
+  });
+  panel.mount(host);
+  host.querySelector('.side-panel').style.transition = 'none';
+  const labels = () => host.querySelectorAll('.side-panel__tab-label');
+  try {
+    panel.open('test', 'A', {pin: true});
+    panel.open('test', 'B');
+    const [a, b] = labels();
+    const inner = panel.contentOf('test', 'B').button;
+    down(p, inner.node);
+    click(q, a);
+    click(q, b);
+    up(p, inner.node);
+    check(calls.join() === 'A,B' && !inner.hasAnyFocus(), 'panel invalidates hidden contents');
+    click(p, b);
+    check(calls.join() === 'A,B,B' && b.parentNode.hasAttribute('data-preview'), 'no cross-pointer double click');
+    click(p, b);
+    check(calls.at(-1) === 'double-B' && !b.parentNode.hasAttribute('data-preview'), 'pin by double click');
+    down(p, a);
+    click(q, host.querySelector('.side-panel__hide'));
+    check(!panel.shown && !router.captures, 'hide cancels held tabs');
+    panel.show();
+    up(p, a);
+    check(panel.active.id === 'B', 'stale tab release');
+    send(q, 'pointerdown', b, 4, 1);
+    send(q, 'pointerup', b, 0, 1);
+    check(!panel.has('test', 'B'), 'middle click closes tab');
+    panel.open('test', 'File');
+    const x = labels()[1].nextElementSibling;
+    click(p, x);
+    click(q, x);
+    answers[0](true);
+    check(panel.has('test', 'File'), 'superseded answer ignored');
+    answers[1](false);
+    answers[1](true);
+    check(panel.has('test', 'File'), 'one answer per prompt');
+    panel.open('test', 'Later');
+    panel.close('test:File');
+    panel.open('test', 'File');
+    answers[2](true);
+    check(panel.has('test', 'File') && !panel.has('test', 'Later'), 'old answer cannot close new file');
+    a.click();
+    check(panel.active.id === 'A', 'native tab click');
+  } finally { panel.destroy(); }
+}
+
+async function shell(router) {
+  const host = document.createElement('div');
+  host.style.cssText = 'position:fixed;left:8px;top:8px;width:580px;height:370px;background:white;z-index:200;display:flex';
+  document.body.appendChild(host);
+  const src = router.connect(), p = src.pointer(1), q = src.pointer(2);
+  const kp = src.keyboard(1), kq = src.keyboard(2);
+  kp.bind(p); kq.bind(q);
+  const level = SoundLevel.get(), theme = SoundSet.get(), active = document.activeElement;
+  const bar = 'input-probe', chosen = [];
+  let layout, resumes = 0, leaves = 0, repaint;
+  const view = {
+    active: null,
+    watch(fn) { repaint = fn; return () => { repaint = null; }; },
+    async leave() { leaves++; },
+  };
+  const watch = () => () => {};
+  const pop = () => document.querySelector('.sound-pop');
+  try {
+    testPanel(router, host, p, q);
+    Registry.defineView(bar, {factory: () => ({mount() {}, unmount() {}})});
+    contributeSoundControl(bar);
+    contributeLangMenu(bar, {state: () => null, watch, choose: id => chosen.push(id)});
+    contributeWorldPauseBanner(bar, {shown: true, watch, async resume() { resumes++; }});
+    contributeWorldViewBanner(bar, view, {watch});
+    layout = createLayout(host, {type: 'view', view: bar, bar}, {});
+    const resume = host.querySelector('.world-pause-banner__resume');
+    down(p, resume);
+    down(q, resume);
+    up(p, resume);
+    await Promise.resolve();
+    up(q, resume);
+    check(resumes === 1 && !router.captures, 'busy command cancels competing press');
+    const back = host.querySelector('.world-view-banner__back');
+    view.active = {module: 'recorder', revision: 1};
+    repaint();
+    down(p, back);
+    view.active = {...view.active};
+    repaint();
+    up(p, back);
+    await Promise.resolve();
+    check(leaves === 1, 'same published world preserves press');
+    down(q, back);
+    view.active = {...view.active, revision: 2};
+    repaint();
+    up(q, back);
+    check(leaves === 1 && !router.captures, 'different world cancels press');
+    view.active = null;
+    repaint();
+    const sound = host.querySelector('.shell-btn'), lang = host.querySelector('.shell-btn--text');
+    lang.style.marginLeft = '250px';
+    click(p, sound);
+    click(q, lang);
+    check(pop() && ContextMenu.isOpen(q.key), 'independent toolbar popups');
+    key(kq, 'Escape');
+    check(pop() && !ContextMenu.isOpen(q.key), 'escape routed to language menu');
+    const slider = pop().querySelector('.ctrl-slider__groove');
+    down(q, slider);
+    check(router.captures === 0, 'foreign slider press rejected');
+    up(q, slider);
+    click(p, slider);
+    check(pop() && SoundLevel.get() === -30, 'focus moves inside popup');
+    key(kp, 'ArrowRight');
+    check(SoundLevel.get() === -29, 'popup forwards keys to slider');
+    const mode = pop().querySelector('button:not([data-on])');
+    click(q, mode);
+    check(SoundSet.get() === theme, 'foreign theme selection rejected');
+    click(p, mode);
+    check(SoundSet.get() === mode.dataset.set, 'owner chooses theme');
+    key(kp, 'Escape');
+    check(!pop() && sound.hasAttribute('data-pointer-focus') && active === document.activeElement,
+      'escape restores owner without moving native focus');
+    const touch = () => src.pointer(3, {pointerType: 'touch'});
+    click(touch(), lang);
+    const item = [...document.querySelectorAll('.ctrl-ctxmenu__item')].find(el => el.getClientRects().length);
+    click(touch(), item);
+    check(chosen.length === 1, 'second contact selects language');
+    sound.click();
+    click(q, sound);
+    check(pop(), 'native popup survives foreign click');
+    sound.click();
+    check(!pop(), 'native close');
+    click(p, sound);
+    down(p, pop().querySelector('.ctrl-slider__groove'));
+    check(router.captures === 1, 'drag before teardown');
+    layout.destroy();
+    check(!pop() && !router.captures, 'slot teardown closes popup and slider');
+  } finally {
+    layout?.destroy(); src.close(); host.remove();
+    SoundSet.set(theme); SoundLevel.set(level);
+  }
+}
+
 export function mount() {
   const router = createInputRouter(window);
   setInputPort(document, router.port);
   return {
     controls: () => controls(router),
     messages: () => messages(router),
+    shell: () => shell(router),
     dispose() { router.dispose(); setInputPort(document, null); },
   };
 }

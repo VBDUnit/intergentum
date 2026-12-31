@@ -17,11 +17,12 @@
 
 import { bindAttr } from '../core/lang/index.js';
 import { addSheen } from './icon-sheen.js';
-import { tip } from './tips.js';
+import { bindAction } from '../../vendor/controls/l1/input.js';
+import { tip, untip } from './tips.js';
 
 const abs = (path) => (path ? new URL(path, document.baseURI).href : '');
 
-export function iconButton(icon, title, onClick, tone) {
+export function iconButton(icon, title, onClick, tone, options) {
   const b = document.createElement('button');
   b.type = 'button';
   b.className = 'shell-btn';
@@ -29,7 +30,9 @@ export function iconButton(icon, title, onClick, tone) {
   i.className = 'shell-btn__icon';
   b.appendChild(i);
   addSheen(i);   // блик — одной волной через полосу (icon-sheen.js)
-  b.addEventListener('click', onClick);
+  const action = bindAction(b, onClick, () => !b.hidden && !b.disabled, null, options);
+  b.cancelInput = action.cancel;
+  b.destroy = () => { action.close(); untip(b); };
   b.setIcon = (url, opts) => {
     i.style.setProperty('--icon', 'url("' + (/^(data|blob):/.test(url) ? url : abs(url)) + '")');
     i.toggleAttribute('data-raw', !!(opts && opts.raw));

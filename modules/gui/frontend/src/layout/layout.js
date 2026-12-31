@@ -35,6 +35,7 @@
    - Не умеет пока закрывать и переставлять вкладки: у Tabs библиотеки этого нет. */
 
 import { Ticker } from '../../vendor/controls/l1/ticker.js';
+import { inputPort } from '../../vendor/controls/l1/input.js';
 import { Splitter } from '../../vendor/controls/l4/splitter.js';
 import { Tabs } from '../../vendor/controls/l4/tabs.js';
 import { Registry } from '../core/registry.js';
@@ -224,7 +225,10 @@ export function createLayout(host, spec, ctxIn) {
             v = !!v;
             if (collapsed[idx] === v) return;
             collapsed[idx] = v;
-            if (v) { splitters[idx]?.cancelDrag(); splitters[idx + 1]?.cancelDrag(); }
+            if (v) {
+              inputPort(cell.ownerDocument)?.cancelWithin(cell);
+              splitters[idx]?.cancelDrag(); splitters[idx + 1]?.cancelDrag();
+            }
             if (v) cellScope.reasons.add(reason); else cellScope.reasons.delete(reason);
             refreshScope(cellScope);
             writeLater(applySizes);

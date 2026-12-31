@@ -158,7 +158,7 @@ export function contributePaletteButtons(barKey, panel, palettes) {
         b.setTip(help);
         group.appendChild(b);   // порядок — порядок каталога (order)
       }
-      for (const [key, b] of buttons) if (!keys.has(key)) { b.remove(); buttons.delete(key); release((icons.get(key) || {}).src); icons.delete(key); }
+      for (const [key, b] of buttons) if (!keys.has(key)) { b.destroy(); b.remove(); buttons.delete(key); release((icons.get(key) || {}).src); icons.delete(key); }
       group.hidden = buttons.size === 0;
       pressed();
     }
@@ -168,8 +168,13 @@ export function contributePaletteButtons(barKey, panel, palettes) {
       for (const [key, b] of buttons) b.setAttribute('aria-pressed', panel.shown && a && a.kind === PALETTE && a.id === key ? 'true' : 'false');
     }
     sync();
-    palettes.watch((ev) => { if (ev.kind === 'list') sync(); });
-    panel.watch(pressed);
-    Lang.watch(sync);
+    const offList = palettes.watch((ev) => { if (ev.kind === 'list') sync(); });
+    const offPanel = panel.watch(pressed);
+    const offLang = Lang.watch(sync);
+    return { destroy() {
+      offList(); offPanel(); offLang();
+      for (const b of buttons.values()) b.destroy();
+      for (const icon of icons.values()) release(icon.src);
+    } };
   } });
 }

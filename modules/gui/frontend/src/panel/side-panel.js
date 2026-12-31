@@ -31,7 +31,8 @@
    сдвигом. */
 
 import { Splitter } from '../../vendor/controls/l4/splitter.js';
-import { tip } from '../app/tips.js';
+import { bindAction, inputPort } from '../../vendor/controls/l1/input.js';
+import { tip, untip } from '../app/tips.js';
 import { Bus } from '../core/bus.js';
 import { resolve, Lang, bindAttr } from '../core/lang/index.js';
 import { panelTexts } from './texts.js';
@@ -93,7 +94,8 @@ export function createSidePanel(ctx) {
     hideBtn.className = 'side-panel__hide';
     hideBtn.textContent = '⟩';
     bindAttr(hideBtn, ['aria-label'], panelTexts.hide); tip(hideBtn, panelTexts.hide);
-    hideBtn.addEventListener('click', () => setShown(false));
+    const hide = bindAction(hideBtn, () => setShown(false), () => shown);
+    offs.push(() => { hide.close(); untip(hideBtn); });
     strip.append(tabsBox, hideBtn);
     body = document.createElement('div');
     body.className = 'side-panel__body';
@@ -145,18 +147,22 @@ export function createSidePanel(ctx) {
     el.append(label, x);
     const kd = kinds.get(t.kind);
     if (kd.tabHint) bindAttr(el, 'title', kd.tabHint);
-    el.addEventListener('click', (e) => {
-      if (e.target === x) return;
+    const enabled = () => shown && tabs.get(t.key) === t;
+    const request = () => askClose(t.key);
+    const select = bindAction(el, () => {
       activate(t.key);
-      if (kd.onTabClick) kd.onTabClick(t.id);
+      kd.onTabClick?.(t.id);
+    }, enabled, null, {
+      preserveFocus: true,
+      accept: e => !x.contains(e.target),
+      middle: request,
+      double() {
+        pin(t.key);
+        kd.onTabDblClick?.(t.id);
+      },
     });
-    el.addEventListener('dblclick', (e) => {
-      if (e.target === x) return;
-      pin(t.key);
-      if (kd.onTabDblClick) kd.onTabDblClick(t.id);
-    });
-    el.addEventListener('auxclick', (e) => { if (e.button === 1) askClose(t.key); });   // средняя кнопка — закрыть
-    x.addEventListener('click', () => askClose(t.key));
+    const dismiss = bindAction(x, request, enabled, null, {middle: request});
+    t.releaseTab = () => { select.close(); dismiss.close(); untip(x); };
     t.tabEl = el;
     syncTabLabel(t);
     paintTone(t);
@@ -174,23 +180,35 @@ export function createSidePanel(ctx) {
     if (!root) return;
     const box = root.__tabsBox;
     const keys = [...order, ...(preview ? [preview] : [])];
-    box.replaceChildren(...keys.map((k) => {
+    // У неизменившихся вкладок сохраняем DOM-фокус и начатые нажатия.
+    keys.forEach((k, index) => {
       const t = tabs.get(k);
       if (t.pinned) delete t.tabEl.dataset.preview; else t.tabEl.dataset.preview = '';
       if (k === active) t.tabEl.dataset.active = ''; else delete t.tabEl.dataset.active;
-      return t.tabEl;
-    }));
-    if (!shown) splitter?.cancelDrag();
+      if (box.children[index] !== t.tabEl) box.insertBefore(t.tabEl, box.children[index] || null);
+    });
+    if (!shown && root.hasAttribute('data-shown')) {
+      inputPort(root.ownerDocument)?.cancelWithin(strip);
+      splitter?.cancelDrag();
+    }
     if (shown) root.dataset.shown = ''; else delete root.dataset.shown;
     root.toggleAttribute('data-empty', tabs.size === 0);
     for (const fn of watchers) fn();
+  }
+
+  function hideContent(t) {
+    if (!t.visible) return;
+    t.visible = false;
+    inputPort(t.content.el.ownerDocument)?.cancelWithin(t.content.el);
+    t.content.onHide?.();
+    t.content.el.hidden = true;
   }
 
   function showContent(k) {
     for (const [key, t] of tabs) {
       const on = shown && key === k;
       if (on && !t.visible) { t.content.el.hidden = false; t.visible = true; if (t.content.onShow) t.content.onShow(); }
-      else if (!on && t.visible) { t.visible = false; if (t.content.onHide) t.content.onHide(); t.content.el.hidden = true; }
+      else if (!on) hideContent(t);
     }
   }
 
@@ -214,13 +232,25 @@ export function createSidePanel(ctx) {
     if (!t.content.requestClose) { close(k); if (then) then(true); return; }
     activate(k);
     if (!shown) setShown(true);
-    t.content.requestClose((ok) => { if (ok) close(k); if (then) then(!!ok); });
+    // Сохранение может закончиться после отмены, нового вопроса или
+    // повторного открытия того же файла. Ответ относится к одному запросу.
+    const answer = ok => {
+      if (tabs.get(k) !== t || t.answer !== answer) return;
+      t.answer = null;
+      if (ok) close(k);
+      then?.(!!ok);
+    };
+    t.answer = answer;
+    t.content.requestClose(answer);
   }
 
   function close(k) {
     const t = tabs.get(k);
     if (!t) return;
-    if (t.visible && t.content.onHide) t.content.onHide();
+    t.answer = null;
+    t.releaseTab();
+    t.tabEl.remove();
+    hideContent(t);
     if (t.content.destroy) t.content.destroy();
     t.content.el.remove();
     tabs.delete(k);

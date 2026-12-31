@@ -46,10 +46,10 @@ export function saveOrientation(o) { try { localStorage.setItem(ORIENT_KEY, o ==
 
 export function contributeGraphCommands(barKey) {
   Registry.contribute('bar:' + barKey + ':end', { id: 'graph.overview', order: 20, render(host) {
-    host.appendChild(iconButton('src/icons/overview.svg', graphTexts.overview, () => Bus.emit(GRAPH_OVERVIEW, null, 'command'), 'graph'));
+    return host.appendChild(iconButton('src/icons/overview.svg', graphTexts.overview, () => Bus.emit(GRAPH_OVERVIEW, null, 'command'), 'graph'));
   } });
   Registry.contribute('bar:' + barKey + ':end', { id: 'graph.arrange', order: 21, render(host) {
-    host.appendChild(iconButton('src/icons/arrange.svg', graphTexts.arrange, (e) => Bus.emit(GRAPH_ARRANGE, { keepDetached: !!(e && e.shiftKey) }, 'command'), 'graph'));
+    return host.appendChild(iconButton('src/icons/arrange.svg', graphTexts.arrange, (e) => Bus.emit(GRAPH_ARRANGE, { keepDetached: !!(e && e.shiftKey) }, 'command'), 'graph'));
   } });
   // значок (владелец, 15.10.2026): уголок, внутри дуга, стрелка на её конце — куда повернётся граф по щелчку (растёт
   // вправо — стрелка к вертикальной стороне, вниз — к горизонтальной). Вторая позиция — зеркало по диагонали уголка:
@@ -61,8 +61,9 @@ export function contributeGraphCommands(barKey) {
     b.classList.add('shell-btn--toggle');
     const sync = () => { const v = Bus.get(GRAPH_DIRECTOR_ON); b.setAttribute('aria-pressed', v && v.id === 'on' ? 'true' : 'false'); };
     sync();
-    Bus.watch(GRAPH_DIRECTOR_ON, sync);
+    const off = Bus.watch(GRAPH_DIRECTOR_ON, sync);
     host.appendChild(b);
+    return { destroy() { off(); b.destroy(); } };
   } });
   Registry.contribute('bar:' + barKey + ':end', { id: 'graph.orient', order: 22, render(host) {
     const b = iconButton('src/icons/layout-turn.svg', graphTexts.orientToDown, () => Bus.emit(GRAPH_ORIENT, null, 'command'), 'graph');
@@ -73,7 +74,8 @@ export function contributeGraphCommands(barKey) {
       b.setTitle(v ? graphTexts.orientToRight : graphTexts.orientToDown);
     };
     sync();
-    Bus.watch(GRAPH_ORIENTATION, sync);
+    const off = Bus.watch(GRAPH_ORIENTATION, sync);
     host.appendChild(b);
+    return { destroy() { off(); b.destroy(); } };
   } });
 }

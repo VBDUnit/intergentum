@@ -74,15 +74,17 @@ export function contributeDrawButtons(barKey, links) {
       const b = iconButton(icon, title, () => Bus.emit(DRAW, 'toggle:' + mode, 'button'), 'links');
       b.classList.add('shell-btn--toggle');
       const sync = () => {
+        if (!links.caps[cap] && !b.hidden) b.cancelInput('hide');
         b.hidden = !links.caps[cap];
         const cur = Bus.get(DRAW_MODE);
         b.setAttribute('aria-pressed', cur && cur.id === mode ? 'true' : 'false');
         if (cur && cur.id === mode && cur.kind === 'drawLinksKeep') b.dataset.keep = ''; else delete b.dataset.keep;
       };
       sync();
-      links.watch((what) => { if (what === 'caps') sync(); });
-      Bus.watch(DRAW_MODE, sync);
+      const offCaps = links.watch((what) => { if (what === 'caps') sync(); });
+      const offMode = Bus.watch(DRAW_MODE, sync);
       host.appendChild(b);
+      return { destroy() { offCaps(); offMode(); b.destroy(); } };
     } });
   }
 }

@@ -42,10 +42,11 @@ export function defineActivityKind(panel, { mirror, feeds, commands, ended, colo
       const el = document.createElement('div');
       el.className = 'panel-activity';
       // шапка чата: значок настроек активности
+      let gear;
       if (openSettings) {
         const head = document.createElement('div');
         head.className = 'panel-activity__head';
-        head.appendChild(iconButton('src/icons/gear.svg', AST.open, () => openSettings(id), 'settings'));
+        gear = head.appendChild(iconButton('src/icons/gear.svg', AST.open, () => openSettings(id), 'settings'));
         el.appendChild(head);
       }
       const view = createFeedView(feeds, { send, edit, remove, stop, inputMode: 'always' });
@@ -79,7 +80,7 @@ export function defineActivityKind(panel, { mirror, feeds, commands, ended, colo
         attachFiles: (files) => view.attachFiles(files),
         onShow() { view.onShow(`panel/${id}`, { lod: 2 }); },
         onHide() { view.onHide(); },
-        destroy() { for (const off of offs) off(); view.destroy(); if (ended) ended.release(id); titles.delete(id); },
+        destroy() { gear?.destroy(); for (const off of offs) off(); view.destroy(); if (ended) ended.release(id); titles.delete(id); },
       };
     },
   });

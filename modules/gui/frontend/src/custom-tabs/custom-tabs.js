@@ -350,6 +350,7 @@ function createTabContent(id, tabs, mirror, { openSettings = null } = {}) {
       unmount();
       if (offFrames) offFrames();
       offTabs(); offLang(); offOpen(); offView(); offViewerRegistry?.(); themeObs.disconnect();
+      gear?.destroy();
       root.remove();
     },
   };
@@ -500,7 +501,7 @@ export function contributeCustomTabButtons(barKey, panel, tabs, mirror = null, w
       }
       for (const [id, b] of buttons) {
         if (ids.has(id)) continue;
-        b.remove(); buttons.delete(id); releaseIconSrc((icons.get(id) || {}).src); icons.delete(id); looks.delete(id);
+        b.destroy(); b.remove(); buttons.delete(id); releaseIconSrc((icons.get(id) || {}).src); icons.delete(id); looks.delete(id);
         const had = badges.get(id);
         if (had) { had.off(); badges.delete(id); }
       }
@@ -512,8 +513,13 @@ export function contributeCustomTabButtons(barKey, panel, tabs, mirror = null, w
       for (const [id, b] of buttons) b.setAttribute('aria-pressed', panel.shown && a && a.kind === CUSTOM_TAB && a.id === id ? 'true' : 'false');
     }
     sync();
-    tabs.watch(sync);
-    panel.watch(pressed);
-    Lang.watch(sync);
+    const offs = [tabs.watch(sync), panel.watch(pressed), Lang.watch(sync)];
+    return { destroy() {
+      for (const off of offs) off();
+      for (const badge of badges.values()) badge.off();
+      clearTimeout(timer);
+      for (const b of buttons.values()) b.destroy();
+      for (const icon of icons.values()) releaseIconSrc(icon.src);
+    } };
   } });
 }

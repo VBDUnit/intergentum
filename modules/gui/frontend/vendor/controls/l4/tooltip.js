@@ -107,7 +107,8 @@ export const Tooltip = {
     bindings.set(el, text);
     if (targets.get(el)?.node) render(el, text);
   },
-  show(el, text) { enter(null, el, text); },
+  show(el, text, key = null) { enter(key, el, text); },
+  hideFor: release,
   hide,
   isVisible(key = null) { return !!targets.get(owners.get(key))?.node; },
 };

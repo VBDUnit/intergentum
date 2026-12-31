@@ -83,14 +83,14 @@ export function createShell(root, spec, ctx, keys) {
   } });
   Registry.contribute('bar:' + keys.mainBar + ':start', { id: 'shell.left-toggle', order: 0, render(host) {
     leftBtn = iconButton('src/icons/sidebar.svg', '', () => toggle('left'), 'layout');
-    host.appendChild(leftBtn);
+    return host.appendChild(leftBtn);
   } });
   if (ctx.openTab) Registry.contribute('bar:' + keys.mainBar + ':start', { id: 'shell.new-tab', order: 0.25, render(host) {
     const button = iconButton('src/icons/new-window.svg', S['window.new'], () => {
       if (!ctx.openTab(layout.find('graph')?.captureCamera())) window.alert(t(S['window.failed']));
     }, 'layout');
     tip(button, S['window.hint'], { title: T(S['window.new']) });
-    host.appendChild(button);
+    return host.appendChild(button);
   } });
   // группы полосы над графом и разделители между ними — порядок в app/bar-sep.js
   contributeBarSeparator('bar:' + keys.mainBar + ':end', 'shell.sep-tools', 19);
@@ -98,22 +98,22 @@ export function createShell(root, spec, ctx, keys) {
   // правая панель — самой правой кнопкой, видна всегда: иначе её появление сдвигало бы полосу (владелец, 19.10.2026)
   if (ctx.panel) Registry.contribute('bar:' + keys.mainBar + ':end', { id: 'shell.panel-toggle', order: 100, render(host) {
     panelBtn = iconButton('src/icons/panel.svg', panelTexts.toggle, () => ctx.panel.toggle(), 'layout');
-    host.appendChild(panelBtn);
+    return host.appendChild(panelBtn);
   } });
   Registry.contribute('bar:' + keys.mainBar + ':end', { id: 'shell.console-toggle', order: 32, render(host) {
     bottomBtn = iconButton('src/icons/console.svg', '', () => toggle('bottom'), 'layout');
-    host.appendChild(bottomBtn);
+    return host.appendChild(bottomBtn);
   } });
   Registry.contribute('bar:' + keys.mainBar + ':end', { id: 'shell.theme', order: 31, render(host) {
     themeBtn = iconButton('', '', () => Theme.toggle(), 'theme');
-    host.appendChild(themeBtn);
+    return host.appendChild(themeBtn);
   } });
 
   // приборы стенда — микрокнопкой справа в шапке консоли
   if (keys.bottomTabs) Registry.contribute('tabs:' + keys.bottomTabs + ':end', { id: 'shell.debug-toggle', order: 0, render(host) {
     debugBtn = iconButton('src/icons/debug.svg', '', () => toggle('debug'), 'layout');
     debugBtn.classList.add('shell-btn--micro');
-    host.appendChild(debugBtn);
+    return host.appendChild(debugBtn);
   } });
 
   // начальное состояние скрытия — прямо в описание раскладки, чтобы скрытое не мелькнуло

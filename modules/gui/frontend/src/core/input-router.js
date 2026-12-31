@@ -76,6 +76,7 @@ export function createInputRouter(win, wake, trackHover) {
     if (key == null) bindings.delete(node);
     else bindings.set(node, { node, key });
     if (old) releaseFocus(cur => cur.binding === old);
+    if (old) for (const menu of tapPopups) if (menu.anchor.binding === old) menu.close();
     if (old) for (const press of [...held.values()]) {
       if (press.binding === old) cancel(press, 'binding');
     }
@@ -107,25 +108,40 @@ export function createInputRouter(win, wake, trackHover) {
   }
 
   // Всплывающая область перехватывает клавиатуру своего указателя.
-  // Адрес под ней сохраняется для возврата после Esc.
+  // Адрес под ней сохраняется для возврата после Esc. У панели с
+  // focusInside адресом может стать и вложенный контрол.
   function popup(key, handlers) {
     if (!keys.has(key) || !address(key)) return null;
+    const anchor = focused.get(key);
     if (key.temporary && handlers.followTaps) {
       tapPopup(key)?.close();
-      const entry = {source: key.source, device: key.device, ...handlers};
+      const entry = {source: key.source, device: key.device, anchor, ...handlers};
       tapPopups.add(entry);
       return () => tapPopups.delete(entry);
     }
     popups.get(key)?.close();
     popups.set(key, handlers);
-    return () => { if (popups.get(key) === handlers) popups.delete(key); };
+    return (restore = false) => {
+      if (popups.get(key) !== handlers) return;
+      popups.delete(key);
+      if (restore && anchor.target.isConnected !== false && anchor.guards.every(valid => valid()) &&
+          (!anchor.binding || bindings.get(anchor.binding.node) === anchor.binding)) {
+        moveFocus(key, anchor.surface, anchor.target, anchor.binding);
+      }
+    };
   }
 
   function moveFocus(key, surface, target = surface?.node, binding = bindingAt(target)) {
     if (!keys.has(key) || (surface && !available(surface))) return false;
-    const prev = focused.get(key);
+    let prev = focused.get(key);
     if (prev?.surface === surface && prev?.binding === binding && prev?.target === target) return true;
-    popups.get(key)?.close();
+    // У панели с собственными контролами адрес может перейти внутрь.
+    // Закрытие способно само снять фокус при демонтаже дочернего поля.
+    const menu = popups.get(key);
+    if (menu && !(surface && menu.focusInside && menu.contains(target))) {
+      menu.close();
+      prev = focused.get(key);
+    }
     const path = surface ? pathTo(surface.node) : [];
     if (surface) {
       const guards = [];
@@ -179,6 +195,7 @@ export function createInputRouter(win, wake, trackHover) {
   }
 
   function resetSurface(surface, reason) {
+    for (const menu of tapPopups) if (menu.anchor.path.includes(surface)) menu.close();
     for (const press of [...held.values()]) if (press.surface === surface) cancel(press, reason);
     releaseFocus(cur => cur.path.includes(surface));
     for (const source of sources) source.detach(surface);
@@ -439,8 +456,9 @@ export function createInputRouter(win, wake, trackHover) {
           if (!destination) return false;
           e.pointerId = p.key;
           e.keyboard = key;
-          const receiver = popups.get(p.key) || destination.handlers;
-          const ok = receiver.key?.(e) === true;
+          const menu = popups.get(p.key);
+          const ok = menu?.key?.(e) === true ||
+            ((!menu || menu.focusInside === true) && destination.handlers.key?.(e) === true);
           if (ok) wake?.();
           return ok;
         },

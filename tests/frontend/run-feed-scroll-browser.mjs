@@ -107,6 +107,7 @@ try {
       await call('startMessageActions');
       await mouse('mouseMoved', 600, 5, false);
       await evaluate('actionProbe.messages()');
+      await evaluate('actionProbe.shell()');
       const hover = async id => {
         const {bubble, viewport} = await call('rowActionInfo', id);
         await mouse('mouseMoved', bubble.x, (Math.max(bubble.top, viewport.top) + Math.min(bubble.bottom, viewport.bottom)) / 2, false);

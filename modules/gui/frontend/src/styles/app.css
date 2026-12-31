@@ -83,9 +83,9 @@ body { background: var(--app-bg); }
 /* кнопки оболочки (в полосе над графом и в шапках панелей) */
 .shell-btn { width: 30px; height: 30px; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
              border-radius: var(--radius-sm); color: var(--ink-dim); }
-.shell-btn:hover { color: var(--ink); background: color-mix(in oklab, var(--ink) 8%, transparent); }
-.shell-btn:active { background: color-mix(in oklab, var(--ink) 14%, transparent); }
-.shell-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.shell-btn:is(:hover, [data-pointer-hover]) { color: var(--ink); background: color-mix(in oklab, var(--ink) 8%, transparent); }
+.shell-btn:is(:active, [data-pointer-press]) { background: color-mix(in oklab, var(--ink) 14%, transparent); }
+.shell-btn:is(:focus-visible, [data-pointer-focus]) { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 .shell-btn[data-on] { color: var(--ink-mut); }
 .shell-btn__icon { position: relative; width: 18px; height: 18px; background-color: currentColor;
                    -webkit-mask: var(--icon) center / contain no-repeat; mask: var(--icon) center / contain no-repeat; }
@@ -108,9 +108,9 @@ body { background: var(--app-bg); }
 .shell-btn[data-tone='theme']    { --tone-h: 80; }
 .shell-btn[data-tone='settings'] { --tone-h: 300; }
 .shell-btn[data-tone] { color: oklch(var(--tone-l) var(--tone-c) var(--tone-h)); }
-.shell-btn[data-tone]:hover { color: oklch(var(--tone-l-hi) var(--tone-c) var(--tone-h)); }
+.shell-btn[data-tone]:is(:hover, [data-pointer-hover]) { color: oklch(var(--tone-l-hi) var(--tone-c) var(--tone-h)); }
 .shell-btn[data-tone='own'] { color: oklch(from var(--tone-src) var(--tone-l) var(--tone-c) h); }
-.shell-btn[data-tone='own']:hover { color: oklch(from var(--tone-src) var(--tone-l-hi) var(--tone-c) h); }
+.shell-btn[data-tone='own']:is(:hover, [data-pointer-hover]) { color: oklch(from var(--tone-src) var(--tone-l-hi) var(--tone-c) h); }
 .shell-btn[data-tone] .shell-btn__icon::after { content: ''; position: absolute; top: 0; left: 0; width: 120px; height: 100%;
   pointer-events: none; will-change: transform; transform: translateX(-120px);
   background: linear-gradient(100deg, transparent 35%, var(--sheen) 50%, transparent 65%);
@@ -125,7 +125,7 @@ body { background: var(--app-bg); }
 /* переключатель языка — кнопка с коротким названием («Рус», «Eng»); значок (i) — язык ядра другой */
 .shell-btn--text { width: auto; padding: 0 var(--sp-2); font-size: var(--sz-sm); font-weight: 500; }
 .shell-btn--note { color: oklch(0.72 0.13 var(--hue-warn)); }
-.shell-btn--note:hover { color: oklch(0.80 0.14 var(--hue-warn)); }
+.shell-btn--note:is(:hover, [data-pointer-hover]) { color: oklch(0.80 0.14 var(--hue-warn)); }
 .shell-btn[hidden] { display: none; }
 
 /* split: ячейки + сплиттеры библиотеки между ними */
@@ -209,13 +209,16 @@ body { background: var(--app-bg); }
 .side-panel__tab::before { content: ''; width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--nature-agent-tone); }
 .side-panel__tab[data-nature='tool']::before { border-radius: 0; background: var(--nature-tool-tone); }
 .side-panel__tab[data-active] { color: var(--ink); background: var(--app-bg); }
+.side-panel__tab-x[data-pointer-focus], .side-panel__hide[data-pointer-focus],
+.world-view-banner__back[data-pointer-focus], .world-pause-banner__resume[data-pointer-focus],
+.sound-pop__sets button[data-pointer-focus] { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .side-panel__tab[data-preview] .side-panel__tab-label { font-style: italic; }
 .side-panel__tab-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .side-panel__tab-x { border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 15px; line-height: 1;
   padding: 2px 5px; opacity: 0.5; border-radius: var(--radius-sm); }
-.side-panel__tab-x:hover { opacity: 1; background: color-mix(in oklab, var(--ink) 10%, transparent); }
+.side-panel__tab-x:is(:hover, [data-pointer-hover]) { opacity: 1; background: color-mix(in oklab, var(--ink) 10%, transparent); }
 .side-panel__hide { border: 0; background: transparent; color: var(--ink-mut); cursor: pointer; padding: 0 12px; font-size: 16px; }
-.side-panel__hide:hover { color: var(--ink); }
+.side-panel__hide:is(:hover, [data-pointer-hover]) { color: var(--ink); }
 .side-panel__body { position: relative; flex: 1 1 auto; min-height: 0; }
 .side-panel__content { position: absolute; inset: 0; }
 .side-panel__content[hidden] { display: none; }
@@ -421,16 +424,16 @@ body { background: var(--app-bg); }
 /* --- связи: кнопки-переключатели режима рисования и поле «зачем эта связь?» --- */
 /* нажата — инверсия: фон кнопки — цвет иконки, иконка — цвет фона полосы */
 .shell-btn--toggle[aria-pressed='true'] { color: var(--app-bg); background: var(--ink-mut); }
-.shell-btn--toggle[aria-pressed='true']:hover { color: var(--app-bg); background: var(--ink); }
+.shell-btn--toggle[aria-pressed='true']:is(:hover, [data-pointer-hover]) { color: var(--app-bg); background: var(--ink); }
 /* цветная кнопка нажата — заливка цветом её группы (иконки оболочки, выше) */
 .shell-btn--toggle[data-tone][aria-pressed='true'] { color: var(--app-bg); background: oklch(var(--tone-l) var(--tone-c) var(--tone-h)); }
-.shell-btn--toggle[data-tone][aria-pressed='true']:hover { color: var(--app-bg); background: oklch(var(--tone-l-hi) var(--tone-c) var(--tone-h)); }
+.shell-btn--toggle[data-tone][aria-pressed='true']:is(:hover, [data-pointer-hover]) { color: var(--app-bg); background: oklch(var(--tone-l-hi) var(--tone-c) var(--tone-h)); }
 .shell-btn--toggle[data-tone='own'][aria-pressed='true'] { background: oklch(from var(--tone-src) var(--tone-l) var(--tone-c) h); }
-.shell-btn--toggle[data-tone='own'][aria-pressed='true']:hover { background: oklch(from var(--tone-src) var(--tone-l-hi) var(--tone-c) h); }
+.shell-btn--toggle[data-tone='own'][aria-pressed='true']:is(:hover, [data-pointer-hover]) { background: oklch(from var(--tone-src) var(--tone-l-hi) var(--tone-c) h); }
 /* вид кнопки вкладки модуля от её badge.js (custom-tabs.js): свой цвет значка и свой фон — поверх цвета группы и
    нажатого состояния; мигание и прочую смену вида модуль делает сам (again_ms) */
-.shell-btn[data-badge-ink], .shell-btn[data-badge-ink]:hover, .shell-btn--toggle[data-badge-ink][aria-pressed='true'], .shell-btn--toggle[data-badge-ink][aria-pressed='true']:hover { color: var(--badge-ink); }
-.shell-btn[data-badge-bg], .shell-btn[data-badge-bg]:hover, .shell-btn--toggle[data-badge-bg][aria-pressed='true'], .shell-btn--toggle[data-badge-bg][aria-pressed='true']:hover { background: var(--badge-bg); }
+.shell-btn[data-badge-ink], .shell-btn[data-badge-ink]:is(:hover, [data-pointer-hover]), .shell-btn--toggle[data-badge-ink][aria-pressed='true'], .shell-btn--toggle[data-badge-ink][aria-pressed='true']:is(:hover, [data-pointer-hover]) { color: var(--badge-ink); }
+.shell-btn[data-badge-bg], .shell-btn[data-badge-bg]:is(:hover, [data-pointer-hover]), .shell-btn--toggle[data-badge-bg][aria-pressed='true'], .shell-btn--toggle[data-badge-bg][aria-pressed='true']:is(:hover, [data-pointer-hover]) { background: var(--badge-bg); }
 /* постоянный режим (двойной щелчок / двойное нажатие клавиши): точка в углу нажатой кнопки */
 .shell-btn--toggle { position: relative; }
 .shell-btn--toggle[data-keep]::after { content: ''; position: absolute; right: 3px; top: 3px; width: 6px; height: 6px;
@@ -714,7 +717,7 @@ body { background: var(--app-bg); }
 @keyframes world-view-blink { 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .world-view-banner__text { animation: none; } }
 .world-view-banner__back { border: 0; border-radius: 999px; padding: 2px 10px; background: var(--bg-elev); color: var(--ink); font: inherit; cursor: pointer; }
-.world-view-banner__back:hover { background: var(--line); }
+.world-view-banner__back:is(:hover, [data-pointer-hover]) { background: var(--line); }
 /* пока окно показывает мир модуля — поле ввода ленты недоступно: мир не настоящий */
 :root[data-world-view] .fv__input { pointer-events: none; opacity: 0.4; }
 /* мир на паузе, полоса не занята миром модуля (app/world-pause.js). Не заметить нельзя (владелец, 02.11: не заметив,
@@ -730,7 +733,7 @@ body { background: var(--app-bg); }
 @keyframes world-pause-blink { 50% { visibility: hidden; } }
 @media (prefers-reduced-motion: reduce) { .world-pause-banner, .world-pause-banner__icon { animation: none; } }
 .world-pause-banner__resume { border: 0; border-radius: 999px; padding: 2px 10px; background: var(--bg-elev); color: var(--ink); font: inherit; cursor: pointer; }
-.world-pause-banner__resume:hover { background: var(--line); }
+.world-pause-banner__resume:is(:hover, [data-pointer-hover]) { background: var(--line); }
 /* нет связи с бекендом (app/link-banner.js) */
 .link-banner { display: inline-flex; align-items: center; margin-left: 8px; padding: 2px 10px; border-radius: 999px;
   background: color-mix(in oklab, var(--danger, hsl(5 70% 58%)) 32%, transparent); color: var(--ink); font: 12px/1.4 var(--font-body); white-space: nowrap; }
@@ -850,7 +853,7 @@ html[data-carrying], html[data-carrying] * { cursor: grabbing !important; }
 .sound-pop__sets { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; }
 .sound-pop__sets button { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 6px; border: 1px solid transparent;
   background: transparent; color: var(--ink-dim); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
-.sound-pop__sets button:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.sound-pop__sets button:is(:hover, [data-pointer-hover]) { background: color-mix(in srgb, var(--ink) 6%, transparent); }
 .sound-pop__sets button[data-on] { color: var(--ink); border-color: var(--line); background: color-mix(in srgb, var(--ink) 10%, transparent); }
 .sound-pop__icon { width: 16px; height: 16px; flex: 0 0 16px; background: currentColor;
   -webkit-mask: var(--icon) center / contain no-repeat; mask: var(--icon) center / contain no-repeat; }

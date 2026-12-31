@@ -11,6 +11,7 @@
      (отправка, создание агента, связи, палитры, файлы диска, настройки) и правки активности (меню, вкладка настроек).
      Вкладки модулей работают: это пульт, а не мир. */
 
+import { bindAction } from '../../vendor/controls/l1/input.js';
 import { Registry } from '../core/registry.js';
 import { Lang, t } from '../core/lang/index.js';
 import { INTENT, NOTICE, TOOL_INTENTS } from '../stream/command/schema.js';
@@ -58,11 +59,20 @@ export function contributeWorldViewBanner(barKey, view, links) {
     const back = document.createElement('button');
     back.type = 'button';
     back.className = 'world-view-banner__back';
-    back.addEventListener('click', () => { back.disabled = true; view.leave().finally(() => { back.disabled = false; }); });
+    const action = bindAction(back, async () => {
+      back.disabled = true;
+      action.cancelPresses('busy');
+      try { await view.leave(); }
+      finally { back.disabled = false; }
+    }, () => !box.hidden && !back.disabled);
     box.append(text, status, back);
     host.appendChild(box);
+    let current = null;
     const paint = () => {
       const s = view.active;
+      // Публикация кадра приносит новый объект даже для той же ревизии.
+      if (current?.module !== s?.module || current?.revision !== s?.revision) action.cancel('world');
+      current = s;
       box.hidden = !s;
       if (!s) return;
       text.textContent = pick(s.banner) || t(TT.banner, { module: s.module });
@@ -73,8 +83,8 @@ export function contributeWorldViewBanner(barKey, view, links) {
       back.title = t(TT.backHint);
     };
     paint();
-    view.watch(paint);
-    links.watch((what) => { if (what === 'archive_status') paint(); });
-    Lang.watch(paint);
+    const offLinks = links.watch((what) => { if (what === 'archive_status') paint(); });
+    const offView = view.watch(paint), offLang = Lang.watch(paint);
+    return { destroy() { offLinks(); offView(); offLang(); action.close(); } };
   } });
 }

@@ -435,6 +435,61 @@ test('Выбор третьей ноды не меняет адреса двух
   router.dispose();
 });
 
+test('Панели с вложенным фокусом возвращают адрес каждой клавиатуре отдельно', () => {
+  const {router} = setup();
+  const src = router.connect(), handled = [];
+  const items = Array.from({length: 19}, (_, i) => {
+    const p = src.pointer(i), keyboard = src.keyboard(i);
+    keyboard.bind(p);
+    const node = new Surface(), child = new Surface();
+    const trigger = router.port.register(node, {});
+    const control = router.port.register(child, {key(e) { handled.push([i, e.code]); return true; }});
+    trigger.focus(p.key);
+    const release = router.port.popup(p.key, {
+      focusInside: true, contains: target => target === child,
+      key(e) {
+        if (e.code !== 'Escape') return false;
+        release(true);
+        return true;
+      },
+      close() { release(); },
+    });
+    control.focus(p.key);
+    return {p, keyboard, trigger, control};
+  });
+  for (const [i, {keyboard}] of items.entries()) {
+    assert.ok(keyboard.send({type: 'keydown', code: i % 2 ? 'Escape' : 'ArrowLeft'}));
+  }
+  assert.deepEqual(handled, items.flatMap((_, i) => i % 2 ? [] : [[i, 'ArrowLeft']]));
+  for (const [i, {p, trigger, control}] of items.entries()) {
+    assert.equal(trigger.hasFocus(p.key), !!(i % 2));
+    assert.equal(control.hasFocus(p.key), !(i % 2));
+  }
+  router.dispose();
+});
+
+test('Между касаниями смена данных закрывает меню только у старой привязки', () => {
+  const {router} = setup(), src = router.connect(), closed = [];
+  const nodes = [new Surface(), new Surface()];
+  for (const [device, node] of nodes.entries()) {
+    const p = src.pointer(7, {pointerType: 'touch', device});
+    const trigger = router.port.register(node, {});
+    router.port.bindTarget(node, 'old');
+    trigger.focus(p.key);
+    const release = router.port.popup(p.key, {
+      followTaps: true, close() { closed.push(device); release(); },
+    });
+    p.close();
+    assert.deepEqual(trigger.focusedBy(), []);
+  }
+  assert.deepEqual(closed, []);
+  router.port.bindTarget(nodes[1], 'new');
+  assert.deepEqual(closed, [1]);
+  src.close();
+  assert.deepEqual(closed, [1, 0]);
+  router.dispose();
+});
+
 test('Фокус составного контрола, первое и последнее основание, перевязка строки', () => {
   const { router, doc } = setup();
   const src = router.connect(), p = src.pointer(1), q = src.pointer(2);

@@ -8,6 +8,7 @@
    значок паузы, «Мир приостановлен» и кнопка «Возобновить работу» — команда world_resume (прямая ядерная, бекенд —
    server/world_pause.py). */
 
+import { bindAction } from '../../vendor/controls/l1/input.js';
 import { Registry } from '../core/registry.js';
 import { Lang, t } from '../core/lang/index.js';
 import { INTENT } from '../stream/command/schema.js';
@@ -40,17 +41,23 @@ export function contributeWorldPauseBanner(barKey, pause) {
     const resume = document.createElement('button');
     resume.type = 'button';
     resume.className = 'world-pause-banner__resume';
-    resume.addEventListener('click', () => { resume.disabled = true; pause.resume().finally(() => { resume.disabled = false; }); });
+    const action = bindAction(resume, async () => {
+      resume.disabled = true;
+      action.cancelPresses('busy');
+      try { await pause.resume(); }
+      finally { resume.disabled = false; }
+    }, () => !box.hidden && !resume.disabled);
     box.append(icon, text, resume);
     host.appendChild(box);
     const paint = () => {
+      if (!pause.shown && !box.hidden) action.cancel('hide');
       box.hidden = !pause.shown;
       text.textContent = t(TT.banner);
       resume.textContent = t(TT.resume);
       resume.title = t(TT.resumeHint);
     };
     paint();
-    pause.watch(paint);
-    Lang.watch(paint);
+    const offPause = pause.watch(paint), offLang = Lang.watch(paint);
+    return { destroy() { offPause(); offLang(); action.close(); } };
   } });
 }

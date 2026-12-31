@@ -96,9 +96,13 @@ export function bindAction(node, activate, enabled, ctrl, options = {}) {
   // Остальные источники вызывают ту же операцию без искусственного click.
   const allowed = e => enabled() && options.accept?.(e) !== false;
   const click = e => { if (allowed(e)) activate(e); };
+  const twice = e => { if (allowed(e)) options.double(e); };
+  const middle = e => { if (e.button === 1 && allowed(e)) options.middle(e); };
   node.addEventListener('click', click);
+  if (options.double) node.addEventListener('dblclick', twice);
+  if (options.middle) node.addEventListener('auxclick', middle);
   const hover = pointerHover(node);
-  let presses;
+  let presses, previous;
   function matches(e) {
     const start = presses?.get(e.pointerId);
     return start && (!options.target || options.target(e) === options.target(start)) && Math.hypot(e.clientX - start.clientX, e.clientY - start.clientY) <= 4;
@@ -117,7 +121,10 @@ export function bindAction(node, activate, enabled, ctrl, options = {}) {
       hover.pointerenter(e);
       options.enter?.(e);
     },
-    pointerleave: hover.pointerleave,
+    pointerleave(e) {
+      previous?.delete(e.pointerId);
+      hover.pointerleave(e);
+    },
     key(e) {
       if (e.type !== 'keydown' || !allowed(e)) return false;
       if (options.key?.(e)) return true;
@@ -126,7 +133,11 @@ export function bindAction(node, activate, enabled, ctrl, options = {}) {
       return true;
     },
     pointerdown(e) {
-      if (e.button !== 0 || !allowed(e)) return false;
+      if (e.button !== 0) {
+        previous?.delete(e.pointerId);
+        if (e.button !== 1 || !options.middle) return false;
+      }
+      if (!allowed(e)) return false;
       (presses ??= new Map()).set(e.pointerId, e);
       node.toggleAttribute('data-pointer-press', true);
       return true;
@@ -134,18 +145,35 @@ export function bindAction(node, activate, enabled, ctrl, options = {}) {
     wheel: options.wheel,
     pointermove(e) {
       if (options.move && allowed(e)) options.move(e);
-      if (!matches(e) || !(e.buttons & 1)) release(e);
+      const start = presses?.get(e.pointerId);
+      if (start && (!matches(e) || !(e.buttons & (start.button === 1 ? 4 : 1)))) {
+        previous?.delete(e.pointerId);
+        release(e);
+      }
     },
-    pointercancel: release,
+    pointercancel(e) { previous?.delete(e.pointerId); release(e); },
     pointerup(e) {
-      const fire = matches(e) && e.button === 0 && node.contains(e.target);
+      const fire = matches(e) && e.button === presses.get(e.pointerId).button && node.contains(e.target);
       release(e);
-      if (fire) click(e);
+      const last = previous?.get(e.pointerId);
+      previous?.delete(e.pointerId);
+      if (!fire || !allowed(e)) return;
+      if (e.button === 1) { options.middle(e); return; }
+      // Как в TreeView, серия действует только у своего указателя.
+      // Браузер считает штатные двойные щелчки сам.
+      const pair = last && e.timeStamp - last.time <= 500 &&
+        Math.abs(e.clientX - last.x) <= 6 && Math.abs(e.clientY - last.y) <= 6;
+      if (options.double && !pair && !e.pointerId.temporary) {
+        (previous ??= new WeakMap()).set(e.pointerId, {time: e.timeStamp, x: e.clientX, y: e.clientY});
+      }
+      activate(e);
+      if (pair) twice(e);
     },
     reset() {
       hover.reset();
       if (presses) node.removeAttribute('data-pointer-press');
       presses = null;
+      previous = null;
       options.reset?.();
     },
   });
@@ -157,6 +185,8 @@ export function bindAction(node, activate, enabled, ctrl, options = {}) {
     close() {
       surface?.close();
       node.removeEventListener('click', click);
+      if (options.double) node.removeEventListener('dblclick', twice);
+      if (options.middle) node.removeEventListener('auxclick', middle);
     },
   };
 }
