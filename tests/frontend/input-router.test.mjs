@@ -411,3 +411,84 @@ test('Выбор третьей ноды не меняет адреса двух
   for (const field of fields) field.surface.close();
   router.dispose();
 });
+
+test('Фокус составного контрола, первое и последнее основание, перевязка строки', () => {
+  const { router, doc } = setup();
+  const src = router.connect(), p = src.pointer(1), q = src.pointer(2);
+  const a = new Surface(), b = new Surface(), parent = new Surface(), events = [];
+  a.parentNode = b.parentNode = parent;
+  const outer = router.port.register(parent, {
+    focusWithin(key, node, boundary) { events.push([key.id, node === a ? 'a' : node === b ? 'b' : '-', boundary]); },
+  });
+  const left = router.port.register(a, {}), right = router.port.register(b, {});
+  router.port.bindTarget(a, 'A');
+  doc.elementFromPoint = () => a;
+  p.send(event('pointerdown')); p.send(event('pointerup'));
+  assert.ok(left.hasFocus(p.key) && outer.hasFocusWithin(p.key) && !outer.hasFocus(p.key));
+  assert.ok(left.focus(q.key));
+  assert.deepEqual(left.focusedBy(), [p.key, q.key]);
+  assert.ok(right.focus(p.key));
+  assert.ok(!left.blur(p.key) && right.hasFocus(p.key));
+  router.port.bindTarget(a, 'B');
+  assert.ok(!left.hasFocus(q.key) && outer.hasFocusWithin(p.key));
+  assert.equal(outer.hasFocusWithin(q.key), false);
+  b.isConnected = false;
+  assert.ok(!outer.hasFocusWithin(p.key));
+  assert.deepEqual(events, [[1, 'a', true], [2, 'a', false], [1, 'b', false], [2, '-', false], [1, '-', true]]);
+  p.close();
+  assert.ok(!left.focus(p.key));
+  router.dispose();
+});
+
+test('Несколько слотов графа и два фокуса в одном слоте, повторное занятие индекса', () => {
+  const { router, graph } = setup();
+  const { host, a, b, director, tick, u, engine } = graph(11);
+  const src = router.connect(), p = src.pointer(1), q = src.pointer(2), r = src.pointer(3);
+  host.contains = () => true;
+  function field(i) {
+    const card = { _body: i, parentNode: host };
+    const slot = { parentNode: card };
+    const field = new Surface();
+    field.parentNode = slot;
+    field.closest = selector => selector === '[data-intergentum-slot]' ? slot : null;
+    return { card, control: router.port.register(field, {}) };
+  }
+  const first = field(a), second = field(b);
+  // Привязка проверяется по самой карточке, одного номера слота недостаточно.
+  engine.dom.cards.set(a, first.card);
+  engine.dom.cards.set(b, second.card);
+  first.control.focus(p.key); second.control.focus(q.key); first.control.focus(r.key);
+  const focused = () => [...director.focusBodies.values()].map(v => v.i);
+  assert.deepEqual(focused(), [a, b, a]);
+  p.close();
+  assert.deepEqual(focused(), [b, a]);
+  u.free(b); assert.equal(u.alloc(), b);
+  tick();
+  assert.deepEqual(focused(), [a]);
+  assert.ok(!second.control.hasFocus(q.key) && first.control.hasFocus(r.key));
+  engine.dom.cards.clear();
+  first.control.close();
+  assert.deepEqual(focused(), []);
+  router.dispose();
+});
+
+test('Несколько наведений, уход с общей ноды и возврат старого onNodeHover', () => {
+  const { router, doc, graph } = setup();
+  const { host, engine, a, b, input } = graph(11);
+  doc.elementFromPoint = () => host;
+  const legacy = [], tagged = [];
+  engine.onNodeHover = (_, info) => legacy.push(info?.i ?? null);
+  engine.onNodePointerHover = (key, info) => tagged.push([key.id, info?.i ?? null]);
+  const src = router.connect(), p = src.pointer(1), q = src.pointer(2), r = src.pointer(3);
+  const move = (m, x) => m.send(event('pointermove', x + 11, 156, { buttons: 0 }));
+  move(p, 200); move(q, 600); move(r, 600); move(p, 201);
+  input.refreshHover();
+  assert.equal(engine._hoverCounts.get(b), 2);
+  q.close();
+  assert.equal(engine._hoverCounts.get(b), 1);
+  r.close(); router.reset('view');
+  assert.deepEqual(legacy, [a, b, a, null]);
+  assert.deepEqual(tagged, [[1,a], [2,b], [3,b], [2,null], [3,null], [1,null]]);
+  assert.equal(engine._hoverCounts.size, 0);
+  router.dispose();
+});

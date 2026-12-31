@@ -141,6 +141,17 @@
         self._space(e.pointerId, e.type === 'keydown');
         return true;
       },
+      cursor: key => self.states.get(key)?.cursor,
+      focusTarget: e => e.target,
+      guardFocus(target) {
+        // Адрес вложенного контрола теряет силу вместе с поколением карточки,
+        // даже если DOM-узел ещё подключён и уже возвращён в горячий пул.
+        const i = self._slotBody(target), u = self.e.universe;
+        if (i < 0) return null;
+        const gen = u.gen[i];
+        return () => (u.flags[i] & 1) && u.gen[i] === gen && self._slotBody(target) === i;
+      },
+      focusWithin(id, target) { self._setFocusBody(self._slotBody(target), id); },
       unbind(id) { self._space(id, false); },
       pointerdown(e) {
         self._down(e);
@@ -309,12 +320,18 @@
       return !!control.claimsPoint(info);
     } catch (err) { console.error('[Intergentum] ' + (typeof pol === 'function' ? 'edgePolicy' : 'claimsPoint') + ':', err); return false; }
   };
-  Input.prototype._setFocusBody = function (i) {
-    const u = this.e.universe, d = this.e.dom, dir = this.director;
-    if (d._focusBody === i) return;
-    d._focusBody = i;
-    if (dir) dir.focusBody = i;
-    if (i >= 0) { u._assignPriority(i, 'pointer'); u.set_relax_request(i, 0); }
+  Input.prototype._setFocusBody = function (i, key = null) {
+    const u = this.e.universe, bodies = this.director?.focusBodies;
+    if (!bodies) return;
+    if (i < 0) {
+      if (!bodies.delete(key)) return;
+    } else {
+      const gen = u.gen[i], old = bodies.get(key);
+      if (old?.i === i && old.gen === gen) return;
+      bodies.set(key, { i, gen });
+      u._assignPriority(i, 'pointer');
+      u.set_relax_request(i, 0);
+    }
     this.e.wakeUpDude();
   };
   // КОЛЕСО → КАМЕРА в точке холста (sx, sy). Зовут колесо над холстом и сессия перетаскивания (drag-targets.js, Д-34).
@@ -338,13 +355,12 @@
   Input.prototype._leave = function (id) {
     const q = this.states.get(id);
     if (q) { q.out = true; q.point = null; this._publish(id, -1, -1, 'grab'); }
+    this.e.overlay?.hover(null, null, id);
     if (!this.pointers.has(id)) this.states.delete(id);
     if (id !== this._domPointer) return;
     this._over = false;
     this._edgeSlot(-1);
-    if (this.e.overlay) this.e.overlay.hover(null, null);
     if (this.e.draw) this.e.draw.leave();
-    this.e._setHover(-1, null);
   };
   Input.prototype._space = function (id, on) {
     if (id == null) return;
@@ -436,7 +452,8 @@
       }
     }
     // нажатие в слот — работа с нодой (фокусная = она); нажатие на холсте вне слотов — фокусной больше нет
-    { const sb = this._slotBody(e.target); if (sb >= 0) this._setFocusBody(sb); else if (this.e.dom._focusBody >= 0) this._setFocusBody(-1); }
+    // Фокус дополнительных указателей приходит через порт, в том числе из вложенных контролов.
+    if (typeof id === 'number') this._setFocusBody(this._slotBody(e.target));
     if (e.button === 1 || q.space) { this._startPan(e, rec); return; }
     const fast = e.pointerType !== 'touch' && this._approachSpeed(e.timeStamp, id) > (CFG.gestureMaxApproachSpeedPx || Infinity);
     // РЕЖИМ РИСОВАНИЯ СТРЕЛОК (draw-links.js): нажатие на допустимый источник — протяжка (роль 'draw'); мимо — пан.
@@ -598,7 +615,8 @@
       pair: previous?.id === id && previous.body === clickBody && previous.gen === gen } : null;
     if (native) this._domClick = click;
     else (this._clicks || (this._clicks = new WeakMap())).set(id, click);
-    if (click) this.e._emitBody('onNodeClick', clickBody, p);
+    if (click) this.e._emitBody('onNodeClick', clickBody, p, { pointerKey: native ? null : id });
+    if (!native && rec.btn === 2 && e.button === 2 && !rec.state.rightDrag.moved && this.host.contains(e.target)) this._contextMenu(e);
     if (!native && click?.pair && e.detail === 2 && this.e.flyTo) this._doubleClick(clickBody, p);
     if (iconClick) this.e._emitBody('onNodeIconClick', clickBody, p, { x: p.sx, y: p.sy, event: e });
     if (why === 'up' && rec.type !== 'touch' && !rec.state.out) this._hover(p);
@@ -613,10 +631,11 @@
     });
     if (this._cameraOwner) this._releaseCamera(this._cameraOwner);
     this._draw = null; this.space = false; this._spaceId = null;
+    if (why !== 'blur' && why !== 'hidden') this.director?.focusBodies.clear();
+    for (const id of this.states.keys()) this._leave(id);
     this.states.clear(); this._wheelUntil = new WeakMap();
     this._clicks = null; this._domClick = null;
     this._edgeSlot(-1);
-    this.e._setHover(-1, null);
     this.director?._finish(why);
     this.pointers.clear();
     this._curEl().style.cursor = 'grab'; this._lastCursor = 'grab';
@@ -646,6 +665,7 @@
     const q = this._state(id), gen = this.e.universe.gen[body];
     const changed = q.hover !== body || q.gen !== gen || q.edge !== edge || q.cursor !== cursor;
     q.hover = body; q.gen = gen; q.edge = edge; q.cursor = cursor;
+    this.e._setHover(id, body, q.point);
     if (changed) this.e.onPointerHover?.({ id, body, gen, edge, cursor });
   };
   Input.prototype.refreshHover = function () {
@@ -660,14 +680,13 @@
       this._publish(id, body, edge, cursor);
       if (!native) return;
       this._edgeSlot(edge); this._cursor(id, cursor, body);
-      if (!q.space) this.e._setHover(body, p);
     };
     const draw = this.e.draw?.on && !this._draw ? this.e.draw : null;
     if (native && draw) draw.pointer(p.sx, p.sy);
     let hov = -1, cur = 'grab', edge = -1;
     if (!q.space && this.e.overlay) {
       const hit = this.e.overlay.hitTest(p.sx, p.sy, true);
-      if (native) this.e.overlay.hover(hit, p);
+      this.e.overlay.hover(hit, p, id);
       if (hit?.click) {
         if (native && draw) draw.hover(-1e9, -1e9);
         if (native && this.e._elPick) this.e._elPickHover(-1, p);

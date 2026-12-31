@@ -45,7 +45,7 @@
     this.rooms = new Map();       // комната → буферы расчёта соседей
     this.onResizeEnd = null;      // после потребления последней коробки, до раздачи событий
     this.onBeadClick = null;      // крючок клика по бусине: function (i)
-    this.focusBody = -1;          // нода, в содержимом которой фокус ввода (ставит слой ввода; контракт §7ж): не стравливается
+    this.focusBodies = new Map(); // указатель (null — DOM) → тело и поколение, контракт §7ж
     this._w = { x: 0, y: 0 };     // скретч: мировая точка курсора
     this._s2 = [0, 0];
     this.stats = { жестов: 0, кликовБусины: 0, move: 0, moveПрименено: 0, moveДроссель: 0, moveПауза: 0,
@@ -846,16 +846,21 @@
   // ═══════════════════════════ TICK ═══════════════════════════
   // До применения команд и расчёта целей. Автопины стоят на время жеста.
   Director.prototype.tick = function (dt) {
-    const CFG = this.cfg;
     if (this.grabs.size || this.bodies.size || this.rooms.size) {
       this._applyGrabs(dt);
       this._rememberCamera();
-      return;
+    } else if (this.cfg.directorAutoPins === false) {
+      this._rememberCamera();
+    } else {
+      const t0 = performance.now();
+      this._pinsAndRates(dt);
+      this.stats.tickMs = performance.now() - t0;
     }
-    if (CFG.directorAutoPins === false) { this._rememberCamera(); return; }   // П15: ручной режим отладки
-    const t0 = performance.now();
-    this._pinsAndRates(dt);
-    this.stats.tickMs = performance.now() - t0;
+    // Срок жизни фокуса не зависит от автопинов, соседних жестов и видимости.
+    for (const [key, body] of this.focusBodies) {
+      if (!this._alive(body)) this.focusBodies.delete(key);
+      else this.u.set_relax_request(body.i, 0);
+    }
   };
 
   Director.prototype._rememberCamera = function () {
@@ -1067,9 +1072,6 @@
       if (k > 0 && prioDiv > 1 && u.is_priority && u.is_priority(i)) k /= prioDiv;
       if (k > 0) { u.set_relax_request(i, 1 - Math.exp(-k * dt)); relaxing++; if (k > kMax) kMax = k; }
     }
-    // ФОКУС В СОДЕРЖИМОМ (решение автора): нода, в которой работает пользователь, не стравливается —
-    // запрос этого тика снимается той же дверью, что в down (Р19). Приоритет ставит слой ввода (set_priority_body).
-    if (this.focusBody >= 0 && (u.flags[this.focusBody] & 1)) u.set_relax_request(this.focusBody, 0);
     st.пинов = pins; st.пиновУзелков = beadPins; st.поставлено = set; st.снято = unset; st.стравливается = relaxing + unpinnedRelax; st.незапиненныхСтравл = unpinnedRelax; st.ставкаМакс = kMax; st.телПроверено = checked; st.вПути = unsettled; st.новорождённых = newborn;
   };
 

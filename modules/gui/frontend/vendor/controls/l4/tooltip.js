@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-// Tooltip — глобальный singleton. Один DOM-узел на приложение, переезжает
-// между целями через transform (не layout). Задержка показа 400 мс.
+// Одна подсказка на видимую цель. Указатели независимо меняют цели.
+// Задержка показа 400 мс.
 // Позиционируется fixed относительно viewport, чтобы не переливать
 // layout родителя цели.
 //
@@ -13,17 +13,9 @@
 //   Tooltip.show(el, text)    — программно показать
 //   Tooltip.hide()
 
-const tipNode = document.createElement('div');
-tipNode.className = 'ctrl-tooltip';
-tipNode.setAttribute('role', 'tooltip');
-tipNode.style.display = 'none';
-document.body.appendChild(tipNode);
+const bindings = new WeakMap(), targets = new Map(), owners = new Map();
 
-const bindings = new WeakMap();
-let showTimer = null;
-let currentEl = null;
-
-function positionAt(el) {
+function positionAt(el, tipNode) {
   const r  = el.getBoundingClientRect();
   const tr = tipNode.getBoundingClientRect();
   const w = window.innerWidth, h = window.innerHeight;
@@ -32,63 +24,90 @@ function positionAt(el) {
   let y = r.top - tr.height - 8;
   if (y < 4) y = r.bottom + 8;
   y = Math.min(h - tr.height - 4, y);
+  for (const other of targets.values()) {
+    if (!other.node || other.node === tipNode) continue;
+    const rect = other.node.getBoundingClientRect();
+    if (y + tr.height <= rect.top || rect.bottom <= y || x + tr.width <= rect.left || rect.right <= x) continue;
+    y = rect.bottom + 4 + tr.height <= h ? rect.bottom + 4 : Math.max(4, rect.top - tr.height - 4);
+  }
   tipNode.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
 }
 
-function show(el, text) {
-  if (showTimer) { clearTimeout(showTimer); showTimer = null; }
-  // Наследовать тему у элемента-цели (tipNode живёт в body).
-  const themeEl = el.closest && el.closest('[data-theme]');
-  tipNode.dataset.theme = themeEl ? themeEl.dataset.theme : 'light';
-  tipNode.textContent = text;
-  tipNode.style.display = '';
-  currentEl = el;
-  positionAt(el);
+function release(el) {
+  const tip = targets.get(el);
+  if (!tip) return;
+  targets.delete(el);
+  clearTimeout(tip.timer);
+  tip.node?.remove();
+  for (const [key, target] of owners) if (target === el) owners.delete(key);
 }
 
-function hide() {
-  if (showTimer) { clearTimeout(showTimer); showTimer = null; }
-  tipNode.style.display = 'none';
-  currentEl = null;
+function hide(key = null) {
+  const el = owners.get(key);
+  if (!el) return;
+  owners.delete(key);
+  if (![...owners.values()].includes(el)) release(el);
 }
 
-function onEnter(e) {
-  const el = e.currentTarget;
-  if (!bindings.get(el)) return;
-  if (showTimer) clearTimeout(showTimer);
-  // Текст берётся в момент показа, а не наведения: update во время
-  // задержки не должен показать устаревший.
-  showTimer = setTimeout(() => {
-    showTimer = null;
-    const text = bindings.get(el);
-    if (text) show(el, text);
-  }, 400);
+function render(el, text) {
+  const tip = targets.get(el);
+  if (!tip) return;
+  clearTimeout(tip.timer);
+  if (!el.isConnected || !text) { release(el); return; }
+  if (!tip.node) {
+    tip.node = document.createElement('div');
+    tip.node.className = 'ctrl-tooltip';
+    tip.node.setAttribute('role', 'tooltip');
+    (el.closest(':modal') || document.body).appendChild(tip.node);
+  }
+  tip.node.dataset.theme = el.closest('[data-theme]')?.dataset.theme || 'light';
+  tip.node.textContent = text;
+  positionAt(el, tip.node);
 }
-function onLeave() { hide(); }
+
+function enter(key, el, immediate) {
+  if (owners.get(key) !== el) {
+    hide(key);
+    if (!el) return;
+    owners.set(key, el);
+  }
+  if (!targets.has(el)) {
+    const tip = {node: null};
+    targets.set(el, tip);
+    // Во время задержки текст мог смениться вместе с языком.
+    tip.timer = setTimeout(() => render(el, bindings.get(el)), 400);
+  }
+  if (immediate != null) render(el, immediate);
+}
+
+function onEnter(e) { if (bindings.get(e.currentTarget)) enter(null, e.currentTarget); }
+function onLeave(e) { if (owners.get(null) === e.currentTarget) hide(); }
 
 export const Tooltip = {
+  track(key, target) {
+    while (target && !bindings.get(target)) target = target.parentElement;
+    enter(key, target);
+  },
   attach(el, text) {
     bindings.set(el, text);
     el.addEventListener('mouseenter', onEnter);
     el.addEventListener('mouseleave', onLeave);
-    el.addEventListener('focus',      onEnter);
-    el.addEventListener('blur',       onLeave);
+    el.addEventListener('focus', onEnter);
+    el.addEventListener('blur', onLeave);
   },
   detach(el) {
     bindings.delete(el);
     el.removeEventListener('mouseenter', onEnter);
     el.removeEventListener('mouseleave', onLeave);
-    el.removeEventListener('focus',      onEnter);
-    el.removeEventListener('blur',       onLeave);
-    if (currentEl === el) hide();
+    el.removeEventListener('focus', onEnter);
+    el.removeEventListener('blur', onLeave);
+    release(el);
   },
   update(el, text) {
     bindings.set(el, text);
-    if (currentEl !== el) return;
-    if (!text) { hide(); return; }
-    tipNode.textContent = text;
-    positionAt(el);
+    if (targets.get(el)?.node) render(el, text);
   },
-  show, hide,
-  isVisible() { return currentEl !== null; },
+  show(el, text) { enter(null, el, text); },
+  hide,
+  isVisible(key = null) { return !!targets.get(owners.get(key))?.node; },
 };

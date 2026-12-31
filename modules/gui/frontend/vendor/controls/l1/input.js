@@ -8,36 +8,71 @@ export function setInputPort(doc, port) {
   else ports.delete(doc);
 }
 
+export function inputPort(doc) { return ports.get(doc); }
+
 export function bindInputTarget(node, key) {
   ports.get(node.ownerDocument)?.bindTarget?.(node, key);
 }
 
-export function bindAction(node, activate, enabled) {
+// Без ключа фокусом по-прежнему управляет браузер. Дополнительные
+// указатели не меняют activeElement, порядок Tab и системное выделение.
+export function bindControl(ctrl, node, handlers) {
+  const doc = node.ownerDocument;
+  const surface = ports.get(doc)?.register(node, {
+    ...handlers,
+    focusWithin(key, target, boundary) {
+      if (boundary) node.toggleAttribute('data-pointer-focus', !!target);
+      handlers.focusWithin?.(key, target, boundary);
+    },
+  });
+  const native = () => doc?.activeElement === node;
+  ctrl.focus = key => key == null ? node.focus() : !!surface?.focus(key);
+  ctrl.blur = key => key == null ? node.blur() : !!surface?.blur(key);
+  ctrl.hasFocus = key => key == null ? native() : !!surface?.hasFocus(key);
+  ctrl.hasFocusWithin = key => key == null ? node.contains(doc.activeElement) : !!surface?.hasFocusWithin(key);
+  ctrl.focusedBy = () => surface?.focusedBy() || [];
+  ctrl.hasAnyFocus = () => native() || ctrl.focusedBy().length > 0;
+  return surface;
+}
+
+export function bindAction(node, activate, enabled, ctrl = {}) {
   // Нативный click уже объединяет активацию мышью, клавиатурой и средствами
   // доступности. Другие источники вызывают ту же операцию непосредственно.
   node.addEventListener('click', activate);
-  const port = ports.get(node.ownerDocument);
+  const hovers = new Set();
+  const paint = () => {
+    node.toggleAttribute?.('data-pointer-hover', !!hovers.size);
+    node.toggleAttribute?.('data-pointer-press', !!presses.size);
+  };
   const presses = new Map();
   function matches(e) {
     const start = presses.get(e.pointerId);
     return start && Math.hypot(e.clientX - start.clientX, e.clientY - start.clientY) <= 4;
   }
-  const surface = port?.register(node, {
+  const surface = bindControl(ctrl, node, {
+    focusable: enabled,
+    pointerenter(e) { if (e.pointerType !== 'touch') hovers.add(e.pointerId); paint(); },
+    pointerleave(e) { hovers.delete(e.pointerId); paint(); },
+    key(e) {
+      if (!enabled() || e.type !== 'keydown' || !['Enter', 'Space'].includes(e.code)) return false;
+      if (!e.repeat) activate(e);
+      return true;
+    },
     pointerdown(e) {
       if (e.button !== 0 || !enabled()) return false;
-      presses.set(e.pointerId, e);
+      presses.set(e.pointerId, e); paint();
       return true;
     },
     pointermove(e) {
-      if (!matches(e) || !(e.buttons & 1)) presses.delete(e.pointerId);
+      if (!matches(e) || !(e.buttons & 1)) { presses.delete(e.pointerId); paint(); }
     },
-    pointercancel(e) { presses.delete(e.pointerId); },
+    pointercancel(e) { presses.delete(e.pointerId); paint(); },
     pointerup(e) {
       const fire = matches(e) && e.button === 0 && node.contains(e.target);
-      presses.delete(e.pointerId);
+      presses.delete(e.pointerId); paint();
       if (fire && enabled()) activate(e);
     },
-    reset() { presses.clear(); },
+    reset() { presses.clear(); hovers.clear(); paint(); },
   });
   return () => {
     surface?.close();

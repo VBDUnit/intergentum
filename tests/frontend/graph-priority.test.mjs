@@ -272,7 +272,7 @@ test('Переход фокуса, колесо и перелёт сохраня
   send('up', 1, 240, 137, 130); send('up', 2, 560, 137, 150);
   tick(); tick();
   assert.deepEqual(events, [[c, 'pointer'], [s.a, 'wheel'], [c, 'fly']]);
-  assert.equal(s.director.focusBody, c);
+  assert.deepEqual(s.director.focusBodies.get(null), { i: c, gen: u.gen[c] });
   assert.equal(u.get_priority_body(), c);
 });
 

@@ -21,12 +21,12 @@
   user-select: none;
   transition: opacity 120ms linear;
 }
-.ctrl-btn:hover  { background: var(--own-tone); }
+.ctrl-btn:is(:hover, [data-pointer-hover])  { background: var(--own-tone); }
 /* Нажатие — плотнее, а не сдвиг вниз (единое правило, --press-* в tokens.css). */
-.ctrl-btn:active {
+.ctrl-btn:is(:active, [data-pointer-press]) {
   background: color-mix(in oklab, var(--own-tone), var(--press-ink) var(--press-mix));
 }
-.ctrl-btn:focus-visible {
+.ctrl-btn:is(:focus-visible, [data-pointer-focus]) {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
@@ -48,10 +48,10 @@
   background: var(--own-tone-strong);
   color: var(--own-ink-inv);
 }
-.ctrl-btn[data-variant='primary']:hover {
+.ctrl-btn[data-variant='primary']:is(:hover, [data-pointer-hover]) {
   background: var(--own-ink);
 }
-.ctrl-btn[data-variant='primary']:active {
+.ctrl-btn[data-variant='primary']:is(:active, [data-pointer-press]) {
   background: color-mix(in oklab, var(--own-ink), var(--press-ink) var(--press-mix));
 }
 
@@ -60,11 +60,11 @@
   color: var(--ink);
   border-color: var(--line);
 }
-.ctrl-btn[data-variant='ghost']:hover {
+.ctrl-btn[data-variant='ghost']:is(:hover, [data-pointer-hover]) {
   background: var(--own-tone-mut);
   border-color: var(--own-tone);
 }
-.ctrl-btn[data-variant='ghost']:active {
+.ctrl-btn[data-variant='ghost']:is(:active, [data-pointer-press]) {
   background: color-mix(in oklab, var(--own-tone-mut), var(--press-ink) var(--press-mix));
   border-color: var(--own-tone);
 }
@@ -75,11 +75,11 @@
   background: transparent;
   color: var(--ink-mut);
 }
-.ctrl-btn[data-variant='icon']:hover {
+.ctrl-btn[data-variant='icon']:is(:hover, [data-pointer-hover]) {
   background: var(--own-tone-mut);
   color: var(--own-ink);
 }
-.ctrl-btn[data-variant='icon']:active {
+.ctrl-btn[data-variant='icon']:is(:active, [data-pointer-press]) {
   background: color-mix(in oklab, var(--own-tone-mut), var(--press-ink) var(--press-mix));
   color: var(--own-ink);
 }
@@ -93,10 +93,10 @@
    нажать не наведя нельзя — то есть нажатие не видно вообще. У danger то же
    по порядку: базовое правило объявлено ниже при равной специфичности.
    Заодно у danger появляется наведение — его не было вовсе. */
-.ctrl-btn[data-variant='danger']:hover {
+.ctrl-btn[data-variant='danger']:is(:hover, [data-pointer-hover]) {
   background: color-mix(in oklab, var(--danger), var(--ink) 12%);
 }
-.ctrl-btn[data-variant='danger']:active {
+.ctrl-btn[data-variant='danger']:is(:active, [data-pointer-press]) {
   background: color-mix(in oklab, var(--danger), var(--press-ink) var(--press-mix));
 }
 

@@ -342,7 +342,7 @@
     const f = A.frames[fi];
     const text = o.text != null ? String(o.text) : (f.text != null ? String(f.text) : '');
     const color = o.color || f.color || 'var(--eng-text, #e8dcc4)';
-    const on = !!text && (o.tooltip === 'on' || (o.tooltip === 'hover' && ov._hoverH === ov._handle(s)));
+    const on = !!text && (o.tooltip === 'on' || (o.tooltip === 'hover' && ov.isHovered(ov._handle(s))));
     if (on !== v.tipShown) { v.tip.style.display = on ? '' : 'none'; v.tipShown = on; w++; }
     st.tipOn = on;
     if (on) {

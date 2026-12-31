@@ -30,7 +30,7 @@ export function attachTouchScroll(node, { scroll, horizontal, accepts, tap, cons
       if (e.pointerType === 'touch' && !e.isPrimary && press?.mode === 'tap') {
         clearHold();
         press.mode = 'cancel';
-        consume?.();
+        consume?.(press.id);
       } else if (!node.contains(e.target) && speed) cancel();
     }, options);
     const outside = e => {
@@ -44,7 +44,7 @@ export function attachTouchScroll(node, { scroll, horizontal, accepts, tap, cons
   function clearHold() { clearTimeout(timer); timer = 0; }
   function cancel() {
     clearHold();
-    if (press) consume?.();
+    if (press) consume?.(press.id);
     press = null;
     speed = 0;
     coasting.delete(step);
@@ -67,7 +67,7 @@ export function attachTouchScroll(node, { scroll, horizontal, accepts, tap, cons
     const scale = node.offsetHeight ? node.getBoundingClientRect().height / node.offsetHeight : 1;
     press = { scale: scale || 1, id: e.pointerId, x: e.clientX, y: e.clientY, last: e.clientY, time: e.timeStamp,
       velocity: 0, mode: stopping ? 'stop' : 'tap' };
-    if (stopping) { consume?.(); suppress(e); return; }
+    if (stopping) { consume?.(press.id); suppress(e); return; }
     const long = hold?.(e);
     if (long) timer = setTimeout(() => {
       if (press?.mode === 'tap' && long()) press.mode = 'hold';
@@ -79,7 +79,7 @@ export function attachTouchScroll(node, { scroll, horizontal, accepts, tap, cons
       if (Math.hypot(e.clientX - press.x, e.clientY - press.y) <= TOUCH_SLOP) return;
       clearHold();
       if (!scroll) { cancel(); return; }
-      consume?.();
+      consume?.(press.id);
       press.mode = 'pan';
       if (horizontal && Math.abs(e.clientX - press.x) > Math.abs(e.clientY - press.y)) {
         advance = horizontal;

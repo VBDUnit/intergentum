@@ -368,3 +368,9 @@
 
 
 .ctrl-tree { touch-action: pinch-zoom; }
+
+.ctrl-tree[data-pointer-focus],
+.ctrl-tree-row[data-pointer-current] {
+  outline: 1px solid var(--focus-ring);
+  outline-offset: -1px;
+}

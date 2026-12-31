@@ -101,7 +101,9 @@
     this.onNodeHover = null; this.onNodeClick = null; this.onNodeDblClick = null;
     //   onNodeIconClick(id, info)      — щелчок по значку в шапке ноды (Д-12), ПОСЛЕ onNodeClick; info += { x, y, event }
     this.onNodeIconClick = null;
-    this._hoverBody = -1; this._hoverGen = -1; this._hoverP = null;
+    this.onNodePointerHover = null; // (ключ, info | null), включая уход конкретного указателя
+    this._hovers = new Map();
+    this._hoverCounts = new Map();
     // DIRECTOR: жесты над нодами; tick — первым шагом такта (Р3).
     this.director = Graph.Director ? new Graph.Director(this.universe, this.demiurge, this.camera) : null;
     if (this.director) this.director.onResizeEnd = (i, w, h) => this._queueResized(i, w, h);
@@ -319,7 +321,7 @@
 
     // 6½. Наведённое тело ушло из-под неподвижного курсора (уехало, сжалось, умерло) — сообщить уход (как у оверлея).
     if (this.input) this.input.refreshHover();
-    else if (this._hoverBody >= 0) this._hoverRecheck();
+
 
     // 7. Вывод в DOM.
     this.telemetry.counters.reactRenders = this.hostRenders | 0;
@@ -1215,7 +1217,8 @@
     if (this.overlay) this.overlay.clear();
     if (this.nodeFx) this.nodeFx.clear();
     this.demiurge.clear();
-    this._hoverBody = -1; this._hoverGen = -1; this.dom._hoverBody = -1; this._hlH = -1; this._outlineH = -1;
+    this._hovers.clear(); this._hoverCounts.clear();
+    this._hlH = -1; this._outlineH = -1;
     this._flushEvents();
     // Д-26: снос — одно событие на весь мир (по телам onNodeFreed не приходит)
     if (typeof this.onWorldCleared === 'function') { try { this.onWorldCleared(); } catch (e) { console.error('[Intergentum] onWorldCleared:', e); } }
@@ -1265,22 +1268,31 @@
     try { return f(i >= 0 ? this.nodeIdOf(i) : null, info); } catch (err) { console.error('[Intergentum] ' + fn + ':', err); }
     return undefined;
   };
-  Engine.prototype._setHover = function (i, p) {
-    const u = this.universe, g = i >= 0 ? u.gen[i] | 0 : -1;
-    if (p) { const q = this._hoverP || (this._hoverP = { sx: 0, sy: 0 }); q.sx = p.sx; q.sy = p.sy; }
-    if (i === this._hoverBody && g === this._hoverGen) return;
-    this._hoverBody = i; this._hoverGen = g;
-    this.dom._hoverBody = i;
-    // линии к эмиттеру в режиме «при наведении» зависят от наведения — перерисовать
+  // Обновление позиции внутри тела не меняет порядок. Старому подписчику
+  // при уходе последнего изменившего цель возвращается предыдущее наведение.
+  Engine.prototype._setHover = function (key, i, p) {
+    const gen = this.universe.gen[i], old = this._hovers.get(key);
+    if (!old && i < 0) return;
+    if (old && old.i === i && old.gen === gen) { old.p = p; return; }
+    const last = () => [...this._hovers.values()].at(-1);
+    const prev = last();
+    if (old) {
+      this._hovers.delete(key);
+      const n = this._hoverCounts.get(old.i) - 1;
+      if (n) this._hoverCounts.set(old.i, n);
+      else this._hoverCounts.delete(old.i);
+    }
+    if (i >= 0) {
+      this._hovers.set(key, { i, gen, p });
+      this._hoverCounts.set(i, (this._hoverCounts.get(i) || 0) + 1);
+    }
     if (this.dom._emHoverAny(this.universe)) this.wakeUpDude();
-    this._emitBody('onNodeHover', i, p);
-  };
-  // курсор стоит, мир поехал: наведённое тело всё ещё под курсором? Проверяется только оно (O(1)), новое не ищется —
-  // его найдёт следующий pointermove
-  Engine.prototype._hoverRecheck = function () {
-    const i = this._hoverBody, u = this.universe, p = this._hoverP;
-    if (!(u.flags[i] & 1) || (u.gen[i] | 0) !== this._hoverGen || !p || !Graph.ResizeHit ||
-        Graph.ResizeHit.hitTest(u, i, this.camera, p.sx, p.sy).zone === null) this._setHover(-1, null);
+    if (this.onNodePointerHover) {
+      try { this.onNodePointerHover(key, i >= 0 ? this._bodyInfo(i, p) : null); }
+      catch (err) { console.error('[Intergentum] onNodePointerHover:', err); }
+    }
+    const next = last();
+    if (prev?.i !== next?.i || prev?.gen !== next?.gen) this._emitBody('onNodeHover', next?.i ?? -1, next?.p);
   };
 
   // ЭФФЕКТЫ ТЕЛ (node-fx.js). ref — индекс тела или id «i.gen» (нода, узелок, комната). → хэндл | −1

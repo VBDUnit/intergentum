@@ -6,7 +6,7 @@
    о друге. Граф и дерево активностей синхронизируются только через неё.
 
    Состояния (по одному на приложение; значение — ссылка на объект или null):
-     hovered  — что под курсором            { kind, id }
+     hovered  — последнее живое наведение            { kind, id }
      selected — что выделено                 { kind, id }
      settingsOf — чьи настройки сейчас на виду в панели { kind: 'activity', id } (граф подсвечивает ноду и ставит
                 маркер, если она за краем)
@@ -37,7 +37,35 @@ function same(a, b) {
   return a.kind === b.kind && a.id === b.id;
 }
 
+// Порядок в Map — порядок смены цели. Уход из старого вида может
+// прийти после входа в новый, чужую запись такой уход не снимает.
+const hovers = new Map(), pendingHover = new Map(), hoverSubs = new Set();
+const legacy = Symbol('hovered');
+function hover(key, value, from) {
+  const prev = pendingHover.get(key) || hovers.get(key);
+  if (!value && (!prev?.value || prev.from !== from)) return;
+  if (prev?.from === from && same(prev.value, value)) return;
+  pendingHover.delete(key);
+  pendingHover.set(key, { key, value, from });
+  Clock.wake();
+}
+
+function flushHover() {
+  const changes = [...pendingHover.values()];
+  pendingHover.clear();
+  for (const change of changes) {
+    hovers.delete(change.key);
+    if (change.value) hovers.set(change.key, change);
+  }
+  const last = [...hovers.values()].at(-1);
+  pendingState.set('hovered', last || changes.at(-1));
+  for (const fn of hoverSubs) {
+    try { fn(changes); } catch (e) { console.error('[bus] подписчик наведений:', e); }
+  }
+}
+
 function flush() {
+  if (pendingHover.size) flushHover();
   if (pendingState.size) {
     const batch = Array.from(pendingState.entries());
     pendingState.clear();
@@ -62,14 +90,22 @@ function flush() {
   }
 }
 
-Clock.add({ name: 'bus', order: 0, tick: flush, nextDueMs: () => (pendingState.size || pendingEvents.length ? 0 : Infinity) });
+Clock.add({ name: 'bus', order: 0, tick: flush, nextDueMs: () => (pendingHover.size || pendingState.size || pendingEvents.length ? 0 : Infinity) });
 
 export const Bus = {
+  hover,
+  hovers: () => [...hovers.values()],
+  watchHovers(fn) {
+    hoverSubs.add(fn);
+    return () => hoverSubs.delete(fn);
+  },
+
   /* Текущее значение состояния. */
   get(name) { return state[name]; },
 
   /* Записать состояние (применится в ближайший такт). value — { kind, id } | null. */
   set(name, value, from) {
+    if (name === 'hovered') return hover(legacy, value || null, from || '?');
     if (!(name in state)) state[name] = null;    // новые имена состояний разрешены (расширяемо)
     pendingState.set(name, { value: value || null, from: from || '?' });
     Clock.wake();

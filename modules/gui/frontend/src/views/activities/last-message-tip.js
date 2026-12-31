@@ -7,8 +7,8 @@
    конец сообщения (в стриме интересен хвост), не больше CAP символов; переносы — примерно каждые WRAP символов по
    границе слова. Пустая лента — «(в ленте нет сообщений)».
 
-   Дёшево: работает только строка под мышью. Модель ленты берётся из общего реестра (feed-models.js) при наведении и
-   отдаётся при уходе — подписка не больше одной; если лента этой активности уже открыта в графе, модель общая.
+   Работают только строки под указателями. Модель ленты берётся из общего реестра (feed-models.js) при наведении и
+   отдаётся при уходе — одна подписка на строку; если лента этой активности уже открыта в графе, модель общая.
    Стрим: модель допечатывает хвост по такту, мы перерисовываем подсказку не чаще раза в кадр — текст идёт вживую.
 
    Своя подсказка, а не Tooltip либы: та узкая (max-width 260px) и встаёт над целью; здесь нужна широкая, сбоку от
@@ -59,6 +59,33 @@ function textOf(list) {
 }
 
 export function createLastMessageTip(feeds, rowElOf) {
+  const owners = new Map(), tips = new Map();
+  function hide() {
+    for (const tip of tips.values()) tip.destroy();
+    tips.clear();
+    owners.clear();
+  }
+  return {
+    hover(key, id) {
+      const prev = owners.get(key);
+      if (prev === id) return;
+      owners.delete(key);
+      if (prev && ![...owners.values()].includes(prev)) {
+        tips.get(prev).destroy();
+        tips.delete(prev);
+      }
+      if (!id) return;
+      owners.set(key, id);
+      if (tips.has(id)) return;
+      const tip = rowTip(feeds, rowElOf, tips);
+      tips.set(id, tip);
+      tip.hover(id);
+    },
+    hide, destroy: hide,
+  };
+}
+
+function rowTip(feeds, rowElOf, tips) {
   const el = document.createElement('div');
   el.className = 'last-msg-tip';
   el.setAttribute('role', 'tooltip');
@@ -76,7 +103,14 @@ export function createLastMessageTip(feeds, rowElOf) {
     const w = el.offsetWidth, h = el.offsetHeight;
     let x = pr.right + GAP;
     if (x + w > innerWidth - 4) x = Math.max(4, r.left - w - GAP);
-    const y = Math.max(4, Math.min(innerHeight - h - 4, r.top));
+    let y = Math.max(4, Math.min(innerHeight - h - 4, r.top));
+    for (const other of tips.values()) {
+      if (other.el === el) break;
+      if (other.el.hidden) continue;
+      const rect = other.el.getBoundingClientRect();
+      if (y + h <= rect.top || rect.bottom <= y || x + w <= rect.left || rect.right <= x) continue;
+      y = rect.bottom + GAP + h <= innerHeight ? rect.bottom + GAP : Math.max(4, rect.top - h - GAP);
+    }
     el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
   }
   function render() {
@@ -110,7 +144,7 @@ export function createLastMessageTip(feeds, rowElOf) {
       off = model.attach(sink);
       timer = setTimeout(() => { timer = 0; shown = true; render(); }, DELAY_MS);
     },
-    hide: clear,
+    el,
     destroy() { clear(); offLang(); el.remove(); },
   };
 }

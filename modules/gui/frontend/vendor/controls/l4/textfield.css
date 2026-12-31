@@ -8,7 +8,8 @@
   border-radius: var(--radius-sm);
   transition: border-color 120ms linear;
 }
-.ctrl-textfield:focus-within {
+.ctrl-textfield:focus-within,
+.ctrl-textfield:has([data-pointer-focus]) {
   border-color: var(--own-tone-strong);
 }
 .ctrl-textfield[data-invalid] {

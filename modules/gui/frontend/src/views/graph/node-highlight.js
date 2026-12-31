@@ -11,7 +11,7 @@
    - 'highlightGroup' — { ids: [id] }: подсвечены сразу несколько нод (наведение на «Написать всем» — получатели);
      у движка это отдельные эффекты 'highlight' на каждое тело (addNodeEffect), не
      одна-на-мир подсветка — с ней не спорят.
-   Наведение своё (мышь над нодой в графе) движок показывает сам — внешнее наведение при этом снимается.
+   Граф показывает свои наведения сам. Внешние наведения живут независимо.
 
    Тело ноды может появиться позже или смениться (рождение в такте графа, оживление) — sync() в такте графа сверяет;
    сменилось тело — маркер пересоздаётся на новое (цель маркера движок держит по телу). */
@@ -27,9 +27,10 @@ const actId = (v) => (v && v.kind === 'activity' ? v.id : null);
 
 export function createNodeHighlight(engine, binding, mirror, ownFrom) {
   const ov = engine.overlay;
-  let hoverId = null, settingsId = null, quietId = null;
+  let settingsId = null, quietId = null;
   let marker = -1, markerBody = -1, outline = -1;
-  let groupIds = [];
+  const external = new Map();
+  let groupIds = [], wantedIds = new Set();
   const group = new Map();          // тело → хэндл эффекта
   if (ov) ov.defineMarkerStyle(STYLE, {
     // стрелка движка (заглушка стенда): w — для тёмной темы, b — для светлой
@@ -49,10 +50,9 @@ export function createNodeHighlight(engine, binding, mirror, ownFrom) {
   }
   // всё состояние → движок; зовётся на любое изменение
   function apply() {
-    const hover = bodyOf(hoverId);
     const own = bodyOf(settingsId), slot = mirror.byId.get(settingsId);
     const room = slot !== undefined && mirror.A.kind[slot] === KIND.ROOM;
-    const hl = hover >= 0 ? hover : room && quietId !== settingsId ? own : -1;
+    const hl = room && quietId !== settingsId ? own : -1;
     engine.setHighlight(hl >= 0 ? hl : null);
     outline = engine.setOutlineHighlight(own >= 0 && !room ? own : null);
     if (ov) {
@@ -62,41 +62,51 @@ export function createNodeHighlight(engine, binding, mirror, ownFrom) {
         if (body >= 0) { marker = ov.addMarker({ target: body, asset: STYLE, clickable: true, tooltip: 'hover', text: label() }); markerBody = body; }
       }
     }
+    wantedIds = new Set([...groupIds, ...external.values()]);
+    if (hl >= 0) wantedIds.delete(settingsId);
     applyGroup();
     engine.wakeUpDude();
   }
   // подсветка группы: снять лишние, добавить недостающие (тела — по текущей привязке)
   function applyGroup() {
     const want = new Set();
-    for (const id of groupIds) { const b = bodyOf(id); if (b >= 0) want.add(b); }
+    for (const id of wantedIds) { const b = bodyOf(id); if (b >= 0) want.add(b); }
     for (const [b, h] of group) if (!want.has(b) || !engine.nodeFx.isLive(h)) { engine.removeNodeEffect(h); group.delete(b); }
     for (const b of want) if (!group.has(b)) { const h = engine.addNodeEffect(b, 'highlight'); if (h >= 0) group.set(b, h); }
   }
   // тела группы сменились (родилось, ушло, переродилось)? ноды без тела (свёрнута, нет в графе) — не в счёт
   const groupStale = () => {
     let n = 0;
-    for (const id of groupIds) { const b = bodyOf(id); if (b < 0) continue; if (!group.has(b)) return true; n++; }
+    for (const id of wantedIds) { const b = bodyOf(id); if (b < 0) continue; if (!group.has(b) || !engine.nodeFx.isLive(group.get(b))) return true; n++; }
     return n !== group.size;
   };
 
+  function updateHovers(changes) {
+    for (const { key, value, from } of changes) {
+      const id = from === ownFrom ? null : actId(value);
+      if (id) external.set(key, id);
+      else external.delete(key);
+    }
+    apply();
+  }
   const offs = [
-    Bus.watch('hovered', (v, prev, from) => { hoverId = from === ownFrom ? null : actId(v); apply(); }),
+    Bus.watchHovers(updateHovers),
     Bus.watch('settingsOf', (v) => { settingsId = actId(v); apply(); }),
     Bus.watch('settingsQuiet', (v) => { quietId = actId(v); apply(); }),
     Bus.watch('highlightGroup', (v) => { groupIds = v && Array.isArray(v.ids) ? v.ids : []; apply(); }),
     Lang.watch(() => { if (marker >= 0 && ov && ov.isLive(marker)) ov.setMarker(marker, { text: label() }); }),
   ];
   settingsId = actId(Bus.get('settingsOf'));
-  apply();
+  updateHovers(Bus.hovers());
 
   return {
     /* такт графа: тело родилось позже или сменилось */
     sync() {
       if (settingsId && (bodyOf(settingsId) !== markerBody || (outline >= 0 && !engine.nodeFx.isLive(outline)))) apply();
-      else if ((groupIds.length || group.size) && groupStale()) { applyGroup(); engine.wakeUpDude(); }
+      else if ((wantedIds.size || group.size) && groupStale()) { applyGroup(); engine.wakeUpDude(); }
     },
     // отладка из консоли: на какое тело маркер
     get markerBody() { return ov && marker >= 0 && ov.isLive(marker) ? markerBody : -1; },
-    destroy() { for (const off of offs) off(); dropMarker(); engine.setHighlight(null); engine.setOutlineHighlight(null); groupIds = []; applyGroup(); },
+    destroy() { for (const off of offs) off(); dropMarker(); engine.setHighlight(null); engine.setOutlineHighlight(null); wantedIds.clear(); applyGroup(); },
   };
 }

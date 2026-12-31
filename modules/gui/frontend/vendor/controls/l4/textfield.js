@@ -9,6 +9,7 @@
 //   onEnter  — на Enter
 
 import {Pool}    from '../l1/pool.js';
+import {bindControl} from '../l1/input.js';
 import {Capture} from '../l1/capture.js';
 
 function factory() {
@@ -23,7 +24,12 @@ function factory() {
     node, input, opts: null, _handlers: {},
 
     mount(host, opts) {
+      this.unmount();
       host.appendChild(node);
+      this._surface = bindControl(this, input, {
+        focusable: () => !input.disabled,
+        pointerdown: e => e.button === 0 && !input.disabled,
+      });
       const onFocus = () => Capture.hold(node);
       const onBlur = () => {
         Capture.release(node);
@@ -66,6 +72,8 @@ function factory() {
     },
 
     unmount() {
+      this._surface?.close();
+      this._surface = null;
       const h = this._handlers;
       if (h.onFocus) {
         input.removeEventListener('focus',   h.onFocus);

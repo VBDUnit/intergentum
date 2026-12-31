@@ -3,6 +3,31 @@
 /* Оболочка приложения. Цвета и размеры — токены библиотеки (vendor/controls/l2/tokens.css) и свои токены ниже.
    Никаких box-shadow, filter, blur — правило проекта. */
 
+.input-cursor {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 2147483647;
+  pointer-events: none;
+  user-select: none;
+  padding: 2px 4px;
+  border: 1px solid white;
+  border-radius: 0 7px 7px 7px;
+  background: hsl(var(--cursor-hue) 65% 28%);
+  color: white;
+  font: 600 11px/1.2 system-ui, sans-serif;
+}
+.input-cursor[data-held] { outline: 2px solid currentColor; outline-offset: 1px; }
+.input-cursor[data-contact] {
+  margin: -9px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: hsl(var(--cursor-hue) 80% 45%);
+}
+
 /* ФОН ПРИЛОЖЕНИЯ = ФОН ГРАФА. Источник — палитра темы движка: graph-view.js ставит --app-bg на корень из
    onThemeApplied (инлайн-стиль, он сильнее этих правил). Значения ниже — только до того, как граф поднялся (первый
    кадр), сверены с THEMES.bg движка. Фоновые токены библиотеки переопределяем на корне — так панели, вкладки и

@@ -144,7 +144,7 @@ Button.release(b);                        // вернуть: внутри unmoun
   может через кадр оказаться в другой.
 
 Исключения: `TreeView` — класс (`new TreeView(opts)`); `Reel`/`Virt` —
-классы-движки; `ContextMenu` и `Tooltip` — глобальные синглтоны.
+классы-движки. У `ContextMenu` и `Tooltip` общие точки входа на документ.
 
 ---
 
@@ -317,7 +317,19 @@ renderPanel(id, el), releasePanel?(id, el), onSelect(id)}`. `update` сверя�
 
 **Select** — `{items, value, onChange}`.
 
-**ContextMenu** — синглтон:
+**Фокус.** Хозяин документа передаёт порт через `setInputPort(document, port)` до монтажа.
+`bindControl(ctrl, node, handlers)` из L1 подключает контрол и возвращает регистрацию.
+При демонтаже вызовите у неё `close()`. Контрол получает методы `focus(key)`, `blur(key)`,
+`hasFocus(key)`, `hasFocusWithin(key)`, `hasAnyFocus()` и `focusedBy()`. Вызов без ключа
+обращается к фокусу DOM. `focusedBy()` возвращает ключи дополнительных указателей,
+`hasAnyFocus()` учитывает также браузер. Переход между дочерними полями сохраняет
+фокус внутри родителя. Уведомление `focusWithin(key, target, boundary)` передаёт новую цель
+либо null при уходе. Флаг boundary отмечает первый вход или последний уход дополнительных
+указателей. Подключены TreeView, Button и TextField. Сам по себе фокус не разрешает правку текста.
+
+**ContextMenu** — для дополнительного указателя передайте `pointerKey` в параметрах `open`.
+Тот же ключ принимают `update(items, key)`, `close(key)`, `isOpen(key)`. Без ключа работает
+штатное меню DOM. Пока открыто меню указателя, оно получает клавиши его клавиатуры.
 ```js
 ContextMenu.open({x, y, source, items: [
   {id, label, shortcut?, checked?: true|false|'mixed', disabled?},
@@ -326,7 +338,8 @@ ContextMenu.open({x, y, source, items: [
 ```
 
 **Tooltip** — `Tooltip.attach(el, text)`; `Tooltip.update(el, text)` переписывает
-и уже показанную подсказку.
+и уже показанную подсказку. `Tooltip.track(key, element)` принимает элемент под дополнительным
+указателем или null при уходе. У общей цели одна подсказка до ухода последнего указателя.
 
 **Splitter** — разделитель с перетаскиванием (основа чата: лента сверху, поле
 ввода снизу).
@@ -359,7 +372,7 @@ const tree = new TreeView({
   onSelect,            // ({kind, id} | null) — щелчок или снятие (строка исчезла)
   onToggle,            // (id) — щелчок по шеврону
   onActivate,          // (kind, id) — двойной щелчок, kind: 'row' | 'box'
-  onHover,             // (kind | null, id | null) — своя мышь, по смене цели
+  onHover,             // (kind | null, id | null, key) — по смене цели указателя
   onContextMenu,       // (kind, id, {x, y, event, keyboard}) — правый щелчок по строке/рамке
                        // или клавиша меню / Shift+F10 на выделенной; строка выделяется;
                        // меню браузера гасится, только если обработчик задан
@@ -368,7 +381,8 @@ const tree = new TreeView({
 tree.setItems(items, rooms, guides);   // новый снимок модели
 tree.setSelected('row', id);           // программно; onSelect придёт
 tree.reveal(id, {align: 'nearest' | 'center', kind: 'row' | 'box'});
-tree.setHovered('row' | 'box', id | null);   // наведение извне — только вид
+tree.setHovered('row' | 'box', id | null, key);   // наведение извне — только вид
+tree.current(key);     // текущая строка навигации, выбор дерева по-прежнему один
 tree.isVisible(id, kind);              // хотя бы частично в видимой части
 tree.destroy();
 ```

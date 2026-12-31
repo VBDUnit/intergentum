@@ -74,6 +74,27 @@ try {
     await new Promise(resolve => setTimeout(resolve, 50));
   }
   if (!value) throw Error('Browser stand did not finish');
+  if (page === 'gui-followup-browser.html' && value.ok) {
+    clearInterval(inputTimer);
+    const evaluate = async expression => {
+      const out = await command('Runtime.evaluate', {expression, returnByValue:true}, sessionId);
+      if (out.exceptionDetails) throw Error(out.exceptionDetails.exception?.description);
+      return out.result.value;
+    };
+    await evaluate('nativeTabStand()');
+    try {
+      const trace = [await evaluate('focusTrace()')];
+      for (const modifiers of [0, 0, 8]) {
+        for (const type of ['rawKeyDown', 'keyUp']) {
+          await command('Input.dispatchKeyEvent', {type, modifiers, key:'Tab', code:'Tab', windowsVirtualKeyCode:9}, sessionId);
+        }
+        trace.push(await evaluate('focusTrace()'));
+      }
+      const expected = [[true,false,false,true], [false,true,false,true], [false,false,true,true], [false,true,false,true]];
+      if (JSON.stringify(trace) !== JSON.stringify(expected)) throw Error('Native Tab order: ' + JSON.stringify(trace));
+      value.results.push('native Tab and Shift+Tab preserve independent logical focus');
+    } finally { await evaluate('finishTabStand()'); }
+  }
   console.log(JSON.stringify({ ...value, browser_errors: errors }));
   if (!value.ok || errors.length) process.exitCode = 1;
 } finally {

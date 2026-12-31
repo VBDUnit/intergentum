@@ -32,6 +32,7 @@ import {Virt}         from '../l1/virt.js';
 import {Ticker}       from '../l1/ticker.js';
 import {IdSpringBank} from '../l1/id_spring_bank.js';
 import {Brakes}       from '../l1/brakes.js';
+import {bindControl} from '../l1/input.js';
 import {TreeAnim}     from './tree_anim.js';
 import {Scrollbar}    from './scrollbar.js';
 
@@ -151,15 +152,12 @@ export class TreeView {
 
     // Выделение: одно на дерево. {kind:'row'|'box', id}
     this._selected = null;
-    // Внешнее наведение (setHovered): только вид. {kind, id} | null.
-    this._hoverExt = null;
+    this._hoverExt = new Map();
     this._hoverExtDirty = false;
-    // Своя мышь: над какой рамкой (для вида) и что последним отдали в onHover.
-    this._ownBoxHover = null;
-    this._ownHoverKey = '';
-    // Нажатие для распознавания щелчка по id (а не по узлу DOM).
-    this._press = null;
-    this._lastClick = null;
+    this._local = new Map();
+    this._current = new Map();
+    this._presses = new Map();
+    this._lastClicks = new Map();
     this._pendingAct = null;
 
     // Заморозка под мышью: якорь = экранная Y верха строки в момент захвата.
@@ -287,12 +285,12 @@ export class TreeView {
     // (финал морфа, уход строки из окна) — щелчок терялся.
     this.touch = attachTouchScroll(this.node, {
       accepts: e => !this._suspended && !e.target.closest('.ctrl-scrollbar'),
-      consume: () => { this._press = null; this._lastClick = null; this._clearHover(); },
+      consume: key => { this._cancelPress(key); this._clearHover(); },
       scroll: delta => { this._reconcileForInput(); return this.virt.scrollBy(delta); },
     });
     this._onPointerDown   = (e) => this._handleDown(e);
     this._onPointerUp     = (e) => this._handleUp(e);
-    this._onPointerCancel = () => { this._press = null; };
+    this._onPointerCancel = e => this._cancelPress(e.pointerId);
     this._onMouseUp       = (e) => this._handleMouseUp(e);
     this.node.addEventListener('pointerdown',   this._onPointerDown);
     this.node.addEventListener('pointerup',     this._onPointerUp);
@@ -305,8 +303,25 @@ export class TreeView {
     this._onPointerMove  = (e) => {
       if (e.pointerType !== 'touch') { this._trackOwnHover(e); this._trackHover(e); }
     };
-    this._onPointerLeave = () => { this._press = null; this._setOwnHover(null, null, null); this._clearHover(); };
+    this._onPointerLeave = e => {
+      this._cancelPress(e.pointerId);
+      this._setOwnHover(e.pointerId, null, null);
+      if (this._anchorKey === e.pointerId) { this._anchorKey = null; this._clearHover(); }
+    };
     this._onWheel        = (e) => this._handleWheel(e);
+    this._onKey = e => { if (this._key(e)) e.preventDefault(); };
+    this.node.addEventListener('keydown', this._onKey);
+    this._surface = bindControl(this, this.node, {
+      alive: () => !this._suspended,
+      pointerdown: this._onPointerDown, pointerup: this._onPointerUp,
+      pointermove: this._onPointerMove, pointercancel: this._onPointerCancel,
+      pointerleave: this._onPointerLeave, wheel: this._onWheel,
+      key: e => this._key(e),
+      focusWithin: (key, target) => {
+        if (!target) { this._current.delete(key); this._lastClicks.delete(key); this._dirtyHover(); }
+      },
+      reset: () => this._resetInput(),
+    });
     this._onTouchMove    = () => this._clearHover();
     this.node.addEventListener('pointermove',  this._onPointerMove);
     this.node.addEventListener('pointerleave', this._onPointerLeave);
@@ -338,6 +353,9 @@ export class TreeView {
   }
 
   destroy() {
+    this._surface?.close();
+    this._resetInput();
+    this.node.removeEventListener('keydown', this._onKey);
     this.touch.destroy();
     this.virt.destroy();
     for (const t of this.liveBoxes.values()) relBox(t);
@@ -435,7 +453,8 @@ export class TreeView {
     this.touch.cancel();
     this._clearHover();
     this._reconcileForInput();   // поездка reveal не переживает сон
-    this._press = null;
+    if (this._surface) this._surface.cancel('hide');
+    else this._resetInput();
     const s = this.captureView();
     this._suspended = true;
     this._pendingRestore = null;
@@ -487,16 +506,33 @@ export class TreeView {
   // снимают его вместе с узлом, новый узел получает его заново. Строка в
   // запасе окна за краем экрана не видна — «только видимая часть» выходит
   // сама. Своя мышь и внешнее наведение показываются одновременно.
-  setHovered(kind, id) {
-    const next = (kind && id != null) ? {kind, id} : null;
-    const cur = this._hoverExt;
-    if (cur === next || (cur && next && cur.kind === next.kind && cur.id === next.id)) return;
-    this._hoverExt = next;
-    this._hoverExtDirty = true;
-    this._geomDirty = true;
+  setHovered(kind, id, key = null) {
+    this._setHover(this._hoverExt, key, kind, id);
+  }
+  getHovered(key = null) { return this._hoverExt.get(key) || null; }
+
+  _dirtyHover() {
+    this._hoverExtDirty = this._geomDirty = true;
     Ticker.request();
   }
-  getHovered() { return this._hoverExt; }
+  _setHover(map, key, kind, id) {
+    const cur = map.get(key);
+    if (!kind || id == null) {
+      if (!map.delete(key)) return false;
+    } else {
+      if (cur?.kind === kind && cur.id === id) return false;
+      map.set(key, {kind, id});
+    }
+    this._dirtyHover();
+    return true;
+  }
+  _has(map, kind, id) {
+    for (const v of map.values()) if (v.kind === kind && v.id === id) return true;
+    return false;
+  }
+  _hovered(kind, id) {
+    return this._has(this._local, kind, id) || this._has(this._hoverExt, kind, id);
+  }
 
   // Строка/рамка хотя бы частично в видимой части (запас окна не в счёт).
   isVisible(id, kind = 'row') {
@@ -726,7 +762,15 @@ export class TreeView {
     // Выделение и внешнее наведение исчезнувшего снимаются СРАЗУ (В-1),
     // а не когда строка досохнет: в модели хозяина её уже нет.
     const gone = (s) => s && (s.kind === 'row' ? !newIds.has(s.id) : !this.rooms.some(r => r.id === s.id));
-    if (gone(this._hoverExt)) { this._hoverExt = null; this._hoverExtDirty = true; }
+    for (const [key, v] of this._hoverExt) if (gone(v)) this.setHovered(null, null, key);
+    for (const [key, v] of this._local) if (gone(v)) this._setOwnHover(key, null, null);
+    for (const [key, v] of this._current) if (gone(v)) { this._current.delete(key); this._dirtyHover(); }
+    for (const map of [this._presses, this._lastClicks]) {
+      for (const [key, v] of map) if (gone({kind: v.t === 'box' ? 'box' : 'row', id: v.id})) {
+        if (map === this._presses) this._surface?.cancelPointer(key, 'binding');
+        map.delete(key);
+      }
+    }
     if (gone(this._selected)) this.setSelected(null, null);
     this._geomDirty = true;
     Ticker.request();
@@ -1097,9 +1141,10 @@ export class TreeView {
   }
   _paintFlags(h) {
     const id = h.node.dataset.rowid;
-    const s = this._selected, x = this._hoverExt;
+    const s = this._selected;
     setFlag(h.node, 'selected', !!s && s.kind === 'row' && s.id === id);
-    setFlag(h.node, 'hoverExt', !!x && x.kind === 'row' && x.id === id);
+    setFlag(h.node, 'hoverExt', this._hovered('row', id));
+    setFlag(h.node, 'pointerCurrent', this._has(this._current, 'row', id));
   }
 
   _renderRow(i, spacer) {
@@ -1134,27 +1179,51 @@ export class TreeView {
     if (hit && hit.dataset.boxid) return {t: 'box', id: hit.dataset.boxid};
     const row = el.closest('.ctrl-tree-row');
     if (!row || !row.dataset.rowid) return null;
+    const it = this.items[this._idIdx.get(row.dataset.rowid)];
+    if (!it || it._dying) return null;
     if (el.classList && el.classList.contains('ctrl-tree-row__chev')) return {t: 'chev', id: row.dataset.rowid};
     return {t: 'row', id: row.dataset.rowid};
   }
+  _cancelPress(key) {
+    this._presses.delete(key);
+    this._lastClicks.delete(key);
+  }
+  _resetInput() {
+    for (const key of this._local.keys()) this._setOwnHover(key, null, null);
+    this._presses.clear();
+    this._lastClicks.clear();
+    this._current.clear();
+    this._anchorKey = this._nativeKey = null;
+    this._pendingAct = null;
+    this._clearHover();
+    this._dirtyHover();
+  }
   _handleDown(e) {
-    if (e.button !== 0 || e.isPrimary === false) { this._press = null; return; }
+    const menu = e.button === 2 && typeof e.pointerId === 'object' && this.opts.onContextMenu;
+    if ((!menu && e.button !== 0) || (e.pointerType === 'touch' && e.isPrimary === false)) return false;
     const tg = this._targetOf(e.target);
-    // Без setPointerCapture: захват адресовал бы отпускание узлу, который
-    // к тому моменту мог уйти в пул.
-    this._press = tg ? {t: tg.t, id: tg.id, pid: e.pointerId} : null;
+    if (!tg) return false;
+    this._presses.set(e.pointerId, { ...tg, button: e.button });
+    // Фокус дерева переживает рециклинг DOM строки, её id проверяется в setItems.
+    return { bindTarget: false };
   }
   _handleUp(e) {
-    const p = this._press;
-    this._press = null;
-    if (!p || e.pointerId !== p.pid || e.button !== 0) return;
+    const key = e.pointerId, p = this._presses.get(key);
+    this._presses.delete(key);
+    if (!p || e.button !== p.button || !this.node.contains(e.target)) return;
     const tg = this._targetOf(e.target);
     if (!tg || tg.t !== p.t || tg.id !== p.id) return;
+    if (p.button === 2) {
+      this._setHover(this._current, key, tg.t === 'box' ? 'box' : 'row', tg.id);
+      this._handleContextMenu(e);
+      return;
+    }
     if (tg.t === 'chev') {
-      this._lastClick = null;
+      this._lastClicks.delete(key);
       if (this.opts.onToggle) this.opts.onToggle(tg.id);
       return;
     }
+    if (typeof key === 'object') this._setHover(this._current, key, tg.t, tg.id);
     this.setSelected(tg.t, tg.id);
     if (e.pointerType === 'touch') this.opts.onTap?.(tg.t, tg.id);
     // Двойной. Мышь: счёт щелчков браузера (mouseup.detail) — он считает по
@@ -1162,17 +1231,17 @@ export class TreeView {
     // примет _handleMouseUp, который придёт сразу следом. Перо/тач или
     // явная опция dblclickMs — свой счёт по времени и расстоянию.
     const now = e.timeStamp || performance.now();
-    const L = this._lastClick;
+    const L = this._lastClicks.get(key);
     const same = !!L && L.t === tg.t && L.id === tg.id;
     const slop = this.opts.dblclickSlop != null ? +this.opts.dblclickSlop : 6;
     const near = same && Math.abs(e.clientX - L.x) <= slop && Math.abs(e.clientY - L.y) <= slop;
     const byTime = near && now - L.time <= (this.opts.dblclickMs != null ? +this.opts.dblclickMs : 500);
-    this._lastClick = {t: tg.t, id: tg.id, time: now, x: e.clientX, y: e.clientY, seq: same ? L.seq + 1 : 1};
-    if (e.pointerType === 'mouse' && this.opts.dblclickMs == null) {
-      this._pendingAct = {t: tg.t, id: tg.id, same: near, byTime};
+    this._lastClicks.set(key, {t: tg.t, id: tg.id, time: now, x: e.clientX, y: e.clientY, seq: same ? L.seq + 1 : 1});
+    if (typeof key === 'number' && e.pointerType === 'mouse' && this.opts.dblclickMs == null) {
+      this._pendingAct = {key, t: tg.t, id: tg.id, same: near, byTime};
       return;
     }
-    if (byTime) this._activate(tg.t, tg.id);
+    if (byTime) this._activate(tg.t, tg.id, key);
   }
   _handleMouseUp(e) {
     const a = this._pendingAct;
@@ -1180,7 +1249,7 @@ export class TreeView {
     if (!a) return;
     // detail = 0 — браузер счёт не дал (синтетика, редкие движки): по времени.
     const dbl = e.detail > 0 ? (e.detail === 2 && a.same) : a.byTime;
-    if (dbl) this._activate(a.t, a.id);
+    if (dbl) this._activate(a.t, a.id, a.key);
   }
   // ── Контекстное меню (Л-15) ──────────────────────────────────
   // Без обработчика — ничего не делаем, меню браузера остаётся.
@@ -1200,7 +1269,7 @@ export class TreeView {
       x = e.clientX; y = e.clientY;
       this.setSelected(kind, id);
     } else {
-      const s = this._selected;
+      const s = this.current(e.pointerId);
       // Щелчок мимо строк (пустое место) — не наш, меню браузера.
       if (!s || e.target !== this.node) return;
       keyboard = true;
@@ -1211,38 +1280,63 @@ export class TreeView {
       const r = (el || this.node).getBoundingClientRect();
       x = r.left + 12; y = el ? r.bottom : r.top + 12;
     }
-    e.preventDefault();
-    this._press = null;
-    this._lastClick = null;
+    e.preventDefault?.();
+    this._cancelPress(e.pointerId);
     fn(kind, id, {x, y, event: e, keyboard});
   }
 
-  _activate(kind, id) {
-    this._lastClick = null;   // третий щелчок новой активации не даёт
+  _activate(kind, id, key) {
+    this._lastClicks.delete(key);   // третий щелчок новой активации не даёт
     if (this.opts.onActivate) this.opts.onActivate(kind, id);
   }
 
-  // ── Своя мышь: onHover и вид наведения рамки ─────────────────
-  _trackOwnHover(e) {
-    const tg = this._targetOf(e.target);
-    if (!tg) { this._setOwnHover(null, null, null); return; }
-    const kind = tg.t === 'box' ? 'box' : 'row';
-    this._setOwnHover(kind, tg.id, kind === 'box' ? tg.id : null);
-  }
-  _setOwnHover(kind, id, boxId) {
-    if (this._ownBoxHover !== boxId) {
-      this._ownBoxHover = boxId;
-      this._geomDirty = true;
-      Ticker.request();
+  // Выбор общий, текущая строка независимой клавиатуры принадлежит указателю.
+  current(key) { return typeof key !== 'object' || key == null ? this._selected : this._current.get(key) || null; }
+  _key(e) {
+    if (e.type !== 'keydown' || e.ctrlKey || e.metaKey || e.altKey) return false;
+    const key = e.pointerId, cur = this.current(key);
+    const code = e.code || e.key;
+    if (key != null && cur && this.opts.onContextMenu && (code === 'ContextMenu' || (code === 'F10' && e.shiftKey))) {
+      this._handleContextMenu({...e, target: this.node});
+      return true;
     }
-    const key = kind ? kind + ':' + id : '';
-    if (key === this._ownHoverKey) return;
-    this._ownHoverKey = key;
-    if (this.opts.onHover) this.opts.onHover(kind || null, kind ? id : null);
+    if (e.shiftKey) return false;
+    if (code === 'Enter' || code === 'Space') {
+      if (!cur) return false;
+      this.setSelected(cur.kind, cur.id);
+      if (code === 'Enter' && !e.repeat) this._activate(cur.kind, cur.id, key);
+      return true;
+    }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(code)) return false;
+    const dir = code === 'ArrowUp' || code === 'End' ? -1 : 1;
+    const index = cur?.kind === 'row' ? this._idIdx.get(cur.id) : null;
+    const start = index == null || code === 'Home' || code === 'End'
+      ? dir > 0 ? 0 : this.items.length - 1 : index + dir;
+    for (let i = start; i >= 0 && i < this.items.length; i += dir) {
+      const row = this.items[i];
+      if (row._dying || row.kind === 'spacer') continue;
+      if (key == null) this.setSelected('row', row.id);
+      else this._setHover(this._current, key, 'row', row.id);
+      this.reveal(row.id, {align: 'nearest'});
+      break;
+    }
+    return true;
+  }
+
+  _trackOwnHover(e) {
+    const tg = this.node.contains(e.target) && this._targetOf(e.target);
+    const kind = tg ? (tg.t === 'box' ? 'box' : 'row') : null;
+    this._setOwnHover(e.pointerId, kind, tg ? tg.id : null);
+  }
+  _setOwnHover(key, kind, id) {
+    if (!this._setHover(this._local, key, kind, id)) return;
+    this.opts.onHover?.(kind, id, key);
   }
 
   // ── Заморозка под мышью ─────────────────────────────────────
   _trackHover(e) {
+    this._anchorKey = e.pointerId;
+    if (typeof e.pointerId === 'number') this._nativeKey = e.pointerId;
     const row = e.target.closest && e.target.closest('.ctrl-tree-row');
     if (!row || !row.dataset.rowid) { this._clearHover(); return; }
     const id = row.dataset.rowid;
@@ -1296,18 +1390,18 @@ export class TreeView {
   // сначала атомарная реконсиляция barY := clamp(visualY) и снятие hover,
   // затем обычная прокрутка от barY. Продолжается с ВИДИМОГО места.
   _handleWheel(e) {
-    e.preventDefault();
+    e.preventDefault?.();
     this._reconcileForInput();
     this.virt.scrollBy(e.deltaY);
     // После прокрутки под неподвижным указателем оказалась ДРУГАЯ строка.
     // pointermove не придёт (мышь не двигалась), так что якорь берём сами.
-    this._anchorAtPointer(e.clientY);
+    this._anchorAtPointer(e.clientY, e.pointerId ?? this._nativeKey);
   }
 
   // Поставить якорь на строку под данной экранной Y. Считает индекс
   // арифметикой по BIT, а не elementFromPoint: DOM в этот момент ещё
   // стоит в старых координатах (write-фаза ещё не прошла).
-  _anchorAtPointer(clientY) {
+  _anchorAtPointer(clientY, key) {
     if (this.items.length === 0) return;
     const rect = this.node.getBoundingClientRect();
     // rect.top — край border-box, а спейсер (система координат строк)
@@ -1323,7 +1417,8 @@ export class TreeView {
     this._hoverId = it.id;
     this._hoverIdx = idx;
     this._hoverLocalY = this.virt.offsetOf(idx) - this.virt.visualY;
-    this._setOwnHover('row', it.id, null);
+    this._anchorKey = key;
+    this._setOwnHover(key, 'row', it.id);
     Ticker.request();
   }
 
@@ -1419,7 +1514,6 @@ export class TreeView {
     this._boxWin = winKey;
     const [firstIdx, lastIdx] = span;
     const selBoxId = (this._selected && this._selected.kind === 'box') ? this._selected.id : null;
-    const extBoxId = (this._hoverExt && this._hoverExt.kind === 'box') ? this._hoverExt.id : null;
     const needed = new Set();
     for (const r of this.rooms) {
       if (r.spacerBot < firstIdx || r.spacerTop > lastIdx) continue;
@@ -1446,7 +1540,7 @@ export class TreeView {
       const color = r.color || 'var(--tree-room-default)';
       const depth = r.depth || 0;
       const sel = boxid === selBoxId;
-      const hov = boxid === extBoxId || boxid === this._ownBoxHover;
+      const hov = this._hovered('box', boxid);
       // Стили пишутся только при отличии от записанного: в покое и при
       // анимации чужих строк рамка не трогается.
       if (t.id !== boxid || t.color !== color || t.ll !== r.leftLevel || t.depth !== depth) {

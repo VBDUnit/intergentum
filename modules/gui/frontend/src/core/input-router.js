@@ -4,19 +4,23 @@
 // доходит до обработчика синхронно. Для остальных источников попадание определяет
 // браузер, продолжение нажатия принадлежит поверхности, принявшей его начало.
 
+import { pointerCursor } from './pointer-cursor.js';
+
 const pointerTypes = new Set(['mouse', 'pen', 'touch']);
 const keyEvents = new Set(['keydown', 'keyup', 'text', 'compositionstart', 'compositionupdate', 'compositionend']);
 const pointerEvents = new Set(['pointerenter', 'pointerleave', 'pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'wheel']);
 
-export function createInputRouter(win, wake) {
+export function createInputRouter(win, wake, trackHover) {
   const doc = win.document;
   const surfaces = new Map(), sources = new Set(), held = new Map();
   const nativeWheel = {}, bindings = new WeakMap();
-  let serial = 0, closed = false;
+  const keys = new Set(), focused = new Map();
+  const popups = new Map();
+  let serial = 0, cursorNumber = 0, closed = false;
 
   function live(surface) {
     return surface && surfaces.get(surface.node) === surface && surface.node.isConnected !== false &&
-      !surface.node.closest?.('[inert]') && surface.handlers.alive?.() !== false;
+      !surface.node.closest?.('[inert], [hidden]') && surface.handlers.alive?.() !== false;
   }
 
   function hit(target) {
@@ -35,6 +39,7 @@ export function createInputRouter(win, wake) {
     if (key != null && old?.key === key) return;
     if (key == null) bindings.delete(node);
     else bindings.set(node, { node, key });
+    if (old) releaseFocus(cur => cur.binding === old);
     if (old) for (const press of [...held.values()]) {
       if (press.binding === old) cancel(press, 'binding');
     }
@@ -48,13 +53,83 @@ export function createInputRouter(win, wake) {
     return null;
   }
 
+  // Один адрес на указатель. Путь сохраняется при входе, чтобы и после
+  // изъятия узла из DOM уведомить прежних родителей о потере фокуса.
+  function pathTo(node) {
+    const path = [];
+    for (; node; node = node.parentNode) {
+      const surface = surfaces.get(node);
+      if (surface) path.push(surface);
+    }
+    return path;
+  }
+
+  function available(surface) {
+    if (!live(surface) || surface.handlers.focusable?.() === false) return false;
+    const modal = doc.activeElement?.closest?.(':modal');
+    return !modal || modal.contains(surface.node);
+  }
+
+  // Всплывающая область перехватывает клавиатуру своего указателя.
+  // Адрес под ней сохраняется для возврата после Esc.
+  function popup(key, handlers) {
+    if (!keys.has(key) || !address(key)) return null;
+    popups.get(key)?.close();
+    popups.set(key, handlers);
+    return () => { if (popups.get(key) === handlers) popups.delete(key); };
+  }
+
+  function moveFocus(key, surface, target = surface?.node, binding = bindingAt(target)) {
+    if (!keys.has(key) || (surface && !available(surface))) return false;
+    const prev = focused.get(key);
+    if (prev?.surface === surface && prev?.binding === binding && prev?.target === target) return true;
+    popups.get(key)?.close();
+    const path = surface ? pathTo(surface.node) : [];
+    if (surface) {
+      const guards = [];
+      for (const s of path) {
+        const valid = s.handlers.guardFocus?.(target);
+        if (valid) guards.push(valid);
+      }
+      focused.set(key, { surface, target, binding, path, guards });
+    } else focused.delete(key);
+    if (prev?.surface !== surface || prev?.binding !== binding) prev?.surface.handlers.unbind?.(key);
+    for (const s of prev?.path || []) {
+      if (path.includes(s)) continue;
+      s.within.delete(key);
+      s.handlers.focusWithin?.(key, null, !s.within.size);
+    }
+    for (const s of path) {
+      const first = !s.within.size;
+      s.within.add(key);
+      // Переход между дочерними полями сохраняет родительский фокус.
+      s.handlers.focusWithin?.(key, target, first);
+    }
+    return true;
+  }
+
+  function address(key) {
+    const cur = focused.get(key);
+    if (!cur) return null;
+    if (available(cur.surface) && cur.target.isConnected !== false && cur.guards.every(valid => valid()) &&
+        (!cur.binding || bindings.get(cur.binding.node) === cur.binding)) return cur.surface;
+    moveFocus(key);
+    return null;
+  }
+
+  function releaseFocus(matches) {
+    for (const [key, cur] of [...focused]) if (matches(cur)) moveFocus(key);
+  }
+
   function cancel(press, reason) {
     if (held.get(press.id) !== press) return;
     held.delete(press.id);
     const pointer = press.pointer;
     if (pointer) {
+      pointer.cursor?.hide();
+      trackHover?.(pointer.key, null);
       pointer.wait = press.number;
-      pointer.address = pointer.binding = null;
+      if (focused.get(pointer.key)?.surface === press.surface) moveFocus(pointer.key);
     }
     try { press.surface.handlers.pointercancel?.(press.last, reason); }
     finally { if (pointer?.temporary) pointer.handle.close(); }
@@ -62,12 +137,14 @@ export function createInputRouter(win, wake) {
 
   function resetSurface(surface, reason) {
     for (const press of [...held.values()]) if (press.surface === surface) cancel(press, reason);
+    releaseFocus(cur => cur.path.includes(surface));
     for (const source of sources) source.detach(surface);
     surface.handlers.reset?.(reason);
   }
 
   function reset(reason) {
     for (const press of [...held.values()]) cancel(press, reason);
+    releaseFocus(() => true);
     for (const source of sources) source.detach();
     for (const surface of surfaces.values()) surface.handlers.reset?.(reason);
   }
@@ -126,9 +203,14 @@ export function createInputRouter(win, wake) {
     if (closed || surfaces.has(node) || node.ownerDocument && node.ownerDocument !== doc) {
       throw new Error('Invalid input surface');
     }
-    const surface = { node, handlers };
+    const surface = { node, handlers, within: new Set() };
     surfaces.set(node, surface);
     return {
+      focus: key => moveFocus(key, surface),
+      blur: key => address(key) === surface && moveFocus(key),
+      hasFocus: key => address(key) === surface,
+      hasFocusWithin: key => !!address(key) && surface.within.has(key),
+      focusedBy: () => [...surface.within].filter(key => address(key) === surface),
       native: e => route(surface, e, null),
       cancelPointer(id, reason) {
         const press = held.get(id);
@@ -158,8 +240,11 @@ export function createInputRouter(win, wake) {
 
     function detach(surface) {
       for (const p of pointers.values()) {
-        if (!surface || p.address === surface) p.address = p.binding = null;
-        if (!surface || p.hover === surface) p.hover = null;
+        if (!surface || p.hover === surface) {
+          p.cursor?.hide();
+          trackHover?.(p.key, null);
+          p.hover = null;
+        }
         if (!surface) p.last = null;
       }
     }
@@ -172,7 +257,11 @@ export function createInputRouter(win, wake) {
       const press = held.get(p.key);
       if (press) cancel(press, reason);
       if (live(p.hover)) p.hover.handlers.pointerleave?.(p.last);
-      p.address = p.hover = p.last = p.binding = null;
+      moveFocus(p.key);
+      keys.delete(p.key);
+      trackHover?.(p.key, null);
+      p.cursor?.hide();
+      p.hover = p.last = null;
     }
 
     function pointer(id, { device = 0, pointerType = 'mouse', hover = pointerType === 'mouse' } = {}) {
@@ -182,7 +271,8 @@ export function createInputRouter(win, wake) {
       devices.set(device, group);
       const key = Object.freeze({ source: generation, device, id, generation: ++serial });
       const temporary = pointerType === 'touch' || (pointerType === 'pen' && !hover);
-      const p = { key, group, temporary, address: null, hover: null, wait: null };
+      const p = { key, group, temporary, hover: null, wait: null };
+      if (doc.createElement) p.cursor = pointerCursor(doc, ++cursorNumber, temporary);
       function send(raw) {
         if (!pointers.has(p.handle) || !pointerEvents.has(raw.type)) return false;
         const e = stamp(raw);
@@ -210,22 +300,31 @@ export function createInputRouter(win, wake) {
           return false;
         }
         const surface = e.type === 'pointerleave' ? null : hit(target);
+        if (!press && e.type === 'pointerdown') {
+          const menu = popups.get(key);
+          if (menu && !menu.contains(target)) menu.close();
+        }
         Object.assign(e, { pointerId: key, pointerType, target });
         p.last = e;
+        if (!temporary && e.type !== 'wheel') {
+          trackHover?.(key, e.buttons || e.type === 'pointerleave' ? null : target);
+        }
         if (!press && p.hover !== surface && e.type !== 'wheel') {
           if (live(p.hover)) p.hover.handlers.pointerleave?.(e);
           p.hover = surface;
           if (surface) surface.handlers.pointerenter?.(e);
         }
-        if (e.type === 'pointerleave' || e.type === 'pointerenter') return true;
+        if (e.type === 'pointerleave' || e.type === 'pointerenter') {
+          p.cursor?.paint(e, !!press);
+          return true;
+        }
         const owner = e.type === 'wheel' ? surface : press?.surface || surface;
         const ok = !!owner && route(owner, e, p);
         if (ok) wake?.();
         if (p.wait && !e.buttons && e.type === 'pointerup') p.wait = null;
-        if (e.type === 'pointerdown') {
-          if (p.address && p.address !== owner) p.address.handlers.unbind?.(key);
-          p.address = ok && live(owner) ? owner : null;
-          p.binding = held.get(key)?.binding;
+        if (e.type === 'pointerdown' && !owner?.handlers.preserveFocus) {
+          const accepted = held.get(key);
+          if (!ok || !accepted || !moveFocus(key, owner, owner.handlers.focusTarget?.(e) || owner.node, accepted.binding)) moveFocus(key);
         }
         if (press && e.type === 'pointerup' && p.hover !== surface && !temporary) {
           p.hover?.handlers.pointerleave?.(e);
@@ -233,9 +332,14 @@ export function createInputRouter(win, wake) {
           surface?.handlers.pointerenter?.(e);
         }
         if (temporary && (e.type === 'pointerup' || (press && !held.has(key)))) remove(p, 'end');
+        if (p.cursor && pointers.has(p.handle) && !p.wait && e.type !== 'wheel') {
+          const role = owner?.handlers.cursor?.(key) || (!ok && e.buttons ? 'not-allowed' : null);
+          p.cursor.paint(e, held.has(key), role);
+        }
         return ok;
       }
       p.handle = { key, send, close: () => remove(p, 'device'), get press() { return held.get(key)?.number; } };
+      keys.add(key);
       group.set(id, p);
       pointers.set(p.handle, p);
       return p.handle;
@@ -251,24 +355,26 @@ export function createInputRouter(win, wake) {
         bind(handle) {
           if (keyboards.get(id) !== kb || (handle != null && !pointers.has(handle))) return false;
           const next = pointers.get(handle) || null;
-          if (kb.pointer && kb.pointer !== next) kb.pointer.address?.handlers.unbind?.(kb.pointer.key);
+          if (kb.pointer && kb.pointer !== next) address(kb.pointer.key)?.handlers.unbind?.(kb.pointer.key);
           kb.pointer = next;
           return true;
         },
         send(raw) {
           if (keyboards.get(id) !== kb || !keyEvents.has(raw.type)) return false;
           const e = stamp(raw), p = kb.pointer;
-          if (!e || !p || doc.hidden || !live(p.address)) return false;
-          if (p.binding && bindings.get(p.binding.node) !== p.binding) return false;
+          if (!e || !p || doc.hidden) return false;
+          const destination = address(p.key);
+          if (!destination) return false;
           e.pointerId = p.key;
           e.keyboard = key;
-          const ok = p.address.handlers.key?.(e) === true;
+          const receiver = popups.get(p.key) || destination.handlers;
+          const ok = receiver.key?.(e) === true;
           if (ok) wake?.();
           return ok;
         },
         close() {
           if (keyboards.get(id) !== kb) return;
-          kb.pointer?.address?.handlers.unbind?.(kb.pointer.key);
+          address(kb.pointer?.key)?.handlers.unbind?.(kb.pointer.key);
           kb.pointer = null;
           keyboards.delete(id);
         },
@@ -291,7 +397,7 @@ export function createInputRouter(win, wake) {
   win.addEventListener('blur', blur);
   doc.addEventListener('visibilitychange', visibility);
   return {
-    port: { register, bindTarget }, connect, reset,
+    port: { register, bindTarget, popup }, connect, reset,
     get captures() { return held.size; },
     dispose() {
       if (closed) return;

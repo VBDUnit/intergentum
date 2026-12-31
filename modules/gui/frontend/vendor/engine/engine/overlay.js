@@ -70,7 +70,7 @@
     if (el._th !== th) { el.style.background = th === 'light' ? 'var(--eng-bg, #f1ece2)' : '#2b2b2b'; el.style.color = th === 'light' ? '#000' : '#fff';
       el.style.boxShadow = 'none'; el.style.border = th === 'light' ? '1px solid rgba(0,0,0,.18)' : '1px solid rgba(255,255,255,.08)'; el._th = th; }
   };
-  CursorTip.prototype.place = function (px, py, gap) {
+  CursorTip.prototype.place = function (px, py, gap, siblings) {
     const el = this.el;
     if (!el || px == null || el.style.display === 'none' || el._t == null) return;
     const cam = this.e.camera, g = gap, w = el._w || 0, h = el._h || 0;
@@ -79,6 +79,14 @@
     let x = this._side > 0 ? px + g : px - g - w, y = py + g;
     if (y + h > cam.vh - 4) y = py - g - h;
     x = Math.max(4, Math.min(cam.vw - w - 4, x)); y = Math.max(4, y);
+    // Уже размещённые подсказки старших указателей остаются на месте.
+    if (siblings) for (const q of siblings.values()) {
+      if (q.tip === this) break;
+      const r = q.tip?.rect;
+      if (!r || !q.tip.visible() || x + w <= r.x || r.x + r.w <= x || y + h <= r.y || r.y + r.h <= y) continue;
+      y = r.y + r.h + 4 + h <= cam.vh ? r.y + r.h + 4 : Math.max(4, r.y - h - 4);
+    }
+    this.rect = { x, y, w, h };
     const tr = 'translate(' + Math.round(x) + 'px,' + Math.round(y) + 'px)';
     if (el._tr !== tr) { el.style.transform = tr; el._tr = tr; }
   };
@@ -103,6 +111,7 @@
     this._linkBodyFlags = U.F_ALIVE | (this.cfg.overlayLiveActivityLinks ? U.F_ACT_LIVE : 0);
     this.assets = [];
     this.assetByName = new Map();
+    this._hovers = new Map();
     this.cap = 0;
     this.hw = 0;                  // верхняя отметка слотов
     this.free = [];
@@ -466,7 +475,7 @@
     this.live[at] = last; this.liveAt[last] = at;
     this.free.push(s);
     this.stats.экземпляров = this.liveN;
-    if (this._hoverH === h) { this._hoverH = -1; this._linkTipSync(-1); }
+    for (const [key, q] of this._hovers) if (q.h === h) this.hover(null, null, key);
   };
   Overlay.prototype.clear = function () {
     for (let k = this.liveN - 1; k >= 0; k--) this._free(this.live[k]);
@@ -627,7 +636,9 @@
     // НАВЕДЕНИЕ БЕЗ ДВИЖЕНИЯ КУРСОРА (жалоба автора 09.10.2026): экземпляр под курсором скрылся/уехал (перелёт камеры,
     // гашение, смерть цели), а pointermove не было — «уход курсора» сам не случится. Пока что-то наведено, кадр
     // переспрашивает попадание в последней точке курсора и сообщает смену.
-    if (this._hoverH >= 0 && this._hoverP) this.hover(this.hitTest(this._hoverP.sx, this._hoverP.sy, true), this._hoverP);
+    if (this._hovers.size) {
+      for (const [key, p] of [...this._hovers]) this.hover(this.hitTest(p.sx, p.sy, true), p, key);
+    }
     ctx.writes += this._animTypes(now);
     this.stats.видно = vis; this.stats.записей = ctx.writes;
   };
@@ -973,13 +984,32 @@
     return best;
   };
   // наведение: уведомить GUI о смене экземпляра под курсором
-  Overlay.prototype.hover = function (hit, p) {
+  Overlay.prototype.hover = function (hit, p, key = null) {
     const h = hit ? hit.h : -1;
-    if (p) { const q = this._hoverP || (this._hoverP = { sx: 0, sy: 0 }); q.sx = p.sx; q.sy = p.sy; }
-    this._linkTipSync(h, p);
-    if (h === (this._hoverH === undefined ? -1 : this._hoverH)) return;
-    this._hoverH = h;
-    if (this.e.onOverlayHover) { try { this.e.onOverlayHover(h, { data: h >= 0 ? this.data.get(h) : undefined, sx: p ? p.sx : 0, sy: p ? p.sy : 0 }); } catch (e) { console.error('[Intergentum] onOverlayHover:', e); } }
+    const old = this._hovers.get(key);
+    if (!old && h < 0) return;
+    if (old && old.h === h) {
+      old.sx = p.sx; old.sy = p.sy;
+      this._linkTipSync(old);
+      return;
+    }
+    const last = () => [...this._hovers.values()].at(-1);
+    const prev = last();
+    if (old) { this._hovers.delete(key); old.tip?.el?.remove(); }
+    if (h >= 0) {
+      const q = { h, sx: p.sx, sy: p.sy };
+      this._hovers.set(key, q);
+      this._linkTipSync(q);
+    }
+    const next = last();
+    if (this.e.onOverlayHover && prev?.h !== next?.h) {
+      try { this.e.onOverlayHover(next?.h ?? -1, { data: next && this.data.get(next.h), sx: next?.sx ?? 0, sy: next?.sy ?? 0 }); }
+      catch (e) { console.error('[Intergentum] onOverlayHover:', e); }
+    }
+  };
+  Overlay.prototype.isHovered = function (h) {
+    for (const q of this._hovers.values()) if (q.h === h) return true;
+    return false;
   };
   // ── ПОДСКАЗКА ЛИНИИ (Д-23, 12.10.2026): addLink / set({ tooltip: 'текст' | null }) — линия ловит наведение и без
   // clickable (F.HOVER, как маркер с tooltip 'hover'); у курсора — общий тултип (вид режима рисования). Курсор не
@@ -989,16 +1019,14 @@
     const M = this._ltip || (this._ltip = new Map());
     if (t == null || t === '') { M.delete(s); this.flags[s] &= ~F.HOVER; }
     else { M.set(s, String(t)); this.flags[s] |= F.HOVER; }
-    if (this._hoverH >= 0 && this._slot(this._hoverH) === s) this._linkTipSync(this._hoverH, this._hoverP);
+    for (const q of this._hovers.values()) if (this._slot(q.h) === s) this._linkTipSync(q);
   };
-  Overlay.prototype._linkTipSync = function (h, p) {
-    const s = h >= 0 ? this._slot(h) : -1, txt = s >= 0 && this._ltip ? this._ltip.get(s) : undefined;
-    const draw = this.e.draw && this.e.draw.on;
-    const tip = this._ctip || (txt != null ? (this._ctip = new CursorTip(this.e)) : null);
-    if (!tip) return;
-    if (txt == null || draw) { if (this._ctipOn) { tip.hide(); this._ctipOn = false; } return; }
-    tip.show(txt, num(+this.cfg.drawTipMaxPx, 280)); this._ctipOn = true;
-    if (p) tip.place(p.sx, p.sy, num(+this.cfg.drawTipGapPx, 14));
+  Overlay.prototype._linkTipSync = function (q) {
+    const txt = this._ltip?.get(this._slot(q.h));
+    if (txt == null || this.e.draw?.on) { q.tip?.hide(); return; }
+    const tip = q.tip || (q.tip = new CursorTip(this.e));
+    tip.show(txt, num(+this.cfg.drawTipMaxPx, 280));
+    tip.place(q.sx, q.sy, num(+this.cfg.drawTipGapPx, 14), this._hovers);
   };
   Overlay.prototype.click = function (hit, p) {
     const s = this._slot(hit.h);

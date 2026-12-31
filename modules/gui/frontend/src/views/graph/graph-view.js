@@ -53,6 +53,7 @@ import { installGraphZoom } from './key-zoom.js';
 import { createModuleLines } from './commentary/module-lines.js';
 
 const FROM = 'graph';
+const pointerKey = e => typeof e?.pointerId === 'object' ? e.pointerId : null;
 const ASSETS = 'vendor/engine/assets/';
 
 export function createGraphView(params, ctx) {
@@ -154,7 +155,7 @@ export function createGraphView(params, ctx) {
         if (ctx.activityMenu) {
           engine.onNodeIconClick = (id, info) => {
             const a = info && info.activityId, ev = info && info.event;
-            if (a && ev) setTimeout(() => ctx.activityMenu(a, ev.clientX, ev.clientY), 0);   // после щелчка движка
+            if (a && ev) setTimeout(() => ctx.activityMenu(a, ev.clientX, ev.clientY, pointerKey(ev)), 0);   // после щелчка движка
           };
         }
       }
@@ -174,7 +175,7 @@ export function createGraphView(params, ctx) {
       const act = (info) => (info && info.activityId) || null;
 
       // тела движка → шина (id активности; узелок — тоже активность, только мёртвая)
-      engine.onNodeHover = (id, info) => { const a = act(info); Bus.set('hovered', a ? { kind: 'activity', id: a } : null, FROM); };
+      engine.onNodePointerHover = (key, info) => { const a = act(info); Bus.hover(key, a ? { kind: 'activity', id: a } : null, FROM); };
       engine.onNodeClick = (id, info) => {
         const a = act(info);
         if (!a) return;
@@ -182,14 +183,14 @@ export function createGraphView(params, ctx) {
         // щелчок по узелку — меню активности (там «Открыть в панели» — история; владелец, 13.10.2026)
         if (info.bead && ctx.activityMenu) {
           const r = host.getBoundingClientRect(), x = r.left + (info.sx || 0), y = r.top + (info.sy || 0);
-          setTimeout(() => ctx.activityMenu(a, x, y), 0);   // после щелчка движка (иначе меню закроет тот же щелчок)
+          setTimeout(() => ctx.activityMenu(a, x, y, info.pointerKey), 0);   // после щелчка движка (иначе меню закроет тот же щелчок)
         }
       };
       // правый щелчок по ноде или узелку — то же меню активности, что в дереве (Д-25). Над содержимым ноды движок
       // спрашивает его первым: поле ввода со своим меню событие забирает.
       engine.onNodeContextMenu = (id, info) => {
         const a = act(info);
-        if (a && ctx.activityMenu) ctx.activityMenu(a, info.clientX, info.clientY);
+        if (a && ctx.activityMenu) ctx.activityMenu(a, info.clientX, info.clientY, pointerKey(info.event));
       };
       // Меню комнаты (письмо budget_control 02.11): у комнаты нет карточки — меню её активности открывает правый щелчок
       // по пустому месту внутри рамки (ручка движка onBackgroundContextMenu даёт активность комнаты под курсором) и
@@ -198,11 +199,11 @@ export function createGraphView(params, ctx) {
       if (ctx.activityMenu) {
         engine.onBackgroundContextMenu = (info) => {
           const a = info && info.roomActivityId;
-          if (a) ctx.activityMenu(a, info.clientX, info.clientY);
+          if (a) ctx.activityMenu(a, info.clientX, info.clientY, pointerKey(info.event));
         };
         engine.onRoomCaptionClick = (id, info) => {
           const a = act(info), ev = info && info.event;
-          if (a && ev) setTimeout(() => ctx.activityMenu(a, ev.clientX, ev.clientY), 0);   // после щелчка движка
+          if (a && ev) setTimeout(() => ctx.activityMenu(a, ev.clientX, ev.clientY, pointerKey(ev)), 0);   // после щелчка движка
         };
       }
       engine.onNodeDblClick =(id, info) => { const a = act(info); if (a) Bus.emit('open', { kind: 'activity', id: a }, FROM); return true; };

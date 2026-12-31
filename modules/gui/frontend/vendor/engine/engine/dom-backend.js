@@ -38,7 +38,7 @@
     // Шрифт/скругление/бордер — всё масштабируется единым CSS transform (canvas-based zoom, как Figma/ComfyUI).
     this.roomChunks = new Map();  // roomIdx | -1 → div
     this._chunkWillChange = false;// текущее will-change на чанках
-    this._focusBody = -1;         // нода с фокусом ввода в содержимом (ставит слой ввода)
+    this._placedFocus = new Set();
   }
 
   DomBackend.prototype.attach = function (host) {
@@ -874,13 +874,18 @@
       const rr = u.roomIdx[i]; if (rr < 0) return;
       hidden.set(rr, (hidden.get(rr) | 0) + 1);
     };
-    // НОДА С ФОКУСОМ ВВОДА В СОДЕРЖИМОМ (решение автора, контракт §7ж): её карточка ВСЕГДА в DOM — отсев по видимости,
-    // размеру, бюджету и ступень 3 её не снимают (скрытый элемент браузер лишает фокуса молча). Ставится первой.
-    if (this._focusBody >= 0 && (!(u.flags[this._focusBody] & 1) || u.get_fact_morph(this._focusBody) < CFG.beadViewUntil)) {
-      this._focusBody = -1; if (this.engine && this.engine.director) this.engine.director.focusBody = -1;   // нода умерла — фокусной нет
-    }
-    const fb = this._focusBody;
-    if (fb >= 0 && fb < u.count && (u.flags[fb] & 1) && u.cls[fb] !== CLS.ROOM && u.get_fact_morph(fb) >= CFG.beadViewUntil) {
+    // Слоты с фокусом остаются смонтированными даже за экраном (§7ж).
+    // Несколько фокусов занимают одно место в бюджете на карточку.
+    const placed = this._placedFocus;
+    placed.clear();
+    const bodies = this.engine?.director?.focusBodies;
+    if (bodies) for (const [key, { i: fb, gen }] of bodies) {
+      if (!(u.flags[fb] & 1) || u.gen[fb] !== gen || u.cls[fb] === CLS.ROOM || u.get_fact_morph(fb) < CFG.beadViewUntil) {
+        bodies.delete(key);
+        continue;
+      }
+      if (placed.has(fb)) continue;
+      placed.add(fb);
       Graph.math.getWorldPos(u, fb, this._wp);
       const ws = Graph.math.getWorldScale(u, fb), w = u.get_fact_size_w(fb) * ws, h = u.get_fact_size_h(fb) * ws;
       if (this.beads.has(fb)) this._releaseBead(fb, frame);
@@ -890,7 +895,7 @@
     for (let i = 0; i < u.count; i++) {
       if (u.cls[i] === CLS.ROOM) continue;
       if (!(u.flags[i] & 1)) { this._releaseView(i, frame); continue; }   // мёртвое — в пул
-      if (i === fb && this.cards.has(i) && this.cards.get(i)._frame === frame) continue;   // уже поставлена как фокусная
+      if (placed.size && placed.has(i)) continue;
       const ri = u.roomIdx[i];
       if (ri >= 0 && !rv[ri]) { this._releaseView(i, frame); continue; }  // комната вне фрустума
       // 2D₁ · posX/posY в Local тела; мировая позиция — через rd-матрицу (едет с рисуемой рамкой).
@@ -2341,7 +2346,7 @@
     const hide = (ex2) => { if (ex2 && ex2.parentNode) ex2.parentNode.removeChild(ex2); };
     const fr = this._frameNo;
     const TH = CFG.edgeThick, EAX = this._eAx, EAY = this._eAy;
-    const emAny = u.emitterModes.size || this.cfg.emitterLinkDefault !== 'shown', hb = this._hoverBody == null ? -1 : this._hoverBody;
+    const emAny = u.emitterModes.size || this.cfg.emitterLinkDefault !== 'shown', hovers = this.engine?._hoverCounts;
     // Д-43: пометки «наконечник на ребре» (ставит оверлей); null — режим выкл, в цикле одна проверка байта
     const EHB = this.cfg.lineageHeads && this._ehN > 0 ? this._ehBits : null, ehTone = this.theme === 'light' ? 'b' : 'w';
     // Д-43: рёбра на пути связи (пометка оверлея) — своя непрозрачность lineageLinkOpacity; null/не число — как у остальных
@@ -2358,7 +2363,7 @@
       // культнутый/за-краем конец всё равно имеет мировую позицию → линия идёт к нему, а не пропадает.
       if (a < 0 || b < 0 || !(u.flags[a] & 1) || !(u.flags[b] & 1) || hideThin) { hide(ex); continue; }
       // ЛИНИЯ К ЭМИТТЕРУ — режим входящего в ноду ребра (engine.setEmitterLink): скрыта / только при наведении на ноду или эмиттер
-      if (emAny) { const md = u.emitterMode(b); if (md === 1 || (md === 2 && hb !== b && hb !== a)) { hide(ex); continue; } }
+      if (emAny) { const md = u.emitterMode(b); if (md === 1 || (md === 2 && !hovers?.has(b) && !hovers?.has(a))) { hide(ex); continue; } }
       // К-3б · концы ребра — СЕРЕДИНЫ СТОРОН: начало = правая грань источника, конец = левая
       // грань приёмника (поток порождения слева направо, DESIGN §5a). Ширина — в мире:
       // sizeW × worldScale тела. Позиции из мира, не из карточек (кулл не рвёт линию).
@@ -2565,7 +2570,8 @@
   };
   DomBackend.prototype.reset = function () {
     this._unmountAll();
-    this._focusBody = -1;
+    this._placedFocus.clear();
+    this.engine?.director?.focusBodies.clear();
     this.cardsLayer.textContent = '';
     this.edgesLayer.textContent = '';
     if (this.edgesLinkLayer) this.edgesLinkLayer.textContent = '';

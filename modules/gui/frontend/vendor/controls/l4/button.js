@@ -37,7 +37,7 @@ function factory() {
       const enabled = () => this.opts && !this.opts.disabled && !this.opts.busy && !!this.opts.onClick;
       this._unbind = bindAction(node, e => {
         if (enabled()) this.opts.onClick(e);
-      }, enabled);
+      }, enabled, this);
     },
 
     update(opts) {

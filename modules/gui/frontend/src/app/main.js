@@ -15,6 +15,7 @@ import { createModuleViewers, setModuleViewers } from '../viewers/module-viewers
 import { defineViewerKind } from '../viewers/viewer-kind.js';
 import { Clock } from '../core/clock.js';
 import { createInputRouter } from '../core/input-router.js';
+import { Tooltip } from '../../vendor/controls/l4/tooltip.js';
 import { setInputPort } from '../../vendor/controls/l1/input.js';
 import { Bus } from '../core/bus.js';
 import { Theme } from '../core/theme.js';
@@ -95,7 +96,7 @@ mirror.start(mirror.backendSource || MOCK_SOURCE);
 document.title = APP.title;
 const root = document.getElementById('app');
 Clock.bindInput(root);
-const input = createInputRouter(window, () => Clock.wake());
+const input = createInputRouter(window, () => Clock.wake(), Tooltip.track);
 setInputPort(document, input.port);
 mirror.watch(ch => { if (ch.world || ch.resets) input.reset(ch.world ? 'world' : 'history'); });
 defineLanguages();                   // языки интерфейса — до всего, что рисует надписи (тексты фич регистрируются импортом)

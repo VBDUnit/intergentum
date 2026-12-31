@@ -120,14 +120,14 @@ export function createActivityTreeView(params, ctx) {
         // двойной щелчок — перелёт к ноде, у живой и у узелка одинаково (владелец, 17.10.2026: «должно быть одинаково»,
         // как двойной щелчок по ноде и по вкладке); история во вкладке — меню «Открыть в панели»
         onActivate: (kind, id) => Bus.emit('open', { kind: 'activity', id: idOf(kind, id) }, FROM),
-        onHover: (kind, id) => {
-          Bus.set('hovered', id ? { kind: 'activity', id: idOf(kind, id) } : null, FROM);
+        onHover: (kind, id, key) => {
+          Bus.hover(key, id ? { kind: 'activity', id: idOf(kind, id) } : null, FROM);
           // подсказка — только у строк активностей (не рамок, не служебных строк дерева)
-          if (tip) tip.hover(kind === 'row' && mirror.byId.has(id) ? id : null);
+          if (tip) tip.hover(key, kind === 'row' && mirror.byId.has(id) ? id : null);
         },
         // Меню активности по правому щелчку или клавише меню / Shift+F10 на выделенной (событие дерева
         // onContextMenu). Дерево само выделяет строку — меню про неё.
-        onContextMenu: ctx && ctx.activityMenu ? (kind, id, at) => ctx.activityMenu(idOf(kind, id), at.x, at.y) : undefined,
+        onContextMenu: ctx && ctx.activityMenu ? (kind, id, at) => ctx.activityMenu(idOf(kind, id), at.x, at.y, typeof at.event.pointerId === 'object' ? at.event.pointerId : null) : undefined,
       });
 
       // Строки зависят только от состава и связей (рождения, смерти, уход, атрибуты); лента сообщений дереву не
@@ -149,12 +149,14 @@ export function createActivityTreeView(params, ctx) {
         if (expandTo(v.id) || dirty) { revealId = v.id; dirty = true; Clock.wake(); }
         else reveal(v.id);
       }));
-      offs.push(Bus.watch('hovered', (v, prev, from) => {
-        if (from === FROM || !tree) return;
-        if (!v || v.kind !== 'activity') { tree.setHovered('row', null); return; }
-        const [kind, rid] = ref(v.id);
-        tree.setHovered(kind, rid);
-      }));
+      const hovers = changes => {
+        for (const { key, value, from } of changes) {
+          const [kind, id] = from !== FROM && value?.kind === 'activity' ? ref(value.id) : [null, null];
+          tree.setHovered(kind, id, key);
+        }
+      };
+      offs.push(Bus.watchHovers(hovers));
+      hovers(Bus.hovers());
 
       offClock = Clock.add({
         name: 'tree', order: 20,

@@ -2,6 +2,13 @@
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 import { Lang } from '/static/src/core/lang/index.js';
 import { Bus } from '/static/src/core/bus.js';
+import { createInputRouter } from '/static/src/core/input-router.js';
+import { setInputPort } from '/static/vendor/controls/l1/input.js';
+import { TreeView } from '/static/vendor/controls/l4/tree.js';
+import { TextField } from '/static/vendor/controls/l4/textfield.js';
+import { Button } from '/static/vendor/controls/l4/button.js';
+import { ContextMenu } from '/static/vendor/controls/l4/contextmenu.js';
+import { Tooltip } from '/static/vendor/controls/l4/tooltip.js';
 import { Registry } from '/static/src/core/registry.js';
 import { Theme } from '/static/src/core/theme.js';
 import { defineLanguages } from '/static/src/lang/index.js';
@@ -300,7 +307,8 @@ async function graphCases() {
   }
   const host = document.body.appendChild(document.createElement('div'));
   host.style.cssText = 'position:fixed;inset:0';
-  const engine = Intergentum.graph.createEngine({ autoRun: false, startScenario: false, hostLifecycle: true,
+  const router = createInputRouter(window);
+  const engine = Intergentum.graph.createEngine({ autoRun: false, startScenario: false, hostLifecycle: true, inputPort:router.port,
     config: { debugHud: false, accessValidator: true, linkLayoutEnabled: true, cameraStartOnGui: false, assetsBase: enginePath + 'assets/' } });
   engine.attach(host);
   const u = engine.universe, d = engine.demiurge;
@@ -397,11 +405,30 @@ async function graphCases() {
         check(Math.abs(bounds.left - frameRect.left - node.x + 4) < 1 && Math.abs(bounds.width - node.w - 8) < 1
           && getComputedStyle(ring).borderLeftWidth === '2px', `outline maintains a two-pixel gap at zoom ${zoom}`);
       }
-      check(engine.nodeFx.isLive(engine._hlH) && engine.nodeFx.isLive(engine._outlineH), 'hover fill and settings outline coexist during color editing');
+      const fills = () => engine.nodeFx.slot[b].list.filter(fx => fx.type.name === 'highlight' && !fx.stop);
+      check(fills().length === 1 && engine.nodeFx.isLive(engine._outlineH), 'hover fill and settings outline coexist during color editing');
+      const h = fills()[0].h;
+      Bus.hover(42, { kind: 'activity', id: 'b' }, 'tree');
+      Bus.set('hovered', null, 'test');
+      await until(() => Bus.hovers().some(v => v.key === 42), 'second pointer takes over');
+      check(fills().length === 1 && fills()[0].h === h, 'two pointers share the same live effect');
+      Bus.hover(42, null, 'tree');
+      await until(() => !Bus.hovers().some(v => v.key === 42), 'last pointer leaves');
     } finally { highlight.destroy(); }
     await until(() => { engine.frame(performance.now()); return !host.querySelector('[data-node-outline]'); }, 'outline disappears after closing settings');
+    engine.flyToPoint((pa[0]+pb[0])/2, (pa[1]+pb[1])/2, 0, 0.35); step(2);
+    const src = router.connect(), p = src.pointer(1), q = src.pointer(2), r = src.pointer(3);
+    const first = engine.dom.cards.get(a), second = engine.dom.cards.get(b);
+    const left = router.port.register(first._slot, {}), right = router.port.register(second._slot, {});
+    left.focus(p.key); right.focus(q.key); left.focus(r.key);
+    engine.flyToPoint(pa[0] + 100000, pa[1] + 100000, 0, 1); step(2);
+    check(engine.dom.cards.get(a) === first && engine.dom.cards.get(b) === second &&
+      engine.dom._placedFocus.size === 2, 'two offscreen cards protected by three independent foci');
+    p.close(); q.close(); step(2);
+    check(engine.dom.cards.get(a) === first && !engine.dom.cards.has(b), 'only the card without focus is recycled');
+    left.close(); right.close(); src.close();
     check(engine.debug.check().length === 0 && !u._halted && !u.stats.nanTrap, 'engine coordinate scopes and invariants');
-  } finally { engine.detach(); host.remove(); }
+  } finally { engine.detach(); router.dispose(); host.remove(); }
 }
 
 function firstAgentCameraCases() {
@@ -569,14 +596,15 @@ async function linkLifecycleCases() {
     await until(() => { step(); return ov._lgPulses?.some(p => p.rec?.el.parentNode); }, 'active pulse is painted');
     const pulseSprite = ov._lgPulses.find(p => p.rec?.el.parentNode).rec.el;
     ov.hover({ h: solid }, { sx: (dom._eHX1[edge] + dom._eHX2[edge]) / 2, sy: (dom._eHY1[edge] + dom._eHY2[edge]) / 2 });
-    check(ov._ctip.visible(), 'a living communication line can show a tooltip');
+    const tip = ov._hovers.get(null).tip;
+    check(tip.visible() && tip.el.isConnected, 'a living communication line can show a tooltip');
     kill('child', child);
     check((u.flags[child] & Intergentum.graph.Universe.F_ALIVE) && dom.edgeEls[edge]?.parentNode === dom.edgesLayer,
       'a dead child retains its ordinary genealogical edge');
     const stillShown = { heads: hasHead(0) || hasHead(1), arc: visible(dashed), pulse: !!pulseSprite.parentNode,
       liveHandle: ov.isLive(solid) };
     check(!Object.values(stillShown).some(Boolean), 'a dead child loses both kinds of communication edges in the same frame ' + JSON.stringify(stillShown));
-    check(!ov._ctip.visible(), 'a removed communication line loses its tooltip');
+    check(!tip.el.isConnected && !ov.isHovered(solid), 'a removed communication line loses its tooltip');
     kill('tool', tool);
     check(!ov.isLive(waiting), 'a completed wait tool loses its link in the same frame');
 
@@ -796,10 +824,121 @@ async function versionCardCases() {
   check(updateVersion === null, 'the version subscription is removed with the card');
 }
 
+async function focusCases() {
+  const router = createInputRouter(window, null, Tooltip.track);
+  setInputPort(document, router.port);
+  const host = document.body.appendChild(document.createElement('div'));
+  host.style.cssText = 'position:fixed;left:8px;top:8px;width:340px;height:340px;z-index:10000';
+  const box = host.appendChild(document.createElement('div'));
+  box.style.height = '260px';
+  const items = ['a','b','c','d'].map(id => ({ id, kind: 'file', level: 0, data: {label: id} }));
+  const actions = [], batches = [], legacy = [];
+  const menuActions = [];
+  const tree = new TreeView({ host: box, items, onActivate: (_, id) => actions.push(id),
+    onContextMenu: (_, id, at) => ContextMenu.open({ pointerKey:at.event.pointerId, x:at.x, y:at.y,
+      items:[{id:'branch', label:'Branch ' + id, items:[{id:'run', label:'Run ' + id}]}],
+      onSelect: cmd => menuActions.push([id, cmd]) }),
+    onHover: (_, id, key) => Bus.hover(key, id ? {kind:'activity', id} : null, 'focus-tree') });
+  tree.node.style.boxSizing = 'border-box';
+  const field = TextField.lease(), button = Button.lease();
+  field.mount(host, {}); button.mount(host, {label:'Action', onClick: () => actions.push('button')});
+  const src = router.connect(), p = src.pointer(1), q = src.pointer(2);
+  const kp = src.keyboard(1), kq = src.keyboard(2);
+  kp.bind(p); kq.bind(q);
+  const row = id => box.querySelector('[data-rowid="' + id + '"]');
+  const send = (device, type, el) => {
+    const r = el.getBoundingClientRect();
+    return device.send({type, clientX:r.left + r.width / 2, clientY:r.top + r.height / 2,
+      buttons:type === 'pointerdown' ? 1 : 0, button:0});
+  };
+  const off = Bus.watchHovers(batch => batches.push(batch));
+  const unwatch = Bus.watch('hovered', v => legacy.push(v?.id ?? null));
+  try {
+    await until(() => row('d')?.getBoundingClientRect().height > 10, 'tree rows mounted');
+    field.focus();
+    Tooltip.attach(field.node, 'First'); Tooltip.attach(button.node, 'Second');
+    send(p,'pointermove',field.input); send(q,'pointermove',button.node);
+    await until(() => Tooltip.isVisible(p.key) && Tooltip.isVisible(q.key), 'independent tooltip timers');
+    check(document.querySelectorAll('.ctrl-tooltip').length === 2, 'two tooltip targets');
+    send(q,'pointermove',field.input);
+    check(document.querySelectorAll('.ctrl-tooltip').length === 1 && Tooltip.isVisible(q.key), 'one tooltip per shared target');
+    Tooltip.detach(field.node); Tooltip.detach(button.node);
+    send(p, 'pointermove', row('c')); send(p, 'pointermove', row('a')); send(q, 'pointermove', row('b'));
+    await until(() => batches.length && row('b').hasAttribute('data-hover-ext'), 'two tree hovers');
+    check(batches[0].length === 2 && legacy.join() === 'b' && row('a').hasAttribute('data-hover-ext'),
+      'one hover change per pointer and one legacy event in a frame');
+    send(p,'pointerdown',row('a')); send(q,'pointerdown',row('b'));
+    const cursors = () => [...document.querySelectorAll('.input-cursor')];
+    check(cursors().length === 2 && cursors().every(c => c.hasAttribute('data-held') && getComputedStyle(c).pointerEvents === 'none')
+      && cursors()[0].textContent !== cursors()[1].textContent, 'independent cursors identify captures without catching input');
+    send(q,'pointerup',row('b')); send(p,'pointerup',row('a'));
+    check(tree.focusedBy().length === 2 && field.hasFocus() && tree.getSelected().id === 'a',
+      'two tree foci preserve native keyboard focus, both clicks accepted');
+    kp.send({type:'keydown',code:'End'}); kq.send({type:'keydown',code:'ArrowDown'});
+    check(tree.current(p.key).id === 'd' && tree.current(q.key).id === 'c' && tree.getSelected().id === 'a',
+      'independent keyboard navigation does not change application selection');
+    kp.send({type:'keydown',code:'ContextMenu'});
+    kq.send({type:'keydown',code:'F10',shiftKey:true});
+    check(ContextMenu.isOpen(p.key) && ContextMenu.isOpen(q.key) && field.hasFocus(),
+      'two context menus, native focus unchanged');
+    kp.send({type:'keydown',code:'ArrowRight'});
+    kq.send({type:'keydown',code:'Escape'});
+    check(ContextMenu.isOpen(p.key) && !ContextMenu.isOpen(q.key), 'Escape closes only the addressed menu');
+    kp.send({type:'keydown',code:'Enter'});
+    check(!ContextMenu.isOpen(p.key) && JSON.stringify(menuActions) === '[["d","run"]]' &&
+      tree.hasFocus(p.key) && tree.hasFocus(q.key), 'submenu command returns to its own tree row');
+    send(p,'pointerdown',field.input); send(p,'pointerup',field.input);
+    check(!tree.hasFocus(p.key) && tree.hasFocus(q.key) && tree.hasAnyFocus() && field.hasFocus(p.key),
+      'one pointer leaves the tree for a field');
+    await until(() => Bus.hovers().length === 1, 'one hover survives');
+    check(Bus.hovers()[0].key === q.key && row('b').hasAttribute('data-hover-ext'), 'other pointer keeps its row');
+    tree.setItems([items[2],items[1],items[3]]);
+    kq.send({type:'keydown', code:'Enter'});
+    check(actions.join() === 'c', 'row identity survives reorder');
+    kq.send({type:'keydown',code:'ContextMenu'});
+    q.close();
+    check(!ContextMenu.isOpen(q.key) && cursors().length === 1, 'disconnect removes only its own cursor and menu');
+    await until(() => !Bus.hovers().length, 'last hover released');
+    check(!tree.hasAnyFocus() && field.hasFocus(p.key) && legacy.at(-1) === null, 'disconnect only removes its own focus');
+    send(p,'pointerdown',button.node); send(p,'pointerup',button.node);
+    check(button.hasFocus(p.key) && field.hasFocus() && actions.join() === 'c,button', 'single activation with independent focus');
+    const dialog = host.appendChild(document.createElement('dialog'));
+    dialog.showModal();
+    check(!kp.send({type:'keydown',code:'Enter'}) && !button.hasFocus(p.key), 'modal blocks background keyboard delivery');
+    dialog.close();
+    const touch = src.pointer(3, {pointerType:'touch'});
+    send(touch,'pointerdown',field.input); send(touch,'pointerup',field.input);
+    check(!field.hasFocus(touch.key) && cursors().length === 1, 'touch leaves no cursor or logical focus');
+    tree.focus(p.key); tree.onHide();
+    check(!tree.hasAnyFocus() && router.captures === 0, 'hiding a tree releases its focus and presses');
+  } finally {
+    Tooltip.detach(field.node); Tooltip.detach(button.node);
+    off(); unwatch(); src.close(); tree.destroy(); TextField.release(field); Button.release(button);
+    setInputPort(document, null); router.dispose(); host.remove();
+  }
+}
+
+// Tab обрабатывает сам браузер. Стенд посылает настоящую клавишу через CDP.
+globalThis.nativeTabStand = () => {
+  const router = createInputRouter(window);
+  setInputPort(document, router.port);
+  const host = document.body.appendChild(document.createElement('div'));
+  const src = router.connect(), p = src.pointer(1);
+  const tree = new TreeView({host, items:[]}), field = TextField.lease(), button = Button.lease();
+  field.mount(host, {}); button.mount(host, {label:'Action', onClick() {}});
+  tree.focus(); button.focus(p.key);
+  globalThis.focusTrace = () => [tree.hasFocus(), field.hasFocus(), button.hasFocus(), button.hasFocus(p.key)];
+  globalThis.finishTabStand = () => {
+    src.close(); tree.destroy(); TextField.release(field); Button.release(button);
+    setInputPort(document, null); router.dispose(); host.remove();
+  };
+};
+
 defineLanguages(); Lang.choose('en');
 globalThis.contentTestDone = (async () => {
   await composerCases(); await clockCases(); headerTitleCases(); windowCameraCases(); await graphCases(); firstAgentCameraCases(); await linkLifecycleCases(); await graphControlsCases();
   await versionCardCases();
+  await focusCases();
 })()
   .then(() => ({ ok: true, results, measurements }), error => ({ ok: false, error: error.stack, results, measurements }))
   .then(value => { document.querySelector('#results').textContent = JSON.stringify(value); return value; });

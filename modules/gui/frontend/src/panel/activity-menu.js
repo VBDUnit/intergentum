@@ -26,16 +26,16 @@ import { menuRows } from '../activity-menu/menu-catalog.js';
 import { activityMenuTexts as M } from './texts.js';
 
 export function createActivityMenu(panel, mirror, { openSettings = null, menuCatalog = null } = {}) {
-  let cur = null;   // открытое меню: { id, answers: Map(module → ответ), modules }
-
-  mirror.watch((ch) => {
-    if (!cur) return;
-    for (const g of ch.gone) if (g.id === cur.id) { ContextMenu.close(); return; }
+  const opened = new Map(); // ключ указателя (null — DOM) → состояние пунктов этой активности
+  mirror.watch(ch => {
+    if (!opened.size) return;
+    for (const [key, m] of opened) if (ch.gone.some(g => g.id === m.id)) ContextMenu.close(key);
   });
   if (menuCatalog) menuCatalog.watch(({ activity, module, answer }) => {
-    if (!cur || cur.id !== activity) return;
-    cur.answers.set(module, answer);
-    if (ContextMenu.isOpen()) ContextMenu.update(items(cur));
+    for (const [key, m] of opened) if (m.id === activity) {
+      m.answers.set(module, answer);
+      ContextMenu.update(items(m), key);
+    }
   });
 
   const errorNote = (e) => t(e === 'no_function' ? M.noFunction : e === 'timeout' ? M.timeout : M.failed);
@@ -91,14 +91,14 @@ export function createActivityMenu(panel, mirror, { openSettings = null, menuCat
     }
   }
 
-  return function openActivityMenu(id, x, y) {
+  return function openActivityMenu(id, x, y, pointerKey = null) {
     const a = mirror.byId.get(id);
     if (a === undefined) return;
-    const m = { id, answers: new Map(), modules: [], copy: selectedTextAt(x, y) };
-    cur = m;
+    const m = { id, answers: new Map(), modules: [], copy: pointerKey == null ? selectedTextAt(x, y) : '' };
+    opened.set(pointerKey, m);
     ContextMenu.open({
-      x, y, source: document.documentElement, items: items(m),
-      onDismiss() { if (cur === m) cur = null; },
+      x, y, pointerKey, source: document.documentElement, items: items(m),
+      onDismiss() { if (opened.get(pointerKey) === m) opened.delete(pointerKey); },
       onSelect: (cmd) => onSelect(m, cmd),
     });
     // отказ целиком (вне зоны, активности нет) — пункты модулей так и остаются выключенными
