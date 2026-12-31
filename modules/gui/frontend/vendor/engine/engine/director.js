@@ -109,7 +109,7 @@
     if (!pk) return 'none';
     const i = pk.body;
     if (u.get_target_morph(i) < 0.5) {                   // бусина: только клик
-      this.session = { kind: 'click', i: i, participants: null };
+      this.session = { kind: 'click', i: i, gen: u.gen[i], participants: null };
       return 'click';
     }
     const b4 = [0, 0, 0, 0]; this._factWorldBox(i, b4);
@@ -119,7 +119,7 @@
       i: i, zone: pk.hit.zone, symmetric: !!(p.buttons & 2),
       cx0: b4[0], cy0: b4[1], w0: b4[2], h0: b4[3],
       L: b4[0] - b4[2] / 2, T: b4[1] - b4[3] / 2, R: b4[0] + b4[2] / 2, B: b4[1] + b4[3] / 2,
-      offX: 0, offY: 0, lastTs: -Infinity, participants: new Set([i]), lastP: p
+      offX: 0, offY: 0, lastTs: -Infinity, gen: u.gen[i], participants: new Map([[i, u.gen[i]]]), lastP: p
     };
     this.session = S;
     this._last4[0] = NaN;
@@ -259,7 +259,7 @@
     const k = P.n++;
     P.idx[k] = j; P.slot.set(j, k); P.role[k] = role; P.stuck[k] = 0;
     this._physSync(S, k);
-    S.participants.add(j);
+    S.participants.set(j, this.u.gen[j]);
     this.u.set_relax_request(j, 0);                       // Р19
     // ПРИБИТЬ ГВОЗДЯМИ СРАЗУ (найдено автором на Wacom, воспроизведено в лаборатории). Слот ребёнка — относительно
     // родителя; ресайз двигает центр родителя → мировые цели всех потомков едут за ним. Пин держит тело только в
@@ -331,7 +331,11 @@
     P.stuck.fill(0, 0, P.n);
     const snapX = P._snapX && P._snapX.length >= P.n ? P._snapX : (P._snapX = new Float64Array(P.cx.length));
     const snapY = P._snapY && P._snapY.length >= P.n ? P._snapY : (P._snapY = new Float64Array(P.cx.length));
-    for (let k = 0; k < P.n; k++) { snapX[k] = P.cx[k]; snapY[k] = P.cy[k]; }
+    for (let k = 0; k < P.n; k++) {
+      const j = P.idx[k];
+      if (!(this.u.flags[j] & 1) || S.participants.get(j) !== this.u.gen[j]) P.role[k] = 2;
+      snapX[k] = P.cx[k]; snapY[k] = P.cy[k];
+    }
     const opts = P._gestureOpts || (P._gestureOpts = {});
     opts.budget = BP.begin(P, CFG);
     opts.drivenPairSplit = CFG.boxDrivenPairSplit !== false;
@@ -417,7 +421,8 @@
     this.session = null;
     this._last4[0] = NaN;
     if (S.kind === 'click') return true;
-    S.participants.forEach((j) => u.instant_reset_node_place(j));
+    S.participants.forEach((gen, j) => { if (u.gen[j] === gen) u.instant_reset_node_place(j); });
+    if (u.gen[S.i] !== S.gen) return true;
     // КЛИК В СОДЕРЖИМОЕ (06.10.2026, решение автора — опция): cfg.relayoutOnContentClick = false → сессия «содержимое»
     // только снимает заморозку, перекладку и перестановку корневых не просит. По умолчанию true — как было.
     if ((S.endedKind || S.kind) === 'content' && this.cfg.relayoutOnContentClick === false) return true;
@@ -459,7 +464,7 @@
     const CFG = this.cfg;
     const S = this.session;
     if (S) {
-      if (!(this.u.flags[S.i] & 1)) { this._finish(); return; }
+      if (!(this.u.flags[S.i] & 1) || this.u.gen[S.i] !== S.gen) { this._finish(); return; }
       if (S.kind === 'ending' && S.endFrames++ >= 1) this._finish();   // кадр N: такт перевёл финал в цель/факт; кадр N+1: снимаем
       this._rememberCamera();
       return;                                                          // П11: пользователь взаимодействует — мир стоит

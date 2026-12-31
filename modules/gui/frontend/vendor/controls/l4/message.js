@@ -23,6 +23,7 @@
 // комплексов — шаг 4; сигнатура слота уже та, что будет у ChunkHost.
 
 import {Pool}   from '../l1/pool.js';
+import {bindInputTarget} from '../l1/input.js';
 import {ChunkHost, ChunkRegistry} from './chunk_host.js';
 import {Composer} from './composer.js';
 import {Spinner}  from './spinner.js';
@@ -175,6 +176,7 @@ function factory() {
       const m = o.msg || {};
       this.opts = o;
       node.dataset.msgid = m.id != null ? m.id : '';
+      bindInputTarget(node, m.id);
       node.dataset.nature = m.nature || 'agent';
       // LOD сообщения — на самом узле, чтобы CSS природы мог от него зависеть
       // (агентский пузырь на LOD 1 скругляется сильнее). Явный атрибут, а не
@@ -388,6 +390,7 @@ function factory() {
 
     unmount() {
       liveRows.delete(this);
+      bindInputTarget(node, null);
       this._releaseSlots();
       actions?.reset();
       this.hasActions = false;
@@ -503,6 +506,7 @@ function editorFactory() {
       o = opts || {};
       const m = o.msg || {};
       node.dataset.msgid = m.id != null ? m.id : '';
+      bindInputTarget(node, m.id);
       node.dataset.nature = m.nature || 'agent';
       node.dataset.group = 'top';
       if (o.own) node.dataset.own = ''; else delete node.dataset.own;
@@ -518,6 +522,7 @@ function editorFactory() {
 
     unmount() {
       liveEditors.delete(this);
+      bindInputTarget(node, null);
       node.removeEventListener('keydown', onKey);
       ok.removeEventListener('click', onOk);
       no.removeEventListener('click', onNo);
@@ -593,6 +598,7 @@ function svcFactory() {
     update(opts) {
       const o = this.opts = opts || {};
       node.dataset.msgid = o.id || '';
+      bindInputTarget(node, o.id);
       // Счётчик обновляется текстом, строка НЕ пересобирается.
       paint(o);
       if (o.expanded) node.dataset.expanded = ''; else delete node.dataset.expanded;
@@ -608,6 +614,7 @@ function svcFactory() {
     },
     unmount() {
       liveSvc.delete(this);
+      bindInputTarget(node, null);
       plate.removeEventListener('click', fire);
       plate.removeEventListener('keydown', onKey);
       if (node.parentNode) node.parentNode.removeChild(node);

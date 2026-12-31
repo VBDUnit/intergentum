@@ -90,6 +90,7 @@ export function createGraphView(params, ctx) {
       overlay.className = 'graph-controls';
       frame.append(host, overlay);
       engine = Graph.createEngine({
+        inputPort: ctx.inputPort,
         autoRun: false,
         startScenario: false,
         // жизнью тел управляет модель (патч 3): движок не растворяет бусины, не каскадит смерти комнат, пин-бессмертия нет
@@ -328,7 +329,7 @@ export function createGraphView(params, ctx) {
     },
 
     onShow() { visible = true; zoom?.show(); if (engine) engine.wakeUpDude(); Clock.wake(); },
-    onHide() { visible = false; zoom?.hide(); vbd?.hide(); },
+    onHide() { visible = false; engine?.cancelInput('hide'); zoom?.hide(); vbd?.hide(); },
 
     unmount() {
       if (offClock) offClock();

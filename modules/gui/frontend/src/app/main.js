@@ -14,6 +14,8 @@ import { createToolViews } from '../views/graph/tool-views.js';
 import { createModuleViewers, setModuleViewers } from '../viewers/module-viewers.js';
 import { defineViewerKind } from '../viewers/viewer-kind.js';
 import { Clock } from '../core/clock.js';
+import { createInputRouter } from '../core/input-router.js';
+import { setInputPort } from '../../vendor/controls/l1/input.js';
 import { Bus } from '../core/bus.js';
 import { Theme } from '../core/theme.js';
 import { Registry } from '../core/registry.js';
@@ -93,6 +95,9 @@ mirror.start(mirror.backendSource || MOCK_SOURCE);
 document.title = APP.title;
 const root = document.getElementById('app');
 Clock.bindInput(root);
+const input = createInputRouter(window, () => Clock.wake());
+setInputPort(document, input.port);
+mirror.watch(ch => { if (ch.world || ch.resets) input.reset(ch.world ? 'world' : 'history'); });
 defineLanguages();                   // языки интерфейса — до всего, что рисует надписи (тексты фич регистрируются импортом)
 followLanguageInControls();          // тексты либы контролов — на языке интерфейса
 contributeGraphCommands('main');      // кнопки «общий план» и «упорядочить всё» — до сборки раскладки
@@ -105,6 +110,7 @@ sayByeOnClose(mirror);
 contributeLinkBanner('main', mirror);
 // окно показывает мир модуля вместо живого: плашка с надписью и кнопкой модуля, действия над миром — отказ
 const worldView = createWorldView(mirror, commands);
+worldView.watch(() => input.reset('view'));
 const links = createLinksState(mirror, commands);    // связи: кто кому может писать, ожидания, импульсы
 contributeWorldViewBanner('main', worldView, links);
 startRoleTitles(mirror, commands);
@@ -152,7 +158,7 @@ contributeLangMenu('main', langKernel);
 contributeSoundControl('main');
 const openTab = mirror.backendSource ? (camera) => openBrowserTab(mirror.backendSource, camera) : null;
 const shell = createShell(root, defaultLayout(), { mirror, feeds, commands, panel, activityMenu, filesMenu, links, reach, files, colors, palettes,
-  windowClock, openTab, initialCamera }, { left: 'left', bottom: 'console', bottomTabs: 'console-tabs', mainBar: 'main' });
+  windowClock, openTab, initialCamera, inputPort: input.port }, { left: 'left', bottom: 'console', bottomTabs: 'console-tabs', mainBar: 'main' });
 
 // Для отладки из консоли браузера.
 window.__app = { Clock, Bus, Registry, Theme, Lang, shell, layout: shell.layout, mirror, commands, langKernel, feeds, panel, activityMenu, links, reach, ended, files, colors, palettes, customTabs, worldView, worldPause };

@@ -9,7 +9,7 @@
 
    Аналогии для читателя из WPF (автор): addEventListener(..., {capture:true}) = Preview-событие
    (туннель: холст видит down раньше содержимого ноды); setPointerCapture = Mouse.Capture;
-   pointercancel = браузер отнял жест (системный скролл и т.п.) — считаем как up.
+   pointercancel = браузер отнял жест (системный скролл и т.п.) — отмена без щелчка.
 
    КЛАССИФИКАЦИЯ DOWN (Р17, Р20):
      клик по HUD                        → не наш
@@ -47,6 +47,7 @@
     // последних hover-позиций (экранные px + timeStamp); скорость — средняя за окно CFG.gestureApproachWindowMs (не секунда: человек
     // быстро подводит и потом прицеливается — считаем только прицеливание). Тач истории hover не имеет — критерий не применяется.
     this._trail = []; this._trailMax = 16;
+    this._wheelUntil = new WeakMap();   // один канал DOM и по каналу на различимый указатель
     this.stats = { down: 0, up: 0, cancel: 0, blur: 0, потерянныхUp: 0, пан: 0, камерныхЖестов: 0 };
     engine.universe.stats.input = this.stats;   // прибор — у мира, не у страницы
     this._subs = [];                  // все подписки экземпляра: dispose() снимает их разом
@@ -82,7 +83,31 @@
   Input.prototype.dispose = function () {
     for (const [t, type, fn, opts] of this._subs) t.removeEventListener(type, fn, opts);
     this._subs.length = 0;
-    this.pointers.clear(); this.camIds = []; this.primaryId = -1; this.primaryRole = null; this.space = false;
+    if (this._surface) this._surface.close();
+    else this._endAll('unmount');
+    this._surface = null;
+  };
+  Input.prototype.cancel = function (why) {
+    if (this._surface) this._surface.cancel(why);
+    else this._endAll(why);
+  };
+  Input.prototype._valid = function (rec) {
+    const S = rec && rec.session, u = this.e.universe;
+    return !!rec && (!S || (S === this.director.session && (u.flags[S.i] & 1) && u.gen[S.i] === S.gen));
+  };
+  // Индекс может освободиться между событиями неподвижного указателя.
+  Input.prototype.checkTargets = function () {
+    if (!this.pointers.size) return;
+    for (const [id, rec] of this.pointers) {
+      if (this._valid(rec)) continue;
+      if (this._surface) this._surface.cancelPointer(id, 'target');
+      else this._up(rec.start, 'target');
+    }
+  };
+  Input.prototype._capture = function (id) {
+    if (typeof id !== 'number') return;
+    const el = this._curEl();
+    try { el.setPointerCapture(id); this.pointers.get(id).capture = el; } catch (_) {}
   };
   // Пробел для панорамирования получает экземпляр, над которым указатель или внутри которого фокус.
   Input.prototype._keysMine = function (e) {
@@ -102,22 +127,56 @@
     this._on(host, 'contextmenu', (e) => {
       if (self._isHud(e.target)) return;
       const taken = e.defaultPrevented;
-      e.preventDefault();
+      e.preventDefault?.();
       if (taken) return;
       self._contextMenu(e);
     });
-    this._on(host, 'pointerenter', () => { self._over = true; });
-    this._on(host, 'pointerleave', () => { self._over = false; if (self.e.overlay) self.e.overlay.hover(null, null); if (self.e.draw) self.e.draw.leave(); if (self.primaryId < 0) self.e._setHover(-1, null); });
-
-    this._on(host, 'pointerdown', (e) => self._down(e), { capture: true });
-    this._on(host, 'pointermove', (e) => self._move(e), { capture: true });
-    // up/cancel — на window: отпускание за пределами холста обязано закрыть жест (захвата у «содержимого» нет)
-    this._on(window, 'pointerup', (e) => self._up(e, 'up'), { capture: true });
-    // средняя кнопка над холстом — пан (и аккорд «левая + средняя» в режиме рисования): автопрокрутку браузера не включать
-    this._on(host, 'mousedown', (e) => { if (e.button === 1) e.preventDefault(); });
-    this._on(window, 'pointercancel', (e) => self._up(e, 'cancel'), { capture: true });
-    this._on(host, 'lostpointercapture', (e) => { if (e.pointerId === self.primaryId && self.primaryRole === 'gesture') self._up(e, 'lost'); });
-    this._on(window, 'blur', () => { self.space = false; self._endAll('blur'); });
+    // DOM оставляет выбор фазы и доверенное событие браузеру. Порт принимает те же
+    // операции для других источников. В самостоятельном графе посредник не нужен.
+    const ops = {
+      pointerenter(e) { if (typeof e.pointerId === 'number') self._over = true; },
+      pointerleave(e) {
+        if (typeof e.pointerId === 'number') self._over = false;
+        if (self.e.overlay) self.e.overlay.hover(null, null);
+        if (self.e.draw) self.e.draw.leave();
+        if (self.primaryId === -1) self.e._setHover(-1, null);
+      },
+      pointerdown(e) {
+        self._down(e);
+        const rec = self.pointers.get(e.pointerId);
+        if (!rec) return false;
+        rec.start = e;
+        if (['gesture', 'content', 'click'].includes(rec.role)) rec.session = self.director.session;
+        return { bindTarget: rec.role === 'content' || rec.role === 'claim' };
+      },
+      pointermove(e) { self._move(e); },
+      pointerup(e) { self._up(e, 'up'); },
+      pointercancel(e, why) { self._up(e, why || 'cancel'); },
+      captured(e) {
+        const rec = self.pointers.get(e.pointerId);
+        return rec && rec.capture === e.target;
+      },
+      lostpointercapture(e) { if (ops.captured(e)) self._up(e, 'lost'); },
+      valid(id) { return self._valid(self.pointers.get(id)); },
+      reset(why) { self._endAll(why); },
+      wheel(e, key) { self._wheel(e, key); },
+    };
+    this._surface = this.e.inputPort?.register(host, ops);
+    const deliver = this._surface ? this._surface.native : e => ops[e.type](e);
+    this._on(host, 'pointerenter', deliver);
+    this._on(host, 'pointerleave', deliver);
+    this._on(host, 'pointerdown', deliver, { capture: true });
+    this._on(host, 'pointermove', deliver, { capture: true });
+    // Отпускание вне холста закрывает и нажатие в содержимом без DOM-захвата.
+    this._on(window, 'pointerup', deliver, { capture: true });
+    this._on(host, 'mousedown', (e) => { if (e.button === 1) e.preventDefault?.(); });
+    this._on(window, 'pointercancel', deliver, { capture: true });
+    this._on(host, 'lostpointercapture', deliver);
+    if (!this._surface) {
+      this._on(window, 'blur', () => self._endAll('blur'));
+      const doc = host.ownerDocument;
+      if (doc) this._on(doc, 'visibilitychange', () => { if (doc.hidden) self._endAll('hidden'); });
+    }
 
     // ДВОЙНОЙ КЛИК (06.10.2026, решение автора): по ноде (любая её часть) или по шапке комнаты — перелёт камеры к ней
     // (engine.flyTo, те же правила: вписывание, минимум для мелких, отдаление в середине). Сначала ноды (они поверх),
@@ -127,7 +186,14 @@
       const p = self._pt(e), u = self.e.universe, cam = self.camera, M = Graph.math, CLSR = Graph.Universe.CLS.ROOM;
       const pk = Graph.ResizeHit && Graph.ResizeHit.pick(u, cam, p.sx, p.sy);
       // наружу — onNodeDblClick (вкладка управления и т.п.); вернул false — перелёт по умолчанию отменён
-      if (pk) { e.preventDefault(); if (self.e._emitBody('onNodeDblClick', pk.body, p) !== false) { self._userCam('fly', 'mouse'); self.e.flyTo([pk.body]); } return; }
+      if (pk) {
+        const click = self._domClick;
+        if (click?.pair && click.body === pk.body && click.gen === u.gen[pk.body]) {
+          e.preventDefault();
+          self._doubleClick(pk.body, p);
+        }
+        return;
+      }
       const w = cam.screenToWorld(p.sx, p.sy, { x: 0, y: 0 });
       let best = -1, bestDepth = -1;
       for (let r = 0; r < u.count; r++) {
@@ -139,34 +205,14 @@
         let d = 0, q = u.roomIdx[r]; while (q >= 0 && d < 32) { d++; q = u.roomIdx[q]; }
         if (d > bestDepth) { bestDepth = d; best = r; }
       }
-      if (best >= 0) { self._userCam('fly', 'mouse'); self.e.flyTo([best]); e.preventDefault(); }
+      if (best >= 0) { self._userCam('fly', 'mouse'); self.e.flyTo([best]); e.preventDefault?.(); }
     });
 
     // СОДЕРЖИМОЕ НОД (контракт §7ж): фокус ввода внутри слота → нода фокусная: приоритетная, не стравливается, всегда в DOM.
     // Снимается, только когда пользователь нажал на холсте ВНЕ этого слота (или фокус ушёл в слот другой ноды). Уход фокуса
     // в body (контекстное меню, тултип либы живут там) фокусную НЕ снимает — по контракту это не уход из ноды.
     this._on(host, 'focusin', (e) => { const i = self._slotBody(e.target); if (i >= 0) self._setFocusBody(i); });
-    this._on(host, 'wheel', (e) => {
-      if (self._isHud(e.target)) return;
-      // КОЛЕСО НАД СОДЕРЖИМЫМ — ПРАВИЛО ВСТРАИВАЮЩЕГО (решение автора): engine.wheelPolicy(ctx) → 'content' | 'camera'.
-      // 'content' — событие остаётся содержимому (родная прокрутка), камера не трогается. Нет правила — камера, как было.
-      // Пинч трекпада (ctrlKey) — всегда камера.
-      if (!e.ctrlKey) {
-        const i = self._slotBody(e.target);
-        if (i >= 0 && !self._wheelCameraLatched(i, e)) {
-          let r = 'camera';
-          if (typeof self.e.wheelPolicy === 'function') {
-            try { r = self.e.wheelPolicy(self.e.dom.contentContext(i, e)); } catch (err) { console.error('[Intergentum] wheelPolicy:', err); }
-          }
-          // прокрутка содержимого — работа с нодой: она приоритетная (решение автора 06.10.2026), фокус ввода не нужен
-          if (r === 'content') { self._touchPriority(i); return; }
-        }
-      }
-      // колесо ушло камере, пока правило «нода закрыла экран» держится — продлить (крутим дальше — зумим дальше)
-      { const now = e.timeStamp || performance.now(); if (now < (self._wheelCamUntil || 0)) self._wheelCamUntil = now + (+self.cfg.wheelCameraLatchMs || 0); }
-      const p = self._pt(e);
-      self._wheelCamera(e, p.sx, p.sy);
-    }, { passive: false });
+    this._on(host, 'wheel', deliver, { passive: false });
 
     this._on(window, 'keydown', (e) => {
       if (e.code !== 'Space' || !self._keysMine(e) || self._typing(e.target)) return;
@@ -174,9 +220,15 @@
       const ae = document.activeElement;
       if (ae && ae.closest && self.host.contains(ae) && ae.closest('[data-intergentum-slot]')) return;
       if (!self.space) { self.space = true; self._cursor(); }
-      e.preventDefault();
+      e.preventDefault?.();
     });
     this._on(window, 'keyup', (e) => { if (e.code === 'Space' && self.space) { self.space = false; self._cursor(); } });
+  };
+  Input.prototype._doubleClick = function (body, p) {
+    if (this.e._emitBody('onNodeDblClick', body, p) !== false) {
+      this._userCam('fly', p.type || 'mouse');
+      this.e.flyTo([body]);
+    }
   };
   // тело ноды, в слоте которой лежит элемент (или -1). Карточка — родитель слота, её тело — el._body.
   Input.prototype._slotBody = function (t) {
@@ -185,19 +237,39 @@
     const card = s.parentNode, d = this.e.dom;
     return (card && card._body !== undefined && d.cards.get(card._body) === card) ? card._body : -1;
   };
-  // НОДА ЗАКРЫЛА ЭКРАН (решение автора 06.10.2026): если все четыре края ноды за пределами холста (с запасом
-  // cfg.wheelCoverMarginPx), колесо — зум камеры, даже над содержимым: иначе из ноды не отдалиться без ctrl.
-  // Включённое правило держится cfg.wheelCameraLatchMs после ПОСЛЕДНЕГО колеса камерой — отдалились и вышли из
-  // ситуации, а колесо всё ещё зумит, пока пользователь продолжает крутить.
-  Input.prototype._wheelCameraLatched = function (i, e) {
-    const C = this.cfg, now = e.timeStamp || performance.now();
-    let on = now < (this._wheelCamUntil || 0);
+  Input.prototype._wheel = function (e, key = this) {
+    if (this._isHud(e.target)) return;
+    // КОЛЕСО НАД СОДЕРЖИМЫМ — ПРАВИЛО ВСТРАИВАЮЩЕГО (решение автора): engine.wheelPolicy(ctx) → 'content' | 'camera'.
+    // 'content' — событие остаётся содержимому (родная прокрутка), камера не трогается. Нет правила — камера, как было.
+    // Пинч трекпада (ctrlKey) — всегда камера.
+    if (!e.ctrlKey) {
+      const i = this._slotBody(e.target);
+      if (i >= 0 && !this._wheelCameraLatched(i, e, key)) {
+        let r = 'camera';
+        if (typeof this.e.wheelPolicy === 'function') {
+          try { r = this.e.wheelPolicy(this.e.dom.contentContext(i, e)); } catch (err) { console.error('[Intergentum] wheelPolicy:', err); }
+        }
+        // прокрутка содержимого — работа с нодой: она приоритетная (решение автора 06.10.2026), фокус ввода не нужен
+        if (r === 'content') { this._touchPriority(i); return; }
+      }
+    }
+    // колесо ушло камере, пока правило «нода закрыла экран» держится — продлить (крутим дальше — зумим дальше)
+    const now = e.timeStamp ?? performance.now();
+    if (now < this._wheelUntil.get(key)) this._wheelUntil.set(key, now + (+this.cfg.wheelCameraLatchMs || 0));
+    const p = this._pt(e);
+    this._wheelCamera(e, p.sx, p.sy);
+  };
+  // Когда нода закрыла холст, колесо позволяет отдалиться без Ctrl. Фиксация
+  // продлевается только событиями той же серии, пока пользователь крутит колесо.
+  Input.prototype._wheelCameraLatched = function (i, e, key = this) {
+    const C = this.cfg, now = e.timeStamp ?? performance.now();
+    let on = now < this._wheelUntil.get(key);
     if (!on && Graph.ResizeHit) {
       const s = Graph.ResizeHit.hitTest(this.e.universe, i, this.camera, -1e9, -1e9).screen;
       const m = +C.wheelCoverMarginPx || 0, vw = this.camera.vw, vh = this.camera.vh;
       if (s) on = s.cx - s.w / 2 <= m && s.cy - s.h / 2 <= m && s.cx + s.w / 2 >= vw - m && s.cy + s.h / 2 >= vh - m;
     }
-    if (on) { this._wheelCamUntil = now + (+C.wheelCameraLatchMs || 0); this.stats.колесоКамерой = (this.stats.колесоКамерой | 0) + 1; }
+    if (on) { this._wheelUntil.set(key, now + (+C.wheelCameraLatchMs || 0)); this.stats.колесоКамерой = (this.stats.колесоКамерой | 0) + 1; }
     return on;
   };
   // приоритет без фокуса ввода: последняя тронутая нода (та же дверь, что у Director.down)
@@ -244,7 +316,7 @@
   // КОЛЕСО → КАМЕРА в точке холста (sx, sy). Зовут колесо над холстом и сессия перетаскивания (drag-targets.js, Д-34).
   Input.prototype._wheelCamera = function (e, sx, sy) {
     const CFG = this.cfg;
-    e.preventDefault();
+    e.preventDefault?.();
     if (e.ctrlKey) this.camera.zoomAt(Math.pow(CFG.pinchStep, -e.deltaY), sx, sy);      // pinch трекпада
     else if (e.deltaX !== 0) this.camera.pan(-e.deltaX, -e.deltaY);                     // двухпальцевый свайп
     else this.camera.zoomAt(Math.pow(CFG.zoomStep, -e.deltaY), sx, sy);                 // колесо
@@ -261,27 +333,27 @@
     // КЛИКАБЕЛЬНЫЙ ОВЕРЛЕЙ ПРИОРИТЕТНЕЕ НОДЫ: попадание — векторно, в полосе hitPx вдоль кривой.
     // Содержимое ноды под линией нажатия не получает (stopPropagation в фазе захвата; preventDefault гасит mousedown → фокус не уходит).
     // Увод дальше 4 px — это уже пан, клика не будет.
-    if (this.e.overlay && this.primaryId < 0 && e.button === 0 && !this.space) {
+    if (this.e.overlay && this.primaryId === -1 && e.button === 0 && !this.space) {
       const p0 = this._pt(e), hit = this.e.overlay.hitTest(p0.sx, p0.sy);
       if (hit) {
-        e.preventDefault(); e.stopPropagation();
+        e.preventDefault?.(); e.stopPropagation?.();
         this.e.wakeUpDude();
         this.pointers.set(e.pointerId, { sx: p0.sx, sy: p0.sy, x0: p0.sx, y0: p0.sy, buttons: e.buttons, type: e.pointerType, role: 'overlay', hit });
         this.primaryId = e.pointerId; this.primaryRole = 'overlay';
-        try { this._curEl().setPointerCapture(e.pointerId); } catch (_) {}
+        this._capture(e.pointerId);
         this.stats.оверлей = (this.stats.оверлей | 0) + 1;
         return;
       }
     }
     // ЛИНИЯ К РОДИТЕЛЮ (Д-32): ловля включена хозяином — нажатие на линию поглощается как на кликабельный оверлей
-    if (this.e._elPick && this.primaryId < 0 && e.button === 0 && !this.space) {
+    if (this.e._elPick && this.primaryId === -1 && e.button === 0 && !this.space) {
       const p0 = this._pt(e), bi = this.e._elPickAt(p0);
       if (bi >= 0) {
-        e.preventDefault(); e.stopPropagation();
+        e.preventDefault?.(); e.stopPropagation?.();
         this.e.wakeUpDude();
         this.pointers.set(e.pointerId, { sx: p0.sx, sy: p0.sy, x0: p0.sx, y0: p0.sy, buttons: e.buttons, type: e.pointerType, role: 'overlay', hit: { el: bi, g: this.e.universe.gen[bi] | 0 } });
         this.primaryId = e.pointerId; this.primaryRole = 'overlay';
-        try { this._curEl().setPointerCapture(e.pointerId); } catch (_) {}
+        this._capture(e.pointerId);
         return;
       }
     }
@@ -301,10 +373,10 @@
       return;
     }
     // второй палец/указатель при живом первом → камерный жест
-    if (this.primaryId >= 0 && this.primaryId !== e.pointerId) {
+    if (this.primaryId !== -1 && this.primaryId !== e.pointerId) {
       rec.role = 'cam'; rec.t0 = performance.now(); this.camIds.push(e.pointerId); this._camPrev = null; this.stats.камерныхЖестов++;
       if (this.camIds.length === 1) this._pinchKey = {};   // Д-29: щипок — один жест, пока на холсте два прибора
-      try { this._curEl().setPointerCapture(e.pointerId); } catch (_) {}
+      this._capture(e.pointerId);
       return;
     }
     this.primaryId = e.pointerId;
@@ -316,9 +388,9 @@
     const DR = this.e.draw;
     if (DR && DR.on) {
       if (e.button === 0 && !this.space && DR.down(e.pointerId, p.sx, p.sy, e)) {
-        e.preventDefault(); e.stopPropagation();
+        e.preventDefault?.(); e.stopPropagation?.();
         rec.role = 'draw'; this.primaryId = e.pointerId; this.primaryRole = 'draw';
-        try { this._curEl().setPointerCapture(e.pointerId); } catch (_) {}
+        this._capture(e.pointerId);
         this._cursor();
         return;
       }
@@ -340,13 +412,13 @@
     // ресайз наружу (onNodeResized, патч 3): размер на нажатии — сравнится после такта отпускания
     if (r === 'gesture' && this.director.session) { const si = this.director.session.i, u = this.e.universe; rec.rsz = [si, u.get_target_size_w(si), u.get_target_size_h(si)]; }
     // жест рамки: родное поведение под курсором (выделение текста, захват полосы прокрутки поля) — не начинать
-    if (r === 'gesture') { e.preventDefault(); try { this._curEl().setPointerCapture(e.pointerId); } catch (_) {} this._cursor(); }
+    if (r === 'gesture') { e.preventDefault?.(); this._capture(e.pointerId); this._cursor(); }
     else if (r === 'none') this._startPan(e, rec);
     // 'content' и 'click' — без захвата, содержимое получает событие дальше
   };
   Input.prototype._startPan = function (e, rec) {
     rec.role = 'pan'; this.primaryRole = 'pan'; this.stats.пан++;
-    try { this._curEl().setPointerCapture(e.pointerId); } catch (_) {}
+    this._capture(e.pointerId);
     this._curEl().style.cursor = 'grabbing'; this._lastCursor = 'grabbing';
   };
 
@@ -357,10 +429,11 @@
     this._lastEv = e;   // Д-27: clientX / pointerType для вопроса кромки при наведении
     if (!rec) { this._trailPush(p, e.timeStamp); this._hover(p, e.timeStamp); return; }
     // пропущенный up (кнопку отпустили за окном без захвата) — закрыть
-    if (e.buttons === 0 && e.pointerType === 'mouse') { this.stats.потерянныхUp++; this._up(e, 'buttons0'); return; }
+    if (!this._valid(rec)) { this._up(e, 'target'); return; }
+    if (e.buttons === 0) { this.stats.потерянныхUp++; this._up(e, 'buttons0'); return; }
     this.e.wakeUpDude();
     const dx = p.sx - rec.sx, dy = p.sy - rec.sy;
-    if (rec.type === 'touch' && Math.hypot(p.sx - rec.x0, p.sy - rec.y0) > 4) rec.moved = true;
+    if (Math.hypot(p.sx - rec.x0, p.sy - rec.y0) > 4) rec.moved = true;
     rec.sx = p.sx; rec.sy = p.sy; rec.buttons = e.buttons;
     // тултип ожидания режима рисования едет за курсором и при пане (ЛКМ / тач / стилус / средняя кнопка / пробел)
     if (this.e.draw && this.e.draw.on && e.pointerId === this.primaryId) this.e.draw.pointer(p.sx, p.sy);
@@ -422,9 +495,10 @@
     const id = e.pointerId;
     const rec = this.pointers.get(id);
     if (!rec) return;
-    this.stats[why === 'cancel' ? 'cancel' : 'up']++;
+    if (!this._valid(rec)) why = 'target';
+    this.stats[why === 'up' ? 'up' : 'cancel']++;
     this.pointers.delete(id);
-    try { this._curEl().releasePointerCapture(id); } catch (_) {}
+    try { rec.capture?.releasePointerCapture(id); } catch (_) {}
     this.e.wakeUpDude();
     this.e._camGestureEnd(rec);   // Д-29: жест этого указателя (пан) кончился
     if (rec.role === 'cam' || (this._pinchKey && this.camIds.length && id === this.primaryId)) {
@@ -443,13 +517,20 @@
       return;
     }
     // Д-25: правая кнопка — запомнить, был ли увод (contextmenu на Windows приходит ПОСЛЕ отпускания)
-    if (rec.btn === 2) { const q = this._pt(e); this._rDrag = { moved: Math.hypot(q.sx - rec.x0, q.sy - rec.y0) > 4, t: performance.now() }; }
+    if (rec.btn === 2) { const q = this._pt(e); this._rDrag = { moved: why !== 'up' || rec.moved || Math.hypot(q.sx - rec.x0, q.sy - rec.y0) > 4, t: performance.now() }; }
     if (id !== this.primaryId) return;
     const p = this._pt(e);
     if (rec.role === 'claim') { this.primaryId = -1; this.primaryRole = null; this._hover(p); return; }   // Д-27: не конец нашего жеста
-    if (rec.role === 'overlay' && why === 'up' && rec.hit && rec.hit.el != null) {   // Д-32: щелчок по линии к родителю
-      const bi = rec.hit.el; if ((this.e.universe.flags[bi] & 1) && (this.e.universe.gen[bi] | 0) === rec.hit.g) this.e._elPickClick(bi, p);
-    } else if (rec.role === 'overlay' && why === 'up' && this.e.overlay && this.e.overlay.isLive(rec.hit.h)) this.e.overlay.click(rec.hit, p);
+    const tap = why === 'up' && !rec.multiTouch && !rec.moved && e.button === 0 &&
+      Math.hypot(p.sx - rec.x0, p.sy - rec.y0) <= 4;
+    if (rec.role === 'overlay' && tap) {
+      const bi = rec.hit.el;
+      if (bi != null) {
+        if (this.e._elPick && this.e._elPickAt(p) === bi && this.e.universe.gen[bi] === rec.hit.g) this.e._elPickClick(bi, p);
+      } else if (this.e.overlay?.isLive(rec.hit.h) && this.e.overlay.hitTest(p.sx, p.sy)?.h === rec.hit.h) {
+        this.e.overlay.click(rec.hit, p);
+      }
+    }
     if (rec.role === 'draw' && this._midPan && why === 'up' && (e.buttons & 1)) { this._midPan = false; this._cursor(); return; }   // отпущена средняя, левая держится
     if (rec.role === 'draw') { this._midPan = false; }
     if (rec.role === 'draw') {   // протяжка стрелки: отпустили — событие хозяину; сорвалось (cancel / потеря захвата) — отмена без событий
@@ -463,12 +544,12 @@
     // КЛИК ПО НОДЕ НАРУЖУ (onNodeClick): нажали и отпустили на той же ноде без увода (≤ 4 px). Узелок — тем же событием
     // с info.bead (патч 3; прежний director.onBeadClick тоже зовётся). Решается ДО director.up — тот может начать перекладку.
     let clickBody = -1;
-    if (why === 'up' && rec.role === 'click' && rec.btn === 0 && Math.hypot(p.sx - rec.x0, p.sy - rec.y0) <= 4 && Graph.ResizeHit) {
+    if (tap && rec.role === 'click' && rec.btn === 0 && Graph.ResizeHit) {
       const pk = Graph.ResizeHit.pick(this.e.universe, this.camera, p.sx, p.sy), S = this.director && this.director.session;
       if (pk && S && S.i === pk.body) clickBody = pk.body;
     }
     // Быстрый подход к краю отдаёт down пану ('pan') — клик без увода по ноде всё равно клик.
-    if (why === 'up' && !rec.multiTouch && !rec.moved && rec.btn === 0 && !this.space && Math.hypot(p.sx - rec.x0, p.sy - rec.y0) <= 4 && Graph.ResizeHit &&
+    if (tap && rec.btn === 0 && !this.space && Graph.ResizeHit &&
         (rec.role === 'gesture' || rec.role === 'content' || rec.role === 'pan')) {
       const pk = Graph.ResizeHit.pick(this.e.universe, this.camera, p.sx, p.sy), S = this.director && this.director.session;
       if (pk && this.e.universe.get_target_morph(pk.body) >= 0.5) {
@@ -479,21 +560,46 @@
     // значок шапки (Д-12): клик по ноде, и нажатие, и отпускание — над значком; решается до director.up (тот может
     // начать перекладку — значок уедет из-под курсора)
     const iconClick = clickBody >= 0 && this.e.onNodeIconClick && this.e.dom.headerIconAt(clickBody, rec.x0, rec.y0, this.e._hostRect) && this.e.dom.headerIconAt(clickBody, p.sx, p.sy, this.e._hostRect);
-    if (rec.role === 'gesture' || rec.role === 'content' || rec.role === 'click') this.director.up(why === 'up' ? p : null, { paused: this.space || this.camIds.length > 0 });
-    if (clickBody >= 0) this.e._emitBody('onNodeClick', clickBody, p);
+    if (rec.session && rec.session === this.director.session) {
+      const accept = why === 'up' && (rec.role !== 'click' || clickBody >= 0);
+      this.director.up(accept ? p : null, { paused: this.space || this.camIds.length > 0 });
+    }
+    // Интервал двойного щелчка определяет источник. Две успешные пары down/up
+    // обязаны принадлежать одному указателю и одному поколению тела.
+    const native = typeof id === 'number';
+    const previous = native ? this._domClick : this._clicks?.get(id);
+    const gen = clickBody >= 0 ? this.e.universe.gen[clickBody] : -1;
+    const click = clickBody >= 0 ? { body: clickBody, gen, id,
+      pair: previous?.id === id && previous.body === clickBody && previous.gen === gen } : null;
+    if (native) this._domClick = click;
+    else (this._clicks || (this._clicks = new WeakMap())).set(id, click);
+    if (click) this.e._emitBody('onNodeClick', clickBody, p);
+    if (!native && click?.pair && e.detail === 2 && this.e.flyTo) this._doubleClick(clickBody, p);
     if (iconClick) this.e._emitBody('onNodeIconClick', clickBody, p, { x: p.sx, y: p.sy, event: e });
-    if (rec.rsz) this.e._queueResized(rec.rsz[0], rec.rsz[1], rec.rsz[2]);
+    if (why === 'up' && rec.rsz && this._valid(rec)) this.e._queueResized(rec.rsz[0], rec.rsz[1], rec.rsz[2]);
     this.primaryId = -1; this.primaryRole = null;
     // оставшиеся камерные пальцы — новых ролей не получают; ждём их up
     this.camIds.forEach((cid) => { const q = this.pointers.get(cid); if (q) q.role = 'orphan'; });
     this.camIds = []; this._camPrev = null;
-    this._hover(p);
+    if (why === 'up' && rec.type !== 'touch') this._hover(p);
+    else { this._edgeSlot(-1); this._cursor(); this.e._setHover(-1, null); }
   };
   Input.prototype._endAll = function (why) {
-    this.stats.blur++;
-    if (this.director) this.director.up(null);
+    if (why === 'blur') this.stats.blur++;
+    if (this.director && this.director.session) this.director.up(null);
     if (this.e.draw) this.e.draw.cancel();   // протяжка стрелки сорвалась (blur и т.п.) — без событий
-    this.pointers.forEach((_, id) => { try { this._curEl().releasePointerCapture(id); } catch (_) {} });
+    this.pointers.forEach((rec, id) => {
+      this.e._camGestureEnd(rec);
+      try { rec.capture?.releasePointerCapture(id); } catch (_) {}
+    });
+    if (this._pinchKey) this.e._camGestureEnd(this._pinchKey);
+    this._pinchKey = null; this._midPan = false; this.space = false;
+    this._trail.length = 0; this._wheelUntil = new WeakMap(); this._rDrag = null;
+    this._clicks = null; this._domClick = null;
+    this._lastEv = null;
+    this._edgeSlot(-1);
+    this.e._setHover(-1, null);
+    if (this.director && this.director.session) this.director._finish();
     this.pointers.clear(); this.primaryId = -1; this.primaryRole = null; this.camIds = []; this._camPrev = null;
     this._curEl().style.cursor = 'grab'; this._lastCursor = 'grab';
   };
@@ -521,7 +627,7 @@
   Input.prototype._hover = function (p, ts) {
     const CFG = this.cfg;
     if (this.e.draw && this.e.draw.on) this.e.draw.pointer(p.sx, p.sy);   // тултип ожидания режима рисования (Д-17)
-    if (this.primaryId >= 0) return;
+    if (this.primaryId !== -1) return;
     let cur = 'grab', edge = -1;
     // над кликабельным оверлеем: указатель-«палец»; слот ноды под ним на время наведения не ловит указатель — иначе его курсор
     // (текстовый I) перебивает курсор холста (тот же механизм, что у краёв ресайза)
@@ -588,7 +694,7 @@
       cur = this.space || (rec && rec.role === 'draw' && this._midPan) ? 'grabbing' : rec && rec.role === 'draw' ? this.e.draw.cursor() : (rec && rec.role === 'gesture' && this.director.session ? (Graph.ResizeHit.CURSOR && Graph.ResizeHit.CURSOR[this.director.session.zone]) || this._lastCursor : (rec && rec.role === 'pan' ? 'grabbing' : 'grab'));
     }
     if (this._lastCursor !== cur) { this._curEl().style.cursor = cur; this._lastCursor = cur; }
-    this._cardCursor(body >= 0 && this.primaryId < 0 ? body : -1, cur);
+    this._cardCursor(body >= 0 && this.primaryId === -1 ? body : -1, cur);
   };
   // КУРСОР НАД НОДОЙ — на корне её карточки: шапка, хром, кромка и содержимое слота ловят указатель сами и берут курсор
   // по наследству от карточки (плоскость под миром им не видна). Пересчёт — одна карточка. Ушёл с карточки, жест

@@ -9,10 +9,11 @@
 ## 1. Компонент
 | Что | Как |
 |---|---|
-| Создать | `const engine = Intergentum.graph.createEngine({ config: {…переопределения}, capacity, autoRun, startScenario })` |
+| Создать | `const engine = Intergentum.graph.createEngine({ config: {…переопределения}, capacity, autoRun, startScenario, inputPort })` |
 | Жизнью управляет хозяин | `hostLifecycle: true` — движок не принимает решений о существовании тел: `kill` только сдувает в бусину, бусина сама не тает, нет каскадов смерти комнат и суда комнаты, пин-бессмертие не действует; `kill(комнаты)` — вспышка рамки; растворение — `d.dissolve` |
 | Пустой старт | `startScenario: false` — `attach` не строит демо-мир, `clear` в HUD его не возвращает (граф строит хозяин) |
 | Встроить / убрать | `engine.attach(hostEl)` · `engine.detach()` — цикл, слушатели, DOM, наблюдатель размера |
+| Ввод | Без `inputPort` граф работает прямо с DOM. Встраивающее окно может передать порт, общий для нескольких холстов. `engine.cancelInput(reason)` отменяет захваты этого графа. Смена мира, начало перемотки и снятие графа делают это сами |
 | Такт вручную | `autoRun: false` + `engine.step(dtSec)` — один тик мира, мимо дросселя и эффектов |
 | Кадр экрана снаружи | `autoRun: false` + `engine.frame(nowMs)` из своего таймера — то же, что собственный цикл: анимации оверлея и эффекты тел каждый кадр, тик мира по дросселю (→ true, если тик был) |
 | Спит ли граф | `engine.idleState(nowMs)` → `{ sleeping, minIntervalSec, tickInMs, animBusy, dueInMs }`: `dueInMs` — когда звать `frame` снова (0 — каждый кадр). Ввод будит движок сам — таймер должен просыпаться и на события хоста |

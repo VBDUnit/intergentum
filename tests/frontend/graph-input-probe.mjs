@@ -41,16 +41,6 @@ function still(zoom) {
   return { screen: camera.worldToScreen(x, y - 63, {}), expected: [200, 137] };
 }
 
-function wheel() {
-  const { input, a, b, camera } = scene();
-  camera.setViewport(160, 120);
-  camera.pan(-120, -140);
-  const first = input._wheelCameraLatched(a, { timeStamp: 100, pointerId: 21 });
-  camera.setViewport(1200, 650);
-  camera.pan(120, 140);
-  return [first, input._wheelCameraLatched(b, { timeStamp: 110, pointerId: 33 })];
-}
-
 function trail() {
   const { input, send } = scene();
   for (const [id, x, t] of [[21, 200, 100], [33, 1900, 110], [21, 201, 120]]) {
@@ -122,7 +112,7 @@ console.log(JSON.stringify({
     ['move', 33, 630, 137, 166], ['up', 21, 200, 137, 180]]),
   three: run([['down', 11, 100, 200, 101], ['down', 22, 300, 200, 111], ['down', 33, 930, 310, 121],
     ['move', 11, 80, 200, 150], ['move', 22, 340, 200, 162], ['move', 33, 960, 325, 190]]),
-  directors: directors(), pan: still(false), zoom: still(true), speed21: trail(), wheelIsCamera: wheel(),
+  directors: directors(), pan: still(false), zoom: still(true), speed21: trail(),
   visits: reassign(), childFirst: nested(true), parentFirst: nested(false),
   free: solve('DE', 0), jam: cases(0), escape: cases(10), moveAndTickMsP95: latency(),
 }, null, 2));

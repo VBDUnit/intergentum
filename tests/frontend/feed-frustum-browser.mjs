@@ -3,6 +3,7 @@
 import { createGraphBinding } from '../../modules/gui/frontend/src/views/graph/graph-binding.js';
 import { installNodeContent } from '../../modules/gui/frontend/src/views/graph/node-content.js';
 import { Ticker } from '../../modules/gui/frontend/vendor/controls/l1/ticker.js';
+import { createInputRouter } from '../../modules/gui/frontend/src/core/input-router.js';
 import { createWorld, takeChanges } from '../../modules/gui/frontend/src/world/world.js';
 import { applyFrameBytes } from '../../modules/gui/frontend/src/world/apply.js';
 import { encodeBlock } from '../../modules/gui/frontend/src/stream/codec078/writer.js';
@@ -18,7 +19,8 @@ export async function testFeedFrustum(host) {
     await new Promise((resolve, reject) => { script.onload = resolve; script.onerror = reject; document.head.append(script); });
   }
   host.style.cssText = 'position:relative;width:760px;height:550px';
-  const engine = Intergentum.graph.createEngine({ autoRun: false, startScenario: false, hostLifecycle: true,
+  const router = createInputRouter(window);
+  const engine = Intergentum.graph.createEngine({ inputPort: router.port, autoRun: false, startScenario: false, hostLifecycle: true,
     config: { debugHud: false, assetsBase: base + 'assets/' } });
   engine.attach(host);
   const world = createWorld(), A = {}, watchers = new Set();
@@ -101,5 +103,5 @@ export async function testFeedFrustum(host) {
     check(['cx', 'cy', 'k'].every(key => stationary[key] === afterTouch[key]) &&
       engine.input.pointers.size === 0, 'content gesture leaves camera still and releases both contacts');
     return { anchor: restored.ids[0], before: before.anchorY, after: restored.anchorY, tailRestored: true, acquired, released };
-  } finally { content.destroy(); binding.destroy(); engine.detach(); }
+  } finally { content.destroy(); binding.destroy(); engine.detach(); router.dispose(); }
 }

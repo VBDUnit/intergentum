@@ -25,29 +25,26 @@ export class Surface {
 }
 
 export function scene({ win = new Surface(), host = new Surface(), inputPort, config = {} } = {}) {
-  const cfg = G.makeConfig({ nodeHeaderPx: 32, directorAutoPins: false, debugHud: false,
-    wheelCoverMarginPx: 1, wheelCameraLatchMs: 250, ...config });
-  const u = new G.Universe(64, { cfg, scope: G.makeScope() });
-  const camera = new G.Camera(cfg), d = new G.Demiurge(u), director = new G.Director(u, d, camera);
+  const engine = G.createEngine({ capacity: 64, autoRun: false, startScenario: false, inputPort,
+    config: { nodeHeaderPx: 32, directorAutoPins: false, debugHud: false,
+      wheelCoverMarginPx: 1, wheelCameraLatchMs: 250, ...config } });
+  const { universe: u, camera, demiurge: d, director } = engine;
   camera.setViewport(1200, 650);
   const r = body(u, ROOM, -1, 0, 0, { w: 1200, h: 650 });
   const size = { pin: 1, w: 200, h: 160 };
   const a = body(u, GUI, r, 200, 200, size), b = body(u, AGENT, r, 600, 200, size);
   for (const i of [a, b]) u.set_resize_attrs(i, true, 10, 10, 1500, 1000);
-  const actions = [], engine = {
-    universe: u, cfg, camera, director, inputPort, _hostRect: host.getBoundingClientRect(),
-    dom: { cards: new Map(), _focusBody: -1 }, wakeUpDude() {}, _camGestureEnd() {},
-    _camGesture(kind, type) { actions.push([kind, type]); },
-    _setHover(i) { this.hover = i; },
-    _emitBody(name, i) { actions.push([name, i]); },
-    _queueResized(i, w, h) {
-      if (u.get_target_size_w(i) !== w || u.get_target_size_h(i) !== h) actions.push(['resize', i]);
-    },
-  };
+  const actions = [];
+  engine._hostRect = host.getBoundingClientRect();
+  engine._camGesture = (kind, type) => actions.push([kind, type]);
+  for (const name of ['onNodeClick', 'onNodeDblClick', 'onNodeContextMenu']) {
+    engine[name] = (_, info) => actions.push([name, info.i]);
+  }
+  engine.onNodeResized = (_, info) => actions.push(['resize', info.i]);
   const saved = globalThis.window;
   globalThis.window = win;
-  let input;
-  try { input = new G.Input(engine, host); } finally { globalThis.window = saved; }
+  try { engine._bindInput(host); } finally { globalThis.window = saved; }
+  const input = engine.input;
   function send(type, pointerId, x, y, timeStamp, extra = {}) {
     const target = ['up', 'cancel'].includes(type) ? win : host;
     const event = ['wheel', 'lostpointercapture', 'dblclick', 'contextmenu'].includes(type) ? type : 'pointer' + type;
@@ -58,6 +55,7 @@ export function scene({ win = new Surface(), host = new Surface(), inputPort, co
     director.tick(1 / 60);
     scoped(u, 'targets', () => d.set_instant_target_if_need());
     scoped(u, 'fact', () => d.set_instant_facts_if_need());
+    engine._flushEvents();
   }
   return { u, d, r, a, b, engine, input, director, camera, host, win, send, tick, actions };
 }

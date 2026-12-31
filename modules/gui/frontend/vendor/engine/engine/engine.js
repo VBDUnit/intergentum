@@ -41,6 +41,7 @@
   function Engine(options) {
     options = options || {};
     this.cfg = Graph.makeConfig(options.config);
+    this.inputPort = options.inputPort || null;
     this.scope = Graph.makeScope();
     this.telemetry = new Graph.Telemetry(this.cfg);
     this.camera = new Graph.Camera(this.cfg);
@@ -267,6 +268,7 @@
     //    сущности создаются и уничтожаются. Мгновенная запись факта здесь легальна.
     this.universe.timeSec += dtReal;                 // расписание — по РЕАЛЬНОМУ времени
     if (this.demiurge.flush_commands()) this.wakeUpDude();
+    if (this.input) this.input.checkTargets();
 
     // 3. СКОУП ЦЕЛЕЙ: укладка + стабилизация. Больше цели не пишет никто и нигде.
     const tk0 = performance.now();
@@ -485,6 +487,7 @@
     const CFG = this.cfg;
     on = !!on;
     if (on === !!this._scrub) return;
+    if (on) this.cancelInput('history');
     const u = this.universe;
     if (on) {
       // ПОДАВЛЕНИЕ, А НЕ ПРАВКА КОНФИГА (19.10.2026, разрешение автора): флаги стабилизаций и стравливания — выбор пользователя,
@@ -1205,6 +1208,7 @@
   // Из обработчика события или команды такта — откладывается до конца такта.
   Engine.prototype.clearWorld = function () {
     if (this._inTick) { this._clearReq = true; return; }
+    this.cancelInput('world');
     if (Graph.LinkForce && Graph.LinkForce._regOf) { const s = Graph.LinkForce._regOf(this.universe); s.gEp = (s.gEp | 0) + 1; }   // Д-42 шаг 4: прошлое — недействительно
     if (this.cancelFly) this.cancelFly();
     this.dom.reset();
@@ -1472,6 +1476,9 @@
 
   // ВВОД — в engine/input.js (Graph.Input): Pointer Events → Director.down/move/up + камера.
   // Здесь только создание слоя; без input.js остаётся минимальный пан (лаборатория/стенды без мыши его не зовут).
+  Engine.prototype.cancelInput = function (reason) {
+    if (this.input) this.input.cancel(reason);
+  };
   Engine.prototype._bindInput = function (host) {
     if (Graph.Input) { this.input = new Graph.Input(this, host); return; }
     let dragging = false, lx = 0, ly = 0;

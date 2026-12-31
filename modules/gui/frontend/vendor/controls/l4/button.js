@@ -10,6 +10,7 @@
 //   busy:    true → пульсация лейбла (opacity keyframes, без layout/shadow)
 
 import {Pool} from '../l1/pool.js';
+import {bindAction} from '../l1/input.js';
 
 function factory() {
   const node = document.createElement('button');
@@ -27,11 +28,16 @@ function factory() {
   node.appendChild(labelEl);
 
   const ctrl = {
-    node, iconEl, labelEl, opts: null, _handler: null,
+    node, iconEl, labelEl, opts: null, _unbind: null,
 
     mount(host, opts) {
+      this.unmount();
       host.appendChild(node);
       this.update(opts);
+      const enabled = () => this.opts && !this.opts.disabled && !this.opts.busy && !!this.opts.onClick;
+      this._unbind = bindAction(node, e => {
+        if (enabled()) this.opts.onClick(e);
+      }, enabled);
     },
 
     update(opts) {
@@ -61,18 +67,11 @@ function factory() {
       }
 
       if (o.title != null) node.title = o.title; else node.removeAttribute('title');
-
-      if (this._handler) node.removeEventListener('click', this._handler);
-      this._handler = (e) => {
-        const cur = this.opts;
-        if (cur && !cur.disabled && !cur.busy && cur.onClick) cur.onClick(e);
-      };
-      node.addEventListener('click', this._handler);
     },
 
     unmount() {
-      if (this._handler) node.removeEventListener('click', this._handler);
-      this._handler = null;
+      this._unbind?.();
+      this._unbind = null;
     },
 
     reset() {

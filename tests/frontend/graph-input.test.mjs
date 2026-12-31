@@ -118,6 +118,11 @@ test('Контекстное меню и двойной щелчок адрес�
   const { engine, send, a, actions } = scene();
   engine.flyTo = ids => actions.push(['flyTo', ...ids]);
   assert.ok(send('contextmenu', 21, 200, 137, 20, { button: 2 }).defaultPrevented);
+  for (const t of [40, 80]) {
+    send('down', 21, 200, 137, t);
+    send('up', 21, 200, 137, t + 10);
+  }
   send('dblclick', 21, 200, 137, 100);
-  assert.deepEqual(actions, [['onNodeContextMenu', a], ['onNodeDblClick', a], ['fly', 'mouse'], ['flyTo', a]]);
+  assert.deepEqual(actions, [['onNodeContextMenu', a], ['onNodeClick', a], ['onNodeClick', a],
+    ['onNodeDblClick', a], ['fly', 'mouse'], ['flyTo', a]]);
 });

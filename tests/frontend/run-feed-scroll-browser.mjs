@@ -192,6 +192,22 @@ try {
   }
   const structure = baseline ? null : await call('structureCases');
   const graph = baseline ? null : await call('graphCase');
+  if (!baseline) {
+    await evaluate("import('./input-browser.mjs').then(m => { window.inputs = m.mountInputs(); })");
+    try {
+      await mouse('mousePressed', 80, 50);
+      await mouse('mouseReleased', 80, 50);
+      for (const type of ['keyDown', 'keyUp']) {
+        const text = type === 'keyDown' ? '\r' : '';
+        await command('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13,
+          text, unmodifiedText: text }, sessionId);
+      }
+      assert.deepEqual(await evaluate('inputs.actions()'), { focused: true, reused: true, captures: 0,
+        events: [['A', 'click', true], ['A', 'click', true], ['A', 'pointerup', false]] });
+      assert.deepEqual(await evaluate('inputs.recycledRow()'), { log: ['down', 'binding'], held: 1, captures: 0 });
+      assert.deepEqual(await evaluate('inputs.graphs()'), { held: 2, remaining: 1, dx: [-220, -50], captures: 0 });
+    } finally { await evaluate('inputs.dispose(); delete window.inputs'); }
+  }
   if (!baseline) assert.deepEqual(await call('editorSelections'), {
     selected: [['milk', 1, true], ['**', 1, true]], text: ['milk', '**milk**'],
   });

@@ -1,0 +1,298 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createInputRouter } from '../../modules/gui/frontend/src/core/input-router.js';
+import { scene, Surface } from './graph-input-fixture.mjs';
+
+function setup() {
+  const win = new Surface(), doc = new Surface();
+  win.document = doc;
+  let time = 0;
+  win.performance = { now: () => time += 20 };
+  const router = createInputRouter(win);
+  const graph = left => {
+    const host = new Surface();
+    host.ownerDocument = doc;
+    host.getBoundingClientRect = () => ({ left, top: 19, width: 1200, height: 650 });
+    return scene({ win, host, inputPort: router.port });
+  };
+  return { win, doc, router, graph };
+}
+
+function event(type, clientX = 211, clientY = 156, extra = {}) {
+  return { type, button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX, clientY, ...extra };
+}
+
+test('Два источника с ID 1, раздельные графы, захват за краем и обрыв одного источника', () => {
+  const { router, graph, doc } = setup();
+  const a = graph(11), b = graph(1211);
+  doc.elementFromPoint = x => x >= 1211 ? b.host : a.host;
+  const left = router.connect(), right = router.connect();
+  const m = left.pointer(1), n = right.pointer(1);
+  assert.notEqual(m.key, n.key);
+  assert.ok(m.send(event('pointerdown')));
+  assert.ok(n.send(event('pointerdown', 1411)));
+  assert.equal(router.captures, 2);
+  assert.equal(a.host.captured.size + b.host.captured.size, 0);
+  assert.ok(m.send(event('pointermove', 1271)));
+  a.tick(); b.tick();
+  assert.equal(a.u.instant_get_node_place(a.a).x, 1260);
+  assert.equal(b.u.instant_get_node_place(b.a).x, 200);
+  left.close(); left.close();
+  assert.equal(router.captures, 1);
+  assert.equal(a.input.pointers.size, 0);
+  assert.ok(!m.send(event('pointerup')));
+  assert.ok(n.send(event('pointerup', 1441)));
+  b.tick();
+  assert.equal(b.u.instant_get_node_place(b.a).x, 230);
+  assert.equal(router.captures, 0);
+  assert.deepEqual([...a.actions, ...b.actions], []);
+  right.close();
+  a.input.dispose(); b.input.dispose(); router.dispose();
+});
+
+test('Штатный маршрут синхронен, один up на два графа, потеря захвата не повторяет действие', () => {
+  const { router, graph, win } = setup();
+  const a = graph(11), b = graph(1211);
+  assert.ok(a.send('down', 1, 200, 137, 10).defaultPrevented);
+  assert.ok(a.host.captured.has(1));
+  assert.equal(router.captures, 1);
+  a.send('up', 1, 200, 137, 25);
+  assert.deepEqual(a.actions, [['onNodeClick', a.a]]);
+  a.send('down', 1, 200, 137, 40);
+  for (let k = 0; k < 2; k++) a.send('lostpointercapture', 1, 200, 137, 50);
+  a.send('up', 1, 200, 137, 55);
+  assert.equal(router.captures, 0);
+  assert.equal(a.actions.length, 1);
+  assert.equal(b.actions.length, 0);
+  a.send('down', 1, 930, 310, 100);
+  a.send('move', 1, 950, 325, 110);
+  assert.deepEqual([a.camera.x, a.camera.y], [-20, -15]);
+  win.send('blur');
+  assert.equal(a.host.captured.size + router.captures, 0);
+  assert.equal(b.camera.x, 0);
+});
+
+test('Повторное занятие слота цели или соседа не даёт прав старому захвату', () => {
+  for (const main of [true, false]) {
+    const { router, graph } = setup();
+    const { send, u, a, b, tick, actions } = graph(11);
+    send('down', 1, 300, 200, 100);
+    const i = main ? a : b;
+    u.free(i);
+    assert.equal(u.alloc(), i);
+    u.instant_set_node_place(i, 100, 100, 150, 100);
+    send('move', 1, 320, 200, 140);
+    send('up', 1, 320, 200, 160);
+    tick(); tick();
+    assert.equal(u.instant_get_node_place(i).x, 100);
+    assert.deepEqual(actions, main ? [] : [['resize', a]]);
+    assert.equal(router.captures, 0);
+  }
+});
+
+test('Сброс, скрытие и смена вида. Перед новым нажатием требуется нейтральное состояние', () => {
+  for (const reason of ['world', 'history', 'blur', 'hidden', 'hide', 'buttons0']) {
+    const { router, graph, doc, win } = setup();
+    const a = graph(11);
+    doc.elementFromPoint = () => a.host;
+    const mouse = router.connect().pointer(0);
+    mouse.send(event('pointerdown'));
+    const number = mouse.press;
+    if (reason === 'hidden') {
+      doc.hidden = true; doc.send('visibilitychange'); doc.hidden = false;
+    } else if (reason === 'blur') win.send('blur');
+    else if (reason === 'hide') a.input.cancel(reason);
+    else if (reason === 'buttons0') mouse.send(event('pointermove', 211, 156, { buttons: 0 }));
+    else { router.reset(reason); router.reset(reason); }
+    assert.equal(router.captures + a.input.pointers.size, 0, reason);
+    assert.ok(!mouse.send(event('pointerdown')));
+    assert.ok(!mouse.send(event('pointerup')));
+    assert.deepEqual(a.actions, []);
+    assert.ok(mouse.send(event('pointerdown')));
+    assert.ok(!mouse.send(event('pointerup', 211, 156, { press: number })));
+    assert.ok(mouse.send(event('pointerup')));
+    assert.deepEqual(a.actions, [['onNodeClick', a.a]]);
+    router.dispose();
+  }
+});
+
+test('Свойства пера, последовательность, видимая цель, отдельный канал штатного колеса', () => {
+  const { router, doc } = setup();
+  const node = new Surface(), other = new Surface(), seen = [], wheels = [];
+  doc.elementFromPoint = x => x < 300 ? node : other;
+  const surface = router.port.register(node, {
+    pointerdown: e => seen.push(e), pointermove: e => seen.push(e),
+    pointercancel: (e, why) => seen.push(why), wheel: (e, key) => wheels.push(key),
+  });
+  const source = router.connect(), pen = source.pointer(0, { pointerType: 'pen', hover: true });
+  assert.ok(!pen.send(event('pointerdown', 301)));
+  assert.ok(pen.send(event('pointerdown', 211, 120, { sequence: 10, pressure: 0, tiltX: -22, twist: 90 })));
+  assert.ok(!pen.send(event('pointermove', 211, 130, { sequence: 9 })));
+  assert.ok(pen.send(event('pointermove', 311, 100)));
+  assert.equal(seen.length, 2);
+  assert.equal(seen[0].pressure, 0);
+  assert.equal(seen[0].tiltX, -22);
+  assert.equal(seen[0].twist, 90);
+  assert.equal(seen[1].pressure, undefined);
+  assert.equal(seen[1].target, other);
+  assert.ok(seen[1].timeStamp > seen[0].timeStamp && seen[1].order > seen[0].order);
+  surface.native({ type: 'wheel', pointerId: 7 });
+  pen.send(event('wheel', 211, 100, { deltaX: .25, deltaY: 1, deltaMode: 0 }));
+  surface.native({ type: 'wheel', pointerId: 8 });
+  assert.equal(wheels[0], wheels[2]);
+  assert.equal(wheels[1], pen.key);
+  assert.notEqual(wheels[1], wheels[0]);
+  surface.close();
+  assert.equal(seen.at(-1), 'unmount');
+  assert.equal(router.captures, 0);
+  assert.ok(!pen.send(event('pointerup')));
+});
+
+test('Колесо закрывшей холст ноды не перехватывает серию другого устройства', () => {
+  const { router, graph } = setup();
+  const { input, a, b, camera } = graph(11);
+  const src = router.connect(), first = src.pointer(21), second = src.pointer(33);
+  camera.setViewport(160, 120);
+  camera.pan(-120, -140);
+  assert.ok(input._wheelCameraLatched(a, { timeStamp: 100 }, first.key));
+  camera.setViewport(1200, 650);
+  camera.pan(120, 140);
+  assert.ok(!input._wheelCameraLatched(b, { timeStamp: 110 }, second.key));
+  assert.ok(input._wheelCameraLatched(b, { timeStamp: 120 }, first.key));
+  assert.ok(!input._wheelCameraLatched(b, { timeStamp: 380 }, first.key));
+});
+
+test('Повторный ID касания не наследует адрес клавиатуры. Мышь сохраняет его между нажатиями', () => {
+  const { router, doc } = setup();
+  const node = new Surface(), keys = [];
+  doc.elementFromPoint = () => node;
+  router.port.register(node, { key(e) { keys.push(e); return true; } });
+  const src = router.connect(), kb = src.keyboard(1);
+  const options = { pointerType: 'touch', device: 'panel' };
+  const first = src.pointer(1, options);
+  assert.ok(kb.bind(first));
+  first.send(event('pointerdown'));
+  assert.ok(kb.send({ type: 'keydown', code: 'KeyA' }));
+  first.send(event('pointerup'));
+  const next = src.pointer(1, options);
+  assert.notEqual(first.key, next.key);
+  next.send(event('pointerdown'));
+  assert.ok(!kb.send({ type: 'text', text: 'а' }));
+  assert.ok(!first.send(event('pointerup')));
+  const mouse = src.pointer(1);
+  kb.bind(mouse);
+  mouse.send(event('pointerdown')); mouse.send(event('pointerup'));
+  assert.ok(kb.send({ type: 'text', text: 'б' }));
+  assert.equal(keys.length, 2);
+  assert.equal(keys[1].pointerId, mouse.key);
+  assert.equal(keys[1].text, 'б');
+  src.close();
+  assert.equal(router.captures, 0);
+});
+
+test('Произвольное число устройств и 100 повторов подключения без оставшихся захватов', () => {
+  const { router, doc, win } = setup();
+  const node = new Surface(), live = new Set(), typed = new Map();
+  doc.elementFromPoint = () => node;
+  const ops = {
+    pointerdown(e) { live.add(e.pointerId); },
+    pointercancel(e) { live.delete(e.pointerId); },
+    key(e) { typed.set(e.pointerId, e.keyboard.id); return true; },
+  };
+  for (let n = 1; n <= 100; n++) {
+    const surface = router.port.register(node, ops), source = router.connect();
+    for (let i = n; i > 0; i--) {
+      const m = source.pointer(i);
+      if (i % 3) source.keyboard(i).bind(m);
+      m.send(event('pointerdown'));
+      const kb = source.keyboard(i + n);
+      if (i % 2) kb.bind(m);
+      assert.equal(kb.send({ type: 'keydown', code: 'Enter' }), !!(i % 2));
+      if (i % 2) assert.equal(typed.get(m.key), i + n);
+    }
+    assert.equal(router.captures, n);
+    if (n % 2) surface.close();
+    source.close(); surface.close();
+    assert.equal(router.captures + live.size, 0);
+    typed.clear();
+  }
+  router.dispose();
+  assert.ok([...win.listeners.values(), ...doc.listeners.values()].every(s => !s.size));
+});
+
+test('Отмена одноразового контакта освобождает его номер и временную привязку', () => {
+  const { router, doc, graph } = setup();
+  const g = graph(11);
+  doc.elementFromPoint = () => g.host;
+  const source = router.connect(), opts = { device: 'panel', pointerType: 'touch' };
+  const old = source.pointer(1, opts), kb = source.keyboard(9);
+  kb.bind(old);
+  old.send(event('pointerdown'));
+  router.reset('hidden');
+  const next = source.pointer(1, opts);
+  assert.ok(next.send(event('pointerdown')));
+  assert.ok(!old.send(event('pointerup')));
+  assert.equal(router.captures, 1);
+  kb.close();
+  assert.ok(next.send(event('pointerup')));
+  assert.deepEqual(g.actions, [['onNodeClick', g.a]]);
+});
+
+test('Отмена после освобождения ноды с неподвижным указателем', () => {
+  const { graph, router } = setup();
+  const { send, input, u, a, actions, host } = graph(11);
+  send('down', 1, 200, 137, 10);
+  u.free(a);
+  input.checkTargets();
+  assert.equal(input.pointers.size + host.captured.size + router.captures, 0);
+  send('up', 1, 200, 137, 40);
+  assert.deepEqual(actions, []);
+});
+
+test('Двойной щелчок требует двух щелчков одного указателя по одной живой ноде', () => {
+  const { graph, doc, router } = setup();
+  const { actions, host, a, b, send } = graph(11);
+  doc.elementFromPoint = () => host;
+  for (const [id, x] of [[1, 200], [2, 200], [2, 600]]) {
+    send('down', id, x, 137, 10);
+    send('up', id, x, 137, 30);
+    send('dblclick', id, x, 137, 31);
+  }
+  assert.deepEqual(actions, [['onNodeClick', a], ['onNodeClick', a], ['onNodeClick', b]]);
+  const mouse = router.connect().pointer(2);
+  for (const detail of [1, 2]) {
+    mouse.send(event('pointerdown'));
+    mouse.send(event('pointerup', 211, 156, { detail }));
+  }
+  assert.deepEqual(actions.filter(([name]) => name === 'onNodeDblClick'), [['onNodeDblClick', a]]);
+});
+
+test('Уход за порог с возвратом и отпускание другой кнопки не создают щелчка', () => {
+  const { graph } = setup();
+  const { send, actions, input } = graph(11);
+  send('down', 1, 200, 200, 10);
+  send('move', 1, 230, 200, 30);
+  send('up', 1, 200, 200, 50);
+  send('down', 1, 200, 200, 80);
+  send('move', 1, 200, 200, 85, { button: 2, buttons: 3 });
+  assert.equal(input.pointers.get(1).buttons, 3);
+  send('move', 1, 200, 200, 90, { button: 0, buttons: 2 });
+  send('up', 1, 200, 200, 100, { button: 2 });
+  assert.deepEqual(actions, []);
+});
+
+test('Сбойные координаты, отсутствие ID и устаревшие сообщения не меняют камеру', () => {
+  const { router, doc, graph } = setup();
+  const { camera, host } = graph(11);
+  doc.elementFromPoint = () => host;
+  const source = router.connect();
+  assert.throws(() => source.pointer());
+  const m = source.pointer(0);
+  assert.ok(!m.send(event('pointerdown', NaN)));
+  assert.ok(!m.send(event('wheel', 120, 310, { deltaX: 1 })));
+  assert.ok(!m.send(event('pointermove', 1, 2, { sequence: 1 })));
+  assert.equal(router.captures, 0);
+  assert.deepEqual([camera.x, camera.y, camera.scale], [0, 0, 1]);
+});
