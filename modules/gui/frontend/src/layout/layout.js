@@ -71,12 +71,16 @@ export function createLayout(host, spec, ctxIn) {
      ни у одной из областей-предков нет причин и (для вкладки) оно на активной вкладке. Причины живые: представление,
      созданное лениво (вкладка открыта позже), видит текущее состояние ячеек, а не снимок на момент сборки. */
   function makeScope(parent) {
-    const sc = { parent, reasons: new Set(), kids: [], recs: [] };
+    const sc = { parent, reasons: new Set(), kids: [], recs: [], splitters: [] };
     if (parent) parent.kids.push(sc);
     return sc;
   }
   function scopeHidden(sc) { for (let x = sc; x; x = x.parent) if (x.reasons.size) return true; return false; }
-  function refreshScope(sc) { for (const r of sc.recs) updateRec(r); for (const k of sc.kids) refreshScope(k); }
+  function refreshScope(sc) {
+    if (scopeHidden(sc)) for (const sp of sc.splitters) sp.cancelDrag();
+    for (const r of sc.recs) updateRec(r);
+    for (const k of sc.kids) refreshScope(k);
+  }
   function updateRec(rec) {
     const want = !rec.destroyed && !rec.tabHidden && !scopeHidden(rec.scope);
     if (want === rec.shown) return;
@@ -181,6 +185,10 @@ export function createLayout(host, spec, ctxIn) {
         let a0 = 0, b0 = 0;
         sp.mount(el, {
           orient: dir === 'row' ? 'vertical' : 'horizontal',
+          // Жест меняет пару долей. У соседних разделителей одна
+          // доля общая, у остальных начальные размеры независимы.
+          claimPointer: () => !scopeHidden(scope) && !collapsed[left] && !collapsed[right] &&
+            !splitters[i - 1]?.dragging && !splitters[i + 1]?.dragging,
           onDragStart() { a0 = sizes[left]; b0 = sizes[right]; },
           onDrag(dx, dy) {
             if (!(total > 0)) return;
@@ -194,6 +202,7 @@ export function createLayout(host, spec, ctxIn) {
             writeLater(applySizes);
           },
         });
+        scope.splitters.push(sp);
         splitters[i] = sp;
         leases.push({ kind: 'splitter', ctrl: sp });
       }
@@ -215,6 +224,7 @@ export function createLayout(host, spec, ctxIn) {
             v = !!v;
             if (collapsed[idx] === v) return;
             collapsed[idx] = v;
+            if (v) { splitters[idx]?.cancelDrag(); splitters[idx + 1]?.cancelDrag(); }
             if (v) cellScope.reasons.add(reason); else cellScope.reasons.delete(reason);
             refreshScope(cellScope);
             writeLater(applySizes);

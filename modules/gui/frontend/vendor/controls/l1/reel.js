@@ -10,6 +10,7 @@
 // layout-чтения в measure. Единственный писатель transform окна — _pump.
 
 import {Ticker} from './ticker.js';
+import {inputPort, scrollEditable, wheelUnit} from './input.js';
 import {Brakes} from './brakes.js';
 import {IdSpringBank} from './id_spring_bank.js';
 import {bitFill, bitAdd, bitPrefix, bitFind} from './bit.js';
@@ -202,7 +203,7 @@ export class Reel {
       claimPointer: null,
     }, opts.input || {});
     this._scale = 1;
-    this._wireWheel();
+    this._wireWheel(opts);
   }
 
   // ── Заслонки (Л-8) ──────────────────────────────────────────
@@ -285,27 +286,30 @@ export class Reel {
     return true;
   }
 
-  _wireWheel() {
+  canScroll(dy) {
+    if (!this.count || this.suspended || !dy) return false;
+    if (dy < 0) return this.first > 0 || this.winY > 0.5;
+    return this.last < this.count - 1 || this.winY < this.winH - this._vh - 0.5;
+  }
+
+  _wireWheel({lineHeight, beforeScroll}) {
     const onWheel = (e) => {
       const m = this.input.wheelMode;
-      if (m === 'never') return;
-      if (!this.claims('wheel', e)) return;
-      // Зум графа на Ctrl+колесо: не гасим и не крутим — событие уйдёт выше.
-      if (m === 'ctrl-out' && (e.ctrlKey || e.metaKey)) return;
-      const dy = e.deltaY * (this.input.wheelStep || 1);
-      // Край: отдаём выше только когда крутить ДАЛЬШЕ некуда ИМЕННО
-      // в ту сторону: иначе в короткой ленте колесо всегда утекало бы графу.
-      if (m === 'edge') {
-        const atTop = this.first === 0 && this.winY <= 0.5 && dy < 0;
-        const atBot = this.last >= this.count - 1 &&
-                      this.winY >= this.winH - this._vh - 0.5 && dy > 0;
-        if (atTop || atBot) return;
-      }
-      e.preventDefault();
-      this.scrollBy(dy);
+      if (e.defaultPrevented || this.suspended || m === 'never' || !this.claims('wheel', e)) return false;
+      if (m === 'ctrl-out' && (e.ctrlKey || e.metaKey)) return false;
+      if (scrollEditable(e)) return true;
+      const dy = e.deltaY * wheelUnit(e, lineHeight?.() || 16, this._vh) * (this.input.wheelStep || 1);
+      if (!dy || (m === 'edge' && !this.canScroll(dy))) return false;
+      e.preventDefault?.();
+      if (beforeScroll?.(e) !== false) this.scrollBy(dy);
+      return true;
     };
+    const surface = inputPort(this.host.ownerDocument)?.register(this.host, {observe: true, wheel: onWheel});
     this.host.addEventListener('wheel', onWheel, {passive: false});
-    this._wheelOff = () => this.host.removeEventListener('wheel', onWheel);
+    this._wheelOff = () => {
+      surface?.close();
+      this.host.removeEventListener('wheel', onWheel);
+    };
   }
 
   _wireDnd() {

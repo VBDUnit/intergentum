@@ -4,6 +4,9 @@ import { createInputRouter } from '../../modules/gui/frontend/src/core/input-rou
 import { setInputPort } from '../../modules/gui/frontend/vendor/controls/l1/input.js';
 import { Button } from '../../modules/gui/frontend/vendor/controls/l4/button.js';
 import { MessageRow } from '../../modules/gui/frontend/vendor/controls/l4/message.js';
+import { Slider } from '../../modules/gui/frontend/vendor/controls/l4/slider.js';
+import { Splitter } from '../../modules/gui/frontend/vendor/controls/l4/splitter.js';
+import { ColorField } from '../../modules/gui/frontend/vendor/controls/l4/color_field.js';
 
 // Два настоящих холста и перекрывающая один из них панель. Скрипты движка
 // уже загружены опытом с выходом ленты из видимой части графа.
@@ -40,7 +43,47 @@ export function mountInputs() {
     return p.send({ type, clientX, clientY, buttons: type === 'pointerup' ? 0 : 1, button: 0 });
   }
   function positions() { return engines.map(e => e.camera.x); }
+  const controls = surface(12, 234, 530, 185);
+  const slider = Slider.lease(), split = Splitter.lease(), color = ColorField.lease();
+  const log = [];
+  slider.mount(controls, {onChange:v => log.push('slider-' + Math.round(v))});
+  split.mount(controls, {onDrag:dx => log.push(dx), onDragEnd:cancelled => log.push(cancelled ? 'cancel' : 'end')});
+  color.mount(controls, {value:'#336699', onChange: () => log.push('color')});
+  slider.node.style.cssText = 'position:absolute;left:8px;top:10px;width:180px';
+  split.node.style.cssText = 'position:absolute;left:210px;top:0;width:10px;height:120px';
+  color.node.style.cssText = 'position:absolute;left:234px;top:0;width:235px';
   return {
+    drags() {
+      const xy = node => { const r = node.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+      const track = xy(slider.track), edge = xy(split.node), hsv = xy(color.node.querySelector('.ctrl-cfield__sv'));
+      const hue = xy(color.node.querySelector('.ctrl-cfield__hue'));
+      const kb = left.keyboard(1);
+      kb.bind(a);
+      send(a,'pointerdown',...track);
+      const busy = send(b,'pointerdown',...track);
+      send(b,'pointerup',...track);
+      send(b,'pointerdown',...edge);
+      const held = router.captures;
+      send(b,'pointermove',edge[0] + 30, edge[1]);
+      send(a,'pointermove',600,5);
+      const during = kb.send({type:'keydown',code:'Home'});
+      send(a,'pointerup',600,5);
+      kb.send({type:'keydown',code:'Home'});
+      kb.send({type:'keyup',code:'Home'});
+      split.update({disabled:true});
+      send(b,'pointerup',...edge);
+      send(a,'pointerdown',...hsv);
+      const conflict = send(b,'pointerdown',...hue);
+      send(b,'pointerup',...hue);
+      color.onLODChanged(1);
+      const stale = send(a,'pointerup',...hsv);
+      color.onLODChanged(2);
+      send(b,'pointerdown',...hue); send(b,'pointerup',...hue);
+      send(a,'pointerdown',...track);
+      slider.unmount();
+      send(a,'pointerup',...track);
+      return {held, busy, during, conflict, stale, log, captures:router.captures};
+    },
     actions() {
       const focused = document.activeElement === button.node;
       send(a, 'pointerdown', 80, 50); send(a, 'pointerup', 80, 50);
@@ -92,6 +135,7 @@ export function mountInputs() {
     },
     dispose() {
       left.close(); right.close();
+      Slider.release(slider); Splitter.release(split); ColorField.release(color); controls.remove();
       Button.release(button);
       for (const e of engines) e.detach();
       for (const node of [...canvases, panel]) node.remove();

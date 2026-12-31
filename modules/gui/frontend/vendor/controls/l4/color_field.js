@@ -19,6 +19,7 @@
 // LOD: 2 — правка; 1 — только показ; 0 — силуэт (одна плашка цвета).
 
 import {Pool}  from '../l1/pool.js';
+import {bindDrag} from '../l1/drag.js';
 import {Texts} from '../l1/texts.js';
 import {parseHex, toHex, toCss, rgbToHsv, hsvToRgb} from '../l1/color.js';
 
@@ -50,15 +51,28 @@ function factory() {
     node, opts: null, lod: 2,
 
     mount(host, opts) {
+      if (this._axes) this.unmount();
       host.appendChild(node);
+      this._axes = new Map();
       const on = (t, ev, fn) => { t.addEventListener(ev, fn); (this._ls = this._ls || []).push([t, ev, fn]); };
       for (const [t, kind] of [[sv, 'sv'], [hue, 'hue'], [al, 'alpha']]) {
-        on(t, 'pointerdown', (e) => this._down(e, t, kind));
-        on(t, 'pointermove', (e) => this._move(e));
-        on(t, 'pointerup', (e) => this._up(e, t));
-        on(t, 'pointercancel', (e) => this._up(e, t));
-        on(t, 'lostpointercapture', (e) => this._up(e, t));
-        on(t, 'keydown', (e) => this._key(e, kind));
+        // Все оси меняют один цвет и подтверждают одно значение hex.
+        this._axes.set(kind, bindDrag({}, t, {
+          enabled: () => this.lod === 2 && !this.opts.disabled && (kind !== 'alpha' || this.opts.alpha),
+          claim: () => !drag,
+          start: e => {
+            e.preventDefault?.();
+            if (typeof e.pointerId === 'number') t.focus({preventScroll: true});
+            drag = {kind, r: t.getBoundingClientRect()};
+            this._at(e);
+          },
+          move: e => this._at(e),
+          end: cancelled => {
+            drag = null;
+            if (!cancelled) this._emit(true);
+          },
+          key: e => this._key(e, kind),
+        }));
       }
       on(hex, 'input', () => this._hexInput());
       on(hex, 'keydown', (e) => {
@@ -66,7 +80,7 @@ function factory() {
         else if (e.key === 'Escape' && orig) { e.preventDefault(); hex.value = toHex(color(), this.opts.alpha); delete hex.dataset.bad; }
       });
       on(hex, 'blur', () => { delete hex.dataset.bad; hex.value = toHex(color(), this.opts.alpha); });
-      on(prev, 'click', (e) => { if (e.target === pOld && orig && this.lod >= 2) { this._set(orig, true); this._emit(true); } });
+      on(prev, 'click', (e) => { if (e.target === pOld && orig && this.lod >= 2 && !drag && !this.opts.disabled) { this._set(orig, true); this._emit(true); } });
       this.update(opts);
     },
 
@@ -75,6 +89,8 @@ function factory() {
       this.opts = Object.assign({}, this.opts || {}, p);
       const o = this.opts;
       if (o.lod != null && o.lod !== this.lod) this.onLODChanged(o.lod);
+      if (o.disabled) this.cancelDrag();
+      if (!o.alpha) this._axes?.get('alpha').reset('alpha');
       node.toggleAttribute('disabled', !!o.disabled);
       node.toggleAttribute('data-alpha', !!o.alpha);
       hex.readOnly = !!o.disabled || this.lod < 2;
@@ -131,39 +147,28 @@ function factory() {
       this._paint(true);
       this._emit(false);
     },
-    _down(e, t, kind) {
-      if (this.lod < 2 || this.opts.disabled || drag || e.isPrimary === false || e.button !== 0) return;
-      e.preventDefault();
-      t.focus({preventScroll: true});
-      drag = {id: e.pointerId, kind, r: t.getBoundingClientRect(), moved: false};
-      try { t.setPointerCapture(e.pointerId); } catch (_) {}
-      this._at(e);
-    },
-    _move(e) { if (drag && drag.id === e.pointerId) { drag.moved = true; this._at(e); } },
-    _up(e, t) {
-      if (!drag || drag.id !== e.pointerId) return;
-      drag = null;
-      try { t.releasePointerCapture(e.pointerId); } catch (_) {}
-      if (e.type === 'pointerup') this._emit(true);
+    cancelDrag() {
+      for (const axis of this._axes?.values() || []) axis.reset('color');
     },
 
     // Клавиатура: стрелки — шаг 1% (тон — 1°), с Shift — 10.
     _key(e, kind) {
-      if (this.lod < 2 || this.opts.disabled) return;
+      if (drag || this.lod < 2 || this.opts.disabled || (kind === 'alpha' && !this.opts.alpha)) return false;
+      const key = e.key || e.code;
       const k = e.shiftKey ? 10 : 1;
-      const dx = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
-      const dy = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
-      if (!dx && !dy) return;
-      e.preventDefault();
+      const dx = key === 'ArrowRight' ? 1 : key === 'ArrowLeft' ? -1 : 0;
+      const dy = key === 'ArrowDown' ? 1 : key === 'ArrowUp' ? -1 : 0;
+      if (!dx && !dy) return false;
       if (kind === 'sv') hsv = {h: hsv.h, s: clamp(hsv.s + dx * k / 100), v: clamp(hsv.v - dy * k / 100)};
       else if (kind === 'hue') hsv = {h: (hsv.h + (dy || dx) * k + 360) % 360, s: hsv.s, v: hsv.v};
       else a = clamp(Math.round((a - (dy || -dx) * k / 100) * 100) / 100);
       this._paint(true);
       this._emit(true);
+      return true;
     },
 
     _hexInput(commit) {
-      if (this.lod < 2 || this.opts.disabled) return;
+      if (drag || this.lod < 2 || this.opts.disabled) return;
       const c = parseHex(hex.value, this.opts.alpha);
       if (!c) { hex.dataset.bad = ''; return; }
       delete hex.dataset.bad;
@@ -186,14 +191,15 @@ function factory() {
       if (l === this.lod) return;
       this.lod = l;
       node.dataset.lod = String(l);
-      if (l < 2) { drag = null; if (document.activeElement && node.contains(document.activeElement)) document.activeElement.blur(); }
+      if (l < 2) { this.cancelDrag(); if (document.activeElement && node.contains(document.activeElement)) document.activeElement.blur(); }
       hex.readOnly = !!(this.opts && this.opts.disabled) || l < 2;
     },
 
     unmount() {
       for (const [t, ev, fn] of this._ls || []) t.removeEventListener(ev, fn);
       this._ls = [];
-      drag = null;
+      for (const axis of this._axes?.values() || []) axis.close();
+      this._axes = null;
       node.remove();
     },
     reset() {

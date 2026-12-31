@@ -10,6 +10,28 @@ export function setInputPort(doc, port) {
 
 export function inputPort(doc) { return ports.get(doc); }
 
+// Сохраняем единицы до выбора адресата. Размер страницы задаёт
+// скроллер с учётом собственных заслонок.
+export function wheelUnit(e, line, page) {
+  return e.deltaMode === 1 ? line : e.deltaMode === 2 ? page : 1;
+}
+
+export function editableAt(target) {
+  return target?.closest?.('textarea,[contenteditable="true"],[contenteditable="plaintext-only"]');
+}
+
+export function scrollEditable(e) {
+  const field = editableAt(e.target);
+  if (!field) return false;
+  // DOM оставляет прокрутку браузеру. Дополнительный указатель
+  // меняет только позицию, без фокуса и имитации события.
+  if (typeof e.pointerId === 'object') {
+    const line = e.deltaMode === 1 ? parseFloat(getComputedStyle(field).lineHeight) || 16 : 1;
+    field.scrollTop += e.deltaY * wheelUnit(e, line, field.clientHeight);
+  }
+  return true;
+}
+
 export function bindInputTarget(node, key) {
   ports.get(node.ownerDocument)?.bindTarget?.(node, key);
 }

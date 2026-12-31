@@ -4,6 +4,9 @@ import { createGraphBinding } from '../../modules/gui/frontend/src/views/graph/g
 import { installNodeContent } from '../../modules/gui/frontend/src/views/graph/node-content.js';
 import { Ticker } from '../../modules/gui/frontend/vendor/controls/l1/ticker.js';
 import { createInputRouter } from '../../modules/gui/frontend/src/core/input-router.js';
+import { createFeedView } from '../../modules/gui/frontend/src/views/feed/feed-view.js';
+import { setInputPort } from '../../modules/gui/frontend/vendor/controls/l1/input.js';
+import { Capture } from '../../modules/gui/frontend/vendor/controls/l1/capture.js';
 import { createWorld, takeChanges } from '../../modules/gui/frontend/src/world/world.js';
 import { applyFrameBytes } from '../../modules/gui/frontend/src/world/apply.js';
 import { encodeBlock } from '../../modules/gui/frontend/src/stream/codec078/writer.js';
@@ -20,6 +23,7 @@ export async function testFeedFrustum(host) {
   }
   host.style.cssText = 'position:relative;width:760px;height:550px';
   const router = createInputRouter(window);
+  setInputPort(document, router.port);
   const engine = Intergentum.graph.createEngine({ inputPort: router.port, autoRun: false, startScenario: false, hostLifecycle: true,
     config: { debugHud: false, assetsBase: base + 'assets/' } });
   engine.attach(host);
@@ -32,12 +36,14 @@ export async function testFeedFrustum(host) {
     chunks: [{ type: 'probe-content', id: 'frustum-' + i, height: 36, placeholder: i === 40 ? 670 : 36 }],
   }));
   let acquired = 0, released = 0;
-  const content = installNodeContent(engine, mirror, { feeds: {
+  const sinks = new Set();
+  const feeds = {
     who: () => ({ nature: 'agent', name: 'agent' }),
     phaseOf: () => null, failureOf: () => null, watchActivity: () => () => {},
-    acquire() { acquired++; return { ready: true, attach(sink) { sink.reset(messages); return () => {}; } }; },
+    acquire() { acquired++; return { ready: true, attach(sink) { sinks.add(sink); sink.reset(messages); return () => sinks.delete(sink); } }; },
     release() { released++; },
-  } });
+  };
+  const content = installNodeContent(engine, mirror, { feeds });
   const getFeed = () => content.contentOf('agent')?.view.feed;
   async function frames(count, before = () => {}) {
     for (let i = 0; i < count; i++) {
@@ -102,6 +108,79 @@ export async function testFeedFrustum(host) {
     const afterTouch = engine.getCamera();
     check(['cx', 'cy', 'k'].every(key => stationary[key] === afterTouch[key]) &&
       engine.input.pointers.size === 0, 'content gesture leaves camera still and releases both contacts');
+    await parallelFeeds(engine, router, content.contentOf('agent').view, feeds, sinks, frames);
     return { anchor: restored.ids[0], before: before.anchorY, after: restored.anchorY, tailRestored: true, acquired, released };
-  } finally { content.destroy(); binding.destroy(); engine.detach(); router.dispose(); }
+  } finally { content.destroy(); binding.destroy(); engine.detach(); router.dispose(); setInputPort(document, null); }
+}
+
+async function parallelFeeds(engine, router, view, feeds, sinks, frames) {
+  const panel = createFeedView(feeds);
+  panel.el.style.cssText = 'position:fixed;inset:10px auto auto 4px;width:175px;height:340px;z-index:10000';
+  document.body.append(panel.el);
+  panel.bind('agent');
+  panel.onShow('panel/agent', {lod: 2});
+  const src = router.connect(), p = src.pointer(1), q = src.pointer(2);
+  const node = view.feed, side = panel.feed;
+  const center = r => ({clientX: r.left + r.width / 2, clientY: r.top + r.height / 2});
+  const wheel = (device, feed, deltaY, deltaMode = 0) => device.send({
+    type: 'wheel', buttons: 0, ...center(feed.node.getBoundingClientRect()), deltaX: 0, deltaY, deltaMode,
+  });
+  const mouse = (device, type, at, dy = 0) => device.send({type, button: 0,
+    buttons: type === 'pointerup' ? 0 : 1, ...at, clientY: at.clientY + dy});
+  const camera = () => { const {cx, cy, k} = engine.getCamera(); return [cx, cy, k].join(); };
+  try {
+    await frames(10);
+    side.reel.scrollToPixel(800);
+    await frames(8);
+    const start = camera(), a = node.reel.winY, b = side.reel.winY;
+    check(wheel(p, node, -3, 1) && wheel(q, side, 32), 'each wheel routed to a view');
+    check(node.reel.winY === a - 3 * node._lineHeight && side.reel.winY === b + 32, 'opposite line and pixel steps');
+    wheel(p, node, 500);
+    await frames(5);
+    check(!node.reel.canScroll(1) && wheel(p, node, 35) && camera() === start, 'same series stops at edge');
+    const event = {target: node.node, deltaY: 1};
+    check(!view.canScroll({...event, pointerId:q.key}) && view.canScroll({...event, pointerId:p.key}),
+      'other pointer has no history at this edge');
+    wheel(p, side, 1);
+    check(!view.canScroll({...event, pointerId:p.key}), 'leaving the node clears only its wheel series');
+    node.reel.scrollToRank(35);
+    await frames(6);
+    const pos = center(node.scrollbarRect().thumb);
+    const slot = node.node.closest('[data-intergentum-slot]');
+    const edge = slot.getBoundingClientRect();
+    node.node.dispatchEvent(new PointerEvent('pointermove', {bubbles:true, pointerType:'mouse', pointerId:41,
+      clientX:edge.right - 1, clientY:pos.clientY + 60}));
+    check(slot.hasAttribute('data-eng-edge') && getComputedStyle(slot).pointerEvents === 'auto',
+      'native resize hover keeps slot interactive for another pointer');
+    check(mouse(p, 'pointerdown', pos) && node._sb.dragging && Capture.isHeld(node._sb.node),
+      'thumb wins on node edge ' + JSON.stringify([pos, document.elementFromPoint(pos.clientX,pos.clientY)?.className]));
+    check(!mouse(q, 'pointerdown', pos), 'second press cannot take a held thumb');
+    mouse(q, 'pointerup', pos);
+    const y = node.reel.winY, s = side.reel.winY;
+    wheel(q, node, -100);
+    node.node.dispatchEvent(new WheelEvent('wheel', {bubbles:true, cancelable:true, deltaY:-50, ...pos}));
+    wheel(q, side, 24);
+    check(node._sb.dragging && node.reel.winY === y && side.reel.winY === s + 24, 'only free view scrolls');
+    const top = node.scrollbarRect().thumb.top;
+    mouse(p, 'pointermove', pos, -18);
+    for (const sink of sinks) sink.append([{id:'next', author:'agent', nature:'agent', meta:{}, chars:1,
+      chunks:[{type:'probe-content', id:'next', height:36, placeholder:36}]}]);
+    await frames(6);
+    check(Math.abs(node.scrollbarRect().thumb.top - top + 18) < 1 && camera() === start,
+      'append preserves captured geometry and camera');
+    const other = center(side.scrollbarRect().thumb);
+    check(mouse(q, 'pointerdown', other) && side._sb.dragging, 'two views drag independently');
+    view.onLODChanged(1);
+    check(!node._sb.dragging && !Capture.isHeld(node._sb.node) && router.captures === 1 && side._sb.dragging,
+      'LOD releases only the hidden thumb');
+    view.onLODChanged(2);
+    check(!mouse(p, 'pointerup', pos) && side._sb.dragging, 'late up cannot finish another gesture');
+    panel.onHide();
+    check(!router.captures && !side._sb.dragging, 'hiding panel releases last capture');
+    await frames(4);
+    const before = node.reel.winY;
+    node.node.dispatchEvent(new WheelEvent('wheel', {bubbles:true, cancelable:true, ctrlKey:true,
+      deltaY:-30, ...center(node.node.getBoundingClientRect())}));
+    check(node.reel.winY === before && camera() !== start, 'native pinch zooms without scrolling the feed');
+  } finally { src.close(); panel.destroy(); panel.el.remove(); }
 }

@@ -32,6 +32,7 @@
 // Ручки: см. CONTROLS_GUIDE.md раздел «SyntaxView».
 
 import { attachTouchScroll } from '../l1/touch_scroll.js';
+import {inputPort, wheelUnit} from '../l1/input.js';
 import {Ticker}    from '../l1/ticker.js';
 import {Virt}      from '../l1/virt.js';
 import {TextDoc}   from '../l1/text_doc.js';
@@ -158,7 +159,7 @@ export class SyntaxView {
     this._sb = Scrollbar.lease();
     this._sb.mount(node, {
       total: 0, viewport: 0, value: 0,
-      claimPointer: (e) => (o.claimPointer ? o.claimPointer(e, this) : true),
+      claimPointer: e => !this._hidden && this.lod > 0 && o.claimPointer?.(e, this) !== false && this.touch.interrupt(),
       onInput: (y) => { this.virt.setBarY(y); this.virt.setVisualY(this.virt.barY); },
     });
 
@@ -363,6 +364,7 @@ export class SyntaxView {
   onLODChanged(lod) {
     const l = lod | 0;
     if (l === this.lod) return;
+    this._sb.cancelDrag();
     this.touch.cancel();
     this.lod = l;
     this.node.dataset.lod = String(l);
@@ -393,6 +395,7 @@ export class SyntaxView {
     if (ctx && ctx.state) this.restoreView(ctx.state);
   }
   onHide() {
+    this._sb.cancelDrag();
     this.touch.cancel();
     const s = this.captureView();
     this._reveal = false;          // показ каретки, не успевший до скрытия, — не после показа
@@ -403,6 +406,7 @@ export class SyntaxView {
   }
 
   destroy() {
+    this._wheelSurface?.close();
     this.touch.destroy();
     this._offApply(); this._offRelax(); this._offWrite(); this._offMeasure();
     if (this._offDoc) { this._offDoc(); this._offLines(); }
@@ -773,7 +777,7 @@ export class SyntaxView {
       if (t && !this._ro_()) { this.doc.breakGroup(); this.replaceSelection(t, {origin: 'paste'}); this.doc.breakGroup(); }
     });
     this.touch = attachTouchScroll(view, {
-      accepts: e => !this._hidden && this.lod > 0 && this.opts.claimPointer?.(e, this) !== false,
+      accepts: e => !this._sb.dragging && !this._hidden && this.lod > 0 && this.opts.claimPointer?.(e, this) !== false,
       scroll: delta => this.virt.scrollBy(delta),
       horizontal: delta => this._scrollX(delta),
       tap: e => { this._onDown(e); this._onUp(e); },
@@ -782,7 +786,9 @@ export class SyntaxView {
     on(view, 'pointermove', (e) => this._onMove(e));
     on(view, 'pointerup', (e) => this._onUp(e));
     on(view, 'pointercancel', (e) => this._onUp(e));
-    on(this.node, 'wheel', (e) => this._onWheel(e), {passive: false});
+    const wheel = e => this._onWheel(e);
+    this._wheelSurface = inputPort(this.node.ownerDocument)?.register(this.node, {observe: true, wheel});
+    on(this.node, 'wheel', wheel, {passive: false});
   }
   _unbind() { for (const [el, ev, fn, opt] of this._ls || []) el.removeEventListener(ev, fn, opt); this._ls = []; }
   _markCaret() { const l = this.doc.lineAt(this._sel.h.offset); this._markRefill(l, l); }
@@ -811,10 +817,10 @@ export class SyntaxView {
   }
 
   _onWheel(e) {
-    if (this._hidden || this.lod === 0) return;
-    if (this.opts.wheelMode === 'pass') return;
-    e.preventDefault();
-    const k = e.deltaMode === 1 ? this._lineH : (e.deltaMode === 2 ? this.virt.viewportH : 1);
+    if (e.defaultPrevented || this._hidden || this.lod === 0 || this.opts.wheelMode === 'pass') return false;
+    e.preventDefault?.();
+    if (this._sb.dragging || !this.touch.interrupt()) return true;
+    const k = wheelUnit(e, this._lineH, this.virt.viewportH);
     let dx = e.deltaX * k, dy = e.deltaY * k;
     if (e.shiftKey && !dx) { dx = dy; dy = 0; }
     if (dy) this.virt.scrollBy(dy);

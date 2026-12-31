@@ -206,6 +206,13 @@ try {
         events: [['A', 'click', true], ['A', 'click', true], ['A', 'pointerup', false]] });
       assert.deepEqual(await evaluate('inputs.recycledRow()'), { log: ['down', 'binding'], held: 1, captures: 0 });
       assert.deepEqual(await evaluate('inputs.graphs()'), { held: 2, remaining: 1, dx: [-220, -50], captures: 0 });
+      await mouse('mousePressed', 70, 255);
+      await mouse('mouseMoved', 540, 40);
+      await mouse('mouseReleased', 540, 40);
+      assert.deepEqual(await evaluate('inputs.drags()'), {
+        held:2, busy:false, during:false, conflict:false, stale:false, captures:0,
+        log:['slider-100', 30, 'slider-100', 'slider-0', 'cancel', 'color'],
+      });
     } finally { await evaluate('inputs.dispose(); delete window.inputs'); }
   }
   if (!baseline) assert.deepEqual(await call('editorSelections'), {

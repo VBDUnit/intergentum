@@ -23,13 +23,41 @@ export function createInputRouter(win, wake, trackHover) {
       !surface.node.closest?.('[inert], [hidden]') && surface.handlers.alive?.() !== false;
   }
 
-  function hit(target) {
-    // Только предки верхнего видимого элемента. Не проходить сквозь панель или модальное окно.
-    for (let node = target; node; node = node.parentNode) {
-      const surface = surfaces.get(node);
-      if (surface) return live(surface) ? surface : null;
+  // Виртуальный ввод использует путь верхней видимой цели. Области с
+  // observe следят за вложенными контролами, но не присваивают их нажатия.
+  function hit(path, e) {
+    const first = path.findIndex(s => !s.handlers.observe);
+    if (first < 0) return null;
+    for (let i = path.length - 1; i > first; --i) {
+      const s = path[i];
+      if (live(s) && s.handlers.intercept?.(e)) return s;
     }
-    return null;
+    const s = path[first];
+    return live(s) ? s : null;
+  }
+
+  function wheel(path, e, key) {
+    // Граф решает до первого изменения позиции. У содержимого первый
+    // выбор за самым глубоким скроллером, как при всплытии в DOM.
+    for (let i = path.length - 1; i >= 0; --i) {
+      const s = path[i];
+      if (!live(s)) return false;
+      if (s.handlers.wheelCapture?.(e, key)) return true;
+    }
+    for (const s of path) {
+      if (s.handlers.wheel && s.handlers.wheel(e, key) !== false) return true;
+    }
+    return false;
+  }
+
+  function observe(p, path, e) {
+    const next = path.filter(s => s.handlers.observe && live(s));
+    for (const s of p.observed) if (!next.includes(s)) s.handlers.pointerleave?.(e);
+    for (const s of next) {
+      if (!p.observed.includes(s)) s.handlers.pointerenter?.(e);
+      if (e.type === 'pointerdown') s.handlers.pointerdown?.(e);
+    }
+    p.observed = next;
   }
 
   // Строка может остаться в DOM, пока из пула в неё уже привязаны другие данные.
@@ -153,8 +181,8 @@ export function createInputRouter(win, wake, trackHover) {
     const id = e.pointerId, type = e.type, press = held.get(id);
     if (type === 'wheel') {
       if (!live(surface)) return false;
-      surface.handlers.wheel?.(e, pointer?.key ?? nativeWheel);
-      return true;
+      const handler = surface.handlers.wheelCapture || surface.handlers.wheel;
+      return !!handler && handler(e, nativeWheel) !== false;
     }
     if (id == null) return false;
     if (type === 'pointerenter' || type === 'pointerleave') {
@@ -235,11 +263,13 @@ export function createInputRouter(win, wake, trackHover) {
       const seq = raw.sequence ?? sequence + 1;
       if (!Number.isSafeInteger(seq) || seq <= sequence || !sources.has(source)) return null;
       sequence = seq;
-      return { ...raw, source: generation, sequence, timeStamp: win.performance.now(), order: ++serial };
+      return { ...raw, isTrusted: false, source: generation, sequence, timeStamp: win.performance.now(), order: ++serial };
     }
 
     function detach(surface) {
       for (const p of pointers.values()) {
+        p.observed = surface ? p.observed.filter(s => s !== surface) : [];
+        if (!surface || p.wheelView === surface) p.wheelView = null;
         if (!surface || p.hover === surface) {
           p.cursor?.hide();
           trackHover?.(p.key, null);
@@ -257,6 +287,8 @@ export function createInputRouter(win, wake, trackHover) {
       const press = held.get(p.key);
       if (press) cancel(press, reason);
       if (live(p.hover)) p.hover.handlers.pointerleave?.(p.last);
+      observe(p, [], p.last);
+      p.wheelView?.handlers.wheelLeave(p.key);
       moveFocus(p.key);
       keys.delete(p.key);
       trackHover?.(p.key, null);
@@ -271,7 +303,7 @@ export function createInputRouter(win, wake, trackHover) {
       devices.set(device, group);
       const key = Object.freeze({ source: generation, device, id, generation: ++serial });
       const temporary = pointerType === 'touch' || (pointerType === 'pen' && !hover);
-      const p = { key, group, temporary, hover: null, wait: null };
+      const p = { key, group, temporary, hover: null, wait: null, observed: [], wheelView: null };
       if (doc.createElement) p.cursor = pointerCursor(doc, ++cursorNumber, temporary);
       function send(raw) {
         if (!pointers.has(p.handle) || !pointerEvents.has(raw.type)) return false;
@@ -294,22 +326,36 @@ export function createInputRouter(win, wake, trackHover) {
         }
         if (doc.hidden) return false;
         const target = doc.elementFromPoint(e.clientX, e.clientY);
-        const modal = press && doc.activeElement?.closest?.(':modal');
-        if (modal && !modal.contains(press.surface.node)) {
+        const modal = doc.activeElement?.closest?.(':modal');
+        if (modal && press && !modal.contains(press.surface.node)) {
           cancel(press, 'modal');
           return false;
         }
-        const surface = e.type === 'pointerleave' ? null : hit(target);
+        Object.assign(e, { pointerId: key, pointerType, target });
+        const outside = modal && (!target || !modal.contains(target));
+        const path = e.type === 'pointerleave' || outside ? [] : pathTo(target);
+        if (p.wheelView && (!path.includes(p.wheelView) || e.type === 'pointerdown')) {
+          p.wheelView.handlers.wheelLeave(key);
+          p.wheelView = null;
+        }
+        if (e.type === 'wheel') {
+          if (![0, 1, 2].includes(e.deltaMode ?? 0)) return false;
+          p.wheelView = path.find(s => s.handlers.wheelLeave);
+          const ok = wheel(path, e, key);
+          if (ok) wake?.();
+          return ok;
+        }
+        const surface = hit(path, e);
         if (!press && e.type === 'pointerdown') {
           const menu = popups.get(key);
           if (menu && !menu.contains(target)) menu.close();
         }
-        Object.assign(e, { pointerId: key, pointerType, target });
         p.last = e;
-        if (!temporary && e.type !== 'wheel') {
+        if (!press || e.type === 'pointerup') observe(p, path, e);
+        if (!temporary) {
           trackHover?.(key, e.buttons || e.type === 'pointerleave' ? null : target);
         }
-        if (!press && p.hover !== surface && e.type !== 'wheel') {
+        if (!press && p.hover !== surface) {
           if (live(p.hover)) p.hover.handlers.pointerleave?.(e);
           p.hover = surface;
           if (surface) surface.handlers.pointerenter?.(e);
@@ -318,7 +364,7 @@ export function createInputRouter(win, wake, trackHover) {
           p.cursor?.paint(e, !!press);
           return true;
         }
-        const owner = e.type === 'wheel' ? surface : press?.surface || surface;
+        const owner = press?.surface || surface;
         const ok = !!owner && route(owner, e, p);
         if (ok) wake?.();
         if (p.wait && !e.buttons && e.type === 'pointerup') p.wait = null;
@@ -332,7 +378,7 @@ export function createInputRouter(win, wake, trackHover) {
           surface?.handlers.pointerenter?.(e);
         }
         if (temporary && (e.type === 'pointerup' || (press && !held.has(key)))) remove(p, 'end');
-        if (p.cursor && pointers.has(p.handle) && !p.wait && e.type !== 'wheel') {
+        if (p.cursor && pointers.has(p.handle) && !p.wait) {
           const role = owner?.handlers.cursor?.(key) || (!ok && e.buttons ? 'not-allowed' : null);
           p.cursor.paint(e, held.has(key), role);
         }

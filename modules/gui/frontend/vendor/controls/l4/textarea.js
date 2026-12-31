@@ -10,6 +10,7 @@
 
 import {Pool}    from '../l1/pool.js';
 import {Ticker}  from '../l1/ticker.js';
+import {bindControl, scrollEditable} from '../l1/input.js';
 import {Capture} from '../l1/capture.js';
 
 const dirty = new Set();
@@ -46,7 +47,17 @@ function factory() {
     },
 
     mount(host, opts) {
+      this.unmount();
       host.appendChild(node);
+      this._surface = bindControl(this, ta, {
+        focusWithin(key, target) {
+          if (target) Capture.hold(node, key);
+          else Capture.release(node, key);
+        },
+        focusable: () => !ta.disabled,
+        wheel: scrollEditable,
+        pointerdown: e => e.button === 0 && !ta.disabled,
+      });
       const onFocus = () => Capture.hold(node);
       const onBlur  = () => {
         Capture.release(node);
@@ -73,12 +84,13 @@ function factory() {
       this.opts = Object.assign({}, this.opts || {}, p);
       const o = this.opts;
       // Как у TextField: текст — только присланный и не во время фокуса.
-      if ('value' in p && document.activeElement !== ta) {
+      if ('value' in p && !Capture.isHeld(node)) {
         const v = p.value == null ? '' : String(p.value);
         if (ta.value !== v) ta.value = v;
       }
       const ph = o.placeholder || '';
       if (ta.placeholder !== ph) ta.placeholder = ph;
+      if (o.disabled && !ta.disabled) this._surface?.cancel('disabled');
       if (o.disabled) ta.setAttribute('disabled', ''); else ta.removeAttribute('disabled');
       if (o.maxLength != null) ta.maxLength = o.maxLength; else ta.removeAttribute('maxlength');
       if (o.invalid) node.dataset.invalid = ''; else node.removeAttribute('data-invalid');
@@ -87,6 +99,9 @@ function factory() {
 
     unmount() {
       dirty.delete(this);
+      this._surface?.close();
+      this._surface = null;
+      Capture.release(node);
       const h = this._handlers;
       if (h.onFocus) {
         ta.removeEventListener('focus', h.onFocus);

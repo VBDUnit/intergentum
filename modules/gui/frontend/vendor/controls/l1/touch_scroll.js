@@ -27,11 +27,12 @@ export function attachTouchScroll(node, { scroll, horizontal, accepts, tap, cons
     sessionEvents = new AbortController();
     const options = {capture: true, signal: sessionEvents.signal};
     window.addEventListener('pointerdown', e => {
-      if (e.pointerType === 'touch' && !e.isPrimary && press?.mode === 'tap') {
+      if (e.pointerType === 'touch' && e.pointerId !== press?.id && press?.mode === 'tap' &&
+          e.target.closest?.('[data-touch-scroll]') === node) {
         clearHold();
         press.mode = 'cancel';
         consume?.(press.id);
-      } else if (!node.contains(e.target) && speed) cancel();
+      }
     }, options);
     const outside = e => {
       if (press?.id === e.pointerId && !node.contains(e.target)) cancel();
@@ -56,11 +57,10 @@ export function attachTouchScroll(node, { scroll, horizontal, accepts, tap, cons
   }
   listen(node, 'pointerdown', e => {
     eaten = null;
-    if (e.pointerType !== 'touch') { cancel(); return; }
-    if (!e.isPrimary) return;
+    if (press || e.pointerType !== 'touch') return;
+    if (e.target.closest('[data-touch-scroll]') !== node || (accepts && !accepts(e))) return;
     const stopping = speed !== 0;
     cancel();
-    if (e.target.closest('[data-touch-scroll]') !== node || (accepts && !accepts(e))) return;
     watchSession();
     advance = scroll;
     if (tap) e.preventDefault(); // Custom editors focus on the confirmed tap.
@@ -118,7 +118,6 @@ export function attachTouchScroll(node, { scroll, horizontal, accepts, tap, cons
   function interrupted(e) { if (press?.id === e.pointerId) cancel(); }
   listen(node, 'pointercancel', interrupted);
   listen(node, 'lostpointercapture', e => { if (e.target === node) interrupted(e); });
-  listen(node, 'wheel', cancel, true);
   function step(now) {
     const elapsed = Math.max(0, now - lastFrame);
     if (!elapsed) { Ticker.request(); return; }
@@ -129,5 +128,15 @@ export function attachTouchScroll(node, { scroll, horizontal, accepts, tap, cons
     if (speed) Ticker.request();
     else cancel();
   }
-  return { get scrolling() { return press?.mode === 'pan' || speed !== 0; }, cancel, destroy() { cancel(); events.abort(); delete node.dataset.touchScroll; } };
+  return {
+    // Только принятый жест этой поверхности может прервать инерцию.
+    interrupt() {
+      if (press) return false;
+      if (speed) cancel();
+      return true;
+    },
+    get scrolling() { return press?.mode === 'pan' || speed !== 0; },
+    cancel,
+    destroy() { cancel(); events.abort(); delete node.dataset.touchScroll; },
+  };
 }

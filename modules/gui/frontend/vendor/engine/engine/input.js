@@ -157,6 +157,7 @@
         self._down(e);
         const rec = self.pointers.get(e.pointerId);
         if (!rec) return false;
+        if (!['content', 'claim', 'click'].includes(rec.role) && self._slotBody(e.target) >= 0) e.stopPropagation?.();
         rec.start = e;
         if (['gesture', 'content', 'click'].includes(rec.role)) rec.session = self.director.grabs.get(e.pointerId);
         return { bindTarget: rec.role === 'content' || rec.role === 'claim' };
@@ -171,7 +172,17 @@
       lostpointercapture(e) { if (ops.captured(e)) self._up(e, 'lost'); },
       valid(id) { return self._valid(self.pointers.get(id)); },
       reset(why) { self._endAll(why); },
-      wheel(e, key) { self._wheel(e, key); },
+      wheelCapture(e, key) { return self._wheel(e, key); },
+      intercept(e) {
+        if (e.type !== 'pointerdown' && e.type !== 'pointermove') return false;
+        if (self._slotBody(e.target) < 0) return false;
+        if (e.button === 1 || self.states.get(e.pointerId)?.space) return true;
+        const p = self._pt(e), pick = self.director?.pick(p);
+        if (!pick || pick.hit.zone === 'center') return false;
+        if (self.e.universe.get_target_morph(pick.body) < 0.5) return true;
+        if (e.type === 'pointerdown') return e.button !== 0 || !self._claimDown(pick, p, e);
+        return !self._edgeClaim(pick.body, pick.hit.zone, p, e, 'hover');
+      },
     };
     this._surface = this.e.inputPort?.register(host, ops);
     const deliver = this._surface ? this._surface.native : e => ops[e.type](e);
@@ -224,9 +235,13 @@
     // Снимается, только когда пользователь нажал на холсте ВНЕ этого слота (или фокус ушёл в слот другой ноды). Уход фокуса
     // в body (контекстное меню, тултип либы живут там) фокусную НЕ снимает — по контракту это не уход из ноды.
     this._on(host, 'focusin', (e) => { const i = self._slotBody(e.target); if (i >= 0) self._setFocusBody(i); });
-    // Наблюдение до обработчика ленты, который может остановить всплытие.
-    this._on(host, 'wheel', e => this.e.onGraphInput?.(e), { capture: true, passive: true });
-    this._on(host, 'wheel', deliver, { passive: false });
+    // Решение до прокрутки: достижение края этим событием не должно
+    // превращать тот же шаг колеса ещё и в зум.
+    this._on(host, 'wheel', e => {
+      this.e.onGraphInput?.(e);
+      const taken = this._surface ? this._surface.native(e) : this._wheel(e);
+      if (taken) e.stopPropagation?.();
+    }, { capture: true, passive: false });
 
     this._on(window, 'keydown', (e) => {
       if (e.code !== 'Space' || !self._keysMine(e) || self._typing(e.target)) return;
@@ -252,7 +267,7 @@
     return (card && card._body !== undefined && d.cards.get(card._body) === card) ? card._body : -1;
   };
   Input.prototype._wheel = function (e, key = this) {
-    if (this._isHud(e.target)) return;
+    if (this._isHud(e.target)) return false;
     if (typeof e.pointerId === 'object') this.e.onGraphInput?.(e);
     // КОЛЕСО НАД СОДЕРЖИМЫМ — ПРАВИЛО ВСТРАИВАЮЩЕГО (решение автора): engine.wheelPolicy(ctx) → 'content' | 'camera'.
     // 'content' — событие остаётся содержимому (родная прокрутка), камера не трогается. Нет правила — камера, как было.
@@ -265,15 +280,16 @@
           try { r = this.e.wheelPolicy(this.e.dom.contentContext(i, e)); } catch (err) { console.error('[Intergentum] wheelPolicy:', err); }
         }
         // прокрутка содержимого — работа с нодой: она приоритетная (решение автора 06.10.2026), фокус ввода не нужен
-        if (r === 'content') { this._touchPriority(i); return; }
+        if (r === 'content') { this._touchPriority(i); return false; }
       }
     }
     // колесо ушло камере, пока правило «нода закрыла экран» держится — продлить (крутим дальше — зумим дальше)
     const now = e.timeStamp ?? performance.now();
     if (now < this._wheelUntil.get(key)) this._wheelUntil.set(key, now + (+this.cfg.wheelCameraLatchMs || 0));
     const p = this._pt(e);
-    if (!this._takeCamera(key, true)) { e.preventDefault?.(); return; }
-    this._wheelCamera(e, p.sx, p.sy);
+    if (this._takeCamera(key, true)) this._wheelCamera(e, p.sx, p.sy);
+    else e.preventDefault?.();
+    return true;
   };
   // Когда нода закрыла холст, колесо позволяет отдалиться без Ctrl. Фиксация
   // продлевается только событиями той же серии, пока пользователь крутит колесо.
@@ -296,15 +312,21 @@
     u.set_relax_request(i, 0);
     this.e.wakeUpDude();
   };
-  // КРАЯ НОДЫ ПРИНАДЛЕЖАТ РАМКЕ (06.10.2026): курсор над зоной ресайза/шапкой — слот этой карточки на время наведения
-  // перестаёт принимать указатель. Иначе полосу ресайза перекрывает содержимое (полоса прокрутки поля, курсор-I) —
-  // зона выглядит крошечной. Уход курсора из зоны возвращает слоту его режим по LOD.
-  Input.prototype._edgeSlot = function (i) {
-    const d = this.e.dom, prev = this._edgeCard;
-    const card = i >= 0 ? d.cards.get(i) : null;
-    if (prev && prev !== card && prev._slot) prev._slot.style.pointerEvents = prev._lod === 0 && !d._slotsOff ? 'auto' : 'none';
-    this._edgeCard = card && card._slot ? card : null;
-    if (this._edgeCard && this._edgeCard._slot.style.pointerEvents !== 'none') this._edgeCard._slot.style.pointerEvents = 'none';
+  // Меняем только вид указателя. Отключение pointer-events у всего
+  // слота закрыло бы тумб и поля для всех остальных указателей.
+  Input.prototype._edgeSlot = function (i, cursor) {
+    const next = i >= 0 ? this.e.dom.cards.get(i)?._slot : null;
+    const prev = this._edgeSlotNode;
+    if (prev && prev !== next) {
+      prev.removeAttribute('data-eng-edge');
+      prev.style.removeProperty('--eng-edge-cursor');
+    }
+    if (next && (next !== prev || cursor !== this._edgeCursor)) {
+      next.setAttribute('data-eng-edge', '');
+      next.style.setProperty('--eng-edge-cursor', cursor);
+    }
+    this._edgeSlotNode = next;
+    this._edgeCursor = cursor;
   };
   // Д-27 · КРОМКА: РЕСАЙЗ ИЛИ СОДЕРЖИМОЕ (13.10.2026). Точка в зоне ресайза ноды — спросить, не «взяло» ли её содержимое
   // (тумб полосы прокрутки и т.п.). Порядок: engine.edgePolicy(ctx) → 'content' | 'resize'; нет — control.claimsPoint(info);
@@ -319,6 +341,12 @@
       if (typeof pol === 'function') { info.nodeId = E.nodeIdOf(i); info.i = i; info.activityId = E._actOf(i); info.control = control; return pol(info) === 'content'; }
       return !!control.claimsPoint(info);
     } catch (err) { console.error('[Intergentum] ' + (typeof pol === 'function' ? 'edgePolicy' : 'claimsPoint') + ':', err); return false; }
+  };
+  Input.prototype._claimDown = function (pick, p, e) {
+    if (!this._edgeClaim(pick.body, pick.hit.zone, p, e, 'down')) return false;
+    this._touchPriority(pick.body, 'pointer');
+    this.stats.краюСодержимого = (this.stats.краюСодержимого | 0) + 1;
+    return true;
   };
   Input.prototype._setFocusBody = function (i, key = null) {
     const u = this.e.universe, bodies = this.director?.focusBodies;
@@ -474,13 +502,10 @@
     // Д-27: нажатие в зону ресайза, которую взяло содержимое — жест содержимого: ни ресайза, ни переноса, ни пана, без
     // захвата и без preventDefault (у тумба свой захват); до отпускания движок в этот указатель не вмешивается
     const pick = this.director?.pick(p);
-    if (pick && e.button === 0) {
-      const pk = pick;
-      if (pk && pk.hit && pk.hit.zone !== 'center' && this.e.universe.get_target_morph(pk.body) >= 0.5 && this._edgeClaim(pk.body, pk.hit.zone, p, e, 'down')) {
-        rec.role = 'claim'; this._touchPriority(pk.body, 'pointer');
-        this.stats.краюСодержимого = (this.stats.краюСодержимого | 0) + 1;
-        return;
-      }
+    if (pick && e.button === 0 && pick.hit.zone !== 'center' &&
+        this.e.universe.get_target_morph(pick.body) >= 0.5 && this._claimDown(pick, p, e)) {
+      rec.role = 'claim';
+      return;
     }
     if ((!pick || pick.hit.zone !== 'center') && this._joinPinch(rec)) return;
     const r = this.director && pick ? this.director.down(p, { noGesture: fast, pick }) : 'none';
@@ -679,7 +704,7 @@
     const show = (body, edge, cursor) => {
       this._publish(id, body, edge, cursor);
       if (!native) return;
-      this._edgeSlot(edge); this._cursor(id, cursor, body);
+      this._edgeSlot(edge, cursor); this._cursor(id, cursor, body);
     };
     const draw = this.e.draw?.on && !this._draw ? this.e.draw : null;
     if (native && draw) draw.pointer(p.sx, p.sy);

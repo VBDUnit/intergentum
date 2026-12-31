@@ -4,12 +4,15 @@ import { Lang } from '/static/src/core/lang/index.js';
 import { Bus } from '/static/src/core/bus.js';
 import { createInputRouter } from '/static/src/core/input-router.js';
 import { setInputPort } from '/static/vendor/controls/l1/input.js';
+import { Capture } from '/static/vendor/controls/l1/capture.js';
+import { TextArea } from '/static/vendor/controls/l4/textarea.js';
 import { TreeView } from '/static/vendor/controls/l4/tree.js';
 import { TextField } from '/static/vendor/controls/l4/textfield.js';
 import { Button } from '/static/vendor/controls/l4/button.js';
 import { ContextMenu } from '/static/vendor/controls/l4/contextmenu.js';
 import { Tooltip } from '/static/vendor/controls/l4/tooltip.js';
 import { Registry } from '/static/src/core/registry.js';
+import { createLayout } from '/static/src/layout/layout.js';
 import { Theme } from '/static/src/core/theme.js';
 import { defineLanguages } from '/static/src/lang/index.js';
 import { createShell } from '/static/src/app/shell.js';
@@ -824,6 +827,39 @@ async function versionCardCases() {
   check(updateVersion === null, 'the version subscription is removed with the card');
 }
 
+async function splitterCases() {
+  const router = createInputRouter(window), source = router.connect();
+  setInputPort(document, router.port);
+  const host = document.body.appendChild(document.createElement('div'));
+  host.style.cssText = 'position:fixed;left:8px;top:8px;width:600px;height:110px;z-index:10000';
+  Registry.defineView('split-test', {factory: () => ({mount() {}, unmount() {}})});
+  const layout = createLayout(host, {type:'split', children: [0,1,2,3].map(i => ({
+    key:'c' + i, collapsible:true, node:{type:'view', view:'split-test'},
+  }))});
+  const a = source.pointer(0), b = source.pointer(1), c = source.pointer(2);
+  const bars = [...host.querySelectorAll('.ctrl-splitter')];
+  try {
+    await frame(); await frame();
+    const widths = () => [...host.querySelectorAll('.app-split__cell')].map(n => n.getBoundingClientRect().width);
+    const before = widths();
+    const x = bars.map(n => n.getBoundingClientRect().left + 3);
+    const send = (device, type, clientX) => device.send({
+      type, clientX, clientY:50, button:0, buttons:type === 'pointerup' ? 0 : 1,
+    });
+    check(send(a,'pointerdown',x[0]) && !send(b,'pointerdown',x[1]) && send(c,'pointerdown',x[2]),
+      'adjacent splitters exclude a shared cell, disjoint pairs stay independent');
+    send(a,'pointermove',x[0] + 30);
+    send(c,'pointermove',x[2] - 25);
+    await frame(); await frame();
+    const after = widths();
+    check([30,-30,-25,25].every((d,i) => Math.abs(after[i] - before[i] - d) < 1),
+      'parallel divider moves preserve each pair total');
+    layout.setCollapsed('c0', true);
+    check(router.captures === 1 && !send(a,'pointerup',x[0]) && send(c,'pointerup',x[2]),
+      'collapsing a cell releases its own divider only');
+  } finally { layout.destroy(); router.dispose(); setInputPort(document,null); host.remove(); }
+}
+
 async function focusCases() {
   const router = createInputRouter(window, null, Tooltip.track);
   setInputPort(document, router.port);
@@ -911,6 +947,25 @@ async function focusCases() {
     check(!field.hasFocus(touch.key) && cursors().length === 1, 'touch leaves no cursor or logical focus');
     tree.focus(p.key); tree.onHide();
     check(!tree.hasAnyFocus() && router.captures === 0, 'hiding a tree releases its focus and presses');
+    const area = TextArea.lease(), another = src.pointer(4);
+    area.mount(host, {value:'editing'});
+    try {
+      for (const ctrl of [field, area]) {
+        ctrl.focus();
+        ctrl.focus(p.key); ctrl.focus(another.key);
+        ctrl.blur(); ctrl.blur(p.key);
+        check(Capture.isHeld(ctrl.node) && ctrl.hasFocus(another.key), 'last logical focus still protects editor');
+        ctrl.update({value:'external'});
+        const editor = ctrl.node.querySelector('input,textarea');
+        check(editor.value !== 'external', 'external update cannot overwrite a held field');
+        ctrl.blur(another.key);
+        check(!Capture.isHeld(ctrl.node), 'last blur releases editor');
+        ctrl.focus(p.key); ctrl.unmount();
+        check(!Capture.isHeld(ctrl.node) && !ctrl.hasFocus(p.key), 'unmount clears logical holds');
+        ctrl.mount(host, {value:'fresh'});
+        check(editor.value === 'fresh', 'reused editor accepts next binding');
+      }
+    } finally { TextArea.release(area); }
   } finally {
     Tooltip.detach(field.node); Tooltip.detach(button.node);
     off(); unwatch(); src.close(); tree.destroy(); TextField.release(field); Button.release(button);
@@ -939,6 +994,7 @@ globalThis.contentTestDone = (async () => {
   await composerCases(); await clockCases(); headerTitleCases(); windowCameraCases(); await graphCases(); firstAgentCameraCases(); await linkLifecycleCases(); await graphControlsCases();
   await versionCardCases();
   await focusCases();
+  await splitterCases();
 })()
   .then(() => ({ ok: true, results, measurements }), error => ({ ok: false, error: error.stack, results, measurements }))
   .then(value => { document.querySelector('#results').textContent = JSON.stringify(value); return value; });

@@ -40,6 +40,7 @@
 import { Feed } from '../../../vendor/controls/l4/feed.js';
 import { trashIcon } from '../../../vendor/controls/l4/message_actions.js';
 import { writeClipboardText } from '../../../vendor/controls/l1/clipboard.js';
+import { editableAt, inputPort, scrollEditable } from '../../../vendor/controls/l1/input.js';
 import { Lifecycle } from '../../../vendor/controls/l1/lifecycle.js';
 import { Ticker } from '../../../vendor/controls/l1/ticker.js';
 import { format, bindAttr, bindText, t, Lang } from '../../core/lang/index.js';
@@ -242,7 +243,8 @@ export function createFeedView(models, { send = null, edit = null, remove = null
   const dock = document.createElement('div');
   dock.className = 'fv__dock';
   el.appendChild(dock);
-  let hover = false, hideTimer = 0;
+  const hovers = new Set();
+  let hideTimer = 0;
   let box = null;
   let dockEl = null, ended = false;   // dockEl — что сейчас выезжает снизу: поле ввода или строка «завершил работу»
   // Ждать ответа адресата после доставки. Конец ожидания — по СОСТОЯНИЮ, не по порядку событий: ответ команды и кадры
@@ -299,7 +301,7 @@ export function createFeedView(models, { send = null, edit = null, remove = null
   function busy() { return ended ? true : !!box && box.busy(); }
   let dockT = 0, dockTarget = 0, dockRaf = 0, dockH = 0;   // доля выезда 0…1, цель, кадр анимации, высота поля
   function syncDock() {
-    const open = !!dockEl && lod === 2 && (inputMode === 'always' || hover || busy());
+    const open = !!dockEl && lod === 2 && (inputMode === 'always' || hovers.size || busy());
     if (open) {
       clearTimeout(hideTimer); hideTimer = 0;
       if (!('input' in el.dataset)) { el.dataset.input = ''; slideDock(1); }
@@ -308,7 +310,7 @@ export function createFeedView(models, { send = null, edit = null, remove = null
     if (!('input' in el.dataset) || hideTimer) return;
     hideTimer = setTimeout(() => {
       hideTimer = 0;
-      if (!(dockEl && lod === 2 && (inputMode === 'always' || hover || busy()))) { delete el.dataset.input; slideDock(0); }
+      if (!(dockEl && lod === 2 && (inputMode === 'always' || hovers.size || busy()))) { delete el.dataset.input; slideDock(0); }
     }, HIDE_INPUT_MS);
   }
   // Выезд: поле — сдвигом, лента — заслонкой той же высоты, в одном кадре (Л-13: хвост едет за кромкой поля).
@@ -343,12 +345,30 @@ export function createFeedView(models, { send = null, edit = null, remove = null
     };
     dockRaf = requestAnimationFrame(step);
   }
-  el.addEventListener('pointerenter', () => { hover = true; syncDock(); });
-  el.addEventListener('pointerleave', () => { hover = false; wheelOwner = null; syncDock(); });
-  el.addEventListener('pointerdown', () => { wheelOwner = null; }, true);
-
-  // --- колесо у края: чьё оно (canScroll) ---
-  let wheelOwner = null;   // 'feed' — последним колесом крутили ленту; 'camera' — граф
+  // WheelEvent браузера не различает мыши. Дополнительный источник
+  // передаёт стабильный ключ указателя. У каждого места показа свой набор.
+  const nativeWheel = {};
+  let wheelOwners = new WeakSet();
+  const wheelKey = e => typeof e.pointerId === 'object' ? e.pointerId : nativeWheel;
+  function forgetWheel(e) {
+    if (!e.pointerType || e.pointerType === 'mouse' || typeof e.pointerId === 'object')
+      wheelOwners.delete(wheelKey(e));
+  }
+  function enter(e) { hovers.add(e.pointerId); syncDock(); }
+  function leave(e) { hovers.delete(e.pointerId); forgetWheel(e); syncDock(); }
+  function resetPointers() {
+    hovers.clear();
+    wheelOwners = new WeakSet();
+    if (shown) syncDock();
+  }
+  el.addEventListener('pointerenter', enter);
+  el.addEventListener('pointerleave', leave);
+  el.addEventListener('pointerdown', forgetWheel, true);
+  const surface = inputPort(el.ownerDocument)?.register(el, {
+    observe: true, pointerenter: enter, pointerleave: leave, pointerdown: forgetWheel,
+    wheelLeave: key => wheelOwners.delete(key), reset: resetPointers,
+    wheel: e => shown && lod === 2 && !!box && box.el.contains(e.target) && scrollEditable(e),
+  });
 
   // --- кнопка «к последним» ---
   const toEnd = document.createElement('button');
@@ -528,7 +548,8 @@ export function createFeedView(models, { send = null, edit = null, remove = null
     onHide() {
       if (!shown) return;
       shown = false;
-      hover = false; wheelOwner = null;
+      if (surface) surface.cancel('hide');
+      else resetPointers();
       clearTimeout(hideTimer); hideTimer = 0; delete el.dataset.input; slideDock(0, true);
       if (offToEnd) { offToEnd(); offToEnd = null; }
       delete toEnd.dataset.on;
@@ -537,6 +558,7 @@ export function createFeedView(models, { send = null, edit = null, remove = null
       Lifecycle.hide(feed, key);
     },
     onLODChanged(l) {
+      if (lod !== l) wheelOwners = new WeakSet();
       setLod(l);
       if (waiting) waiting.ctx.lod = l;
       else Lifecycle.lod(feed, l);
@@ -555,25 +577,22 @@ export function createFeedView(models, { send = null, edit = null, remove = null
     canScroll(e) {
       if (lod !== 2 || !shown || !e || !e.deltaY) return false;
       if (box && e.target && box.el.contains(e.target)) {
-        const sc = e.target.closest ? e.target.closest('[contenteditable="true"]') : null;
+        const sc = editableAt(e.target);
         if (!sc) return false;
         return e.deltaY < 0 ? sc.scrollTop > 0 : sc.scrollTop + sc.clientHeight < sc.scrollHeight - 1;
       }
-      if (waiting) return false;
-      const r = feed.reel;
-      if (!r || !r.count) return false;
-      // Формула края — как у wheelMode 'edge' либы (видимая высота — за вычетом заслонок); публичной ручки «есть куда
-      // крутить» у либы пока нет.
-      const atTop = r.first === 0 && r.winY <= 0.5 && e.deltaY < 0;
-      const atBot = r.last >= r.count - 1 && r.winY >= r.winH - r.visibleHeight - 0.5 && e.deltaY > 0;
-      if (!(atTop || atBot)) { wheelOwner = 'feed'; return true; }
-      if (wheelOwner === 'feed') return true;      // упор: колесо остаётся у ленты, граф не зумится
-      wheelOwner = 'camera';
-      return false;
+      if (waiting || !feed.reel.count || !feed.reel.claims('wheel', e)) return false;
+      const key = wheelKey(e);
+      if (feed.reel.canScroll(e.deltaY)) wheelOwners.add(key);
+      return wheelOwners.has(key);
     },
 
     destroy() {
       this.unbind();
+      surface?.close();
+      el.removeEventListener('pointerenter', enter);
+      el.removeEventListener('pointerleave', leave);
+      el.removeEventListener('pointerdown', forgetWheel, true);
       offFailureLang();
       if (offColors) offColors();
       dockRo.disconnect();

@@ -142,6 +142,8 @@ export class Feed {
     this.reel = new Reel({
       host: this.node,
       padScreens: o.padScreens,
+      lineHeight: () => this._lineHeight,
+      beforeScroll: () => this._beginWheel(),
       estimateHeight: i => this._estimateHeight(i),
       input: o.input || {
         wheelMode: 'own',
@@ -233,8 +235,8 @@ export class Feed {
     });
 
     this.touch = attachTouchScroll(this.node, {
-      accepts: e => !this._hidden && this.lod === 2 && this.reel.claims('pointer', e) &&
-        !e.target.closest('.ctrl-scrollbar, input, textarea, select, [contenteditable="true"]'),
+      accepts: e => !this._sb.dragging && !this._hidden && this.lod === 2 && this.reel.claims('pointer', e) &&
+        !e.target.closest('.ctrl-scrollbar, input, textarea, select, [contenteditable="true"], [contenteditable="plaintext-only"]'),
       hold: e => this._drag.touchHold(e),
       scroll: dy => this.reel.scrollTouch(dy),
     });
@@ -901,10 +903,16 @@ export class Feed {
     if (ctx && ctx.state) this.restoreView(ctx.state);
   }
 
-  onHide() {
+  _cancelScroll() {
+    clearTimeout(this._wheelTimer);
+    this._wheelTimer = 0;
     this.touch.cancel();
     this._sb.cancelDrag();
     this._dragInput = null;
+  }
+
+  onHide() {
+    this._cancelScroll();
     const s = this.captureView();
     this._hidden = true;
     this.reel.setSuspended(true);   // жители — в пул, позиция — в модели
@@ -915,7 +923,7 @@ export class Feed {
 
   _setLod(lod) {
     const was = this.lod;
-    if (was === 2 && lod !== 2) { this.touch.cancel(); this._sb.cancelDrag(); }
+    if (was === 2 && lod !== 2) this._cancelScroll();
     this.lod = lod;
     this.node.dataset.lod = String(lod);
     // LOD 0 — прямоугольник без жителей. Выше — жители есть, высоты другие.
@@ -952,7 +960,8 @@ export class Feed {
     const sb = this._sb = Scrollbar.lease();
     this._exactScale = false;
     sb.mount(this.node, {
-      claimPointer: (e) => this.reel.claims('pointer', e),
+      claimPointer: e => !this._hidden && this.lod === 2 && !this.reel.suspended &&
+        this.reel.claims('pointer', e) && this.touch.interrupt(),
       onInput: (y) => {
         if (y >= sb.opts.total - sb.opts.viewport) this.reel.scrollToEnd();
         else if (this._exactScale) this.reel.scrollToPixel(y);
@@ -966,12 +975,13 @@ export class Feed {
       },
       onDragEnd: (cancelled) => { if (cancelled) this._dragInput = null; },
     });
-    this._onWheel = () => {
-      sb.cancelDrag();
-      clearTimeout(this._wheelTimer);
-      this._wheelTimer = setTimeout(() => { this._wheelTimer = 0; Ticker.request(); }, 160);
-    };
-    this.node.addEventListener('wheel', this._onWheel, {passive: true});
+  }
+
+  _beginWheel() {
+    if (this._hidden || this.lod !== 2 || this._sb.dragging || !this.touch.interrupt()) return false;
+    clearTimeout(this._wheelTimer);
+    this._wheelTimer = setTimeout(() => { this._wheelTimer = 0; Ticker.request(); }, 160);
+    return true;
   }
 
   _relax() {
@@ -1042,7 +1052,6 @@ export class Feed {
     if (this._offBars) { this._offBars(); this._offBars = null; }
     this.node.removeEventListener('pointerdown', this._onDown, true);
     if (this._drag) { this._drag.destroy(); this._drag = null; }
-    this.node.removeEventListener('wheel', this._onWheel);
     if (this._sb) { Scrollbar.release(this._sb); this._sb = null; }
     this.reel.destroy();
     if (this.node.parentNode) this.node.parentNode.removeChild(this.node);

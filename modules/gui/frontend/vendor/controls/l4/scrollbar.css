@@ -43,7 +43,7 @@
   background: var(--own-tone);
   cursor: pointer;
 }
-.ctrl-scrollbar__thumb:hover      { background: var(--own-tone-strong); }
+.ctrl-scrollbar__thumb:is(:hover, [data-pointer-hover]) { background: var(--own-tone-strong); }
 /* Тащат — тот же признак нажатия, что у кнопок: тумб остаётся
    «продавленным» всё время перетаскивания, а не только под курсором. */
 .ctrl-scrollbar__thumb[data-drag] {

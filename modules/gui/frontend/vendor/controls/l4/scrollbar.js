@@ -31,7 +31,7 @@
 
 import {Pool}    from '../l1/pool.js';
 import {Ticker}  from '../l1/ticker.js';
-import {Capture} from '../l1/capture.js';
+import {bindDrag} from '../l1/drag.js';
 
 const mounted = new Set();
 const byTrack = new WeakMap();
@@ -59,14 +59,15 @@ function factory() {
   let trackH = 0, thumbMin = 0;
   // Последнее записанное в DOM — чтобы не трогать стиль без нужды.
   let lastH = -1, lastY = -1, lastVis = null;
-  let dragging = false, dragStartClientY = 0, dragStartFrac = 0, dragScale = 1;
+  let dragStartClientY = 0, dragStartFrac = 0, dragScale = 1;
   // Клиент относительного драга владеет моделью позиции. Контрол держит
   // геометрию захвата до конца жеста, даже если изменилась высота контента.
-  let relative = null, dragPointer = null;
+  let relative = null;
 
   const ctrl = {
-    node, track, thumb, opts: null, _handlers: {},
+    node, track, thumb, opts: null,
 
+    get dragging() { return !!this._drag?.active; },
     get _max() {
       const o = this.opts;
       if (!o) return 0;
@@ -149,23 +150,16 @@ function factory() {
     },
 
     mount(host, opts) {
+      if (this._drag) this.unmount();
       host.appendChild(node);
       mounted.add(this);
       if (ro) { byTrack.set(track, this); ro.observe(track); }
 
       const onThumbDown = (e) => {
         const o = this.opts;
-        if (!o || o.disabled || dragging) return;
-        // Политика ввода общая с лентой (§23): в графе лент много, и пока
-        // идёт панорамирование или масштаб мелок, тумб обязан пропускать жест
-        // выше, а не брать его себе. Иначе тык по узкой полоске в мелкой ноде
-        // начинает таскать ленту вместо графа.
-        if (o.claimPointer && o.claimPointer(e, this) === false) return;
-        e.preventDefault();
-        e.stopPropagation();
-        dragging = true;
+        e.preventDefault?.();
+        e.stopPropagation?.();
         dragStartClientY = e.clientY;
-        dragPointer = e.pointerId;
         // Л-39. Драг ведётся в ДОЛЯХ, не в value: value меряется в единицах,
         // зависящих от viewport, и если высота тумба поменялась на ходу,
         // старт в старых единицах уводил тумб из-под курсора.
@@ -180,11 +174,8 @@ function factory() {
           if (travel > 0) relative = { h: g.h, y: g.y, travel, clientY: e.clientY, range: m0 };
         }
         thumb.dataset.drag = '';
-        Capture.hold(node);
-        try { thumb.setPointerCapture(e.pointerId); } catch (_) {}
       };
       const onMove = (e) => {
-        if (!dragging || e.pointerId !== dragPointer) return;
         const o = this.opts;
         if (!o) return;
         if (relative) {
@@ -204,37 +195,28 @@ function factory() {
         const f = dragStartFrac + (e.clientY - dragStartClientY) / dragScale / usable;
         this._emit((f < 0 ? 0 : (f > 1 ? 1 : f)) * this._max);
       };
-      const endDrag = (cancelled = true) => {
-        if (!dragging) return;
-        const pointer = dragPointer;
+      const endDrag = (cancelled) => {
         const wasRelative = !!relative;
-        dragging = false; dragPointer = null; relative = null;
+        relative = null;
         thumb.removeAttribute('data-drag');
-        Capture.release(node);
-        if (thumb.hasPointerCapture(pointer)) thumb.releasePointerCapture(pointer);
         if (wasRelative) this.opts?.onDragEnd?.(cancelled);
         Ticker.request();
       };
-      const onUp = (e) => { if (e.pointerId === dragPointer) endDrag(e.type !== 'pointerup'); };
       // Клик в жёлоб — страница в сторону клика.
       const onTrackDown = (e) => {
         const o = this.opts;
-        if (!o || o.disabled || dragging) return;
-        if (o.claimPointer && o.claimPointer(e, this) === false) return;
-        e.preventDefault();
+        e.preventDefault?.();
         const r = thumb.getBoundingClientRect();
         const page = o.page || o.viewport;
         this._emit(o.value + (e.clientY < r.top ? -page : page));
+        return true;
       };
 
-      thumb.addEventListener('pointerdown',   onThumbDown);
-      thumb.addEventListener('pointermove',   onMove);
-      thumb.addEventListener('pointerup',     onUp);
-      thumb.addEventListener('pointercancel', onUp);
-      thumb.addEventListener('lostpointercapture', onUp);
-      track.addEventListener('pointerdown',   onTrackDown);
-      this._handlers = {onThumbDown, onMove, onUp, onTrackDown, endDrag};
-
+      this._drag = bindDrag(this, node, {
+        handle: thumb, enabled: () => !this.opts.disabled,
+        claim: e => this.opts.claimPointer?.(e, this),
+        start: onThumbDown, move: onMove, end: endDrag, track: onTrackDown,
+      });
       this.update(opts);
     },
 
@@ -244,6 +226,7 @@ function factory() {
         {total: 0, viewport: 0, value: 0, page: 0, disabled: false, claimPointer: null},
         prev || {}, opts || {});
       const o = this.opts;
+      if (o.disabled) this.cancelDrag();
       if (o.disabled) node.setAttribute('disabled', ''); else node.removeAttribute('disabled');
       // Геометрия тумба пишется только в write, так что смена состояния обязана
       // просить кадр сама. НО только при реальном изменении: клиент вправе
@@ -258,24 +241,14 @@ function factory() {
       }
     },
 
-    cancelDrag() { this._handlers.endDrag?.(); },
+    cancelDrag() { this._drag?.cancel(); },
 
     unmount() {
-      this.cancelDrag();
+      this._drag?.close();
+      this._drag = null;
       mounted.delete(this);
       if (ro) ro.unobserve(track);
       this._roSeen = false;
-      const h = this._handlers;
-      if (h.onThumbDown) {
-        thumb.removeEventListener('pointerdown',   h.onThumbDown);
-        thumb.removeEventListener('pointermove',   h.onMove);
-        thumb.removeEventListener('pointerup',     h.onUp);
-        thumb.removeEventListener('pointercancel', h.onUp);
-        thumb.removeEventListener('lostpointercapture', h.onUp);
-        track.removeEventListener('pointerdown',   h.onTrackDown);
-      }
-      this._handlers = {};
-      dragging = false;
       if (node.parentNode) node.parentNode.removeChild(node);
     },
 

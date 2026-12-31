@@ -32,7 +32,7 @@ import {Virt}         from '../l1/virt.js';
 import {Ticker}       from '../l1/ticker.js';
 import {IdSpringBank} from '../l1/id_spring_bank.js';
 import {Brakes}       from '../l1/brakes.js';
-import {bindControl} from '../l1/input.js';
+import {bindControl, wheelUnit} from '../l1/input.js';
 import {TreeAnim}     from './tree_anim.js';
 import {Scrollbar}    from './scrollbar.js';
 
@@ -284,7 +284,7 @@ export class TreeView {
     // DOM на нажатие и отпускание, а дерево между ними вправе сменить узел
     // (финал морфа, уход строки из окна) — щелчок терялся.
     this.touch = attachTouchScroll(this.node, {
-      accepts: e => !this._suspended && !e.target.closest('.ctrl-scrollbar'),
+      accepts: e => !this._suspended && !this._sb?.dragging && !e.target.closest('.ctrl-scrollbar'),
       consume: key => { this._cancelPress(key); this._clearHover(); },
       scroll: delta => { this._reconcileForInput(); return this.virt.scrollBy(delta); },
     });
@@ -450,6 +450,7 @@ export class TreeView {
     Ticker.request();
   }
   onHide() {
+    this._sb?.cancelDrag();
     this.touch.cancel();
     this._clearHover();
     this._reconcileForInput();   // поездка reveal не переживает сон
@@ -1390,9 +1391,11 @@ export class TreeView {
   // сначала атомарная реконсиляция barY := clamp(visualY) и снятие hover,
   // затем обычная прокрутка от barY. Продолжается с ВИДИМОГО места.
   _handleWheel(e) {
+    if (e.defaultPrevented || this._suspended) return false;
     e.preventDefault?.();
+    if (this._sb?.dragging || !this.touch.interrupt()) return true;
     this._reconcileForInput();
-    this.virt.scrollBy(e.deltaY);
+    this.virt.scrollBy(e.deltaY * wheelUnit(e, this._refH.activity, this.virt.viewportH));
     // После прокрутки под неподвижным указателем оказалась ДРУГАЯ строка.
     // pointermove не придёт (мышь не двигалась), так что якорь берём сами.
     this._anchorAtPointer(e.clientY, e.pointerId ?? this._nativeKey);
@@ -1467,6 +1470,7 @@ export class TreeView {
     const M = this._metrics;
     this._sb = Scrollbar.lease();
     this._sb.mount(this.node, {
+      claimPointer: () => !this._suspended && this.touch.interrupt(),
       total: 0, viewport: 0, value: 0,
       onInput: (y) => {
         this._reconcileForInput();

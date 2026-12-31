@@ -18,7 +18,7 @@
   box-sizing: border-box;
 }
 .ctrl-slider[disabled] { opacity: 0.4; cursor: not-allowed; pointer-events: none; }
-.ctrl-slider:focus-visible {
+.ctrl-slider:is(:focus-visible, [data-pointer-focus]) {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
   border-radius: var(--radius-sm);

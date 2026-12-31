@@ -109,7 +109,7 @@ function factory() {
       tabs.mount(pop, {
         tabs: [{id: 'palette', label: Texts.t('color.tabPalette')}, {id: 'field', label: Texts.t('color.tabField')}],
         active: tab,
-        onSelect: (id) => { tab = id; },
+        onSelect: (id) => { if (id !== 'field') fld?.cancelDrag(); tab = id; },
         renderPanel: (id, el) => {
           if (id === 'palette') {
             pal = ColorPalette.lease();

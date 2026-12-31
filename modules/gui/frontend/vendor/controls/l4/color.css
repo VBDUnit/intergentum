@@ -66,7 +66,7 @@
   position: absolute; left: -3px; right: -3px; height: 6px; margin-top: -3px; pointer-events: none;
   border-radius: var(--radius-round); background: transparent; box-shadow: var(--c-ring);
 }
-.ctrl-cfield__sv:focus-visible, .ctrl-cfield__hue:focus-visible, .ctrl-cfield__alpha:focus-visible { box-shadow: 0 0 0 2px var(--bg-elev), 0 0 0 4px var(--own-tone-strong); }
+:is(.ctrl-cfield__sv, .ctrl-cfield__hue, .ctrl-cfield__alpha):is(:focus-visible, [data-pointer-focus]) { box-shadow: 0 0 0 2px var(--bg-elev), 0 0 0 4px var(--own-tone-strong); }
 .ctrl-cfield__row { display: flex; gap: 8px; align-items: center; }
 .ctrl-cfield__prev { display: flex; height: 26px; width: 80px; border-radius: var(--c-r-mid); overflow: hidden; box-shadow: inset 0 0 0 1px var(--line); flex: none; background: var(--c-check); }
 .ctrl-cfield__old, .ctrl-cfield__new { flex: 1; background: linear-gradient(var(--sw), var(--sw)); }

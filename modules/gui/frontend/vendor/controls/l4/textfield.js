@@ -27,6 +27,10 @@ function factory() {
       this.unmount();
       host.appendChild(node);
       this._surface = bindControl(this, input, {
+        focusWithin(key, target) {
+          if (target) Capture.hold(node, key);
+          else Capture.release(node, key);
+        },
         focusable: () => !input.disabled,
         pointerdown: e => e.button === 0 && !input.disabled,
       });
@@ -60,12 +64,13 @@ function factory() {
       // Текст пишется, только когда его ПРИСЛАЛИ: смена placeholder или
       // подписи на лету (Л-5) не должна откатывать набранное к старому value.
       // И не пока в фокусе (захват).
-      if ('value' in p && document.activeElement !== input) {
+      if ('value' in p && !Capture.isHeld(node)) {
         const v = p.value == null ? '' : String(p.value);
         if (input.value !== v) input.value = v;
       }
       const ph = o.placeholder || '';
       if (input.placeholder !== ph) input.placeholder = ph;
+      if (o.disabled && !input.disabled) this._surface?.cancel('disabled');
       if (o.disabled) input.setAttribute('disabled', ''); else input.removeAttribute('disabled');
       if (o.maxLength != null) input.maxLength = o.maxLength; else input.removeAttribute('maxlength');
       if (o.invalid) node.dataset.invalid = ''; else node.removeAttribute('data-invalid');
@@ -74,6 +79,7 @@ function factory() {
     unmount() {
       this._surface?.close();
       this._surface = null;
+      Capture.release(node);
       const h = this._handlers;
       if (h.onFocus) {
         input.removeEventListener('focus',   h.onFocus);

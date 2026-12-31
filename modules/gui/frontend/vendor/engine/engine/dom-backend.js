@@ -56,7 +56,7 @@
     // ПЛОСКОСТЬ КУРСОРА: cursor наследуется — смена inline-курсора на корне пересчитывала стили
     // всего графа. Плоскость — пустой элемент без детей ПОД миром: всё, что указатель не ловит (мир, карточки,
     // рамки, оверлей), пропускает его к ней, и курсор берётся с неё; захват указателя — тоже на ней. Курсор
-    // корня — постоянный 'grab'. Над кромкой ноды слот уже глушится (Input._edgeSlot) — указатель попадает в плоскость.
+    // корня — постоянный 'grab'. Над кромкой ноды курсор задаёт Input._edgeSlot.
     { const cel = document.createElement('div');
       cel.setAttribute('data-intergentum-cursor', '');
       cel.style.cssText = 'position:absolute;left:0;top:0;right:0;bottom:0;cursor:grab;';
@@ -108,7 +108,8 @@
     // Слот остаётся в том же DOM с фокусом, выделением и документом iframe.
     this.cardsLayer.style.isolation = this.roomsLayer.style.isolation = 'isolate';
     const stacking = document.createElement('style');
-    stacking.textContent = `.eng-foreground-room > * {
+    stacking.textContent = `[data-eng-edge], [data-eng-edge] * { cursor: var(--eng-edge-cursor) !important; }
+    .eng-foreground-room > * {
       translate: var(--eng-room-offset);
       scale: var(--eng-room-scale);
       transform-origin: 0 0;

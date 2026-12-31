@@ -10,14 +10,22 @@
 // дельт и пользоваться queue() / drainRelease() для отложенного вливания.
 //
 // Захват — свойство ЭЛЕМЕНТА, не контрола: чужая строка ленты обновляется,
-// пока наша в захвате. Отсюда WeakSet/WeakMap по DOM-узлам.
+// пока наша в захвате. Отсюда WeakMap по DOM-узлам.
 
-const held = new WeakSet();
+const held = new WeakMap();
 const queues = new WeakMap();
 
 export const Capture = {
-  hold(el)   { held.add(el); },
-  release(el) {
+  // Повторная регистрация того же основания идемпотентна. Старые
+  // клиенты без ключа удерживают одно собственное основание.
+  hold(el, reason = el) {
+    let owners = held.get(el);
+    if (!owners) held.set(el, owners = new Set());
+    owners.add(reason);
+  },
+  release(el, reason = el) {
+    const owners = held.get(el);
+    if (!owners?.delete(reason) || owners.size) return [];
     held.delete(el);
     const q = queues.get(el);
     if (!q) return [];

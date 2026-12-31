@@ -3,6 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createInputRouter } from '../../modules/gui/frontend/src/core/input-router.js';
+import { Capture } from '../../modules/gui/frontend/vendor/controls/l1/capture.js';
 import { scene, Surface } from './graph-input-fixture.mjs';
 import { AGENT, body } from './graph-fixture.mjs';
 
@@ -490,5 +491,69 @@ test('Несколько наведений, уход с общей ноды и 
   assert.deepEqual(legacy, [a, b, a, null]);
   assert.deepEqual(tagged, [[1,a], [2,b], [3,b], [2,null], [3,null], [1,null]]);
   assert.equal(engine._hoverCounts.size, 0);
+  router.dispose();
+});
+
+test('Capture выдаёт накопленные изменения только при уходе последнего основания', () => {
+  const node = {}, a = {}, b = {};
+  Capture.hold(node, a);
+  Capture.hold(node, a);
+  Capture.hold(node, b);
+  Capture.hold(node);
+  Capture.queue(node, 1);
+  assert.deepEqual(Capture.release(node, a), []);
+  assert.deepEqual(Capture.release(node), []);
+  Capture.queue(node, 2);
+  assert.deepEqual(Capture.release(node, a), []);
+  assert.deepEqual(Capture.peek(node), [1, 2]);
+  assert.ok(Capture.isHeld(node));
+  assert.deepEqual(Capture.release(node, b), [1, 2]);
+  assert.ok(!Capture.isHeld(node));
+  assert.deepEqual(Capture.release(node, b), []);
+});
+
+test('Вложенный ввод проходит решение графа один раз, оставляя историю своему виду', () => {
+  const {router, doc} = setup();
+  const host = new Surface(), view = new Surface(), field = new Surface();
+  view.parentNode = host;
+  field.parentNode = view;
+  const calls = [], left = [], hovers = new Set();
+  router.port.register(host, {
+    wheelCapture(e) { calls.push('capture'); return e.ctrlKey; },
+    intercept: e => e.button === 1,
+    pointerdown: () => calls.push('pan'),
+  });
+  const outer = router.port.register(view, {
+    observe:true,
+    pointerenter: e => hovers.add(e.pointerId), pointerleave: e => hovers.delete(e.pointerId),
+    wheelLeave: key => left.push(key),
+    wheel: () => calls.push('view'),
+  });
+  router.port.register(field, {
+    wheel(e) { calls.push('field'); return !e.shiftKey; },
+    pointerdown: () => calls.push('edit'),
+  });
+  const src = router.connect(), p = src.pointer(11), q = src.pointer(12);
+  doc.elementFromPoint = x => x > 0 ? field : host;
+  const wheel = (device, options) => device.send(event('wheel', 1, 1,
+    {buttons:0, deltaX:0, deltaY:1, deltaMode:2, ...options}));
+  assert.ok(wheel(p, {ctrlKey:true}));
+  assert.ok(wheel(q, {}));
+  assert.ok(wheel(p, {shiftKey:true}));
+  assert.deepEqual(calls, ['capture','capture','field','capture','field','view']);
+  p.send(event('pointermove',1,1,{buttons:0}));
+  q.send(event('pointermove',1,1,{buttons:0}));
+  assert.equal(hovers.size, 2);
+  p.send(event('pointermove',-1,1,{buttons:0}));
+  assert.deepEqual(left, [p.key]);
+  assert.deepEqual([...hovers], [q.key]);
+  p.send(event('pointerdown',1,1,{button:1, buttons:4}));
+  q.send(event('pointerdown'));
+  assert.deepEqual(left, [p.key,q.key]);
+  assert.deepEqual(calls.slice(-2), ['pan','edit']);
+  src.close();
+  assert.equal(hovers.size, 0);
+  assert.equal(router.captures, 0);
+  outer.close();
   router.dispose();
 });

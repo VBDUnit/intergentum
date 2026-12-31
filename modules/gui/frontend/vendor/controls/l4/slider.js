@@ -13,7 +13,7 @@
 import {Pool}    from '../l1/pool.js';
 import {Ticker}  from '../l1/ticker.js';
 import {Relax}   from '../l1/relax.js';
-import {Capture} from '../l1/capture.js';
+import {bindDrag} from '../l1/drag.js';
 
 const mounted = new Set();
 Ticker.register('write', () => { for (const c of mounted) c._write(); });
@@ -37,7 +37,6 @@ function factory() {
 
   const relaxIdx = Relax.alloc(0, 0.3, 0.001);
   let lastV = -1;
-  let dragging = false;
 
   function clientToT(clientX) {
     const r = track.getBoundingClientRect();
@@ -46,7 +45,7 @@ function factory() {
 
   const ctrl = {
     node, track, fill, thumb, opts: null, _relax: relaxIdx,
-    _handlers: {}, _dragging: false,
+    get dragging() { return !!this._drag?.active; },
 
     _write() {
       const v = Relax.get(relaxIdx);
@@ -69,52 +68,30 @@ function factory() {
     _emitChange(t) { const o = this.opts; if (o && o.onChange) o.onChange(this._denorm(t)); },
 
     mount(host, opts) {
+      if (this._drag) this.unmount();
       host.appendChild(node);
       mounted.add(this);
 
-      const onDown = (e) => {
-        const cur = this.opts;
-        if (!cur || cur.disabled || this._dragging || e.isPrimary === false) return;
-        this._pointerId = e.pointerId;
-        this._dragging = true;
-        // Признак для CSS: плитка держит плотность всё время перетаскивания,
-        // как тумб скроллбара (:active гаснет, если курсор ушёл с узла).
-        node.dataset.drag = '';
-        Capture.hold(node);
-        try { node.setPointerCapture(e.pointerId); } catch (_) {}
+      const enabled = () => !this.opts.disabled;
+      const move = e => {
         const t = clientToT(e.clientX);
         Relax.jump(relaxIdx, t);
         Ticker.request();
         this._emitInput(t);
-      };
-      const onMove = (e) => {
-        if (!this._dragging || this._pointerId !== e.pointerId) return;
-        const t = clientToT(e.clientX);
-        Relax.jump(relaxIdx, t);
-        Ticker.request();
-        this._emitInput(t);
-      };
-      const onUp = (e) => {
-        if (!this._dragging || this._pointerId !== e.pointerId) return;
-        this._dragging = false;
-        node.removeAttribute('data-drag');
-        Capture.release(node);
-        try { node.releasePointerCapture(e.pointerId); } catch (_) {}
-        if (e.type === 'pointerup') this._emitChange(Relax.get(relaxIdx));
       };
       const onKey = (e) => {
         const cur = this.opts;
-        if (!cur || cur.disabled) return;
+        if (!enabled() || this.dragging) return false;
+        const key = e.key || e.code;
         const step = cur.step || (cur.max - cur.min) / 100;
         const t = Relax.target(relaxIdx);
         const val = this._denorm(t);
         let next = val;
-        if (e.key === 'ArrowLeft'  || e.key === 'ArrowDown') next = val - step;
-        else if (e.key === 'ArrowRight' || e.key === 'ArrowUp')   next = val + step;
-        else if (e.key === 'Home') next = cur.min;
-        else if (e.key === 'End')  next = cur.max;
-        else return;
-        e.preventDefault();
+        if (key === 'ArrowLeft'  || key === 'ArrowDown') next = val - step;
+        else if (key === 'ArrowRight' || key === 'ArrowUp')   next = val + step;
+        else if (key === 'Home') next = cur.min;
+        else if (key === 'End')  next = cur.max;
+        else return false;
         next = Math.max(cur.min, Math.min(cur.max, next));
         Relax.set(relaxIdx, this._norm(next));
         // next — уже денормализованное значение (в шкале min..max), в колбеки
@@ -122,16 +99,16 @@ function factory() {
         // поэтому пропускать next через них нельзя — получится значение × 100.
         if (cur.onInput)  cur.onInput(next);
         if (cur.onChange) cur.onChange(next);
+        return true;
       };
-
-      node.addEventListener('pointerdown',   onDown);
-      node.addEventListener('pointermove',   onMove);
-      node.addEventListener('pointerup',     onUp);
-      node.addEventListener('pointercancel', onUp);
-      node.addEventListener('lostpointercapture', onUp);
-      node.addEventListener('keydown',       onKey);
-      this._handlers = {onDown, onMove, onUp, onKey};
-
+      this._drag = bindDrag(this, node, {
+        enabled, key: onKey, move,
+        start: e => { node.dataset.drag = ''; move(e); },
+        end: cancelled => {
+          node.removeAttribute('data-drag');
+          if (!cancelled) this._emitChange(Relax.get(relaxIdx));
+        },
+      });
       this.update(opts);
     },
 
@@ -142,31 +119,23 @@ function factory() {
       const shown = first ? null : this._denorm(Relax.target(relaxIdx));
       this.opts = Object.assign({min: 0, max: 100, step: 0, value: 0}, this.opts || {}, p);
       const o = this.opts;
+      if (o.disabled) this._drag?.reset('disabled');
       if (o.disabled) node.setAttribute('disabled', ''); else node.removeAttribute('disabled');
       // Внешняя установка value — анимируется. Во время drag не трогаем.
       // Без value в патче позиция не трогается: update ради другой опции не
       // откатывает то, что пользователь выставил, к старому value. Сменился
       // диапазон — то же значение переносится в новую шкалу.
-      if (this._dragging) return;
+      if (this.dragging) return;
       if (first || 'value' in p) Relax.set(relaxIdx, this._norm(o.value));
       else if ('min' in p || 'max' in p || 'step' in p) Relax.set(relaxIdx, this._norm(shown));
     },
 
+    cancelDrag() { this._drag?.cancel(); },
+
     unmount() {
       mounted.delete(this);
-      const h = this._handlers;
-      if (h.onDown) {
-        node.removeEventListener('pointerdown',   h.onDown);
-        node.removeEventListener('pointermove',   h.onMove);
-        node.removeEventListener('pointerup',     h.onUp);
-        node.removeEventListener('pointercancel', h.onUp);
-        node.removeEventListener('lostpointercapture', h.onUp);
-        node.removeEventListener('keydown',       h.onKey);
-      }
-      this._handlers = {};
-      if (this._dragging) Capture.release(node);
-      this._dragging = false;
-      node.removeAttribute('data-drag');
+      this._drag?.close();
+      this._drag = null;
     },
 
     reset() {

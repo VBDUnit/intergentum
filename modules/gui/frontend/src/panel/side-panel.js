@@ -180,6 +180,7 @@ export function createSidePanel(ctx) {
       if (k === active) t.tabEl.dataset.active = ''; else delete t.tabEl.dataset.active;
       return t.tabEl;
     }));
+    if (!shown) splitter?.cancelDrag();
     if (shown) root.dataset.shown = ''; else delete root.dataset.shown;
     root.toggleAttribute('data-empty', tabs.size === 0);
     for (const fn of watchers) fn();

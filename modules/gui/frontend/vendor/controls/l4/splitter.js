@@ -13,7 +13,7 @@
 //   horizontal — горизонтальная линия, drag по Y
 
 import {Pool}    from '../l1/pool.js';
-import {Capture} from '../l1/capture.js';
+import {bindDrag} from '../l1/drag.js';
 
 function factory() {
   const node = document.createElement('div');
@@ -24,46 +24,26 @@ function factory() {
   node.appendChild(grip);
 
   const ctrl = {
-    node, grip, opts: null, _handlers: {},
-    _dragging: false, _startX: 0, _startY: 0,
-
+    node, grip, opts: null,
+    get dragging() { return !!this._drag?.active; },
     mount(host, opts) {
+      if (this._drag) this.unmount();
       host.appendChild(node);
-
-      const onDown = (e) => {
-        const cur = this.opts;
-        if (!cur || cur.disabled || this._dragging || e.isPrimary === false) return;
-        this._pointerId = e.pointerId;
-        this._dragging = true;
-        this._startX = e.clientX;
-        this._startY = e.clientY;
-        node.dataset.dragging = '';
-        Capture.hold(node);
-        try { node.setPointerCapture(e.pointerId); } catch (_) {}
-        if (cur.onDragStart) cur.onDragStart();
-      };
-      const onMove = (e) => {
-        if (!this._dragging || this._pointerId !== e.pointerId) return;
-        const cur = this.opts;
-        if (cur && cur.onDrag) cur.onDrag(e.clientX - this._startX, e.clientY - this._startY);
-      };
-      const onUp = (e) => {
-        if (!this._dragging || this._pointerId !== e.pointerId) return;
-        this._dragging = false;
-        node.removeAttribute('data-dragging');
-        Capture.release(node);
-        try { node.releasePointerCapture(e.pointerId); } catch (_) {}
-        const cur = this.opts;
-        if (cur && cur.onDragEnd) cur.onDragEnd();
-      };
-
-      node.addEventListener('pointerdown',   onDown);
-      node.addEventListener('pointermove',   onMove);
-      node.addEventListener('pointerup',     onUp);
-      node.addEventListener('pointercancel', onUp);
-      node.addEventListener('lostpointercapture', onUp);
-      this._handlers = {onDown, onMove, onUp};
-
+      let x, y;
+      this._drag = bindDrag(this, node, {
+        enabled: () => !this.opts.disabled,
+        claim: e => this.opts.claimPointer?.(e, this),
+        start: e => {
+          x = e.clientX; y = e.clientY;
+          node.dataset.dragging = '';
+          this.opts.onDragStart?.();
+        },
+        move: e => this.opts.onDrag?.(e.clientX - x, e.clientY - y),
+        end: cancelled => {
+          node.removeAttribute('data-dragging');
+          this.opts.onDragEnd?.(cancelled);
+        },
+      });
       this.update(opts);
     },
 
@@ -71,23 +51,16 @@ function factory() {
       this.opts = Object.assign({}, this.opts || {}, opts || {});
       const o = this.opts;
       node.dataset.orient = o.orient || 'vertical';
+      if (o.disabled) this.cancelDrag();
       if (o.disabled) node.setAttribute('disabled', ''); else node.removeAttribute('disabled');
       if (o.grip === 'hover' || o.grip === 'always') node.dataset.grip = o.grip; else delete node.dataset.grip;
     },
 
+    cancelDrag() { this._drag?.cancel(); },
+
     unmount() {
-      const h = this._handlers;
-      if (h.onDown) {
-        node.removeEventListener('pointerdown',   h.onDown);
-        node.removeEventListener('pointermove',   h.onMove);
-        node.removeEventListener('pointerup',     h.onUp);
-        node.removeEventListener('pointercancel', h.onUp);
-        node.removeEventListener('lostpointercapture', h.onUp);
-      }
-      this._handlers = {};
-      if (this._dragging) Capture.release(node);
-      this._dragging = false;
-      node.removeAttribute('data-dragging');
+      this._drag?.close();
+      this._drag = null;
     },
 
     reset() {
