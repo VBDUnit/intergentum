@@ -115,7 +115,11 @@ globalThis.feedProbe = {
         [{type: 'probe-content', id: 'long-preview', name: 'report.txt', placeholder: 2400, height: 2400}]),
       msg('after', 'gui', 'After long message'),
     ];
-    const model = {ready: true, attach(sink) { sink.reset(data); return () => {}; }};
+    const model = {
+      ready: true,
+      attach(sink) { this.sink = sink; sink.reset(data); return () => { this.sink = null; }; },
+      beginDelete(id) { return () => { this.sink?.setPending(id, false); return true; }; },
+    };
     const models = {acquire: () => model, release() {}, who: () => ({nature: 'agent', name: 'Test'}),
       watchActivity: () => () => {}, phaseOf: () => null, failureOf: () => null};
     deletions = [];
@@ -133,6 +137,10 @@ globalThis.feedProbe = {
     await teleport(actionsView.feed.reel, 0, 'start');
   },
   rowActionInfo,
+  actionRow(id) {
+    const f = actionsView.feed;
+    return f.reel.mounted.get(f.rowOfId(id));
+  },
   async actionViewportSizes() {
     const f = actionsView.feed;
     const row = f.rowOfId('agent');
@@ -172,7 +180,7 @@ globalThis.feedProbe = {
     return {sameViewer: resident === previews.get('long-preview').node, info: rowActionInfo('long')};
   },
   endMessageActions() {
-    actionsView.destroy();
+    actionsView?.destroy();
     actionsView = null;
   },
   async touchCase(kind) {

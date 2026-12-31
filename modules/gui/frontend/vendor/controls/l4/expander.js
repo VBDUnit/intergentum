@@ -21,6 +21,7 @@
 // не сворачивается; 0 — силуэт. Высота на всех LOD одна: скрытое становится
 // невидимым, но не выпадает из раскладки. Клавиатура: Enter / пробел на заголовке.
 
+import {bindAction, inputPort} from '../l1/input.js';
 import {Pool} from '../l1/pool.js';
 
 let seq = 0;
@@ -60,8 +61,10 @@ function factory() {
     get collapsed() { return !!(this.opts && this.opts.collapsed); },
 
     mount(host, opts) {
+      if (this._action) this.unmount();
       host.appendChild(node);
-      this._click = (e) => { if (!actions.contains(e.target)) this._toggle(); };
+      this._action = bindAction(btn, () => this._toggle(), () => this.lod >= 2, this);
+      this._click = e => { if (e.target === head) this._toggle(); };
       this._key = (e) => {
         if (e.target !== btn || (e.key !== 'Enter' && e.key !== ' ')) return;
         e.preventDefault();
@@ -100,6 +103,7 @@ function factory() {
       const c = this.collapsed;
       node.toggleAttribute('data-collapsed', c);
       btn.setAttribute('aria-expanded', c ? 'false' : 'true');
+      if (c && !body.hidden) inputPort(node.ownerDocument)?.cancelWithin(body);
       body.hidden = c;
       btn.tabIndex = this.lod >= 2 ? 0 : -1;
     },
@@ -109,11 +113,14 @@ function factory() {
       if (l === this.lod) return;
       this.lod = l;
       node.dataset.lod = String(l);
+      if (l < 2) inputPort(node.ownerDocument)?.cancelWithin(node, 'lod');
       if (l < 2 && node.contains(document.activeElement) && head.contains(document.activeElement)) document.activeElement.blur();
       this._paint();
     },
 
     unmount() {
+      this._action?.close();
+      this._action = null;
       head.removeEventListener('click', this._click);
       head.removeEventListener('keydown', this._key);
       node.remove();

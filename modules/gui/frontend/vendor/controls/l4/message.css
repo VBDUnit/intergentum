@@ -217,10 +217,10 @@
   bottom: max(var(--msg-action-inset),
     calc(var(--msg-pad-y) + var(--msg-cap-fs) + var(--msg-cap-gap) - var(--msg-action-clip-bottom, 0px)));
 }
-.ctrl-msg__bubble:hover > .ctrl-msg__actions .ctrl-msg__action-bar,
+.ctrl-msg__bubble:is(:hover, [data-pointer-hover], [data-pointer-focus]) > .ctrl-msg__actions .ctrl-msg__action-bar,
 .ctrl-msg__actions:focus-within .ctrl-msg__action-bar,
 .ctrl-msg__actions[data-confirm] .ctrl-msg__confirm { opacity: 1; }
-.ctrl-msg__bubble:hover > .ctrl-msg__actions .ctrl-msg__action-bar > button,
+.ctrl-msg__bubble:is(:hover, [data-pointer-hover], [data-pointer-focus]) > .ctrl-msg__actions .ctrl-msg__action-bar > button,
 .ctrl-msg__actions:focus-within .ctrl-msg__action-bar > button,
 .ctrl-msg__actions[data-confirm] .ctrl-msg__confirm > button { pointer-events: auto; }
 .ctrl-msg__action-bar > button {
@@ -246,10 +246,10 @@
   background-color: currentColor;
   mask: var(--msg-action-image) center / contain no-repeat;
 }
-.ctrl-msg__action-bar > button:hover {
+.ctrl-msg__action-bar > button:is(:hover, [data-pointer-hover]) {
   background: color-mix(in oklab, var(--bg-panel), var(--chunk-tone, var(--own-tone-strong)) 38%);
 }
-.ctrl-msg__action-bar > button:focus-visible { outline: 1px solid var(--focus-ring); outline-offset: -2px; }
+.ctrl-msg__action-bar > button:is(:focus-visible, [data-pointer-focus]) { outline: 1px solid var(--focus-ring); outline-offset: -2px; }
 .ctrl-msg__action-bar > button:disabled { color: var(--ink-dim); cursor: default; }
 .ctrl-msg__actions[hidden], .ctrl-msg__ops[hidden],
 .ctrl-msg__actions[data-confirm] .ctrl-msg__ops,
@@ -308,8 +308,8 @@
 /* Курсор только когда клик живой: оригинала могло не остаться в ленте
    (сжатие контекста), и обещать переход в никуда нельзя. */
 .ctrl-msg__quote[data-live] { cursor: pointer; }
-.ctrl-msg__quote[data-live]:hover .ctrl-msg__quote-text { color: var(--ink); }
-.ctrl-msg__quote:focus-visible {
+.ctrl-msg__quote[data-live]:is(:hover, [data-pointer-hover]) .ctrl-msg__quote-text { color: var(--ink); }
+.ctrl-msg__quote:is(:focus-visible, [data-pointer-focus]) {
   outline: var(--line-w) solid var(--focus-ring);
   outline-offset: 2px;
 }
@@ -454,12 +454,12 @@
   user-select: none;
   transition: background var(--chunk-fb-press-out) linear;
 }
-.ctrl-msg-svc__plate:hover { background: var(--msg-grp-bg-hover); }
+.ctrl-msg-svc__plate:is(:hover, [data-pointer-hover]) { background: var(--msg-grp-bg-hover); }
 .ctrl-msg-svc__plate:active {
   background: color-mix(in oklab, var(--msg-grp-bg-hover), var(--press-ink) var(--press-mix));
   transition-duration: 0ms;
 }
-.ctrl-msg-svc__plate:focus-visible {
+.ctrl-msg-svc__plate:is(:focus-visible, [data-pointer-focus]) {
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }

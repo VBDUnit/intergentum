@@ -32,6 +32,16 @@ export function scrollEditable(e) {
   return true;
 }
 
+export function pointerKey(event) {
+  return typeof event.pointerId === 'object' ? event.pointerId : null;
+}
+
+export function popupOwner(owner, event) {
+  const key = pointerKey(event);
+  return owner === key || !!(owner?.temporary && key?.temporary &&
+    key.source === owner.source && key.device === owner.device);
+}
+
 export function bindInputTarget(node, key) {
   ports.get(node.ownerDocument)?.bindTarget?.(node, key);
 }
@@ -47,6 +57,7 @@ export function bindControl(ctrl, node, handlers) {
       handlers.focusWithin?.(key, target, boundary);
     },
   });
+  if (!ctrl) return surface;
   const native = () => doc?.activeElement === node;
   ctrl.focus = key => key == null ? node.focus() : !!surface?.focus(key);
   ctrl.blur = key => key == null ? node.blur() : !!surface?.blur(key);
@@ -57,47 +68,95 @@ export function bindControl(ctrl, node, handlers) {
   return surface;
 }
 
-export function bindAction(node, activate, enabled, ctrl = {}) {
-  // Нативный click уже объединяет активацию мышью, клавиатурой и средствами
-  // доступности. Другие источники вызывают ту же операцию непосредственно.
-  node.addEventListener('click', activate);
-  const hovers = new Set();
-  const paint = () => {
-    node.toggleAttribute?.('data-pointer-hover', !!hovers.size);
-    node.toggleAttribute?.('data-pointer-press', !!presses.size);
+// Состояние появляется при первом наведении, в том числе у пузыря
+// с несколькими вложенными действиями. Уход снимает только свой ключ.
+export function pointerHover(node) {
+  let keys;
+  return {
+    pointerenter(e) {
+      if (e.pointerType === 'touch') return;
+      (keys ??= new Set()).add(e.pointerId);
+      node.toggleAttribute('data-pointer-hover', true);
+    },
+    pointerleave(e) {
+      if (keys?.delete(e.pointerId) && !keys.size) {
+        keys = null;
+        node.removeAttribute('data-pointer-hover');
+      }
+    },
+    reset() {
+      if (keys) node.removeAttribute('data-pointer-hover');
+      keys = null;
+    },
   };
-  const presses = new Map();
+}
+
+export function bindAction(node, activate, enabled, ctrl, options = {}) {
+  // У DOM собственный click (включая клавиатуру и средства доступности).
+  // Остальные источники вызывают ту же операцию без искусственного click.
+  const allowed = e => enabled() && options.accept?.(e) !== false;
+  const click = e => { if (allowed(e)) activate(e); };
+  node.addEventListener('click', click);
+  const hover = pointerHover(node);
+  let presses;
   function matches(e) {
-    const start = presses.get(e.pointerId);
-    return start && Math.hypot(e.clientX - start.clientX, e.clientY - start.clientY) <= 4;
+    const start = presses?.get(e.pointerId);
+    return start && (!options.target || options.target(e) === options.target(start)) && Math.hypot(e.clientX - start.clientX, e.clientY - start.clientY) <= 4;
+  }
+  function release(e) {
+    if (presses?.delete(e.pointerId) && !presses.size) {
+      presses = null;
+      node.removeAttribute('data-pointer-press');
+    }
   }
   const surface = bindControl(ctrl, node, {
-    focusable: enabled,
-    pointerenter(e) { if (e.pointerType !== 'touch') hovers.add(e.pointerId); paint(); },
-    pointerleave(e) { hovers.delete(e.pointerId); paint(); },
+    preserveFocus: options.preserveFocus,
+    focusable: () => !options.preserveFocus && enabled(),
+    pointerenter(e) {
+      if (!allowed(e)) return;
+      hover.pointerenter(e);
+      options.enter?.(e);
+    },
+    pointerleave: hover.pointerleave,
     key(e) {
-      if (!enabled() || e.type !== 'keydown' || !['Enter', 'Space'].includes(e.code)) return false;
+      if (e.type !== 'keydown' || !allowed(e)) return false;
+      if (options.key?.(e)) return true;
+      if (!['Enter', 'Space'].includes(e.code)) return false;
       if (!e.repeat) activate(e);
       return true;
     },
     pointerdown(e) {
-      if (e.button !== 0 || !enabled()) return false;
-      presses.set(e.pointerId, e); paint();
+      if (e.button !== 0 || !allowed(e)) return false;
+      (presses ??= new Map()).set(e.pointerId, e);
+      node.toggleAttribute('data-pointer-press', true);
       return true;
     },
+    wheel: options.wheel,
     pointermove(e) {
-      if (!matches(e) || !(e.buttons & 1)) { presses.delete(e.pointerId); paint(); }
+      if (options.move && allowed(e)) options.move(e);
+      if (!matches(e) || !(e.buttons & 1)) release(e);
     },
-    pointercancel(e) { presses.delete(e.pointerId); paint(); },
+    pointercancel: release,
     pointerup(e) {
       const fire = matches(e) && e.button === 0 && node.contains(e.target);
-      presses.delete(e.pointerId); paint();
-      if (fire && enabled()) activate(e);
+      release(e);
+      if (fire) click(e);
     },
-    reset() { presses.clear(); hovers.clear(); paint(); },
+    reset() {
+      hover.reset();
+      if (presses) node.removeAttribute('data-pointer-press');
+      presses = null;
+      options.reset?.();
+    },
   });
-  return () => {
-    surface?.close();
-    node.removeEventListener('click', activate);
+  return {
+    cancelPresses(reason) {
+      if (presses) for (const id of presses.keys()) surface.cancelPointer(id, reason);
+    },
+    cancel(reason) { surface?.cancel(reason); },
+    close() {
+      surface?.close();
+      node.removeEventListener('click', click);
+    },
   };
 }

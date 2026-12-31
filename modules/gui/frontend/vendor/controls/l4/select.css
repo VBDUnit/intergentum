@@ -15,13 +15,13 @@
   user-select: none;
   transition: border-color 120ms linear;
 }
-.ctrl-select:hover { border-color: var(--own-tone-strong); }
+.ctrl-select:is(:hover, [data-pointer-hover]) { border-color: var(--own-tone-strong); }
 /* Нажатие — общее правило либы: тело плотнее и кромка тоже. */
-.ctrl-select:active {
+.ctrl-select:is(:active, [data-pointer-press]) {
   background: color-mix(in oklab, var(--bg-elev), var(--press-ink) var(--press-mix));
   border-color: color-mix(in oklab, var(--own-tone-strong), var(--press-ink) var(--press-mix));
 }
-.ctrl-select:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.ctrl-select:is(:focus-visible, [data-pointer-focus]) { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .ctrl-select[disabled] { opacity: 0.5; pointer-events: none; cursor: not-allowed; }
 .ctrl-select[data-open] { border-color: var(--own-tone-strong); }
 

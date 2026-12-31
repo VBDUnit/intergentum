@@ -208,13 +208,15 @@ export function createFeedView(models, { send = null, edit = null, remove = null
   }
 
   async function commitDelete(id) {
-    const target = act;
+    const target = model;
+    const reject = target.beginDelete(id);
+    if (!reject) return;
     dropEditNote();
-    const r = await remove(target, { message: id });
-    if (act !== target) return;
-    if (!r || r.status !== 'done') {
-      feed.setPending(id, false);
-      showEditFailure(r, feedTexts.deleteFailed);
+    let result;
+    try { result = await remove(act, { message: id }); }
+    catch (error) { result = {reason: 'other', text: error.message}; }
+    if (result?.status !== 'done' && reject() && model === target) {
+      showEditFailure(result, feedTexts.deleteFailed);
     }
   }
   async function commitEdit(id, chunks) {
@@ -398,6 +400,7 @@ export function createFeedView(models, { send = null, edit = null, remove = null
   // Сток модели: операции один в один — API Feed, позиции — через свой хвост (свои сообщения после ленты модели).
   // Любая операция — лента изменилась: «Пишет вызов тула…» уходит в том же такте (writing-ghost.js).
   const sink = {
+    setPending(id, on) { feed.setPending(id, on); },
     reset(list) {
       writing.fed();
       tail.reset(list);

@@ -6,6 +6,7 @@
 //
 // Opts: {checked, disabled, label, onToggle(nextChecked)}
 
+import {bindAction} from '../l1/input.js';
 import {Pool}   from '../l1/pool.js';
 import {Ticker} from '../l1/ticker.js';
 import {Relax}  from '../l1/relax.js';
@@ -44,7 +45,7 @@ function factory() {
   let lastV = -1;
 
   const ctrl = {
-    node, track, thumb, label, opts: null, _handler: null, _relax: relaxIdx,
+    node, track, thumb, label, opts: null, _action: null, _relax: relaxIdx,
 
     _write() {
       const v = Relax.get(relaxIdx);
@@ -55,9 +56,12 @@ function factory() {
     },
 
     mount(host, opts) {
+      this.unmount();
       host.appendChild(node);
       mounted.add(this);
       this.update(opts);
+      this._action = bindAction(node, e => this.opts.onToggle(!this.opts.checked, e),
+        () => !this.opts.disabled && !!this.opts.onToggle, this);
     },
 
     update(opts) {
@@ -72,20 +76,13 @@ function factory() {
       if (o.disabled) node.setAttribute('disabled', ''); else node.removeAttribute('disabled');
 
       Relax.set(relaxIdx, on ? 1 : 0);
-
-      if (this._handler) node.removeEventListener('click', this._handler);
-      this._handler = (e) => {
-        const cur = this.opts;
-        if (!cur || cur.disabled) return;
-        if (cur.onToggle) cur.onToggle(!cur.checked, e);
-      };
-      node.addEventListener('click', this._handler);
+      if (o.disabled || !o.onToggle) this._action?.cancel('disabled');
     },
 
     unmount() {
       mounted.delete(this);
-      if (this._handler) node.removeEventListener('click', this._handler);
-      this._handler = null;
+      this._action?.close();
+      this._action = null;
     },
 
     reset() {

@@ -293,7 +293,7 @@ API: `Brakes.level`, `Brakes.avgMs`, `Brakes.canDecor()` (разрешён ли 
 
 **Button** — `{label, variant: 'primary'|'ghost'|..., disabled, onClick}`.
 
-**Toggle** — `{checked, label, disabled, onChange(checked)}`.
+**Toggle** — `{checked, label, disabled, onToggle(checked)}`.
 
 **Slider** — `{min, max, step, value, disabled, onInput(v), onChange(v)}`.
 Во время перетаскивания значение ведёт пользователь; внешний `update({value})`
@@ -301,7 +301,8 @@ API: `Brakes.level`, `Brakes.avgMs`, `Brakes.canDecor()` (разрешён ли 
 
 **Progress** — `{value 0..1}`.
 
-**Badge**, **Chip** — метки. Chip: `{label, tone, onClick?}`.
+**Badge**, **Chip** — метки. У Chip есть `{label, kind, onClick?, closable?, onClose?}`.
+Метка и крестик сохраняют логический фокус поля и срабатывают отдельно.
 
 **TextField** / **TextArea** — однострочное / многострочное поле.
 `{value, placeholder, disabled, onInput, onChange}`. На LOD 1 данные прячутся,
@@ -315,7 +316,17 @@ renderPanel(id, el), releasePanel?(id, el), onSelect(id)}`. `update` сверя�
 иначе остаётся выбор пользователя; программно — `setActive(id)`. Роли
 `tablist/tab/tabpanel` и `aria-selected` стоят сами.
 
-**Select** — `{items, value, onChange}`.
+**Select** — `{options: [{value, label, disabled?}], value, onChange(value)}`.
+У каждого указателя свой открытый список. Другой указатель может работать
+с соседним контролом. Выбрать пункт или закрыть список может тот, кто его открыл.
+После касания выбор продолжает следующий контакт того же устройства и источника.
+Смена вариантов отменяет уже начатое нажатие на пункт.
+
+**Действия.** `bindAction` из L1 принимает один обработчик для браузерного
+`click`, отпускания дополнительного указателя и его клавиш Enter и Space.
+Браузер сохраняет штатную активацию. Для блокировки вызывайте `cancel(reason)`,
+для демонтажа — `close()`. При скрытии панели без демонтажа её контролов
+вызовите `inputPort(document)?.cancelWithin(panel)`, как в Tabs и Expander.
 
 **Фокус.** Хозяин документа передаёт порт через `setInputPort(document, port)` до монтажа.
 `bindControl(ctrl, node, handlers)` из L1 подключает контрол и возвращает регистрацию.
@@ -325,7 +336,9 @@ renderPanel(id, el), releasePanel?(id, el), onSelect(id)}`. `update` сверя�
 `hasAnyFocus()` учитывает также браузер. Переход между дочерними полями сохраняет
 фокус внутри родителя. Уведомление `focusWithin(key, target, boundary)` передаёт новую цель
 либо null при уходе. Флаг boundary отмечает первый вход или последний уход дополнительных
-указателей. Подключены TreeView, Button, Slider, TextField и TextArea. Сам по себе фокус не разрешает правку текста.
+указателей. Подключены TreeView, Button, Toggle, Select, Expander, Slider, TextField и TextArea.
+У Tabs и панелей сообщений адресатами служат отдельные кнопки.
+Сам по себе фокус не разрешает правку текста.
 
 **Удержание внешних изменений.** `Capture.hold(node, reason)` добавляет основание,
 `release(node, reason)` возвращает очередь после снятия последнего основания. Повторный
@@ -646,7 +659,10 @@ h.mount(parent, {
   `icon` задаёт глиф или `URL` монохромной иконки. `label` и необязательный `confirm` принимают текст или функцию
   для локализации. `disabled` блокирует вызов, `run(msgId)` исполняет действие
   после нажатия и, если задано `confirm`, после подтверждения. `setActions(list)`
-  обновляет кнопки на месте.
+  обновляет кнопки на месте. Наведение или фокус любого указателя удерживает
+  панель видимой. Подтверждение принадлежит открывшему его указателю. В разных
+  строках могут одновременно идти независимые подтверждения. Скрытие строки,
+  смена сообщения и `setPending(true)` отменяют действия панели.
 - **Геометрия действий.** Feed передаёт отсечение строки и высоту её содержимого
   из `Reel.itemViewport`. Нижний ряд дублирует верхний, когда сам пузырь выше
   видимой области ленты. Позиции учитывают обрезку ленты и заслонки

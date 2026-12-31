@@ -6,6 +6,7 @@
 // Opts: {label, kind, icon, closable, title, onClick, onClose}
 //   kind: 'default' | 'mono' | 'ghost' | 'strong'  (по умолчанию 'default')
 
+import {bindAction} from '../l1/input.js';
 import {Pool} from '../l1/pool.js';
 
 function factory() {
@@ -29,9 +30,10 @@ function factory() {
   node.appendChild(closeEl);
 
   const ctrl = {
-    node, iconEl, labelEl, closeEl, opts: null, _handler: null,
+    node, iconEl, labelEl, closeEl, opts: null,
 
     mount(host, opts) {
+      this.unmount();
       host.appendChild(node);
       this.update(opts);
     },
@@ -59,23 +61,22 @@ function factory() {
       if (o.title != null) node.title = o.title; else node.removeAttribute('title');
       if (o.onClick) node.dataset.clickable = ''; else node.removeAttribute('data-clickable');
 
-      if (this._handler) node.removeEventListener('click', this._handler);
-      this._handler = (e) => {
-        const cur = this.opts;
-        if (!cur) return;
-        if (e.target === closeEl) {
-          e.stopPropagation();
-          if (cur.onClose) cur.onClose(e);
-        } else if (cur.onClick) {
-          cur.onClick(e);
-        }
-      };
-      node.addEventListener('click', this._handler);
+      // Метка и её крестик — разные цели. Обе сохраняют фокус поля.
+      if (o.onClick && !this._main) {
+        this._main = bindAction(node, e => this.opts.onClick(e), () => !!this.opts.onClick,
+          null, {preserveFocus: true, accept: e => !closeEl.contains(e.target)});
+      } else if (!o.onClick) { this._main?.close(); this._main = null; }
+      if (o.closable && !this._close) {
+        this._close = bindAction(closeEl, e => {
+          e.stopPropagation?.();
+          this.opts.onClose?.(e);
+        }, () => !!this.opts.closable, null, {preserveFocus: true});
+      } else if (!o.closable) { this._close?.close(); this._close = null; }
     },
 
     unmount() {
-      if (this._handler) node.removeEventListener('click', this._handler);
-      this._handler = null;
+      this._main?.close(); this._main = null;
+      this._close?.close(); this._close = null;
     },
 
     reset() {

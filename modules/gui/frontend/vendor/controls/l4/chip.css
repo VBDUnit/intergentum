@@ -17,7 +17,7 @@
   white-space: nowrap;
 }
 .ctrl-chip[data-clickable] { cursor: pointer; }
-.ctrl-chip[data-clickable]:hover { background: var(--own-tone); }
+.ctrl-chip[data-clickable]:is(:hover, [data-pointer-hover]) { background: var(--own-tone); }
 
 .ctrl-chip[data-kind='mono'] {
   font-family: var(--font-mono);
@@ -50,10 +50,10 @@
   font-size: var(--sz-md);
   line-height: 1;
 }
-.ctrl-chip__close:hover { opacity: 1; }
+.ctrl-chip__close:is(:hover, [data-pointer-hover]) { opacity: 1; }
 /* Нажатие — общее правило либы. Крестик без собственного фона,
    поэтому плотнее становится сам глиф. */
-.ctrl-chip__close:active {
+.ctrl-chip__close:is(:active, [data-pointer-press]) {
   opacity: 1;
   color: color-mix(in oklab, currentColor, var(--press-ink) var(--press-mix));
 }

@@ -28,16 +28,14 @@ function factory() {
   node.appendChild(labelEl);
 
   const ctrl = {
-    node, iconEl, labelEl, opts: null, _unbind: null,
+    node, iconEl, labelEl, opts: null, _action: null,
 
     mount(host, opts) {
       this.unmount();
       host.appendChild(node);
       this.update(opts);
       const enabled = () => this.opts && !this.opts.disabled && !this.opts.busy && !!this.opts.onClick;
-      this._unbind = bindAction(node, e => {
-        if (enabled()) this.opts.onClick(e);
-      }, enabled, this);
+      this._action = bindAction(node, e => this.opts.onClick(e), enabled, this);
     },
 
     update(opts) {
@@ -48,6 +46,7 @@ function factory() {
       this.opts = Object.assign({}, this.opts || {}, opts || {});
       const o = this.opts;
 
+      if (o.disabled || o.busy || !o.onClick) this._action?.cancel('disabled');
       node.dataset.variant = o.variant || 'primary';
       if (o.disabled) node.setAttribute('disabled', ''); else node.removeAttribute('disabled');
       if (o.busy) node.dataset.busy = ''; else node.removeAttribute('data-busy');
@@ -70,8 +69,8 @@ function factory() {
     },
 
     unmount() {
-      this._unbind?.();
-      this._unbind = null;
+      this._action?.close();
+      this._action = null;
     },
 
     reset() {

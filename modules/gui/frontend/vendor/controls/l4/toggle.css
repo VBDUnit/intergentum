@@ -18,7 +18,7 @@
   font: inherit;
   color: var(--ink);
 }
-.ctrl-toggle:focus-visible {
+.ctrl-toggle:is(:focus-visible, [data-pointer-focus]) {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
   border-radius: var(--radius-sm);

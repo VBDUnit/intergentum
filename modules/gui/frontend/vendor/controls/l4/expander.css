@@ -21,8 +21,11 @@
   flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 6px; align-self: stretch;
   padding: 6px 4px; border-radius: var(--radius-xs); cursor: pointer; user-select: none; outline: none;
 }
-.ctrl-exp__toggle:focus-visible { box-shadow: 0 0 0 2px var(--own-tone-strong); }
-@media (hover: hover) { .ctrl-exp[data-lod='2'] .ctrl-exp__toggle:hover .ctrl-exp__title { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line); } }
+.ctrl-exp__toggle:is(:focus-visible, [data-pointer-focus]) { outline: 2px solid var(--own-tone-strong); }
+.ctrl-exp[data-lod='2'] .ctrl-exp__toggle[data-pointer-hover] .ctrl-exp__title { text-decoration-line: underline; }
+@media (hover: hover) {
+  .ctrl-exp[data-lod='2'] .ctrl-exp__toggle:hover .ctrl-exp__title { text-decoration-line: underline; }
+}
 /* Стрелка — на уровне строки заголовка, а не по центру заголовка с подсказкой:
  * высота её рамки = высоте строки подписи (--exp-lh), значок — по её центру. */
 .ctrl-exp { --exp-lh: 1.4em; }
@@ -34,7 +37,7 @@
 }
 .ctrl-exp[data-collapsed] .ctrl-exp__chev { transform: rotate(-90deg); }
 .ctrl-exp__txt { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.ctrl-exp__title { font-weight: 600; line-height: var(--exp-lh); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
+.ctrl-exp__title { font-weight: 600; line-height: var(--exp-lh); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink); text-underline-offset: 3px; text-decoration-color: var(--line); }
 .ctrl-exp__hint { color: var(--ink-mut); font-size: 0.92em; overflow-wrap: anywhere; }
 .ctrl-exp__actions { flex: none; display: flex; align-items: center; gap: 4px; }
 .ctrl-exp__actions:empty { display: none; }

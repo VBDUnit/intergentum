@@ -23,7 +23,7 @@
 // комплексов — шаг 4; сигнатура слота уже та, что будет у ChunkHost.
 
 import {Pool}   from '../l1/pool.js';
-import {bindInputTarget} from '../l1/input.js';
+import {bindAction, bindInputTarget} from '../l1/input.js';
 import {ChunkHost, ChunkRegistry} from './chunk_host.js';
 import {Composer} from './composer.js';
 import {Spinner}  from './spinner.js';
@@ -97,7 +97,7 @@ function factory() {
   node.appendChild(bubble);
 
   let actions, onQuote = null;
-  const fireQuote = (e) => { e.preventDefault(); e.stopPropagation(); if (onQuote) onQuote(); };
+  const fireQuote = (e) => { e.preventDefault?.(); e.stopPropagation?.(); if (onQuote) onQuote(); };
   const quoteKey = (e) => { if (e.key === 'Enter' || e.key === ' ') fireQuote(e); };
 
   // Живые чанк-слоты этой строки. Возвращаются в свои пулы при release.
@@ -166,7 +166,6 @@ function factory() {
     mount(host, opts) {
       host.appendChild(node);
       liveRows.add(this);
-      quote.addEventListener('click', fireQuote);
       quote.addEventListener('keydown', quoteKey);
       this.update(opts);
     },
@@ -227,6 +226,8 @@ function factory() {
         qText.textContent = '';
         onQuote = null;
       }
+      if (onQuote && !this._quote) this._quote = bindAction(quote, fireQuote, () => !!onQuote);
+      if (!onQuote) { this._quote?.close(); this._quote = null; }
       paintFwd(m, o);
       who.textContent = m.name || '';
       time.textContent = m.time || '';
@@ -255,6 +256,12 @@ function factory() {
       actions?.update(items, this.opts?.msg?.id);
     },
 
+    setPending(on) {
+      this.opts.pending = !!on;
+      node.toggleAttribute('data-pending', !!on);
+      if (on) actions?.suspend();
+    },
+
     setActionViewport(viewport) {
       actions?.setViewport(viewport);
     },
@@ -281,6 +288,7 @@ function factory() {
       if (!o || o.lod != null || o.lodEff === lod) return;
       o.lodEff = lod;
       node.dataset.lodView = String(lod);
+      if (lod !== 2) actions?.suspend();
       for (const s of slots) {
         if (s.kind === 'spin') s.ctrl.update({lod});
         else if (s.kind === 'host' && s.ctrl.setLod) s.ctrl.setLod(lod);
@@ -394,7 +402,7 @@ function factory() {
       this._releaseSlots();
       actions?.reset();
       this.hasActions = false;
-      quote.removeEventListener('click', fireQuote);
+      this._quote?.close(); this._quote = null;
       quote.removeEventListener('keydown', quoteKey);
       if (node.parentNode) node.parentNode.removeChild(node);
     },
@@ -566,7 +574,7 @@ function svcFactory() {
   let onToggle = null;
 
   const fire = (e) => {
-    e.preventDefault();
+    e.preventDefault?.();
     if (onToggle) onToggle();
   };
   const onKey = (e) => { if (e.key === 'Enter' || e.key === ' ') fire(e); };
@@ -591,7 +599,7 @@ function svcFactory() {
     mount(host, opts) {
       host.appendChild(node);
       liveSvc.add(this);
-      plate.addEventListener('click', fire);
+      this._toggle = bindAction(plate, fire, () => !!onToggle);
       plate.addEventListener('keydown', onKey);
       this.update(opts);
     },
@@ -615,7 +623,7 @@ function svcFactory() {
     unmount() {
       liveSvc.delete(this);
       bindInputTarget(node, null);
-      plate.removeEventListener('click', fire);
+      this._toggle?.close(); this._toggle = null;
       plate.removeEventListener('keydown', onKey);
       if (node.parentNode) node.parentNode.removeChild(node);
     },

@@ -30,6 +30,7 @@
 // пользователем — update ради новой подписи не возвращает на первую.
 // Программно — setActive(id). Опции, как у всех атомов, сливаются.
 
+import {bindAction, inputPort} from '../l1/input.js';
 import {Pool} from '../l1/pool.js';
 
 function factory() {
@@ -97,6 +98,8 @@ function factory() {
   }
 
   function dropEntry(e, release) {
+    e.action?.close();
+    if (e.mounted) inputPort(node.ownerDocument)?.cancelWithin(e.pnl);
     if (e.mounted && typeof release === 'function') {
       try { release(e.id, e.pnl); } catch (err) { console.error('[tabs] releasePanel упал:', err); }
     }
@@ -120,7 +123,7 @@ function factory() {
   }
 
   const ctrl = {
-    node, hdr, body, opts: null, _handler: null,
+    node, hdr, body, opts: null,
     get active() { return active; },
 
     _selectId(id, emit) {
@@ -133,6 +136,7 @@ function factory() {
         if (on) e.btn.dataset.active = ''; else e.btn.removeAttribute('data-active');
         e.btn.setAttribute('aria-selected', on ? 'true' : 'false');
         e.btn.tabIndex = on ? 0 : -1;
+        if (!on && e.pnl.style.display !== 'none') inputPort(node.ownerDocument)?.cancelWithin(e.pnl);
         e.pnl.style.display = on ? '' : 'none';
         if (on && !e.mounted && o.renderPanel) {
           e.mounted = true;
@@ -146,14 +150,6 @@ function factory() {
 
     mount(host, opts) {
       host.appendChild(node);
-      this._handler = (e) => {
-        const btn = e.target.closest('.ctrl-tabs__tab');
-        if (!btn || !hdr.contains(btn)) return;
-        const cur = this.opts;
-        if (!cur || cur.disabled) return;
-        this._selectId(btn.dataset.id, true);
-      };
-      hdr.addEventListener('click', this._handler);
       this.update(opts);
     },
 
@@ -189,6 +185,12 @@ function factory() {
         placeButtons();
       }
 
+      for (const e of items.values()) {
+        if (!e.action) e.action = bindAction(e.btn, () => this._selectId(e.id, true),
+          () => !this.opts.disabled && items.get(e.id) === e);
+        if (o.disabled) e.action.cancel('disabled');
+      }
+
       // Активная: хозяин сменил active → его; иначе выбранная остаётся,
       // если она ещё есть; иначе первая.
       let want = null;
@@ -202,8 +204,11 @@ function factory() {
     },
 
     unmount() {
-      if (this._handler) hdr.removeEventListener('click', this._handler);
-      this._handler = null;
+      for (const e of items.values()) {
+        e.action?.close();
+        e.action = null;
+      }
+      inputPort(node.ownerDocument)?.cancelWithin(body);
     },
 
     reset() {

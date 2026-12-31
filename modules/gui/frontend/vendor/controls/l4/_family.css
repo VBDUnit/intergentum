@@ -55,7 +55,7 @@
 .ctrl-tile:active,
 [data-drag] > .ctrl-tile,
 .ctrl-slider[data-drag] .ctrl-tile,
-.ctrl-toggle:active .ctrl-tile {
+.ctrl-toggle:is(:active, [data-pointer-press]) .ctrl-tile {
   background: color-mix(in oklab, var(--bg-page), var(--press-ink) var(--press-mix));
   border-color: color-mix(in oklab, var(--own-tone-strong), var(--press-ink) var(--press-mix));
 }

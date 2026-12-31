@@ -29,7 +29,7 @@
   user-select: none;
   transition: color 100ms linear, background 100ms linear;
 }
-.ctrl-tabs__tab:hover {
+.ctrl-tabs__tab:is(:hover, [data-pointer-hover]) {
   color: var(--ink);
   background: var(--own-tone-mut);
 }
@@ -38,20 +38,20 @@
   border-bottom-color: var(--own-tone-strong);
   background: color-mix(in oklch, var(--own-tone-mut) 50%, transparent);
 }
-.ctrl-tabs__tab[data-active]:hover {
+.ctrl-tabs__tab[data-active]:is(:hover, [data-pointer-hover]) {
   background: var(--own-tone-mut);
 }
 /* Л-30. Приглушённая — серая подпись и иконка, но выбирается; выбранная
  * приглушённая сохраняет нижнюю черту, но тоже серая — видно, что внутри
  * не работа, а причина. */
 .ctrl-tabs__tab[data-dimmed],
-.ctrl-tabs__tab[data-dimmed]:hover,
+.ctrl-tabs__tab[data-dimmed]:is(:hover, [data-pointer-hover]),
 .ctrl-tabs__tab[data-dimmed][data-active] { color: var(--ink-dim); }
 .ctrl-tabs__tab[data-dimmed][data-active] { border-bottom-color: var(--ink-dim); }
 /* Нажатие — общее правило либы (--press-* в tokens.css): плотнее на шаг
    вдвое от наведения, без сдвига. */
-.ctrl-tabs__tab:active,
-.ctrl-tabs__tab[data-active]:active {
+.ctrl-tabs__tab:is(:active, [data-pointer-press]),
+.ctrl-tabs__tab[data-active]:is(:active, [data-pointer-press]) {
   background: color-mix(in oklab, var(--own-tone-mut), var(--press-ink) var(--press-mix));
 }
 

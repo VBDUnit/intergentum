@@ -101,8 +101,12 @@ try {
   }
   let messageActions;
   if (!baseline) {
-    await call('startMessageActions');
+    await evaluate("import('./control-actions-browser.mjs').then(m => { window.actionProbe = m.mount(); })");
     try {
+      await evaluate('actionProbe.controls()');
+      await call('startMessageActions');
+      await mouse('mouseMoved', 600, 5, false);
+      await evaluate('actionProbe.messages()');
       const hover = async id => {
         const {bubble, viewport} = await call('rowActionInfo', id);
         await mouse('mouseMoved', bubble.x, (Math.max(bubble.top, viewport.top) + Math.min(bubble.bottom, viewport.bottom)) / 2, false);
@@ -165,7 +169,10 @@ try {
       assert(changed.sameViewer);
       assert.deepEqual(changed.info.bars.map(b => b.actions.map(a => a.id)), [['custom'], ['custom']]);
       messageActions = {short: ids, clipped: middle.bars.map(b => b.edge), replacedInPlace: changed.sameViewer};
-    } finally { await call('endMessageActions'); }
+    } finally {
+      await call('endMessageActions');
+      await evaluate('actionProbe.dispose(); delete window.actionProbe');
+    }
   }
   const synthetic = await call('modelCases');
   const drag = [];

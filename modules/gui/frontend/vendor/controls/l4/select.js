@@ -11,9 +11,10 @@
 // v1: без виртуализации выпадашки (нужна при >50 позиций — оставлено
 // на потом, когда придёт virt.js).
 
+import {bindAction, inputPort, pointerKey, popupOwner, wheelUnit} from '../l1/input.js';
 import {Pool} from '../l1/pool.js';
 
-let activeSelect = null;  // единственный открытый Select
+let activeSelect = null;  // открытый браузером список, дополнительные ведёт порт
 
 function docClick(e) {
   if (activeSelect && !activeSelect.node.contains(e.target) &&
@@ -45,10 +46,11 @@ function factory() {
 
   const ctrl = {
     node, panel, label, opts: null, _open: false, _hoverIdx: -1,
-    _handlers: {},
+    _owner: null,
 
     _renderOptions() {
       const o = this.opts;
+      this._panelAction?.cancel('options');
       panel.innerHTML = '';
       const opts = (o && o.options) || [];
       for (let i = 0; i < opts.length; i++) {
@@ -82,9 +84,21 @@ function factory() {
       panel.style.minWidth = r.width + 'px';
     },
 
-    _open$() {
+    _open$(owner) {
       if (this._open) return;
-      if (activeSelect && activeSelect !== this) activeSelect._close();
+      if (owner) {
+        this._release = inputPort(node.ownerDocument)?.popup(owner, {
+          followTaps: true,
+          contains: target => node.contains(target) || panel.contains(target),
+          close: () => this._close(),
+          key: e => e.type === 'keydown' && this._key(e),
+        });
+        if (!this._release) return;
+      } else {
+        activeSelect?._close();
+        activeSelect = this;
+      }
+      this._owner = owner;
       // Наследовать тему и hue от триггера — панель живёт в body и по
       // умолчанию видит только глобальные :root-значения.
       const themeEl = node.closest('[data-theme]');
@@ -98,7 +112,6 @@ function factory() {
       this._open = true;
       this._position();
       node.dataset.open = '';
-      activeSelect = this;
       const cur = (this.opts.options || []).findIndex(x => x.value === this.opts.value);
       this._setHover(cur >= 0 ? cur : 0);
     },
@@ -107,6 +120,9 @@ function factory() {
       if (!this._open) return;
       panel.style.display = 'none';
       this._open = false;
+      this._release?.();
+      this._release = this._owner = null;
+      this._panelAction.cancel('close');
       node.removeAttribute('data-open');
       this._hoverIdx = -1;
       if (activeSelect === this) activeSelect = null;
@@ -129,46 +145,58 @@ function factory() {
       if (o && o.onChange) o.onChange(it.value);
     },
 
+    _key(e) {
+      if (this.opts.disabled || (this._open && !popupOwner(this._owner, e))) return false;
+      const key = e.key || e.code;
+      if (!this._open) {
+        if (!['Enter',' ','Space','ArrowDown'].includes(key)) return false;
+        if (!e.repeat) this._open$(pointerKey(e));
+        return true;
+      }
+      const n = (this.opts.options || []).length;
+      if (key === 'ArrowDown') this._setHover(Math.min(n - 1, this._hoverIdx + 1));
+      else if (key === 'ArrowUp') this._setHover(Math.max(0, this._hoverIdx - 1));
+      else if (key === 'Enter' || key === ' ' || key === 'Space') {
+        if (!e.repeat) this._selectIdx(this._hoverIdx);
+      } else if (key === 'Escape') this._close();
+      else if (key === 'Tab') { this._close(); return false; }
+      else return false;
+      return true;
+    },
+
     mount(host, opts) {
+      if (this._action) this.unmount();
       host.appendChild(node);
-
-      const onClick = () => {
-        const cur = this.opts;
-        if (!cur || cur.disabled) return;
-        this._open ? this._close() : this._open$();
+      const enabled = () => !this.opts.disabled;
+      const key = e => this._key(e);
+      this._action = bindAction(node, e => {
+        if (this._open) this._close();
+        else this._open$(pointerKey(e));
+      }, enabled, this, {
+        accept: e => !this._open || popupOwner(this._owner, e),
+        key, reset: () => this._close(),
+      });
+      const row = e => e.target?.closest?.('.ctrl-select__item');
+      const accept = e => popupOwner(this._owner, e);
+      const move = e => {
+        const item = row(e);
+        if (item && panel.contains(item) && accept(e)) this._setHover(+item.dataset.i);
       };
-      const onKey = (e) => {
-        const cur = this.opts;
-        if (!cur || cur.disabled) return;
-        if (!this._open) {
-          if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown') {
-            e.preventDefault(); this._open$();
-          }
-          return;
-        }
-        const n = (cur.options || []).length;
-        if (e.key === 'ArrowDown') { e.preventDefault(); this._setHover(Math.min(n - 1, this._hoverIdx + 1)); }
-        else if (e.key === 'ArrowUp') { e.preventDefault(); this._setHover(Math.max(0, this._hoverIdx - 1)); }
-        else if (e.key === 'Enter')   { e.preventDefault(); this._selectIdx(this._hoverIdx); }
-        else if (e.key === 'Escape')  { e.preventDefault(); this._close(); }
-      };
-      const onPanelClick = (e) => {
-        const row = e.target.closest('.ctrl-select__item');
-        if (!row) return;
-        this._selectIdx(+row.dataset.i);
-      };
-      const onPanelMove = (e) => {
-        const row = e.target.closest('.ctrl-select__item');
-        if (!row) return;
-        this._setHover(+row.dataset.i);
-      };
-
-      node.addEventListener('click', onClick);
-      node.addEventListener('keydown', onKey);
-      panel.addEventListener('click', onPanelClick);
-      panel.addEventListener('mousemove', onPanelMove);
-      this._handlers = {onClick, onKey, onPanelClick, onPanelMove};
-
+      this._panelAction = bindAction(panel, e => {
+        const item = row(e);
+        if (item) this._selectIdx(+item.dataset.i);
+      }, () => this._open && enabled(), null, {
+        preserveFocus: true, accept, target: row, move,
+        wheel: e => {
+          if (!accept(e)) return false;
+          panel.scrollTop += e.deltaY * wheelUnit(e, panel.firstChild?.offsetHeight || 16, panel.clientHeight);
+          return true;
+        },
+      });
+      this._onKey = e => { if (key(e)) e.preventDefault(); };
+      this._move = move;
+      node.addEventListener('keydown', this._onKey);
+      panel.addEventListener('mousemove', move);
       this.update(opts);
     },
 
@@ -179,19 +207,22 @@ function factory() {
       label.textContent = found ? (found.label || found.value) : (o.placeholder || '');
       label.dataset.placeholder = found ? '' : 'yes';
       if (o.disabled) node.setAttribute('disabled', ''); else node.removeAttribute('disabled');
-      if (this._open) this._renderOptions();
+      if (o.disabled) {
+        this._close();
+        this._action?.cancel('disabled');
+      } else if (this._open) {
+        this._renderOptions();
+        this._setHover(Math.min(this._hoverIdx, panel.children.length - 1));
+      }
     },
 
     unmount() {
       this._close();
-      const h = this._handlers;
-      if (h.onClick) {
-        node.removeEventListener('click',   h.onClick);
-        node.removeEventListener('keydown', h.onKey);
-        panel.removeEventListener('click',     h.onPanelClick);
-        panel.removeEventListener('mousemove', h.onPanelMove);
-      }
-      this._handlers = {};
+      this._action?.close();
+      this._panelAction?.close();
+      this._action = this._panelAction = null;
+      node.removeEventListener('keydown', this._onKey);
+      panel.removeEventListener('mousemove', this._move);
     },
 
     reset() {

@@ -41,6 +41,21 @@ export function createFeedModel({ open, who, now = () => performance.now(), onTy
   const callRows = new Map();          // «слот:поколение» сообщения → его строка вызова (объект живёт, пока есть вызов)
   const sigs = new Map();              // id строки вызова или слота → подпись (группа, вызов): изменилась — changed
   const sinks = new Set();
+  // Команда удаления общая у всех мест показа. Место может исчезнуть
+  // или привязаться к другой активности до ответа команды.
+  const deleting = new Map();
+  function beginDelete(id) {
+    if (!rowIds.has(id) || deleting.has(id)) return null;
+    const reject = () => {
+      if (deleting.get(id) !== reject) return false;
+      deleting.delete(id);
+      for (const sink of sinks) sink.setPending?.(id, false);
+      return true;
+    };
+    deleting.set(id, reject);
+    for (const sink of sinks) sink.setPending?.(id, true);
+    return reject;
+  }
   const streams = new Map();           // «слот:поколение» → { lm, goal: чанки цели, deadline, last }
   let ready = false, closed = false;
 
@@ -146,7 +161,7 @@ export function createFeedModel({ open, who, now = () => performance.now(), onTy
       if (keep.has(rows[i].id)) { i--; continue; }
       let j = i;
       while (j - 1 >= 0 && !keep.has(rows[j - 1].id)) j--;
-      for (let x = j; x <= i; x++) { rowIds.delete(rows[x].id); sigs.delete(rows[x].id); }
+      for (let x = j; x <= i; x++) { rowIds.delete(rows[x].id); sigs.delete(rows[x].id); deleting.delete(rows[x].id); }
       rows.splice(j, i - j + 1);
       emit('remove', j, i - j + 1);
       i = j - 1;
@@ -178,6 +193,7 @@ export function createFeedModel({ open, who, now = () => performance.now(), onTy
     rows = next;
     rowIds.clear(); sigs.clear();
     for (const r of rows) { rowIds.add(r.id); if (r.meta.callOf || isSlot(r)) sigs.set(r.id, sigOf(r)); }
+    for (const id of deleting.keys()) if (!rowIds.has(id)) deleting.delete(id);
     emit(operation, rows);
   }
 
@@ -349,6 +365,7 @@ export function createFeedModel({ open, who, now = () => performance.now(), onTy
   });
 
   return {
+    beginDelete,
     get list() { return rows; },
     get ready() { return ready; },
     get closed() { return closed; },
@@ -356,6 +373,7 @@ export function createFeedModel({ open, who, now = () => performance.now(), onTy
     attach(sink) {
       sinks.add(sink);
       if (ready) sink.reset(rows);
+      for (const id of deleting.keys()) sink.setPending?.(id, true);
       return () => sinks.delete(sink);
     },
     /* Есть ли что допечатывать. */
@@ -374,6 +392,6 @@ export function createFeedModel({ open, who, now = () => performance.now(), onTy
         if (behind(s) <= 0) streams.delete(k);
       }
     },
-    close() { for (const k of [...streams.keys()]) flush(k); sinks.clear(); close(); },
+    close() { for (const k of [...streams.keys()]) flush(k); sinks.clear(); deleting.clear(); close(); },
   };
 }

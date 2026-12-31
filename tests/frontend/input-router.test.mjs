@@ -26,6 +26,28 @@ function event(type, clientX = 211, clientY = 156, extra = {}) {
   return { type, button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX, clientY, ...extra };
 }
 
+test('Отпускание не возвращает наведение, если действие скрыло или заменило контрол', () => {
+  const {router, doc} = setup();
+  const p = router.connect().pointer(1);
+  const node = new Surface();
+  doc.elementFromPoint = () => node;
+  const log = [];
+  const handlers = {
+    pointerenter() { log.push('enter'); },
+    reset() { log.push('reset'); },
+    pointerup() { control.cancel('hide'); },
+  };
+  const control = router.port.register(node, handlers);
+  p.send(event('pointerdown'));
+  p.send(event('pointerup'));
+  assert.deepEqual(log, ['enter', 'reset']);
+  handlers.pointerup = () => control.close();
+  p.send(event('pointerdown'));
+  p.send(event('pointerup'));
+  assert.deepEqual(log, ['enter', 'reset', 'enter', 'reset']);
+  router.dispose();
+});
+
 test('Два источника с ID 1, раздельные графы, захват за краем и обрыв одного источника', () => {
   const { router, graph, doc } = setup();
   const a = graph(11), b = graph(1211);

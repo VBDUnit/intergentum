@@ -88,6 +88,28 @@ let clock = 0;
 const who = (id) => ({ nature: id.startsWith('tool') ? 'tool' : 'agent', name: id.split('_').pop() });
 const fm = fakeMirror();
 const model = createFeedModel({ open: fm.open, who, now: () => clock });
+{
+  const mirror = fakeMirror(), shared = createFeedModel({open: mirror.open, who});
+  const one = sink(), two = sink(), events = [];
+  one.setPending = (id, on) => events.push(['one', id, on]);
+  two.setPending = (id, on) => events.push(['two', id, on]);
+  const row = mirror.msg(4, 'text');
+  mirror.full([row]);
+  const detach = shared.attach(one);
+  const reject = shared.beginDelete(row.id);
+  shared.attach(two);
+  check(!shared.beginDelete(row.id) && events.length === 2 && events.every(e => e[2]),
+    'одна команда удаления на сообщение во всех видах, в том числе открытых позже');
+  detach();
+  check(reject() && events.length === 3 && events[2][0] === 'two' && !events[2][2],
+    'отказ удалению приходит только в оставшееся место показа');
+  const old = shared.beginDelete(row.id);
+  mirror.delta({remove: [4]});
+  mirror.full([row]);
+  const fresh = shared.beginDelete(row.id);
+  check(!old() && !shared.beginDelete(row.id) && fresh(), 'устаревший ответ не освобождает новую команду');
+  shared.close();
+}
 const a = sink();
 model.attach(a);
 

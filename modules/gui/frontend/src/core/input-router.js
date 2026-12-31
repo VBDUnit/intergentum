@@ -16,6 +16,14 @@ export function createInputRouter(win, wake, trackHover) {
   const nativeWheel = {}, bindings = new WeakMap();
   const keys = new Set(), focused = new Map();
   const popups = new Map();
+  // Список, открытый касанием, ждёт следующий тап на той же поверхности.
+  // Между тапами нет ни фокуса клавиатуры, ни живого ID контакта.
+  const tapPopups = new Set();
+  function tapPopup(key) {
+    for (const popup of tapPopups) {
+      if (popup.source === key.source && popup.device === key.device) return popup;
+    }
+  }
   let serial = 0, cursorNumber = 0, closed = false;
 
   function live(surface) {
@@ -102,6 +110,12 @@ export function createInputRouter(win, wake, trackHover) {
   // Адрес под ней сохраняется для возврата после Esc.
   function popup(key, handlers) {
     if (!keys.has(key) || !address(key)) return null;
+    if (key.temporary && handlers.followTaps) {
+      tapPopup(key)?.close();
+      const entry = {source: key.source, device: key.device, ...handlers};
+      tapPopups.add(entry);
+      return () => tapPopups.delete(entry);
+    }
     popups.get(key)?.close();
     popups.set(key, handlers);
     return () => { if (popups.get(key) === handlers) popups.delete(key); };
@@ -128,6 +142,7 @@ export function createInputRouter(win, wake, trackHover) {
       s.handlers.focusWithin?.(key, null, !s.within.size);
     }
     for (const s of path) {
+      if (!s.within) s.within = new Set();
       const first = !s.within.size;
       s.within.add(key);
       // Переход между дочерними полями сохраняет родительский фокус.
@@ -170,7 +185,16 @@ export function createInputRouter(win, wake, trackHover) {
     surface.handlers.reset?.(reason);
   }
 
+  // Тёплая панель остаётся в DOM. Даже если её снова открыли до up,
+  // старые нажатия, меню и адреса клавиатур уже не действуют.
+  function cancelWithin(root, reason = 'hide') {
+    for (const s of [...surfaces.values()]) {
+      if (surfaces.get(s.node) === s && root.contains(s.node)) resetSurface(s, reason);
+    }
+  }
+
   function reset(reason) {
+    for (const popup of [...tapPopups]) popup.close();
     for (const press of [...held.values()]) cancel(press, reason);
     releaseFocus(() => true);
     for (const source of sources) source.detach();
@@ -231,14 +255,14 @@ export function createInputRouter(win, wake, trackHover) {
     if (closed || surfaces.has(node) || node.ownerDocument && node.ownerDocument !== doc) {
       throw new Error('Invalid input surface');
     }
-    const surface = { node, handlers, within: new Set() };
+    const surface = { node, handlers, within: null };
     surfaces.set(node, surface);
     return {
       focus: key => moveFocus(key, surface),
       blur: key => address(key) === surface && moveFocus(key),
       hasFocus: key => address(key) === surface,
-      hasFocusWithin: key => !!address(key) && surface.within.has(key),
-      focusedBy: () => [...surface.within].filter(key => address(key) === surface),
+      hasFocusWithin: key => !!address(key) && !!surface.within?.has(key),
+      focusedBy: () => [...surface.within || []].filter(key => address(key) === surface),
       native: e => route(surface, e, null),
       cancelPointer(id, reason) {
         const press = held.get(id);
@@ -301,8 +325,8 @@ export function createInputRouter(win, wake, trackHover) {
       const group = devices.get(device) || new Map();
       if (group.has(id)) throw new Error('Pointer already registered');
       devices.set(device, group);
-      const key = Object.freeze({ source: generation, device, id, generation: ++serial });
       const temporary = pointerType === 'touch' || (pointerType === 'pen' && !hover);
+      const key = Object.freeze({ source: generation, device, id, generation: ++serial, temporary });
       const p = { key, group, temporary, hover: null, wait: null, observed: [], wheelView: null };
       if (doc.createElement) p.cursor = pointerCursor(doc, ++cursorNumber, temporary);
       function send(raw) {
@@ -347,7 +371,7 @@ export function createInputRouter(win, wake, trackHover) {
         }
         const surface = hit(path, e);
         if (!press && e.type === 'pointerdown') {
-          const menu = popups.get(key);
+          const menu = popups.get(key) || (temporary && tapPopup(key));
           if (menu && !menu.contains(target)) menu.close();
         }
         p.last = e;
@@ -372,10 +396,12 @@ export function createInputRouter(win, wake, trackHover) {
           const accepted = held.get(key);
           if (!ok || !accepted || !moveFocus(key, owner, owner.handlers.focusTarget?.(e) || owner.node, accepted.binding)) moveFocus(key);
         }
-        if (press && e.type === 'pointerup' && p.hover !== surface && !temporary) {
+        // Действие могло уже скрыть панель или вернуть узел в пул.
+        // Сброшенное наведение не восстанавливаем по прежнему попаданию.
+        if (press && e.type === 'pointerup' && p.hover === press.surface && p.hover !== surface && !temporary) {
           p.hover?.handlers.pointerleave?.(e);
-          p.hover = surface;
-          surface?.handlers.pointerenter?.(e);
+          p.hover = live(surface) ? surface : null;
+          p.hover?.handlers.pointerenter?.(e);
         }
         if (temporary && (e.type === 'pointerup' || (press && !held.has(key)))) remove(p, 'end');
         if (p.cursor && pointers.has(p.handle) && !p.wait) {
@@ -430,6 +456,7 @@ export function createInputRouter(win, wake, trackHover) {
       detach, pointer, keyboard,
       close() {
         if (!sources.delete(source)) return;
+        for (const popup of [...tapPopups]) if (popup.source === generation) popup.close();
         for (const p of [...pointers.values()]) remove(p, 'source');
         keyboards.clear();
       },
@@ -443,7 +470,7 @@ export function createInputRouter(win, wake, trackHover) {
   win.addEventListener('blur', blur);
   doc.addEventListener('visibilitychange', visibility);
   return {
-    port: { register, bindTarget, popup }, connect, reset,
+    port: { register, bindTarget, popup, cancelWithin }, connect, reset,
     get captures() { return held.size; },
     dispose() {
       if (closed) return;

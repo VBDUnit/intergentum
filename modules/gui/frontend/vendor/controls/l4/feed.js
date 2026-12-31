@@ -347,10 +347,7 @@ export class Feed {
     if (on) this._pending.add(id); else this._pending.delete(id);
     const row = this.rowOfId(id);
     const h = row >= 0 ? this.reel.mounted.get(row) : null;
-    if (h && h.kind === 'msg') {
-      if (h.opts) h.opts.pending = !!on;
-      h.node.toggleAttribute('data-pending', !!on);
-    }
+    if (h && h.kind === 'msg') h.setPending(on);
   }
 
   // ── Модель ──────────────────────────────────────────────────
