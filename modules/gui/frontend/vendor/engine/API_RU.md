@@ -165,12 +165,12 @@ room, roomActivityId, event, clientX, clientY }`. Браузерное меню 
 - `engine.emitterLinkAt(sx, sy, { tolPx, index })` → id «i.gen» ноды, чья линия под точкой (экранные px холста), иначе −1.
   Только нарисованные в последнем кадре: 'hidden', не показанная 'hover', растворяющаяся — нет. Ближайшая; допуск — `cfg.emitterLinkPickTolPx` (6);
   `index: true` — индекс тела. Дёшево (обход только нарисованных рёбер) — можно звать на каждое движение.
-- `engine.setEmitterLinkHot(ref | null)` — горячая линия: одна на мир, отдельный элемент поверх рёбер, толще (`cfg.emitterLinkHotMul` 2.5,
+- `engine.setEmitterLinkHot(ref | null, owner)` — подсветка для одного указателя. Общее ребро остаётся подсвеченным до ухода последнего. Выделение толще (`cfg.emitterLinkHotMul` 2.5,
   не тоньше `emitterLinkHotMinPx` 3), цветом текста темы (`emitterLinkHotColor`). Нода умерла / ребро исчезло — снимается сама.
-- `engine.setEmitterLinkPick({ tolPx, canPick(id, info) → bool } | false)` — ловлю делает движок (в режиме рисования и без него):
-  наведение → горячая, курсор как над кликабельной линией оверлея (в режиме — `cursorOverLink`), `engine.onEmitterLinkHover(id | null, info)`;
+- `engine.setEmitterLinkPick({ tolPx, canPick(id, info) → bool } | false, owner)` — ловлю делает движок (в режиме рисования и без него):
+  наведение → горячая, курсор как над кликабельной линией оверлея (в режиме — `cursorOverLink`), `engine.onEmitterLinkHover(id | null, info, owner)`;
   щелчок без увода (≤ 4 px) → `engine.onEmitterLinkClick(id, info)`, щелчок поглощён (ни пана, ни снятия выделения, ни протяжки).
-  `canPick` — «можно ли» (нет — линия не ловится). Оверлей поверх линии главнее. `info = { i, activityId, parent, parentId, parentActivityId, sx, sy }`.
+  `canPick` — «можно ли» (нет — линия не ловится). Оверлей поверх линии главнее. `info = { owner, i, activityId, parent, parentId, parentActivityId, sx, sy }`.
   Пример стёрки: `setEmitterLinkPick({ canPick: (id) => backend.canDetach(id) })` + `onEmitterLinkClick = (id) => backend.detach(id)`.
 
 ## 3. Камера и укладка (`engine.js`)
@@ -412,6 +412,18 @@ Intergentum.graph.NodeFx.defineType(name, { views, opts(cfg, o), start(fx), step
 | `engine.debug.show(ref)` | подсветить (`setHighlight`) и долететь, приоритет не трогает |
 
 ## 10. Режим рисования стрелок (`draw-links.js`)
+
+У каждого указателя свой инструмент. Вызовы ниже без ключа работают с обычной мышью (`owner = null`).
+Для отдельного указателя передайте его ключ последним аргументом в `startDrawLinks(opts, owner)`,
+`stopDrawLinks(owner)`, `isDrawingLinks(owner)`, `cancelLinkDraw(owner)`, `setDrawTooltip(text, owner)`
+и `setDrawIdleTooltip(text, owner)`. Порт GUI возвращает этот ключ через `toolOwner(pointerId, event)`.
+Для последовательных касаний ключ выбора инструмента общий у поверхности, захват принадлежит конкретному контакту.
+
+События рисования и вопросы о правах содержат `owner`. С начала протяжки к нему добавляется номер попытки
+`attempt`. Подсказка из `info.setTooltip` действует только для этой попытки. Параллельные линии используют разные
+хэндлы. Обводка общей ноды сохраняется до ухода последнего указателя. Для ноды, разрешённой хотя бы одному
+инструменту или переносу, сохраняется обычная яркость.
+
 ```js
 engine.startDrawLinks({
   style: { asset: 'link', arrow: 'end', opacity: 1, clickable: true, heightMul: 1 },   // asset — штриховой стиль, загруженный loadDashStyle
@@ -430,7 +442,7 @@ engine.onLinkDrawSnapEnter = (fromId, toId, info) => info.setTooltip('Агент
 engine.onLinkDrawSnapLeave = (fromId, toId, info) => info.setTooltip(общийТекст);                       // ушёл с цели (и перед onLinkDrawn)
 ```
 - Комнаты — никогда; петля X → X — нельзя. Запрещённые (ни источник, ни цель; во время протяжки — не цель) бледнеют, тень слабее.
-- Курсор — перекрестье; содержимое нод мышь не получает; перенос и ресайз нод выключены. Мимо источника — пан.
+- Курсор становится перекрестьем. Только для этого указателя режим перехватывает нажатия в содержимом и на краях нод. Мимо источника — пан.
 - Обводка источника и прилипшей цели — экранные `ringPx`, цвет — фон ноды ярче (тёмная тема) / темнее (светлая).
 - **Протяжка началась** (Д-19): `engine.onLinkDrawStart(fromId, info)`, `info = { from, h, setTooltip, tooltip, event }` — сразу
   после начала протяжки, ПОСЛЕ умолчания `opts.tooltip`: `info.setTooltip` задаёт текст с источником.
@@ -487,7 +499,10 @@ engine.cancelLinkDraw()   // отменить протяжку, режим ос�
 - Пока «от кого» не пришёл: протяжку не начать, курсор `progress`, все ноды бледные. Пока «к кому» не пришёл: линия
   тянется, но не прилипает, цели бледные.
 - Отпустили до ответа «к кому» — конец линии стоит в точке отпускания (в мире: камеру можно двигать), ждём до
-  `askTimeoutMs`; ответ пришёл — решение по ноде под этой точкой: `onLinkDrawn` или `onLinkDrawCancelled`.
+  `askTimeoutMs`. Движок запоминает цель и её поколение при отпускании. Сдвиг камеры или нод не меняет адрес.
+  Хозяин может в `onLinkDrawWait({ owner, attempt, fromId, toId })` запомнить привязки и вернуть `false` для отмены.
+  При исчезновении одного из концов ожидание прекращается, вопрос теряет силу, `onLinkDrawCancelled` получает
+  `reason = 'endpoint_gone'`.
 - `onLinkDrawCancelled` теперь с `info.reason`: `'empty'` (мимо нод) · `'not_allowed'` · `'timeout'` · `'host'` (`cancelLinkDraw`).
 - Идемпотентность: у каждого вопроса свой номер; новый вопрос того же вида, отмена, выход, новая протяжка — прежний мёртв,
   его `answer` молча → false. Принят только первый ответ. Исключение в обработчике — вопрос без ответа, режим живёт.

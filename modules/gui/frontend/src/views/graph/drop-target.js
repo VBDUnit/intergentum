@@ -26,6 +26,7 @@
 
 import { DragLayer } from '../../core/drag-layer.js';
 import { t } from '../../core/lang/index.js';
+import { graphEndpoints } from './endpoints.js';
 import { dropTexts as DT } from './texts.js';
 
 // «нюханье»: сдвиг содержимого, px экрана ноды — K · ln(1 + d / D0); пружина — доля пути за кадр
@@ -41,19 +42,7 @@ export function installDropTarget({ engine, host, binding, mirror, inView, conte
     if (x < ins.left || y < ins.top || x > r.width - ins.right || y > r.height - ins.bottom) return null;
     return engine.nodeAt(x, y);
   }
-  // Номер места недостаточен и в движке, и в зеркале. Сохраняем обе
-  // привязки ещё до отправки списка кандидатов.
-  function endpoint(ref) {
-    if (!ref) return null;
-    const i = Number(ref.split('.')[0]), act = binding.activityOfNode(i);
-    if (!act || engine.nodeIdOf(i) !== ref) return null;
-    const slot = mirror.byId.get(act);
-    if (slot === undefined || !mirror.alive(slot)) return null;
-    return {ref, act, i, birth: binding.birthOfBody(i), slot, gen: mirror.A.sgen[slot]};
-  }
-  function same(a, b) {
-    return !!a && !!b && a.ref === b.ref && a.act === b.act && a.birth === b.birth && a.slot === b.slot && a.gen === b.gen;
-  }
+  const {endpoint, same} = graphEndpoints(engine, binding, mirror);
   function current(s) {
     return gestures.get(s.owner) === s && !s.owner.cancelled && s.owner.connected?.() !== false && visible() &&
       s.world === mirror.world && s.resets === mirror.resets &&

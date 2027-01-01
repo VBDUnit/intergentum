@@ -53,13 +53,18 @@
     this._bind();
   }
 
+  Input.prototype._owner = function (e) {
+    const id = e.pointerId;
+    if (this.e.inputPort?.toolOwner) return this.e.inputPort.toolOwner(id, e);
+    return typeof id === 'object' ? id : null;
+  };
   Input.prototype._pt = function (e) {
     const r = this.e._hostRect || this.host.getBoundingClientRect();
-    return { sx: e.clientX - r.left, sy: e.clientY - r.top, buttons: e.buttons, timeStamp: e.timeStamp, type: e.pointerType, id: e.pointerId };
+    return { sx: e.clientX - r.left, sy: e.clientY - r.top, buttons: e.buttons, timeStamp: e.timeStamp, type: e.pointerType, id: e.pointerId, owner: this._owner(e) };
   };
   Input.prototype._contextMenu = function (e) {
     const E = this.e;
-    if (E.draw && E.draw.ses) return;
+    if (E.draw?.get(this._owner(e))?.ses) return;
     const R = this.states.get(e.pointerId ?? this._domPointer)?.rightDrag; if (R && R.moved && performance.now() - R.t < 600) return;
     const p = this._pt(e), u = E.universe, CL = Graph.Universe.CLS;
     const pk = Graph.ResizeHit && Graph.ResizeHit.pick(u, this.camera, p.sx, p.sy);
@@ -142,7 +147,8 @@
         return true;
       },
       cursor: key => self.states.get(key)?.cursor,
-      focusTarget: e => e.target,
+      focusTarget: e => self.pointers.get(e.pointerId)?.activation ? host : e.target,
+      keepFocusOnEscape: id => !!self.pointers.get(id)?.activation,
       guardFocus(target) {
         // Адрес вложенного контрола теряет силу вместе с поколением карточки,
         // даже если DOM-узел ещё подключён и уже возвращён в горячий пул.
@@ -177,7 +183,7 @@
       intercept(e) {
         if (e.type !== 'pointerdown' && e.type !== 'pointermove') return false;
         if (self._slotBody(e.target) < 0) return false;
-        if (e.button === 1 || self.states.get(e.pointerId)?.space) return true;
+        if (self.e.draw?.get(self._owner(e)) || e.button === 1 || self.states.get(e.pointerId)?.space) return true;
         const p = self._pt(e), pick = self.director?.pick(p);
         if (!pick || pick.hit.zone === 'center') return false;
         if (self.e.universe.get_target_morph(pick.body) < 0.5) return true;
@@ -273,7 +279,7 @@
     // КОЛЕСО НАД СОДЕРЖИМЫМ — ПРАВИЛО ВСТРАИВАЮЩЕГО (решение автора): engine.wheelPolicy(ctx) → 'content' | 'camera'.
     // 'content' — событие остаётся содержимому (родная прокрутка), камера не трогается. Нет правила — камера, как было.
     // Пинч трекпада (ctrlKey) — всегда камера.
-    if (!e.ctrlKey) {
+    if (!e.ctrlKey && !this.e.draw?.get(this._owner(e))) {
       const i = this._slotBody(e.target);
       if (i >= 0 && !this._wheelCameraLatched(i, e, key)) {
         let r = 'camera';
@@ -385,11 +391,13 @@
     const q = this.states.get(id);
     if (q) { q.out = true; q.point = null; this._publish(id, -1, -1, 'grab'); }
     this.e.overlay?.hover(null, null, id);
+    const owner = q?.owner ?? (typeof id === 'object' ? id : null);
+    this.e.draw?.get(owner)?.leave();
+    if (this.e._elPicks?.has(owner)) this.e._elPickHover(-1, null, owner);
     if (!this.pointers.has(id) && !q?.space) this.states.delete(id);
     if (id !== this._domPointer) return;
     this._over = false;
     this._edgeSlot(-1);
-    if (this.e.draw) this.e.draw.leave();
   };
   Input.prototype._keyboardSpace = function (e, down) {
     const q = this.states.get(e.pointerId) || (down && this._state(e.pointerId));
@@ -458,7 +466,7 @@
     if (this._isHud(e.target)) return;
     this.e.onGraphInput?.(e);
     const id = e.pointerId, p = this._pt(e), q = this._state(id);
-    q.out = false; q.point = null;
+    q.out = false; q.point = null; q.owner = p.owner;
     if (typeof id === 'number') {
       this._domPointer = id;
       if (this.space && this._spaceId == null) { this._spaceId = id; q.space = true; }
@@ -467,9 +475,14 @@
       buttons: e.buttons, type: e.pointerType, role: null, state: q };
     this.pointers.set(id, rec);
     this.stats.down++;
+    const DR = this.e.draw?.get(p.owner);
+    rec.activation = DR?.activation;
+    if (DR && this._slotBody(e.target) >= 0) {
+      e.preventDefault?.(); e.stopPropagation?.();
+    }
     this.e.wakeUpDude();
     if (this.e.overlay && e.button === 0 && !q.space) {
-      const p0 = this._pt(e), hit = this.e.overlay.hitTest(p0.sx, p0.sy);
+      const hit = this.e.overlay.hitTest(p.sx, p.sy, false, p.owner);
       if (hit) {
         e.preventDefault?.(); e.stopPropagation?.();
         rec.role = 'overlay'; rec.hit = hit;
@@ -479,29 +492,29 @@
       }
     }
     // ЛИНИЯ К РОДИТЕЛЮ (Д-32): ловля включена хозяином — нажатие на линию поглощается как на кликабельный оверлей
-    if (this.e._elPick && e.button === 0 && !q.space) {
-      const p0 = this._pt(e), bi = this.e._elPickAt(p0);
+    if (this.e._elPicks?.has(p.owner) && e.button === 0 && !q.space) {
+      const bi = this.e._elPickAt(p);
       if (bi >= 0) {
         e.preventDefault?.(); e.stopPropagation?.();
-        rec.role = 'overlay'; rec.hit = { el: bi, g: this.e.universe.gen[bi] | 0 };
+        const u = this.e.universe, parent = u.parentIdx[bi];
+        rec.role = 'overlay'; rec.hit = { el: bi, g: u.gen[bi], parent, parentGen: u.gen[parent] };
         this._capture(e.pointerId);
         return;
       }
     }
     // нажатие в слот — работа с нодой (фокусная = она); нажатие на холсте вне слотов — фокусной больше нет
     // Фокус дополнительных указателей приходит через порт, в том числе из вложенных контролов.
-    if (typeof id === 'number') this._setFocusBody(this._slotBody(e.target));
+    if (!DR && typeof id === 'number') this._setFocusBody(this._slotBody(e.target));
     if (e.button === 1 || q.space) { this._startPan(e, rec); return; }
     const fast = e.pointerType !== 'touch' && this._approachSpeed(e.timeStamp, id) > (CFG.gestureMaxApproachSpeedPx || Infinity);
     // РЕЖИМ РИСОВАНИЯ СТРЕЛОК (draw-links.js): нажатие на допустимый источник — протяжка (роль 'draw'); мимо — пан.
-    // Нода не переносится и не ресайзится, содержимое нажатие не получает (слоты выключены режимом).
-    const DR = this.e.draw;
-    if (DR && DR.on) {
+    // Нода не переносится и не ресайзится, содержимое не получает нажатие этого указателя.
+    if (DR) {
       if (this._joinPinch(rec)) return;
       if (DR.ses) { rec.role = 'busy'; this._cursor(id); return; }
       if (e.button === 0 && DR.down(e.pointerId, p.sx, p.sy, e)) {
         e.preventDefault?.(); e.stopPropagation?.();
-        rec.role = 'draw'; this._draw = rec;
+        rec.role = 'draw'; rec.tool = DR; rec.attempt = DR.ses;
         this._capture(e.pointerId);
         this._cursor(id);
         return;
@@ -552,12 +565,13 @@
     }
     if (rec.role === 'pan') { this._pan(rec, dx, dy); return; }
     if (rec.role === 'draw') {
-      this.e.draw.pointer(p.sx, p.sy);
+      if (!rec.attempt || rec.tool.ses !== rec.attempt) return;
+      rec.tool.pointer(p.sx, p.sy);
       const mid = rec.type === 'mouse' && !!(e.buttons & 4);
       if (mid !== !!rec.mid) { rec.mid = mid; this._cursor(id); }
       if (rec.state.space || mid) this._pan(rec, dx, dy);
       else this._releaseCamera(rec);
-      this.e.draw.move(p.sx, p.sy);
+      rec.tool.move(p.sx, p.sy);
     }
     if (rec.role === 'gesture') {
       if (rec.state.space) this._pan(rec, dx, dy);
@@ -599,25 +613,26 @@
       if (other.role === 'gesture' && !other.state.space) this.director.rebaseGrab(other.point);
       if (why === 'up' && other.role === 'draw' && !rec.moved && this.e.overlay &&
           performance.now() - rec.t0 < 350 && Math.hypot(p.sx - rec.x0, p.sy - rec.y0) <= 4) {
-        const hit = this.e.overlay.hitTest(rec.x0, rec.y0);
+        const hit = this.e.overlay.hitTest(rec.x0, rec.y0, false, p.owner);
         if (hit) this.e.overlay.click(hit, p);
       }
     }
     if (rec.btn === 2) rec.state.rightDrag = { moved: why !== 'up' || rec.moved || Math.hypot(p.sx - rec.x0, p.sy - rec.y0) > 4, t: performance.now() };
     const tap = why === 'up' && !rec.multiTouch && !rec.moved && e.button === 0 &&
       Math.hypot(p.sx - rec.x0, p.sy - rec.y0) <= 4;
-    if (rec.role === 'overlay' && tap) {
+    if (rec.role === 'overlay' && tap && rec.activation === this.e.draw?.get(p.owner)?.activation) {
       const bi = rec.hit.el;
       if (bi != null) {
-        if (this.e._elPick && this.e._elPickAt(p) === bi && this.e.universe.gen[bi] === rec.hit.g) this.e._elPickClick(bi, p);
-      } else if (this.e.overlay?.isLive(rec.hit.h) && this.e.overlay.hitTest(p.sx, p.sy)?.h === rec.hit.h) {
+        const u = this.e.universe, hit = rec.hit;
+        if (u.gen[bi] === hit.g && u.parentIdx[bi] === hit.parent && u.gen[hit.parent] === hit.parentGen &&
+            this.e._elPicks?.has(p.owner) && this.e._elPickAt(p) === bi) this.e._elPickClick(bi, p);
+      } else if (this.e.overlay?.isLive(rec.hit.h) && this.e.overlay.hitTest(p.sx, p.sy, false, p.owner)?.h === rec.hit.h) {
         this.e.overlay.click(rec.hit, p);
       }
     }
-    if (rec.role === 'draw') {
-      this._draw = null;
-      if (why === 'up') this.e.draw.up(p.sx, p.sy, e);
-      else this.e.draw.cancel();
+    if (rec.role === 'draw' && rec.attempt && rec.tool.ses === rec.attempt) {
+      if (why === 'up') rec.tool.up(p.sx, p.sy, e);
+      else rec.tool.cancelDraw(why);
     }
     let clickBody = -1;
     if (tap && rec.role === 'click' && rec.btn === 0 && Graph.ResizeHit) {
@@ -625,7 +640,7 @@
       if (pk && S && S.i === pk.body) clickBody = pk.body;
     }
     // Быстрый подход к краю отдаёт down пану ('pan') — клик без увода по ноде всё равно клик.
-    if (tap && rec.btn === 0 && !rec.state.space && Graph.ResizeHit &&
+    if (tap && !rec.activation && rec.btn === 0 && !rec.state.space && Graph.ResizeHit &&
         (rec.role === 'gesture' || rec.role === 'content' || rec.role === 'pan')) {
       const pk = Graph.ResizeHit.pick(this.e.universe, this.camera, p.sx, p.sy), S = rec.session;
       if (pk && this.e.universe.get_target_morph(pk.body) >= 0.5) {
@@ -658,13 +673,14 @@
   };
   Input.prototype._endAll = function (why) {
     if (why === 'blur') this.stats.blur++;
-    if (this.e.draw) this.e.draw.cancel();   // протяжка стрелки сорвалась (blur и т.п.) — без событий
+    this.e.draw?.cancelAll(why);
+    this.e.onInputReset?.(why);
     this.pointers.forEach((rec, id) => {
       this.e._camGestureEnd(rec);
       try { rec.capture?.releasePointerCapture(id); } catch (_) {}
     });
     if (this._cameraOwner) this._releaseCamera(this._cameraOwner);
-    this._draw = null; this.space = false; this._spaceId = null;
+    this.space = false; this._spaceId = null;
     if (why !== 'blur' && why !== 'hidden') this.director?.focusBodies.clear();
     for (const id of this.states.keys()) this._leave(id);
     this.states.clear(); this._wheelUntil = new WeakMap();
@@ -709,37 +725,37 @@
     const CFG = this.cfg, id = p.id ?? this._domPointer;
     if (id == null || this.pointers.has(id)) return;
     const q = this._state(id), native = id === this._domPointer;
-    q.point = p;
+    q.point = p; q.owner = p.owner;
     const show = (body, edge, cursor) => {
       this._publish(id, body, edge, cursor);
       if (!native) return;
       this._edgeSlot(edge, cursor); this._cursor(id, cursor, body);
     };
-    const draw = this.e.draw?.on && !this._draw ? this.e.draw : null;
-    if (native && draw) draw.pointer(p.sx, p.sy);
+    const draw = this.e.draw?.get(p.owner);
+    if (draw) draw.pointer(p.sx, p.sy);
     let hov = -1, cur = 'grab', edge = -1;
     if (!q.space && this.e.overlay) {
-      const hit = this.e.overlay.hitTest(p.sx, p.sy, true);
+      const hit = this.e.overlay.hitTest(p.sx, p.sy, true, p.owner);
       this.e.overlay.hover(hit, p, id);
       if (hit?.click) {
-        if (native && draw) draw.hover(-1e9, -1e9);
-        if (native && this.e._elPick) this.e._elPickHover(-1, p);
+        if (draw) draw.hover(-1e9, -1e9);
+        if (this.e._elPicks?.has(p.owner)) this.e._elPickHover(-1, p);
         const pk = Graph.ResizeHit?.pick(this.e.universe, this.camera, p.sx, p.sy);
         return show(-1, pk ? pk.body : -1, draw ? draw.cursorOverLink() : 'pointer');
       }
     }
-    if (this.e._elPick) {
+    if (this.e._elPicks?.has(p.owner)) {
       const bi = q.space ? -1 : this.e._elPickAt(p);
-      if (native) this.e._elPickHover(bi, p);
+      this.e._elPickHover(bi, p);
       if (bi >= 0) {
-        if (native && draw) draw.hover(-1e9, -1e9);
+        if (draw) draw.hover(-1e9, -1e9);
         return show(-1, -1, 'pointer');
       }
     }
     if (draw) {
-      if (!q.space && native) draw.hover(p.sx, p.sy);
+      if (!q.space) draw.hover(p.sx, p.sy);
       const pk = Graph.ResizeHit?.pick(this.e.universe, this.camera, p.sx, p.sy);
-      return show(pk ? pk.body : -1, -1, q.space ? 'grab' : draw.cursor());
+      return show(pk ? pk.body : -1, pk ? pk.body : -1, q.space ? 'grab' : draw.cursor());
     }
     if (q.space) cur = 'grab';
     else if (Graph.ResizeHit && this.e._hostRect) {
@@ -764,7 +780,7 @@
     const rec = this.pointers.get(id);
     if (cur == null) {
       if (this.states.get(id)?.space || rec?.mid || rec?.role === 'pan') cur = 'grabbing';
-      else if (rec?.role === 'draw') cur = this.e.draw.cursor();
+      else if (rec?.role === 'draw') cur = rec.tool.cursor();
       else if (rec?.role === 'busy') cur = 'not-allowed';
       else if (rec?.role === 'gesture') cur = Graph.ResizeHit.CURSOR?.[this.director.grabs.get(id)?.zone] || 'grabbing';
       else cur = 'grab';

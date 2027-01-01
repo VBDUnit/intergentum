@@ -67,7 +67,7 @@ async function setup() {
   view.onShow();
   const host = document.querySelector('#graph');
   engine = Intergentum.graph.createEngine({inputPort: router.port, autoRun: false, startScenario: false,
-    hostLifecycle: true, config: {debugHud: false, cameraStartOnGui: false, assetsBase: base + 'assets/'}});
+    hostLifecycle: true, config: {debugHud: false, overlayLiveActivityLinks: true, cameraStartOnGui: false, assetsBase: base + 'assets/'}});
   engine.attach(host);
   engine.onGraphInput = e => { if (e.type === 'wheel') wheelEvents++; };
   const room = engine.demiurge.spawnRoom({activityId: 'room', instant: true});
@@ -118,7 +118,11 @@ async function start(mode) {
   return points;
 }
 
-globalThis.stand = {start, trace, frame, parallel, finish() {
+globalThis.stand = {start, trace, frame, parallel, async links() {
+  const {setupLinks} = await import('./link-input-browser.mjs');
+  globalThis.links = await setupLinks({engine, mirror, bodies, ids, refs, frame, pair, center, start, router});
+}, finish() {
+  globalThis.links?.finish();
   source?.close(); target.destroy(); view.destroy(); field.unmount(); Composer.release(field); engine.detach();
   setInputPort(document, null); router.dispose();
 }};

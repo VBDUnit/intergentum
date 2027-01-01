@@ -735,3 +735,39 @@ test('Команда вызывается один раз, с остановко
   assert.deepEqual(calls, ['keydown','keydown','cancel-Equal']);
   router.dispose();
 });
+
+test('Инструмент у поверхности переживает тап, у отключённого источника и соседнего пера свой ключ', () => {
+  const {router} = setup(), {toolOwner, connected} = router.port;
+  const source = router.connect(), other = router.connect();
+  const tap = (src, device, pointerType = 'touch') => src.pointer(1, {device, pointerType, hover: false});
+  const first = tap(source, 1), owner = toolOwner(first.key);
+  first.close();
+  const second = tap(source, 1);
+  assert.notEqual(first.key, second.key);
+  assert.equal(toolOwner(second.key), owner);
+  second.close();
+  const pen = toolOwner(tap(source, 1, 'pen').key);
+  const adjacent = toolOwner(tap(source, 2).key);
+  const independent = toolOwner(tap(other, 1).key);
+  assert.equal(new Set([owner, pen, adjacent, independent]).size, 4);
+  assert.equal(connected(owner), true);
+  const lost = new Set();
+  const stop = router.port.onDisconnect(key => lost.add(key));
+  source.close();
+  assert.deepEqual(lost, new Set([owner, pen, adjacent]));
+  assert.equal(connected(owner), false);
+  assert.equal(connected(independent), true);
+  stop();
+  router.dispose();
+  assert.equal(lost.size, 3);
+});
+
+test('Обычная мышь, сенсорная панель и различимые перья выбирают инструменты независимо', () => {
+  const {router} = setup(), {toolOwner} = router.port;
+  assert.equal(toolOwner(1, {pointerType:'mouse'}), null);
+  const key = (n, type, device) => toolOwner(n, {pointerType:type, persistentDeviceId:device});
+  assert.equal(key(2, 'touch', 1), key(3, 'touch', 1));
+  assert.notEqual(key(3, 'touch', 1), key(3, 'pen', 1));
+  assert.notEqual(key(4, 'pen', 1), key(4, 'pen', 2));
+  router.dispose();
+});

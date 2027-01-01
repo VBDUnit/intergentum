@@ -4,20 +4,54 @@ import assert from 'node:assert/strict';
 
 // Реальные события Chromium идут по одному разу. Во втором проходе
 // источник подключён, но не повторяет уже доставленный браузером ввод.
-export async function runDragInput(command, results) {
+export async function runDragInput(command, results, links) {
   async function evaluate(expression) {
     const out = await command('Runtime.evaluate', {expression, returnByValue: true, awaitPromise: true});
     if (out.exceptionDetails) throw Error(out.exceptionDetails.exception?.description || expression);
     return out.result.value;
   }
-  async function solo(mode) {
-    const points = await evaluate('stand.start(' + mode + ')');
+  async function controls(mode) {
     const remote = mode === 2;
     const at = (name, action, buttons) => remote
       ? evaluate('one.' + action + '(' + JSON.stringify(points[name]) + ', ' + buttons + ')')
       : command('Input.dispatchMouseEvent', {type: {down: 'mousePressed', up: 'mouseReleased', move: 'mouseMoved'}[action],
-          button: action === 'move' ? 'none' : 'left', buttons, clickCount: action === 'move' ? 0 : 1, ...points[name]});
+          button: action === 'move' && !buttons ? 'none' : 'left', buttons, clickCount: action === 'move' ? 0 : 1, ...points[name]});
     async function click(name) { await at(name, 'down', 1); await at(name, 'up', 0); }
+    const points = await evaluate((links ? 'links.reset(' : 'stand.start(') + mode + ')');
+    return {points, remote, at, click};
+  }
+  async function solo(mode) {
+    const {points, remote, at, click} = await controls(mode);
+    if (links) {
+      await click('one');
+      await evaluate('stand.frame()');
+      await at('left', 'down', 1);
+      await at('right', 'move', 1);
+      await at('right', 'up', 0);
+      await evaluate('stand.frame()');
+      const draft = await evaluate('links.trace()');
+      assert.equal(draft.note, 'default', JSON.stringify({mode, points, draft}));
+      if (remote) {
+        await evaluate("one.k.send({type:'text', text:'Tea'}); one.key('Enter'); one.key('Enter','keyup')");
+      } else {
+        await command('Input.insertText', {text: 'Tea'});
+        for (const type of ['keyDown', 'keyUp']) {
+          await command('Input.dispatchKeyEvent', {type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13});
+        }
+      }
+      await evaluate('stand.frame()');
+      await click('left');
+      if (remote) await evaluate("one.k.send({type:'text', text:'Back'})");
+      else await command('Input.insertText', {text: 'Back'});
+      const after = await evaluate('links.trace()');
+      assert.deepEqual(after.queries, [{mode: 'one', from: 'left'}], JSON.stringify({mode,draft,after}));
+      assert.equal(after.writes.length, 1, JSON.stringify(after));
+      assert.equal(after.writes[0].note, 'Tea');
+      assert.equal(after.writes[0].to, 'right');
+      assert.equal(after.modes + after.held + after.pending, 0);
+      assert.deepEqual(after.text, ['Back', '']);
+      return {draft, after};
+    }
     await click('field');
     if (remote) await evaluate("one.k.send({type:'text', text:'Tea'})");
     else await command('Input.insertText', {text: 'Tea'});
@@ -65,13 +99,49 @@ export async function runDragInput(command, results) {
     }
     return {after, pan, zoom};
   }
+  async function mixedNative(type) {
+    const {points, click} = await controls(0);
+    const send = async (phase, point) => {
+      if (type === 'touch') {
+        return command('Input.dispatchTouchEvent', {type: ['touchStart', 'touchMove', 'touchEnd'][phase],
+          touchPoints: phase === 2 ? [] : [{...point, id: 11}]});
+      }
+      return command('Input.dispatchMouseEvent', {type: ['mousePressed', 'mouseMoved', 'mouseReleased'][phase],
+        pointerType: type, button: 'left', buttons: phase === 2 ? 0 : 1, clickCount: phase === 1 ? 0 : 1, ...point});
+    };
+    await send(0, points.one); await send(2, points.one);
+    await evaluate('stand.frame()');
+    await click('left');
+    await command('Input.insertText', {text: 'Mouse'});
+    const before = await evaluate('links.trace()');
+    assert.deepEqual(before.text, ['Mouse', ''], JSON.stringify({type,before}));
+    assert.equal(before.queries.length, 0);
+    assert.equal(before.modes, 1);
+    await send(0, points.left); await send(1, points.right); await send(2, points.right);
+    await evaluate('stand.frame()');
+    const trace = await evaluate('links.trace()');
+    assert.equal(trace.note, 'default', JSON.stringify({type,trace}));
+    await command('Input.insertText', {text: 'Native'});
+    for (const phase of ['keyDown', 'keyUp']) {
+      await command('Input.dispatchKeyEvent', {type: phase, key:'Enter', code:'Enter', windowsVirtualKeyCode:13});
+    }
+    await evaluate('stand.frame()');
+    const after = await evaluate('links.trace()');
+    assert.deepEqual(after.text, ['Mouse', '']);
+    assert.equal(after.writes.length, 1);
+    assert.equal(after.writes[0].note, 'Native');
+    assert.equal(after.held + after.pending + after.modes, 0);
+    results.push('Native ' + type + ' draws without consuming the mouse click or losing the system keyboard');
+  }
   try {
+    if (links) await evaluate('stand.links()');
     const baseline = await solo(0);
     results.push('One native mouse and keyboard, no additional source');
     assert.deepEqual(await solo(1), baseline);
     results.push('Same native path, one connected silent pair, identical trace');
     assert.deepEqual(await solo(2), baseline);
     results.push('One routed pair only, identical trace');
-    results.push(...await evaluate('stand.parallel()'));
+    if (links) for (const type of ['pen', 'touch']) await mixedNative(type);
+    results.push(...await evaluate(links ? 'links.parallel()' : 'stand.parallel()'));
   } finally { await evaluate('stand.finish()'); }
 }

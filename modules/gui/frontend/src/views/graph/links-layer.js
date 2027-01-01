@@ -43,13 +43,13 @@ export function createLinksLayer(engine, binding, mirror, links, host, fly, inVi
   const ov = engine.overlay;
   const A = mirror.A;
   const lines = new Map();         // ключ → { h, from, to, asset, arrow, head }
-  const pending = new Map();       // ключ пары → { a, b, ab, ba, stamp } — нарисовано человеком, ждём бекенд
+  const pending = new Map();       // метка попытки → направления одной ещё не подтверждённой линии
   let pendingSeq = 0;
   let dirty = true, retryAt = 0;
   // какие линии кликабельны: 'nav' — без режима, линия с концом за кадром (С-28); 'erase' — стёрка (все связи, ожидания —
   // при праве; С-21); 'off' — рисование
   // allowed(line) — что разрешено стирать (ответ бекенда при входе в стёрку, 2.8): line = { kind: 'pair'|'wait', from, to }
-  const click = { mode: 'nav', waits: false, allowed: null };
+  const clicks = new Map();
   const wake = () => { engine.wakeUpDude(); };
   engine.setLineageHeads(true);
   // связи для укладки (Д-42): пары сообщений; набор уходит движку, только если сменился
@@ -71,12 +71,16 @@ export function createLinksLayer(engine, binding, mirror, links, host, fly, inVi
   // подсказка линии: пара — по стрелкам (from → to всегда «меньший» → «больший»), ожидание — тул ждёт цель
   const kindOf = kindOfIn(mirror);
   const names = (x, y) => phrases(kindOf(x), x, kindOf(y), y, Lang.current());
-  // Пока что-то переносят (элемент палитры над нодами — core/drag-layer.js), подсказки линий молчат: курсор занят
-  // переносом, подсказка «агент X → агент Y» тут не к месту (владелец, 19.10.2026). Подсказку показывает движок по
-  // тексту линии — молчание = текста нет (null), после переноса тексты возвращаются.
+  // При переносе из палитры убираем подсказку линии только у занятого указателя.
   const muted = new Set();
+  engine.overlayTipMuted = key => {
+    for (const gesture of muted) {
+      const id = gesture.pointerId;
+      if ((engine.inputPort?.toolOwner?.(id, gesture) ?? (typeof id === 'object' ? id : null)) === key) return true;
+    }
+    return false;
+  };
   function tipOf(k, from, to, arrow) {
-    if (muted.size) return null;
     if (k[0] === 'w') return resolve(T(LT.lineWait, names(from, to)));
     if (arrow === 'both') return resolve(T(LT.lineTwo, names(from, to)));
     return arrow === 'start' ? resolve(T(LT.lineOne, names(to, from))) : resolve(T(LT.lineOne, names(from, to)));
@@ -101,9 +105,9 @@ export function createLinksLayer(engine, binding, mirror, links, host, fly, inVi
       for (const y of to) if (y !== x && aliveAgent(y)) dir(x, y);
     }
     for (const p of pending.values()) {
-      if (!aliveAgent(p.a) || !aliveAgent(p.b)) continue;
-      if (p.ab) dir(p.a, p.b);
-      if (p.ba) dir(p.b, p.a);
+      if (p.valid?.() === false || !aliveAgent(p.a) || !aliveAgent(p.b)) continue;
+      dir(p.a, p.b);
+      if (p.both) dir(p.b, p.a);
     }
     // Линия пары появляется по явным адресатам, а стрелки — по настоящим правам: агент «кому угодно» своих линий не
     // заводит, но если линия пары есть, его направление тоже показываем (иначе двусторонняя выглядит односторонней).
@@ -121,8 +125,17 @@ export function createLinksLayer(engine, binding, mirror, links, host, fly, inVi
     return out;
   }
 
-  const erasable = (k, c) => (k[0] === 'p' || click.waits) && (!click.allowed || click.allowed({ kind: k[0] === 'p' ? 'pair' : 'wait', from: c.from, to: c.to }));
-  const clickableKey = (k, c) => (click.mode === 'erase' ? erasable(k, c) : click.mode === 'nav' ? !!c.nav : false);
+  // Навигация остаётся у всех, кроме владельца инструмента. Стёрка
+  // проверяет свой ответ о правах и на нажатии, и на отпускании.
+  function clickable(h, data, owner) {
+    const k = data?.связь;
+    if (!k) return;
+    const c = lines.get(k), click = clicks.get(owner);
+    if (!c || c.h !== h) return false;
+    if (!click) return c.nav;
+    if (click.mode !== 'erase' || (k[0] !== 'p' && !click.waits)) return false;
+    return !click.allowed || click.allowed({kind: k[0] === 'p' ? 'pair' : 'wait', from: c.from, to: c.to});
+  }
 
   function reconcile(now) {
     dirty = false;
@@ -142,7 +155,7 @@ export function createLinksLayer(engine, binding, mirror, links, host, fly, inVi
         continue;
       }
       if (cur) ov.remove(cur.h);
-      const spec = { from: bf, to: bt, asset: d.asset, clickable: clickableKey(k, { from: d.from, to: d.to, nav: false }), heightMul: d.heightMul, data: { связь: k },
+      const spec = { from: bf, to: bt, asset: d.asset, clickable: false, heightMul: d.heightMul, data: { связь: k },
         tooltip: tipOf(k, d.from, d.to, d.arrow) };
       if (d.head) spec.head = d.head; else spec.arrow = d.arrow;
       const h = ov.addLink(spec);
@@ -152,7 +165,7 @@ export function createLinksLayer(engine, binding, mirror, links, host, fly, inVi
     }
     for (const [k, cur] of lines) if (!want.has(k)) { ov.remove(cur.h, { fadeMs: 200 }); lines.delete(k); }
     retryAt = missing ? now + RETRY_MS : 0;
-    if (click.mode === 'nav' && navDirty) navCheck();
+    if (navDirty) navCheck();
     wake();
   }
 
@@ -194,7 +207,7 @@ export function createLinksLayer(engine, binding, mirror, links, host, fly, inVi
     }
   }
   const offInView = inView.watch(() => {
-    if (click.mode === 'nav') navCheck(); else navDirty = true;
+    navCheck();
     wake();
   });
   function navigate(h, sx, sy) {
@@ -217,7 +230,7 @@ export function createLinksLayer(engine, binding, mirror, links, host, fly, inVi
 
   const retip = () => { for (const [k, c] of lines) if (ov.isLive(c.h)) ov.set(c.h, { tooltip: tipOf(k, c.from, c.to, c.arrow) }); wake(); };
   const offs = [
-    DragLayer.addTarget({ start(payload, x, y, owner) { muted.add(owner); retip(); }, end(owner) { muted.delete(owner); retip(); } }),
+    DragLayer.addTarget({ start(payload, x, y, owner) { muted.add(owner); wake(); }, end(owner) { muted.delete(owner); wake(); } }),
     links.watch((what) => {
       if (what === 'view') pending.clear();
       dirty = true;
@@ -236,31 +249,26 @@ export function createLinksLayer(engine, binding, mirror, links, host, fly, inVi
     // линии пар (связи) — { a, b, h }: живые
     pairLines() { const out = []; for (const [k, c] of lines) if (k[0] === 'p' && ov.isLive(c.h)) out.push({ a: c.from, b: c.to, h: c.h }); return out; },
     waitLines() { const out = []; for (const [k, c] of lines) if (k[0] === 'w' && ov.isLive(c.h)) out.push({ tool: c.from, target: c.to, h: c.h }); return out; },
-    // нарисовано человеком: x → y (и y → x, если both) → метка рисования; снять — clearPending(x, y, метка). Снимает
-    // только своё: ответ на прежнее рисование той же пары, пришедший позже нового, новую линию не тронет.
-    setPending(x, y, both) {
+    // Обе попытки могут дать одну видимую дугу. Снятие одной метки
+    // не убирает направление, которое ещё ждёт своего подтверждения.
+    setPending(x, y, both, valid) {
       if (links.archived) return null;
-      const k = pairKey(x, y), a = x < y ? x : y;
-      const p = pending.get(k) || { a, b: a === x ? y : x, ab: false, ba: false, stamp: 0 };
-      if (x === p.a || both) p.ab = true;
-      if (x === p.b || both) p.ba = true;
-      p.stamp = ++pendingSeq;
-      pending.set(k, p);
+      const stamp = ++pendingSeq;
+      pending.set(stamp, { a: x, b: y, both, valid });
       dirty = true;
-      return p.stamp;
+      return stamp;
     },
     clearPending(x, y, stamp) {
-      const k = pairKey(x, y), p = pending.get(k);
-      if (!p || (stamp !== undefined && p.stamp !== stamp)) return;
-      pending.delete(k); dirty = true;
+      const p = pending.get(stamp);
+      if (p && p.a === x && p.b === y) { pending.delete(stamp); dirty = true; wake(); }
     },
     reconcileNow(now) { reconcile(now); },
     // кто кликабелен: 'nav' (без режима) | 'erase' (стёрка; waits — и линии ожиданий; allowed(line) — что разрешил бекенд,
     // null — всё) | 'off' (рисование); вспышки — никогда
-    setClickMode(mode, waits, allowed) {
-      click.mode = mode; click.waits = !!waits; click.allowed = allowed || null;
-      for (const [k, c] of lines) { c.nav = false; if (ov.isLive(c.h)) ov.set(c.h, { clickable: clickableKey(k, c) }); }
-      if (mode === 'nav') navCheck();
+    setClickMode(mode, waits, allowed, owner = null) {
+      if (mode === 'nav') clicks.delete(owner);
+      else clicks.set(owner, {mode, waits, allowed});
+      engine.overlayClickable = clicks.size ? clickable : null;
       wake();
     },
     navigate,
@@ -275,6 +283,6 @@ export function createLinksLayer(engine, binding, mirror, links, host, fly, inVi
       for (const [k, c] of lines) { if (k[0] === 'p') by.pairs++; else by.waits++; if (c.arrow === 'both') by.both++; if (c.asset === LINK_CROSS) by.cross++; if (ov.isLive(c.h)) by.live++; }
       return { ...by, pending: pending.size };
     },
-    destroy() { offInView(); for (const off of offs) off(); for (const c of lines.values()) ov.remove(c.h); lines.clear(); engine.setLinks([]); },
+    destroy() { engine.overlayTipMuted = engine.overlayClickable = null; offInView(); for (const off of offs) off(); for (const c of lines.values()) ov.remove(c.h); lines.clear(); engine.setLinks([]); },
   };
 }

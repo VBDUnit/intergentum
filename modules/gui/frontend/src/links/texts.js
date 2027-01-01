@@ -41,6 +41,8 @@ export const linkTexts = defineTexts('links', {
   alreadyTwo: { en: '{XY} can already talk to each other', ru: '{XY} уже могут общаться' },
   // односторонняя (Д-24): отпустили на агенте, которому от этого источника нельзя; бекенд не ответил «к кому» вовремя
   cannotOne: { en: '{X} cannot be given the right to write to {Yd}', ru: '{X} нельзя дать право писать {Yd}' },
+  noteBusy: { en: 'Another link is awaiting confirmation. Draw your link again when the field is free.', ru: 'Уже открыто пояснение к связи. Когда поле освободится, проведите свою линию ещё раз.' },
+  pending: { en: 'This action is awaiting confirmation', ru: 'Действие уже ожидает подтверждения' },
   askTimeout: { en: 'The backend did not answer in time whom {X} may write to; try again', ru: 'Бекенд не успел ответить, кому {X} может писать, — попробуйте ещё раз' },
   'reason.not_waiting': { en: 'the wait has already finished', ru: 'ожидание уже закончилось' },
   notePlaceholder: { en: 'Why this link: when and what to write', ru: 'Зачем эта связь: когда и что писать' },

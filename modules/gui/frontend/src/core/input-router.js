@@ -24,6 +24,23 @@ export function createInputRouter(win, wake, trackHover) {
   }
   const nativeWheel = {}, bindings = new WeakMap();
   const keys = new Set(), focused = new Map();
+  // Инструмент переживает отпускание. Следующее касание той же
+  // поверхности продолжает выбор, но получает новый ключ захвата.
+  const taps = new WeakMap(), nativeTools = new Map(), toolOwners = new Set(), disconnect = new Set();
+  function toolOwner(key, event) {
+    if (key && typeof key === 'object') return taps.get(key) ?? key;
+    // У MouseEvent и клавиатуры нет идентификатора физической мыши.
+    // Перо и касания отличимы. Номер контакта между тапами меняется.
+    const type = event?.pointerType;
+    if (type !== 'pen' && type !== 'touch') return null;
+    const device = event.persistentDeviceId || 0, id = type + ':' + device;
+    if (!nativeTools.has(id)) nativeTools.set(id, Object.freeze({native: true, type, device}));
+    return nativeTools.get(id);
+  }
+  function forget(owner) {
+    if (!toolOwners.delete(owner)) return;
+    for (const f of disconnect) f(owner);
+  }
   const popups = new Map();
   const keyboardRoute = createKeyboardRoute({
     doc, surfaces, focus: focused, address, moveFocus, menus: popups, wake, available, modalRoot,
@@ -42,7 +59,7 @@ export function createInputRouter(win, wake, trackHover) {
       if (popup.source === key.source && popup.device === key.device) return popup;
     }
   }
-  let serial = 0, cursorNumber = 0, closed = false;
+  let serial = 0, cursorNumber = 0, revision = 0, closed = false;
 
   function live(surface) {
     return surface && surfaces.get(surface.node) === surface && surface.node.isConnected !== false &&
@@ -219,7 +236,8 @@ export function createInputRouter(win, wake, trackHover) {
       pointer.cursor?.hide();
       trackHover?.(pointer.key, null);
       pointer.wait = press.number;
-      if (focused.get(pointer.key)?.surface === press.surface) moveFocus(pointer.key);
+      const keep = reason === 'escape' && press.surface.handlers.keepFocusOnEscape?.(pointer.key);
+      if (!keep && focused.get(pointer.key)?.surface === press.surface) moveFocus(pointer.key);
     }
     try { press.surface.handlers.pointercancel?.(press.last, reason); }
     finally { if (pointer?.temporary) pointer.handle.close(); }
@@ -243,6 +261,7 @@ export function createInputRouter(win, wake, trackHover) {
   }
 
   function reset(reason) {
+    revision++;
     for (const key of following.keys()) stopFollowing(key, reason);
     keyboardRoute.reset();
     for (const popup of [...tapPopups]) popup.close();
@@ -339,6 +358,7 @@ export function createInputRouter(win, wake, trackHover) {
   function connect() {
     if (closed) throw new Error('Input window closed');
     const generation = ++serial, devices = new Map(), keyboards = new Map(), pointers = new Map();
+    const tapTools = {touch: new Map(), pen: new Map()};
     let sequence = 0;
     function stamp(raw) {
       const seq = raw.sequence ?? sequence + 1;
@@ -373,6 +393,7 @@ export function createInputRouter(win, wake, trackHover) {
       p.wheelView?.handlers.wheelLeave(p.key);
       moveFocus(p.key);
       keys.delete(p.key);
+      if (!p.temporary) forget(p.key);
       trackHover?.(p.key, null);
       p.cursor?.hide();
       p.hover = p.last = null;
@@ -480,6 +501,12 @@ export function createInputRouter(win, wake, trackHover) {
         return ok;
       }
       p.handle = { key, send, close: () => remove(p, 'device'), get press() { return held.get(key)?.number; } };
+      if (temporary) {
+        const owners = tapTools[pointerType];
+        if (!owners.has(device)) owners.set(device, Object.freeze({ source: generation, device, temporary }));
+        taps.set(key, owners.get(device));
+      }
+      toolOwners.add(toolOwner(key));
       keys.add(key);
       group.set(id, p);
       pointers.set(p.handle, p);
@@ -515,6 +542,10 @@ export function createInputRouter(win, wake, trackHover) {
         for (const p of [...pointers.values()]) remove(p, 'source');
         for (const kb of keyboards.values()) kb.close();
         keyboards.clear();
+        for (const owners of Object.values(tapTools)) {
+          for (const owner of owners.values()) forget(owner);
+          owners.clear();
+        }
       },
     };
     sources.add(source);
@@ -535,7 +566,12 @@ export function createInputRouter(win, wake, trackHover) {
   win.addEventListener('blur', blur);
   doc.addEventListener('visibilitychange', visibility);
   return {
-    port: { register, bindTarget, popup, cancelWithin, listenKeys: keyboardRoute.listen }, connect, reset,
+    port: {
+      register, bindTarget, popup, cancelWithin, listenKeys: keyboardRoute.listen,
+      get revision() { return revision; },
+      toolOwner, connected: owner => owner == null || owner.native || toolOwners.has(owner),
+      onDisconnect(f) { disconnect.add(f); return () => disconnect.delete(f); },
+    }, connect, reset,
     get captures() { return held.size; },
     dispose() {
       if (closed) return;
@@ -545,6 +581,7 @@ export function createInputRouter(win, wake, trackHover) {
       doc.removeEventListener('visibilitychange', visibility);
       for (const source of [...sources]) source.close();
       reset('window');
+      nativeTools.clear();
       surfaces.clear();
     },
   };

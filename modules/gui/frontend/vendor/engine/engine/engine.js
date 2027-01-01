@@ -190,8 +190,8 @@
     if (now < this._prevTick) this._prevTick = now;
     if (this.overlay) this.overlay.animTick();
     if (this.nodeFx) this.nodeFx.tick(now);
-    if (this.draw) this.draw.tick(now);   // протяжка стрелки: конец под курсором, прилипание, автопан; вход/выход вида
-    if (this.dragT) this.dragT.tick(now);   // цели перетаскивания: вид «не целей», автопан сессии
+    const panned = this.draw?.tick(now);   // протяжка стрелки: конец под курсором, прилипание, автопан; вход/выход вида
+    if (this.dragT) this.dragT.tick(now, panned);   // цели перетаскивания: вид «не целей», автопан сессии
     if (this.audio && this.audio.on) this.audio.onFrame();   // Д-40: камера прыгнула — голоса досрочно
     if ((now - this._prevTick) / 1000 < this._minInterval) {
       // ЛЁГКИЙ ПРОХОД ПАРЕНИЯ: мир спит, а бусины в кадре парят — свой скоуп факта (скоуп целей закрыт) только для них
@@ -1032,7 +1032,8 @@
     if (this.audio) this.audio.destroy();   // Д-40: контекст звука закрыть
     if (this._camG && this._camG.tm) clearTimeout(this._camG.tm);
     this._camG = null;
-    if (this.draw) this.draw.stop();
+    this.draw?.clear();
+    this._elPicks?.clear();
     if (this.dragT) this.dragT.clear();   // сессия перетаскивания: слушатели window сняты
     if (this._raf) cancelAnimationFrame(this._raf);
     this._raf = 0;
@@ -1307,15 +1308,15 @@
   Engine.prototype.stopSway = function (ref, now) { return this.nodeFx ? this.nodeFx.removeAll(ref, 'sway', now) : 0; };
   // РЕЖИМ РИСОВАНИЯ СТРЕЛОК: включить (повторный вызов — параметры последнего) / выключить
   // (посреди протяжки — отмена без событий). Отмена по Esc и т.п. — дело хозяина: он зовёт stopDrawLinks сам.
-  Engine.prototype.startDrawLinks = function (opts) { return this.draw ? this.draw.start(opts) : false; };
-  Engine.prototype.stopDrawLinks = function () { return this.draw ? this.draw.stop() : false; };
-  Engine.prototype.isDrawingLinks = function () { return !!(this.draw && this.draw.on); };
+  Engine.prototype.startDrawLinks = function (opts, owner) { return this.draw ? this.draw.start(opts, owner) : false; };
+  Engine.prototype.stopDrawLinks = function (owner) { return this.draw ? this.draw.stop(owner) : false; };
+  Engine.prototype.isDrawingLinks = function (owner) { return !!this.draw?.get(owner); };
   // Д-24: отменить текущую протяжку, НЕ выходя из режима (Esc посреди протяжки); без протяжки — false
-  Engine.prototype.cancelLinkDraw = function () { return this.draw ? this.draw.cancelDraw() : false; };
+  Engine.prototype.cancelLinkDraw = function (owner) { return this.draw?.get(owner)?.cancelDraw() || false; };
   // текст тултипа у курсора во время протяжки (null — убрать); то же — info.setTooltip в onLinkDrawSnapEnter / Leave
-  Engine.prototype.setDrawTooltip = function (txt) { if (this.draw) this.draw.setTooltip(txt); };
+  Engine.prototype.setDrawTooltip = function (txt, owner) { this.draw?.get(owner)?.setTooltip(txt); };
   // текст тултипа, пока режим включён, а протяжки нет (Д-17); null — без тултипа ожидания
-  Engine.prototype.setDrawIdleTooltip = function (txt) { if (this.draw) this.draw.setIdleTooltip(txt); };
+  Engine.prototype.setDrawIdleTooltip = function (txt, owner) { this.draw?.get(owner)?.setIdleTooltip(txt); };
   // ТЕМА: 'dark' | 'light'. Палитра — Graph.THEMES (только чтение); событие — onThemeApplied.
   Engine.prototype.setTheme = function (name) {
     if (name !== 'dark' && name !== 'light') { console.warn('[Intergentum] setTheme: тема', name); return false; }
@@ -1356,40 +1357,44 @@
     const b = u.edgeDst[e];
     return opts && opts.index ? b : this.nodeIdOf(b);
   };
-  Engine.prototype.setEmitterLinkHot = function (ref) {
+  Engine.prototype.setEmitterLinkHot = function (ref, owner = null) {
     const u = this.universe, D = this.dom; if (!D || !D.setHotEdge) return false;
     const i = ref == null ? -1 : this._resolve(ref);
     let e = -1;
     if (i >= 0) { const p = u.parentIdx[i]; for (let k = 0; k < u.edgeCount; k++) if (u.edgeDst[k] === i && u.edgeSrc[k] === p) { e = k; break; } }
-    if (i >= 0 && e < 0) { D.setHotEdge(u, -1, -1); this.wakeUpDude(); return false; }
-    D.setHotEdge(u, i, e);
+    if (i >= 0 && e < 0) { D.setHotEdge(u, -1, -1, owner); this.wakeUpDude(); return false; }
+    D.setHotEdge(u, i, e, owner);
     this.wakeUpDude();
     return true;
   };
-  Engine.prototype.setEmitterLinkPick = function (opts) {
-    if (!opts) { this._elPick = null; this._elPickHover(-1, null); return; }
-    this._elPick = { tolPx: opts.tolPx != null ? +opts.tolPx : null, canPick: typeof opts.canPick === 'function' ? opts.canPick : null };
+  Engine.prototype.setEmitterLinkPick = function (opts, owner = null) {
+    const picks = this._elPicks ??= new Map();
+    if (!opts) { this._elPickHover(-1, null, owner); picks.delete(owner); return; }
+    const pick = picks.get(owner) || { i: -1 };
+    pick.tolPx = opts.tolPx != null ? +opts.tolPx : undefined;
+    pick.canPick = typeof opts.canPick === 'function' ? opts.canPick : null;
+    picks.set(owner, pick);
   };
   Engine.prototype._elInfo = function (i, p) {
     const u = this.universe, pr = u.parentIdx[i];
-    return { i, activityId: this._actOf(i), parent: pr, parentId: pr >= 0 ? this.nodeIdOf(pr) : null, parentActivityId: pr >= 0 ? this._actOf(pr) : null,
+    return { owner: p?.owner ?? null, i, activityId: this._actOf(i), parent: pr, parentId: pr >= 0 ? this.nodeIdOf(pr) : null, parentActivityId: pr >= 0 ? this._actOf(pr) : null,
              sx: p ? p.sx : NaN, sy: p ? p.sy : NaN };
   };
   // ловля движком (из слоя ввода): тело под точкой с учётом canPick | −1
   Engine.prototype._elPickAt = function (p) {
-    const P = this._elPick; if (!P) return -1;
+    const P = this._elPicks?.get(p.owner ?? null); if (!P) return -1;
     const i = this.emitterLinkAt(p.sx, p.sy, { tolPx: P.tolPx != null ? P.tolPx : undefined, index: true });
     if (i < 0) return -1;
     if (P.canPick) { let ok = false; try { ok = !!P.canPick(this.nodeIdOf(i), this._elInfo(i, p)); } catch (e) { console.error('[Intergentum] canPick:', e); } if (!ok) return -1; }
     return i;
   };
-  Engine.prototype._elPickHover = function (i, p) {
-    const was = this._elHov == null ? -1 : this._elHov, wasG = this._elHovG;
-    if (i === was && (i < 0 || (this.universe.gen[i] | 0) === wasG)) return;
-    this._elHov = i; this._elHovG = i >= 0 ? (this.universe.gen[i] | 0) : -1;
-    this.setEmitterLinkHot(i >= 0 ? i : null);
+  Engine.prototype._elPickHover = function (i, p, owner = p?.owner ?? null) {
+    const pick = this._elPicks?.get(owner);
+    if (!pick || (i === pick.i && (i < 0 || this.universe.gen[i] === pick.gen))) return;
+    pick.i = i; pick.gen = this.universe.gen[i];
+    this.setEmitterLinkHot(i >= 0 ? i : null, owner);
     const f = this.onEmitterLinkHover;
-    if (typeof f === 'function') { try { f(i >= 0 ? this.nodeIdOf(i) : null, i >= 0 ? this._elInfo(i, p) : null); } catch (e) { console.error('[Intergentum] onEmitterLinkHover:', e); } }
+    if (typeof f === 'function') { try { f(i >= 0 ? this.nodeIdOf(i) : null, i >= 0 ? this._elInfo(i, p) : null, owner); } catch (e) { console.error('[Intergentum] onEmitterLinkHover:', e); } }
   };
   Engine.prototype._elPickClick = function (i, p) {
     const u = this.universe; if (!(i >= 0 && (u.flags[i] & 1))) return;
@@ -1397,7 +1402,10 @@
     if (typeof f === 'function') { try { f(this.nodeIdOf(i), this._elInfo(i, p)); } catch (e) { console.error('[Intergentum] onEmitterLinkClick:', e); } }
   };
   // рендер снял горячее ребро сам (нода умерла / ребро исчезло) — у ловли наведение тоже кончилось
-  Engine.prototype._emitterHotLost = function (b) { if (this._elHov === b) this._elPickHover(-1, null); };
+  Engine.prototype._emitterHotLost = function (b, g, owner) {
+    const pick = this._elPicks?.get(owner);
+    if (pick?.i === b && pick.gen === g) this._elPickHover(-1, null, owner);
+  };
 
   // ЛИНИЯ К ЭМИТТЕРУ (10.10.2026): ребро графа, входящее в ноду (её порождение). mode — 'shown' | 'hidden' | 'hover'
   // ('hover' — видна, пока курсор над нодой или её эмиттером). null — вернуть умолчание (cfg.emitterLinkDefault).

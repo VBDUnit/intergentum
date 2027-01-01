@@ -60,7 +60,8 @@ try {
   const { sessionId } = await command('Target.attachToTarget', { targetId, flatten: true });
   await command('Runtime.enable', {}, sessionId);
   const geometry = process.argv.includes('--geometry') ? '?geometry=1' : '';
-  const drag = process.argv.includes('--drag-input');
+  const links = process.argv.includes('--link-input');
+  const drag = links || process.argv.includes('--drag-input');
   const page = drag ? 'drag-input-browser.html' : process.argv.includes('--embedded-viewers') ? 'embedded-viewers-browser.html'
     : process.argv.includes('--multi-edit') ? 'multi-edit-browser.html'
     : process.argv.includes('--settings-folds') ? 'settings-folds-browser.html'
@@ -78,7 +79,7 @@ try {
   if (!value) throw Error('Browser stand did not finish');
   if (drag && value.ok) {
     const { runDragInput } = await import('./run-drag-input.mjs');
-    await runDragInput((method, params) => command(method, params, sessionId), value.results);
+    await runDragInput((method, params) => command(method, params, sessionId), value.results, links);
   }
   if (page === 'gui-followup-browser.html' && value.ok) {
     clearInterval(inputTimer);

@@ -122,6 +122,12 @@ vendor/controls/  библиотека контролов (журнал — CHAN
 `node tests/frontend/run-content-browser.mjs --multi-edit`. В стенде одновременно работают
 15 пар указателей и клавиатур программного источника.
 
+Переносы из палитры и файлы проверяет `node tests/frontend/run-content-browser.mjs --drag-input`,
+протяжки связей, стёрку и подтверждение — `node tests/frontend/run-content-browser.mjs --link-input`.
+Оба стенда сравнивают результаты одиночного ввода в Chromium без дополнительного источника,
+при подключённом молчащем источнике и с одной парой устройств программного источника.
+Стенд связей также сочетает мышь с пером и касаниями, меняет порядок ответов и проверяет отмену при смене вида.
+
 ## Шрифты
 
 PT Root UI, Martian Mono (`vendor/controls/assets/fonts`) и Onest (`src/assets/fonts/onest`) — под SIL Open Font

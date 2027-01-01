@@ -66,7 +66,7 @@ function localField(host, field, changed) {
   return { ...edit, close() { layer.close(); copy.remove(); } };
 }
 
-export function bindField(ctrl, host, field, { input, commit, command, enabled = () => true }) {
+export function bindField(ctrl, host, field, { input, commit, command, admit, enabled = () => true }) {
   let edit, pending, dirty = false, disposed = false;
   const lock = writer(field, () => field, {
     start(key) {
@@ -82,10 +82,11 @@ export function bindField(ctrl, host, field, { input, commit, command, enabled =
       if (notify && !disposed) commit?.();
     },
   });
-  if (ctrl) ctrl.canEdit = lock.can;
+  const allowed = key => admit?.(key) !== false;
+  if (ctrl) ctrl.canEdit = key => allowed(key) && lock.can(key);
   const canEdit = () => !field.disabled && !field.readOnly && enabled();
   function activate(key) {
-    if (!canEdit() || !lock.begin(key)) return false;
+    if (!allowed(key) || !canEdit() || !lock.begin(key)) return false;
     if (pending?.pointerId === key) {
       edit.down(pending);
       pending = null;
@@ -93,7 +94,7 @@ export function bindField(ctrl, host, field, { input, commit, command, enabled =
     return true;
   }
   const surface = bindControl(ctrl, field, {
-    focusable: canEdit,
+    admit, focusable: canEdit,
     focusWithin(key, target) {
       if (target) { Capture.hold(host, key); activate(key); }
       else { Capture.release(host, key); lock.end(key); }
@@ -121,8 +122,8 @@ export function bindField(ctrl, host, field, { input, commit, command, enabled =
   });
   // Системный фокус может прийти и с Tab. У чужой активной правки
   // не меняем значение через нативную вставку, вырезание или IME.
-  const guard = e => { if (!lock.can(null)) e.preventDefault(); };
-  const focus = () => { if (!lock.begin(null)) field.blur(); };
+  const guard = e => { if (!allowed(null) || !lock.can(null)) e.preventDefault(); };
+  const focus = () => { if (!allowed(null) || !lock.begin(null)) field.blur(); };
   const blur = () => lock.end(null);
   field.addEventListener('pointerdown', guard);
   field.addEventListener('beforeinput', guard);

@@ -135,7 +135,7 @@
       if (!s.space && !s.mid && this.e._edgeAutoPanSpeed(s.sx, s.sy)) return s;
     }
   };
-  P.tick = function (now) {
+  P.tick = function (now, panned) {
     const dt = Math.min(0.1, Math.max(0, (now - (this._now || now)) / 1000)); this._now = now;
     const want = this.targets.size ? 1 : 0;
     if (this.t !== want) {
@@ -147,7 +147,7 @@
       this.e.dom._dimDrop = null;
       this.allowed.clear();
     }
-    const s = this._edge();
+    const s = !panned && this._edge();
     if (s && this.e._edgeAutoPan(s.sx, s.sy, dt)) this.e.wakeUpDude();
   };
   P.busy = function () { return this.t !== (this.targets.size ? 1 : 0) || !!this._edge(); };

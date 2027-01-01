@@ -1168,12 +1168,13 @@
 
   // ── РЕЖИМ РИСОВАНИЯ СТРЕЛОК (draw-links.js) ──
   // вид запрещённых: множитель прозрачности тела (shadow — тени); правило — у режима, пишется там же, где прозрачность
-  // Д-34: второе правило — цели перетаскивания (_dimDrop); оба включены — множители перемножаются
-  DomBackend.prototype._dimK = function (i, shadow) { const D = this._dim, Q = this._dimDrop; return (D ? D.dimK(i, shadow) : 1) * (Q ? Q.dimK(i, shadow) : 1); };
-  // мышь в содержимое нод не идёт (все слоты); снятие — слотам их режим по LOD. Один проход по карточкам на переключение.
-  DomBackend.prototype.setSlotsBlocked = function (on) {
-    on = !!on; if (this._slotsOff === on) return; this._slotsOff = on;
-    for (const el of this.cards.values()) { const s = el._slot; if (!s) continue; const pe = !on && el._lod === 0 ? 'auto' : 'none'; if (s.style.pointerEvents !== pe) s.style.pointerEvents = pe; }
+  // Общая карточка остаётся светлой при любом допустимом действии.
+  // Затухание закончившейся операции не маскирует активную.
+  DomBackend.prototype._dimK = function (i, shadow) {
+    const d = this._dim, q = this._dimDrop;
+    if (!d || (!d.active && q?.targets.size)) return q ? q.dimK(i, shadow) : 1;
+    if (!q || (d.active && !q.targets.size)) return d.dimK(i, shadow);
+    return Math.max(d.dimK(i, shadow), q.dimK(i, shadow));
   };
   // Д-39 · ПОЛОСА ПРОГРЕССА В ШАПКЕ. Элемент — первым перед шапкой ([data-hdr]) в рамке: под текстом шапки, над фоном
   // карточки (у GUI — над слоями плашки). Карточка обрезает его своими скруглениями. Ширина — transform: scaleX от левого
@@ -1924,7 +1925,7 @@
   // (warm — агентное, cold — инструментальное). Содержимое слота здесь не трогается.
   DomBackend.prototype._slotForLod = function (el, lod, cls) {
     const s = el._slot;
-    const disp = lod >= 3 && !el._frameless ? 'none' : '', pe = lod === 0 && !this._slotsOff ? 'auto' : 'none';
+    const disp = lod >= 3 && !el._frameless ? 'none' : '', pe = lod === 0 ? 'auto' : 'none';
     if (s.style.display !== disp) s.style.display = disp;
     if (s.style.pointerEvents !== pe) s.style.pointerEvents = pe;
     const shape = cls === CLS.TOOL ? 'cold' : 'warm';
@@ -2275,22 +2276,34 @@
     return 'translate(' + x.toFixed(2) + 'px,' + (y - EDGE_STROKE_H / 2).toFixed(2) + 'px) rotate(' + angle.toFixed(3) +
       'deg) scaleX(' + (len / EDGE_STROKE_W).toFixed(5) + ') scaleY(' + (thickness / EDGE_STROKE_H).toFixed(4) + ')';
   }
-  // горячее ребро: одно на мир; рисуется ОТДЕЛЬНЫМ элементом поверх слоя рёбер (кэш обычных рёбер не трогается).
-  // Тело умерло / переродилось / ребро исчезло — подсветка снимается сама; ребро не нарисовано (за кадром) — прячется.
-  DomBackend.prototype.setHotEdge = function (u, b, e) { this._hotEdge = b >= 0 ? { b: b, g: u.gen[b] | 0, e: e } : null; };
-  DomBackend.prototype._hotEdgeFrame = function (u, fr) {
-    const H = this._hotEdge, CFG = this.cfg;
-    if (H && (!(u.flags[H.b] & 1) || (u.gen[H.b] | 0) !== H.g || u.edgeDst[H.e] !== H.b || H.e >= u.edgeCount || !this._isEmitterEdge(u, H.e))) {
-      this._hotEdge = null;
-      if (this.engine && this.engine._emitterHotLost) this.engine._emitterHotLost(H.b, H.g);
+  // Общее ребро подсвечено до ухода последнего указателя.
+  DomBackend.prototype.setHotEdge = function (u, b, e, owner) {
+    const edges = this._hotEdges ??= new Map();
+    for (const [body, h] of edges) if (h.owners.delete(owner) && !h.owners.size) {
+      h.el.remove(); edges.delete(body);
     }
-    const h = this._hotEdge;
-    let el = this._hotEl;
-    if (!h || this._eHSt[h.e] !== fr) { if (el && el.parentNode) el.parentNode.removeChild(el); return; }
-    if (!el) el = this._hotEl = createEdgeStroke();
+    if (b < 0) return;
+    let h = edges.get(b);
+    if (!h || h.g !== u.gen[b] || h.e !== e) {
+      h?.el.remove();
+      h = { b, g: u.gen[b], e, owners: new Set(), el: createEdgeStroke() };
+      h.el._hot = true;
+      edges.set(b, h);
+    }
+    h.owners.add(owner);
+  };
+  DomBackend.prototype._hotEdgeFrame = function (u, fr, h) {
+    const CFG = this.cfg, el = h.el;
+    if (!(u.flags[h.b] & 1) || u.gen[h.b] !== h.g || u.edgeDst[h.e] !== h.b || h.e >= u.edgeCount || !this._isEmitterEdge(u, h.e)) {
+      this._hotEdges.delete(h.b);
+      el.remove();
+      for (const owner of h.owners) this.engine?._emitterHotLost?.(h.b, h.g, owner);
+      return;
+    }
+    if (this._eHSt[h.e] !== fr) { el.remove(); return; }
     const col = CFG.emitterLinkHotColor || 'var(--eng-text)';
     if (el._col !== col) { el.style.background = col; el._col = col; }
-    if (el.parentNode !== this.edgesLayer || el !== this.edgesLayer.lastChild) this.edgesLayer.appendChild(el);   // поверх остальных
+    if (el.parentNode !== this.edgesLayer || !this.edgesLayer.lastChild?._hot) this.edgesLayer.appendChild(el);   // поверх остальных
     const e = h.e, x1 = this._eHX1[e], y1 = this._eHY1[e], dx = this._eHX2[e] - x1, dy = this._eHY2[e] - y1, len = Math.sqrt(dx * dx + dy * dy);
     const th = Math.max(this._eHTh[e] * (+CFG.emitterLinkHotMul || 2.5), +CFG.emitterLinkHotMinPx || 3);
     const trs = edgeStrokeTransform(x1, y1, dx, dy, len, th);
@@ -2424,7 +2437,7 @@
     // Д-43: наконечники, не тронутые в этом кадре (ребро скрыто, пометка снята), — из DOM; блики по родословной
     if (this._ehUsed && this._ehUsed.length) { const U = this._ehUsed; let w = 0; for (let q = 0; q < U.length; q++) { const r = this._ehEls[U[q]]; if (r.fr === fr) U[w++] = U[q]; else { if (r.el.parentNode) r.el.parentNode.removeChild(r.el); if (r.el2 && r.el2.parentNode) r.el2.parentNode.removeChild(r.el2); r.used = false; } } U.length = w; }
     if (this.engine && this.engine.overlay && this.engine.overlay._lgPulseDraw) this.engine.overlay._lgPulseDraw(this, fr, ehTone);
-    if (this._hotEdge || this._hotEl) this._hotEdgeFrame(u, fr);
+    if (this._hotEdges?.size) for (const h of this._hotEdges.values()) this._hotEdgeFrame(u, fr, h);
   };
 
   // ============ ТРАССА ПИНА В МИРОВЫХ КООРДИНАТАХ (прибор по запросу автора) ============

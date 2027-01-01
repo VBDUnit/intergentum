@@ -637,7 +637,7 @@
     // гашение, смерть цели), а pointermove не было — «уход курсора» сам не случится. Пока что-то наведено, кадр
     // переспрашивает попадание в последней точке курсора и сообщает смену.
     if (this._hovers.size) {
-      for (const [key, p] of [...this._hovers]) this.hover(this.hitTest(p.sx, p.sy, true), p, key);
+      for (const [key, p] of [...this._hovers]) this.hover(this.hitTest(p.sx, p.sy, true, p.owner), p, key);
     }
     ctx.writes += this._animTypes(now);
     this.stats.видно = vis; this.stats.записей = ctx.writes;
@@ -954,18 +954,22 @@
   // ── ПОПАДАНИЕ (план §9): векторно, только по видимым кликабельным ──
   // → { h, part, dist } | null. Линия — расстояние до средней линии частей ≤ hitPx; объект — hull или прямоугольник.
   // forHover — наведение: ловят и экземпляры с F.HOVER (тултип по наведению); hit.click — кликабелен ли пойманный
-  Overlay.prototype.hitTest = function (sx, sy, forHover) {
+  Overlay.prototype.hitTest = function (sx, sy, forHover, owner = null) {
     let best = null;
     for (let n = 0; n < this.liveN; n++) {
       const s = this.live[n], fl = this.flags[s];
-      if (!(fl & F.VIS) || !((fl & F.CLICK) || (forHover && (fl & F.HOVER)))) continue;
+      if (!(fl & F.VIS) || !(this.e.overlayClickable || fl & F.CLICK || (forHover && (fl & F.HOVER)))) continue;
       const A = this.assets[this.asset[s]]; if (!A || !A.ready) continue;
       const T = TYPES[A.type]; if (!T || !T.hit) continue;
       const bb = this.aabb, o4 = s * 4, m = A.hitPx;
       if (sx < bb[o4] - m || sy < bb[o4 + 1] - m || sx > bb[o4 + 2] + m || sy > bb[o4 + 3] + m) continue;
-      best = T.hit(this, s, A, sx, sy, best, m);
+      const h = this._handle(s);
+      const click = this.e.overlayClickable?.(h, this.data.get(h), owner) ?? !!(fl & F.CLICK);
+      if (!click && !(forHover && (fl & F.HOVER))) continue;
+      const hit = T.hit(this, s, A, sx, sy, best, m);
+      if (hit && hit.h === h) hit.click = click;
+      best = hit;
     }
-    if (best) { const bs = this._slot(best.h); best.click = bs >= 0 && !!(this.flags[bs] & F.CLICK); }
     return best;
   };
   Overlay.prototype._spriteHit = function (s, A, sx, sy, best, m) {
@@ -997,7 +1001,7 @@
     const prev = last();
     if (old) { this._hovers.delete(key); old.tip?.el?.remove(); }
     if (h >= 0) {
-      const q = { h, sx: p.sx, sy: p.sy };
+      const q = { h, sx: p.sx, sy: p.sy, owner: p.owner ?? null };
       this._hovers.set(key, q);
       this._linkTipSync(q);
     }
@@ -1023,7 +1027,7 @@
   };
   Overlay.prototype._linkTipSync = function (q) {
     const txt = this._ltip?.get(this._slot(q.h));
-    if (txt == null || this.e.draw?.on) { q.tip?.hide(); return; }
+    if (txt == null || this.e.draw?.get(q.owner) || this.e.overlayTipMuted?.(q.owner)) { q.tip?.hide(); return; }
     const tip = q.tip || (q.tip = new CursorTip(this.e));
     tip.show(txt, num(+this.cfg.drawTipMaxPx, 280));
     tip.place(q.sx, q.sy, num(+this.cfg.drawTipGapPx, 14), this._hovers);
@@ -1031,7 +1035,7 @@
   Overlay.prototype.click = function (hit, p) {
     const s = this._slot(hit.h);
     if (s >= 0 && (this.flags[s] & F.CLICK)) { const A = this.assets[this.asset[s]], T = A && TYPES[A.type]; if (T && T.click) { try { T.click(this, s, A, hit); } catch (e) { console.error('[Intergentum] оверлей, клик типа:', e); } } }
-    if (this.e.onOverlayClick) { try { this.e.onOverlayClick(hit.h, { data: this.data.get(hit.h), part: hit.part, sx: p.sx, sy: p.sy }); } catch (e) { console.error('[Intergentum] onOverlayClick:', e); } }
+    if (this.e.onOverlayClick) { try { this.e.onOverlayClick(hit.h, { owner: p.owner ?? null, data: this.data.get(hit.h), part: hit.part, sx: p.sx, sy: p.sy }); } catch (e) { console.error('[Intergentum] onOverlayClick:', e); } }
   };
 
   // ── ПОТОЛОК ПРОЗРАЧНОСТИ НАД НОДАМИ (сервис ядра; решение автора 08.10.2026: штрихи поверх текста мешают) ──

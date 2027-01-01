@@ -150,7 +150,7 @@ export function createGraphView(params, ctx) {
         // бросок на ноду (движок — Д-34): элемент палитры; файлы из ОС — вложениями в поле ввода ноды (file-drop.js)
         const files = ctx.feeds && ctx.feeds.uploads ? createFileDrop({ mirror, content, panel: ctx.panel }) : null;
         if (ctx.palettes || files) dropTarget = installDropTarget({ engine, host, mirror, visible: () => visible, binding, inView, content, palettes: ctx.palettes, files, wake: () => { engine.wakeUpDude(); Clock.wake(); } });
-        if (linksLayer) linkDraw = installLinkDraw({ engine, host, binding, mirror, links: ctx.links, layer: linksLayer, commands: ctx.commands });
+        if (linksLayer) linkDraw = installLinkDraw({ engine, host, binding, mirror, links: ctx.links, layer: linksLayer, commands: ctx.commands, visible: () => visible });
         // значок в шапке ноды → меню активности (ручка движка Д-12). Курсор-палец — движок.
         if (ctx.activityMenu) {
           engine.onNodeIconClick = (id, info) => {

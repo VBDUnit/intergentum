@@ -585,7 +585,7 @@ async function linkLifecycleCases() {
         const endpoints = [[dom._eHX1[edge], dom._eHY1[edge]], [dom._eHX2[edge], dom._eHY2[edge]]];
         for (const [side, [x, y]] of endpoints.entries()) {
           const head = dom._ehEls[2 * edge + side];
-          const strokes = [['shaft', dom.edgeEls[edge], side], ['highlight', dom._hotEl, side],
+          const strokes = [['shaft', dom.edgeEls[edge], side], ['highlight', dom._hotEdges.get(child).el, side],
             ['first head stroke', head.el, 0], ['second head stroke', head.el2, 0]];
           for (const [part, el, along] of strokes) {
             const [sx, sy] = strokePoint(el, along);
@@ -594,7 +594,16 @@ async function linkLifecycleCases() {
         }
       }
     }
+    const first = {}, second = {};
+    engine.setEmitterLinkHot(child, first);
+    engine.setEmitterLinkHot(peer, second);
     engine.setEmitterLinkHot(null);
+    step();
+    check(dom._hotEdges.get(child)?.el.isConnected && dom._hotEdges.get(peer)?.el.isConnected,
+      'separate erasers can highlight two parent links, removing one shared highlight keeps the other');
+    engine.setEmitterLinkHot(null, second);
+    check(dom._hotEdges.has(child) && !dom._hotEdges.has(peer), 'only the matching eraser clears its parent link');
+    engine.setEmitterLinkHot(null, first);
     pulse({ from: 'child', to: 'parent' });
     await until(() => { step(); return ov._lgPulses?.some(p => p.rec?.el.parentNode); }, 'active pulse is painted');
     const pulseSprite = ov._lgPulses.find(p => p.rec?.el.parentNode).rec.el;
@@ -624,9 +633,9 @@ async function linkLifecycleCases() {
     check(ov.lgN[ov._slot(overBead)] === 2 && (dom._ehBits[edge] & 7) === 5,
       'the line between living endpoints still passes through a dead intermediate bead');
 
-    const draw = engine.draw;
     engine.flyTo([grandchild, peer], 0); step(10);
     engine.startDrawLinks({ allow: [grandchild, peer] });
+    const draw = engine.draw.get();
     const center = body => { const { x, y, w, h } = engine.screenRectOf(body); return [x + w / 2, y + h / 2]; };
     const target = center(peer);
     let completed = 0;
