@@ -105,6 +105,8 @@ WORKER_MODULES = frozenset(('provider_settings',))
 #: строка — с адресом канона, где этот чужой протокол назван. Строка добавляется заходом модуля и
 #: попадает в отчёт; пустая таблица означает запрет везде, и это нормальное состояние до появления кода.
 PROTOCOL_BOUNDARY_AREAS = (
+    ('modules/gui/acts/input_protocol/',
+     'architecture_module_gui §10 (согласованное расширение: JSON приветствия локального источника ввода)'),
     ('modules/inference/providers/',
      'architecture_module_inference §8 (стрим провайдера: SSE/NDJSON) и §10 (акты провайдеров)'),
     ('modules/mcp_tools/',

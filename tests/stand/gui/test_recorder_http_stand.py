@@ -21,6 +21,7 @@ from tests._support.module_packages import load_modules
 from tests._support.waiting import DEADLINE, within
 from tests.contract.kernel.snapshots._support import SnapshotsAsyncContractCase, as_module
 from tests.stand.gui._support import CLOCK_PERIOD_MS, GuiStandCase, module_set
+from tests.stand.gui.probe_input import probe
 from tests.stand.gui.test_commands_stand import REPLY, command
 from tests.stand.gui.test_stream_stand import NOTICE, records
 from tests.stand.net._support import Client, free_port
@@ -155,7 +156,8 @@ class RecorderHttpTest(SnapshotsAsyncContractCase):
         await self.timeline(session, 'record_start')
         recording = self.recorder.RECORDING.get()
         control = 'visible-world-marker'
-        markers = ('foreign-device-marker', 'foreign-text-marker', 'foreign-binary-marker', 'foreign-end-marker')
+        markers = ('foreign-device-marker', 'foreign-text-marker', 'foreign-binary-marker', 'foreign-end-marker',
+                   'foreign-greeting-marker')
 
         async def act(name, *args):
             with as_module('tester'):
@@ -171,10 +173,19 @@ class RecorderHttpTest(SnapshotsAsyncContractCase):
             incoming = await act('http_server.accept.begin', listener)
             stack.push_async_callback(act, 'http_server.accept.finish', incoming)
 
-            async def offer():
+            async def offer(greeting=False):
                 request = await act('http_server.accept.next', incoming)
                 peer = await act('http_server.upgrade_ws', request['session'])
                 try:
+                    if greeting:
+                        await act('ws.send', peer, '{"type":"server.info.notify.M2A","version":"4.7.9",'
+                                  '"protocol_version":"1.0.5","systemId":"' + markers[4] + '"}')
+                        replies = await act('ws.recv.begin', peer)
+                        try:
+                            self.assertTrue((await act('ws.recv.next', replies))['done'])
+                        finally:
+                            await act('ws.recv.finish', replies)
+                        return
                     await act('ws.send', peer, '{"device":"' + markers[0] + '","text":"' + markers[1] + '"}')
                     await act('ws.send', peer, b'{' + markers[2].encode(), 'binary')
                 finally:
@@ -191,6 +202,14 @@ class RecorderHttpTest(SnapshotsAsyncContractCase):
                 self.assertIn(marker, message['data'])
             self.assertIn(markers[2].encode(), (await act('ws.recv.next', receiver))['data'])
             self.assertEqual((await act('ws.recv.next', receiver))['reason'], markers[3])
+
+            # На том же слушателе и при той же записи специальный акт возвращает лишь версии.
+            module = importlib.import_module('modules.gui.acts.input_probe')
+            with patch.object(module, 'ADDRESS', ('127.0.0.1', port)):
+                async with asyncio.TaskGroup() as group:
+                    group.create_task(offer(greeting=True))
+                    answer = await probe(self.kernel)
+            self.assertEqual(answer, {'status': 'greeting', 'version': '4.7.9', 'protocol_version': '1.0.5'})
 
             # Контрольная строка мира должна попасть в оба носителя при ещё живых талонах.
             count = recording.frames

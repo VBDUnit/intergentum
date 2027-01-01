@@ -44,6 +44,14 @@ class ModuleActBodiesLintTest(FmaosTestCase):
         for rule in ('dynamic_import', 'json_outside_protocol', 'bare_thread_primitives'):
             self.assertIn(rule, rules)
 
+    def test_gui_input_protocol_only_inside_wire_decoder(self):
+        rules = self._rules('modules/gui/acts/input_protocol/__init__.py', OTHERS)
+        self.assertNotIn('json_outside_protocol', rules)
+        self.assertIn('bare_thread_primitives', rules)
+        self.assertIn('dynamic_import', rules)
+        for path in ('acts/input_probe.py', 'acts/input_protocol_extra/parse.py', 'server/input.py'):
+            self.assertIn('json_outside_protocol', self._rules('modules/gui/' + path, OTHERS))
+
     def test_shared_memory_is_legal_only_in_act_bodies(self):
         self.assertNotIn('globals_segment_outside_acts', self._rules('modules/demo/acts/host.py', SEGMENT))
         for rel in ('modules/demo/vdisks.py', 'modules/demo/tools/host.py'):

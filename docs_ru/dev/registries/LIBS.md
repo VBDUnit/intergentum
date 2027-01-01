@@ -23,6 +23,7 @@
 | fontgate | graphics3d | 0.4.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | micro3d | graphics3d | 1.0.3 | https://github.com/VBDUnit/micro3d | ready | да |  |
 | micro3d_masks | graphics3d | 1.2.0 | поставка 3D 12.11 вечер (раздел blender, оси — свойство сцены) | ready | да |  |
+| httpwire | gui | 0.4.1 | оригинал — modules/net/lib/httpwire | in_progress | да |  |
 | markup | gui | 0.1.0 | оригинал — modules/gui/lib/markup | in_progress | да |  |
 | system_info | hardware | 0.2.0 | оригинал — modules/hardware/lib/system_info | in_progress | да |  |
 | fontgate | images | 0.4.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
