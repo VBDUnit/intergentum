@@ -1,0 +1,76 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; connect-src 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Проверка ввода · Intergentum</title>
+  <link rel="stylesheet" href="input-lab.css">
+  <script defer src="input-lab.js"></script>
+</head>
+<body>
+<main>
+  <header><span>Intergentum &nbsp; / &nbsp; Стенд ввода</span><span id="status" role="status">Подготовка</span></header>
+  <h1>Что получает браузер</h1>
+  <p>Откройте страницу в отдельном окне. Начните пробу, нажмите на площадку и прокрутите колесо.
+    Для проверки клавиатуры щёлкните в поле и введите только пробные символы.</p>
+  <fieldset id="setup">
+    <legend>Условия пробы</legend>
+    <label>Внешний источник
+      <select id="state">
+        <option>Отсутствует</option>
+        <option>Запущен без интеграции</option>
+        <option>Работает отдельно</option>
+        <option>После отключения</option>
+        <option>После окончания сеанса</option>
+      </select>
+    </label>
+    <label>Версия программы
+      <input id="version" placeholder="Например, 1.2.3" inputmode="decimal" maxlength="19" autocomplete="off" spellcheck="false">
+    </label>
+    <label>Режим
+      <select id="mode">
+        <option>Не указан</option><option>Native</option><option>Switched</option><option>Multiplex</option>
+      </select>
+    </label>
+    <label class="check"><input type="checkbox" id="multi"> Multi Keyboard</label>
+    <label>Опыт
+      <select id="trial">
+        <option>Один комплект</option><option>Несколько устройств</option><option>Перо и касания</option>
+        <option>Тачпад</option><option>Без клавиатуры</option><option>Переназначение</option>
+        <option>Перекрытие окна</option><option>Потеря фокуса</option><option>Обрыв во время жеста</option>
+      </select>
+    </label>
+  </fieldset>
+  <div class="tools">
+    <button id="start" disabled>Начать пробу</button>
+    <button id="stop" disabled>Завершить</button>
+    <button id="add">+ Площадка</button>
+    <button id="remove">− Площадка</button>
+  </div>
+  <section id="zones" aria-label="Площадки"></section>
+  <template id="zone">
+    <article>
+      <div class="pad"><strong></strong><span>Нажмите или потяните</span></div>
+      <textarea rows="1" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+                placeholder="Пробный ввод" disabled></textarea>
+      <output></output>
+    </article>
+  </template>
+  <div class="summary">
+    <div>Сейчас нажато <b id="active">0</b></div>
+    <div>Одновременно <b id="peak">0</b></div>
+    <div>Прервано при остановке <b id="interrupted">0</b></div>
+  </div>
+  <p class="note">Здесь учитываются только события этих площадок. Страница работает локально, без подключения
+    к SDK и GUI. Смена окна останавливает пробу. Браузер может объединять устройства в один поток.</p>
+  <section>
+    <div class="tools"><h2>Результаты</h2><button id="clear" disabled>Очистить</button></div>
+    <p id="empty">После завершения пробы здесь появятся счётчики. Они сохраняются до закрытия страницы.</p>
+    <div id="results"></div>
+  </section>
+</main>
+</body>
+</html>

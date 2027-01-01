@@ -1,0 +1,50 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 Dmitry Moskvin (VBDUnit) */
+* { box-sizing: border-box }
+body { margin: 0; background: #f5f6f3; color: #172f32; font: 16px/1.5 system-ui, sans-serif }
+main { width: min(1060px, 94%); margin: 22px auto 60px }
+header, .tools, .summary, fieldset { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem }
+header { justify-content: space-between; border-bottom: 1px solid #cbd6d1; padding-bottom: 14px; font-weight: 650 }
+#status, b { color: #066751 }
+#status::before { content: '●'; margin-right: .55em; color: #a0b7ae }
+.running #status::before { color: #0c9d6a }
+h1 { margin: 23px 0 0; font-size: clamp(1.7rem, 5vw, 2.45rem); letter-spacing: -.035em }
+h2 { margin: 0 auto 0 0; font-size: 1.25rem }
+p { max-width: 80ch; margin: .4em 0 1.3em; color: #44585b }
+button, select, input, textarea { font: inherit; color: inherit; background: white; border: 1px solid #b3c5bf;
+  border-radius: 7px; padding: 8px 11px; min-width: 0; max-width: 100% }
+button, select { cursor: pointer }
+button:not(:disabled):hover { border-color: #066751; background: #ebf8f2 }
+button:disabled, fieldset:disabled { opacity: .6; cursor: default }
+#start { color: white; background: #096851; border-color: transparent; font-weight: 600 }
+#start:not(:disabled):hover { background: #004d40 }
+#stop:enabled { color: #93351a; border-color: currentColor }
+:focus-visible { outline: 3px solid #1287c6; outline-offset: 3px }
+fieldset { align-items: end; padding: 14px; background: #e8eee9; border: 0; border-radius: 12px; margin: 0; min-width: 0 }
+legend { position: absolute; clip-path: inset(50%) }
+label { flex: 1 1 150px; display: grid; gap: 5px; font-size: .875rem; min-width: 0 }
+label:first-of-type, label:last-child { flex-basis: 210px }
+.check { display: flex; align-items: center; min-height: 39px }
+input[type=checkbox] { width: 18px; height: 18px; accent-color: #096851 }
+.tools { margin: 17px 0 }
+#zones { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 265px), 1fr)); gap: 14px }
+article, details { min-width: 0; background: white; padding: 14px; border-radius: 12px; border: 1px solid #cbd6d1 }
+.pad { display: grid; align-content: center; justify-items: center; min-height: 128px; gap: 6px; border-radius: 7px;
+  background: radial-gradient(#c0d0cc .8px, transparent .9px) 0 0 / 13px 13px #f4f8f7 }
+.running .pad { touch-action: none; user-select: none; cursor: crosshair }
+.pad.held { background: #c7f1dc; outline: 2px solid #096851; outline-offset: -2px }
+.pad strong { font-size: 1.15rem }
+.pad span, output, .note, details p { font-size: .875rem; color: #48635e }
+textarea { display: block; width: 100%; margin-top: 12px; resize: none; color: transparent; caret-color: #096851 }
+textarea::placeholder { color: #48635e }
+textarea::selection { color: transparent }
+output { display: block; margin-top: 9px }
+.summary { gap: .6rem 1.7rem; margin-top: 1.25rem }
+b, output, td { font-variant-numeric: tabular-nums }
+.summary b { margin-left: .35rem; font-size: 1.2em }
+details { margin-bottom: 10px }
+summary { font-weight: 600; cursor: pointer }
+details div { overflow-x: auto }
+table { border-collapse: collapse; width: 100%; text-align: left; font-size: .9rem }
+td, th { padding: .45rem .75rem; border-top: 1px solid #e0e9e3; white-space: nowrap }
+th { background: #f4f8f7 }

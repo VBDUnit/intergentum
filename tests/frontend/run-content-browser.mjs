@@ -10,24 +10,38 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const load = process.argv.includes('--graph-load');
+const serveLab = process.argv.includes('--serve-input-lab');
+const lab = serveLab || process.argv.includes('--input-lab');
 const server = createServer(async (request, response) => {
   try {
     const pathname = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
+    if (lab && (request.method !== 'GET' || request.headers.host !== '127.0.0.1:' + server.address().port ||
+        !/^\/tests\/frontend\/input-lab\.(html|css|js)$/.test(pathname))) {
+      response.writeHead(404); response.end(); return;
+    }
     const path = resolve(root, pathname.startsWith('/static/')
       ? 'modules/gui/frontend/' + pathname.slice('/static/'.length) : '.' + pathname);
     if (!path.startsWith(root)) { response.writeHead(403); response.end(); return; }
     const body = load && /^\/baseline\/vendor\/engine\/[a-zA-Z0-9_./-]+$/.test(pathname) && !pathname.includes('..')
       ? execFileSync('git', ['show', 'e9ba30ba:modules/gui/frontend/' + pathname.slice('/baseline/'.length)], {cwd: root})
       : await readFile(path);
-    response.writeHead(200, { 'Access-Control-Allow-Origin': '*', 'Content-Type': ({ '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css' })[extname(path)] || 'application/octet-stream' });
+    const policy = lab ? {'X-Frame-Options': 'DENY', 'Cache-Control': 'no-store', 'Cross-Origin-Resource-Policy': 'same-origin'}
+      : {'Access-Control-Allow-Origin': '*'};
+    response.writeHead(200, { ...policy, 'Content-Type': ({ '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css' })[extname(path)] || 'application/octet-stream' });
     response.end(body);
   } catch { response.writeHead(404); response.end(); }
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+if (serveLab) {
+  console.log(`http://127.0.0.1:${server.address().port}/tests/frontend/input-lab.html`);
+  await new Promise(resolve => process.once('SIGINT', resolve));
+  server.close();
+  process.exit(0);
+}
 const profile = await mkdtemp(resolve(tmpdir(), 'content-browser-'));
 const rendering = load ? ['--disable-gpu'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
 if (load && process.argv.includes('--single-raster')) rendering.push('--num-raster-threads=1');
-const chrome = spawn('/usr/bin/chromium', ['--headless', '--no-sandbox', '--disable-dev-shm-usage',
+const chrome = spawn(process.env.CHROMIUM_BIN || '/usr/bin/chromium', ['--headless', '--no-sandbox', '--disable-dev-shm-usage',
   ...rendering, '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'],
 { stdio: ['ignore', 'ignore', 'pipe'] });
 let socket, inputTimer, serial = 0;
@@ -73,17 +87,18 @@ try {
   const graph = process.argv.includes('--graph-input');
   const links = process.argv.includes('--link-input');
   const drag = links || process.argv.includes('--drag-input');
-  const page = load ? 'graph-load-browser.html' : graph ? 'graph-input-browser.html' : drag ? 'drag-input-browser.html' : process.argv.includes('--embedded-viewers') ? 'embedded-viewers-browser.html'
+  const page = lab ? 'input-lab.html' : load ? 'graph-load-browser.html' : graph ? 'graph-input-browser.html' : drag ? 'drag-input-browser.html' : process.argv.includes('--embedded-viewers') ? 'embedded-viewers-browser.html'
     : process.argv.includes('--multi-edit') ? 'multi-edit-browser.html'
     : process.argv.includes('--settings-folds') ? 'settings-folds-browser.html'
     : process.argv.includes('--gui-followup') ? 'gui-followup-browser.html'
     : process.argv.includes('--loops') ? 'loop-effects-browser.html' : 'content-browser.html';
   await command('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/tests/frontend/${page}${geometry}` }, sessionId);
-  if (!load && !graph && !drag && page !== 'multi-edit-browser.html') inputTimer = setInterval(() => { command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65 }, sessionId).catch(() => {}); }, 20);
+  if (!lab && !load && !graph && !drag && page !== 'multi-edit-browser.html') inputTimer = setInterval(() => { command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65 }, sessionId).catch(() => {}); }, 20);
   const deadline = Date.now() + (load ? 1200000 : 60000);
   let value, progress;
   while (Date.now() < deadline) {
-    const answer = await command('Runtime.evaluate', { expression: 'globalThis.contentTestDone', awaitPromise: true, returnByValue: true }, sessionId);
+    const expression = lab ? 'document.querySelector("#start:enabled") && ({ok:true,results:[]})' : 'globalThis.contentTestDone';
+    const answer = await command('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId);
     if (load) {
       const probe = await command('Runtime.evaluate', {expression:'JSON.stringify(window.progress)', returnByValue:true}, sessionId);
       const current = probe.result?.value;
@@ -93,6 +108,10 @@ try {
     await new Promise(resolve => setTimeout(resolve, load ? 1000 : 50));
   }
   if (!value) throw Error('Browser stand did not finish');
+  if (lab) {
+    const { runInputLab } = await import('./run-input-lab.mjs');
+    await runInputLab((method, params) => command(method, params, sessionId), value.results);
+  }
   if (graph && value.ok) {
     const { runGraphInput } = await import('./run-graph-input.mjs');
     await runGraphInput((method, params) => command(method, params, sessionId), value.results);

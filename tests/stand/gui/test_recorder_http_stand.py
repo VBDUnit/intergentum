@@ -8,9 +8,11 @@ import subprocess
 import sys
 import tomllib
 import zipfile
+from contextlib import AsyncExitStack
 from pathlib import Path
 from unittest.mock import patch
 
+from kernel.acts import ASYNC_ACT_RUN_AFTER, ASYNC_ACT_RUN_BEFORE
 from kernel.entities.activity import ToolLaunchParams
 from kernel.entities.message import Message
 from kernel.launch_config import LaunchConfiguration
@@ -141,6 +143,80 @@ class RecorderHttpTest(SnapshotsAsyncContractCase):
         run_reader('world.py', timeline, feeds)
         self.assertIn(message, feeds.read_text(encoding='utf-8'))
         self.assertIn(message, run_reader('feed.py', str(self.root)))
+
+    async def test_foreign_input_outside_world_recordings(self):
+        """Настоящие акты и запись. Только вымышленный источник на свободном порту стенда.
+
+        Проверяется набор модулей стенда. При подписке на «после» результат акта виден до фильтра потребителя.
+        Не устанавливать такую подписку для проверки.
+        """
+        self.addAsyncCleanup(self.kernel.kernel_shutdown_async, 0)
+        stream, session = await self.stream()
+        await self.timeline(session, 'record_start')
+        recording = self.recorder.RECORDING.get()
+        control = 'visible-world-marker'
+        markers = ('foreign-device-marker', 'foreign-text-marker', 'foreign-binary-marker', 'foreign-end-marker')
+
+        async def act(name, *args):
+            with as_module('tester'):
+                return (await self.kernel.acts.kernel_get_act_atomic('net.' + name).run_async(*args)).value
+
+        with as_module('tester'):
+            for event in (ASYNC_ACT_RUN_BEFORE, ASYNC_ACT_RUN_AFTER):
+                self.assertFalse(self.kernel.events.kernel_get_subscriptions_atomic(event))
+        async with asyncio.timeout(DEADLINE), AsyncExitStack() as stack:
+            port = free_port()
+            listener = await act('http_server.listen', port, '127.0.0.1')
+            stack.push_async_callback(act, 'http_server.close', listener)
+            incoming = await act('http_server.accept.begin', listener)
+            stack.push_async_callback(act, 'http_server.accept.finish', incoming)
+
+            async def offer():
+                request = await act('http_server.accept.next', incoming)
+                peer = await act('http_server.upgrade_ws', request['session'])
+                try:
+                    await act('ws.send', peer, '{"device":"' + markers[0] + '","text":"' + markers[1] + '"}')
+                    await act('ws.send', peer, b'{' + markers[2].encode(), 'binary')
+                finally:
+                    await act('ws.close', peer, 4000, markers[3])
+
+            async with asyncio.TaskGroup() as group:
+                group.create_task(offer())
+                ws = await act('ws.connect', f'ws://127.0.0.1:{port}/', None, DEADLINE, '')
+                stack.push_async_callback(act, 'ws.close', ws)
+            receiver = await act('ws.recv.begin', ws)
+            stack.push_async_callback(act, 'ws.recv.finish', receiver)
+            message = await act('ws.recv.next', receiver)
+            for marker in markers[:2]:
+                self.assertIn(marker, message['data'])
+            self.assertIn(markers[2].encode(), (await act('ws.recv.next', receiver))['data'])
+            self.assertEqual((await act('ws.recv.next', receiver))['reason'], markers[3])
+
+            # Контрольная строка мира должна попасть в оба носителя при ещё живых талонах.
+            count = recording.frames
+            self.add(self.kernel, self.root, control)
+            self.assertTrue(await self.wait_for(lambda: recording.frames > count))
+            job = await self.timeline(session, 'instant_start', world_view_live=True)
+            with await self.download_instant(session, job) as archive:
+                self.check_input_markers((archive.read(name) for name in archive.namelist()), control, markers)
+
+        await self.timeline(session, 'record_stop')
+        files = Path(recording.index.path).rglob('*')
+        self.check_input_markers((path.read_bytes() for path in files if path.is_file()), control, markers)
+        stream.close()
+        notifications = repr(self.notifications(self.kernel))
+        for marker in markers:
+            self.assertNotIn(marker, notifications)
+        # У стенда есть заведомо неверные вклады gui_probe. Медленный кадр под нагрузкой допустим.
+        self.assert_no_warnings(self.kernel, GuiStandCase.EXPECTED + ('snapshots.slow_module_state',))
+
+    def check_input_markers(self, blocks, control, markers):
+        found = False
+        for block in blocks:
+            found |= control.encode() in block
+            for marker in markers:
+                self.assertFalse(marker.encode() in block, 'посторонний ввод в записи')
+        self.assertTrue(found, 'контрольная строка мира отсутствует в записи')
 
     async def test_instant_live_while_paused_and_recording(self):
         _, session = await self.stream()

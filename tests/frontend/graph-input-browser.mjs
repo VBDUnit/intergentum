@@ -8,11 +8,11 @@ const options = {wake: Clock.wake, autoRun: false, startScenario: false, hostLif
   config: {debugHud: false, debugMode: false, enableAnimations: false, directorAutoPins: false,
     cameraStartOnGui: false, nodeHeaderPx: 32, assetsBase: base + 'assets/'}};
 const host = document.querySelector('#left'), right = document.querySelector('#right');
-const button = document.querySelector('button');
+const button = document.getElementById('action');
 const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
 const tick = e => e.step(1 / 60);
 const check = (v, label) => { if (!v) throw Error(label); };
-let app, clicks, resized, actions;
+let app, clicks, resized, actions, extra;
 
 function populate(e, scale = 1) {
   const d = e.demiurge, u = e.universe;
@@ -44,12 +44,71 @@ function start(idle) {
   app?.close();
   actions = 0; clicks = []; resized = [];
   app = open([host]);
-  if (idle) app.addPair(1);
+  extra = idle ? app.addPair(1) : null;
   const e = app.engines[0], a = populate(e);
   e.onNodeClick = (_, info) => clicks.push(info.activityId);
   e.onNodeResized = (_, info) => resized.push([info.activityId, info.w, info.h]);
   const b = button.getBoundingClientRect();
   return {center: a.center, edge: a.right, button: {x: b.x + 10, y: b.y + 10}};
+}
+
+// Подключение во время нативного жеста. Номер устройства источника может совпасть с pointerId браузера.
+function join(press) {
+  extra = app.addPair(1);
+  if (press) {
+    const r = button.getBoundingClientRect();
+    check(at(extra.pointer, 'down', {x: r.left + 10, y: r.top + 10}), 'Second surface rejected press');
+  }
+  return app.router.captures;
+}
+
+function disconnect() {
+  extra.close();
+  check(!extra.keyboard.send({type: 'keydown', code: 'Enter'}), 'Stale keyboard');
+  check(!at(extra.pointer, 'up', {x: 25, y: 320}), 'Stale release');
+  check(!button.hasAttribute('data-pointer-press'), 'Stale button state');
+  extra = null;
+  return app.router.captures;
+}
+
+// Chrome может доставить совместимый click после ответа на touchEnd.
+// Ждём именно активацию отдельной кнопки, внутри графа тоже есть кнопки.
+function waitButton() {
+  if (actions) return true;
+  return new Promise(resolve => {
+    function clicked() { clearTimeout(timer); resolve(true); }
+    const timer = setTimeout(() => {
+      button.removeEventListener('click', clicked);
+      resolve(false);
+    }, 3000);
+    button.addEventListener('click', clicked, {once: true});
+  });
+}
+
+// Одни и те же координаты у разных устройств допустимы. Обе копии одного действия
+// нельзя отдавать сюда в надежде на склейку в контроле.
+function samePoint(count, keyboards) {
+  const source = app.router.connect(), pointers = [], keys = [];
+  const rect = button.getBoundingClientRect(), pos = {x: rect.left + 10, y: rect.top + 10};
+  const before = actions;
+  try {
+    for (let i = 0; i < count; i++) {
+      const pointer = source.pointer(1 + 101 * i);
+      pointers.push(pointer);
+      if (i < keyboards) {
+        const key = source.keyboard(1 + 103 * i);
+        key.bind(pointer);
+        keys.push(key);
+      }
+      check(at(pointer, 'down', pos), 'Missing coincident press');
+    }
+    check(app.router.captures === count, 'Coincident pointers merged');
+    for (const pointer of pointers.reverse()) at(pointer, 'up', pos);
+    for (const key of keys) key.send({type: 'keydown', code: 'Enter'});
+    for (const key of keys.reverse()) key.send({type: 'keyup', code: 'Enter'});
+    check(!app.router.captures, 'Stale coincident press');
+    return actions - before;
+  } finally { source.close(); }
 }
 
 function trace() {
@@ -251,7 +310,7 @@ async function setup() {
   rooms();
   viewBudget();
   await cycles();
-  window.graphStand = {start, trace, close: () => app.close()};
+  window.graphStand = {start, trace, join, disconnect, waitButton, samePoint, close: () => app.close()};
   return {ok: true, results: ['Two engines with independent cameras, grips and button', 'Nested room visibility, tone and slot reuse',
     'Center and periphery share the view budget', '100 view, source and world lifecycles']};
 }
