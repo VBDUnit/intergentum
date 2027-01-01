@@ -22,7 +22,6 @@
    приложения (core/drag-layer.js), что значит бросок — решает цель (граф, views/graph/drop-target.js) и модуль. */
 
 import { Feed } from '../../vendor/controls/l4/feed.js';
-import { snapshot } from '../../vendor/controls/l1/drag_source.js';
 import { Registry } from '../core/registry.js';
 import { Lang } from '../core/lang/index.js';
 import { DragLayer } from '../core/drag-layer.js';
@@ -59,8 +58,8 @@ export function definePaletteKind(panel, palettes) {
       const feed = new Feed({
         host, selfId: 'palette', ownSide: 'left', narrowPx: 0,
         toneOf: (m) => (m.item && typeof m.item.color === 'string' ? m.item.color : palettes.color(key)),
-        dragLayer: DragLayer.el, draggable: true,
-        onDragStart: (info) => DragLayer.carry(info, { kind: PALETTE, key, item: info.item.item.id }, (n) => feed.endDrag(n)),
+        dragLayer: DragLayer.el, draggable: true, stickyDrag: true,
+        onDragStart: (info) => DragLayer.carry(info, { kind: PALETTE, key, item: info.item.item.id, source: info.item.item }, (n) => feed.endDrag(n)),
       });
       // тумб полосы прокрутки — цветом палитры (владелец, 19.10): тон ленты, от которого его красит либа (--own-tone)
       const paintTone = () => {
@@ -73,18 +72,6 @@ export function definePaletteKind(panel, palettes) {
       const search = mountPaletteSearch(feed);
       box.append(search.el, host);
       root.__feed = feed;   // для отладки из консоли
-      // щелчок по элементу — липкий перенос (настоящее перетаскивание щелчок не даёт: лента его съедает после переноса)
-      host.addEventListener('click', (e) => {
-        if (e.button !== 0 || DragLayer.active) return;
-        const row = e.target.closest && e.target.closest('.ctrl-msg[data-msgid]');
-        if (!row || e.target.closest('a, button, input, textarea, [contenteditable]')) return;
-        const id = row.dataset.msgid, item = id.startsWith(key + '#') ? id.slice(key.length + 1) : null;
-        if (!item) return;
-        const r = row.getBoundingClientRect();
-        const node = snapshot(row, DragLayer.el, { className: feed.node.className, attrs: { 'data-lod': '2' } });
-        DragLayer.carry({ node, pointerId: e.pointerId || 1, clientX: e.clientX, clientY: e.clientY, offsetX: e.clientX - r.left, offsetY: e.clientY - r.top },
-          { kind: PALETTE, key, item }, (n) => n.remove(), { sticky: true });
-      });
       let shown = false;
       // палитра — не чат: открывается с начала (лента по умолчанию стоит у последнего сообщения); дальше позиция — человека
       let atTop = false, first = null;

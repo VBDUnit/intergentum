@@ -149,7 +149,7 @@ export function createGraphView(params, ctx) {
         if (ctx.links && engine.overlay) linksLayer = createLinksLayer(engine, binding, mirror, ctx.links, host, userFly, inView);   // связи
         // бросок на ноду (движок — Д-34): элемент палитры; файлы из ОС — вложениями в поле ввода ноды (file-drop.js)
         const files = ctx.feeds && ctx.feeds.uploads ? createFileDrop({ mirror, content, panel: ctx.panel }) : null;
-        if (ctx.palettes || files) dropTarget = installDropTarget({ engine, host, binding, inView, content, palettes: ctx.palettes, files, wake: () => { engine.wakeUpDude(); Clock.wake(); } });
+        if (ctx.palettes || files) dropTarget = installDropTarget({ engine, host, mirror, visible: () => visible, binding, inView, content, palettes: ctx.palettes, files, wake: () => { engine.wakeUpDude(); Clock.wake(); } });
         if (linksLayer) linkDraw = installLinkDraw({ engine, host, binding, mirror, links: ctx.links, layer: linksLayer, commands: ctx.commands });
         // значок в шапке ноды → меню активности (ручка движка Д-12). Курсор-палец — движок.
         if (ctx.activityMenu) {
@@ -305,6 +305,7 @@ export function createGraphView(params, ctx) {
         tick(now) {
           if (!visible) return;
           if (!step(now)) return;
+          dropTarget?.afterFrame();
           if (awaitingCameraPaint) { awaitingCameraPaint = false; host.style.removeProperty('visibility'); }
           if (initialFramingPending && mirror.sourceCfg?.kind === 'backend' && !mirror.worldView?.state.shown &&
               mirror.guiActivityId && engine.isNodeExpanded(binding.nodeOfActivity(mirror.guiActivityId))) {
@@ -330,7 +331,7 @@ export function createGraphView(params, ctx) {
     },
 
     onShow() { visible = true; zoom?.show(); if (engine) engine.wakeUpDude(); Clock.wake(); },
-    onHide() { visible = false; engine?.cancelInput('hide'); zoom?.hide(); vbd?.hide(); },
+    onHide() { visible = false; dropTarget?.cancel(); engine?.cancelInput('hide'); zoom?.hide(); vbd?.hide(); },
 
     unmount() {
       if (offClock) offClock();

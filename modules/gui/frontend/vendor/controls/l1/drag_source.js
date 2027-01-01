@@ -9,7 +9,8 @@
 //     root,                       // узел контрола: здесь слушаем нажатие
 //     pick(e) → {item, el} | null // что под нажатием; null — не тащится
 //     context() → {className, attrs, from}  // чем обернуть копию (см. snapshot)
-//     onStart(info), onArm?(), onEnd?(info) // начало / нажатие взято / endDrag
+//     onStart(info), onEnd?(info) // начало и endDrag конкретной копии
+//     sticky, surface // можно взять щелчком, узел для маршрутизируемого ввода
 //   });
 //   ds.setLayer(el) / ds.setEnabled(on) / ds.end(node) / ds.active / ds.destroy()
 //
@@ -25,7 +26,8 @@
 // Указатель не захватывается: события идут обычным путём, хозяин ищет цель
 // своим способом (копия — pointer-events: none).
 
-import { attachTouchScroll } from './touch_scroll.js';
+import { inputPort } from './input.js';
+import { attachTouchScroll, TOUCH_SLOP, HOLD_MS } from './touch_scroll.js';
 
 const MOUSE_SLOP = 4, CLICK_EAT_MS = 400;
 
@@ -62,6 +64,7 @@ export function snapshot(el, layer, ctx) {
   s.width = r.width + 'px'; s.height = r.height + 'px';
   s.margin = '0'; s.pointerEvents = 'none'; s.boxSizing = 'border-box';
 
+  wrap.inert = true;
   const clone = el.cloneNode(true);
   const cs0 = clone.style;
   cs0.position = 'relative'; cs0.left = '0'; cs0.top = '0'; cs0.transform = 'none';
@@ -97,139 +100,207 @@ function scrub(clone, src) {
 export class DragSource {
   constructor(o) {
     this.root = o.root;
+    this.surfaceNode = o.surface || o.root;
     this.pick = o.pick;
     this.context = o.context || (() => ({}));
     this.onStart = o.onStart;
-    this.onEnd = o.onEnd || null;
+    this.onEnd = o.onEnd;
     this.layer = o.layer || null;
     this.enabled = !!o.enabled;
-    this.active = null;          // {node, item, el}
-    this._press = null;
-    this._eatUntil = 0;
-    this._down = (e) => { this._eatUntil = 0; this._onDown(e); };
-    this._moveW = (e) => this._onMove(e);
-    this._upW = (e) => this._onUp(e);
-    this._block = (e) => { if (this._press || this._held) { e.preventDefault(); } };
-    this._wheel = (e) => { if (this._held) { e.preventDefault(); e.stopPropagation(); } };
-    this._click = (e) => { if (performance.now() < this._eatUntil && (e.pointerId == null || e.pointerId === this._releasedId)) { e.preventDefault(); e.stopPropagation(); this._eatUntil = 0; } };
-    this._native = (e) => { if (this.enabled && this.layer) e.preventDefault(); };
-    this.root.addEventListener('pointerdown', this._down);
-    this.root.addEventListener('dragstart', this._native);
-    this.root.addEventListener('wheel', this._wheel, {capture: true, passive: false});
-    document.addEventListener('click', this._click, true);
-    if (!o.surfaceOwnsTouch) {
-      this._touch = attachTouchScroll(this.root, {hold: e => this.touchHold(e)});
-    }
+    this.sticky = !!o.sticky;
+    this.presses = new Map();
+    this.copies = new Map();       // копия может гаснуть уже во время следующего жеста
+    this.carrying = new Map();
+    this.clicks = new Map();
+    this.events = new AbortController();
+    const listen = (node, type, fn, capture = false) =>
+      node.addEventListener(type, fn, {capture, signal: this.events.signal});
+    listen(this.root, 'pointerdown', e => this._down(e));
+    listen(this.root, 'dragstart', e => { if (this.enabled && this.layer) e.preventDefault(); });
+    listen(this.root, 'click', e => this._click(e), true);
+    if (!o.surfaceOwnsTouch) this._touch = attachTouchScroll(this.root, {hold: e => this.touchHold(e)});
     this._sync();
   }
 
+  get active() { return this.copies.values().next().value || null; }
+  has(id) {
+    for (const a of this.copies.values()) if (a.item?.id === id && !a.sticky) return true;
+    return false;
+  }
   setLayer(el) { this.layer = el || null; this._sync(); }
-  setEnabled(on) { this.enabled = !!on; if (!this.enabled) this._cancelPress(); this._sync(); }
-  _sync() { this.root.toggleAttribute('data-draggable', !!(this.enabled && this.layer)); }
-
-  // Конец перетаскивания (хозяин): убрать копию, вернуть исходному элементу вид.
-  end(node) {
-    const a = this.active;
-    if (!a || (node && node !== a.node)) { if (node && node.parentNode) node.remove(); return false; }
-    this.active = null;
-    if (a.node.parentNode) a.node.remove();
-    if (this.onEnd) this.onEnd(a);
-    return true;
-  }
-
-  destroy() {
-    this._touch?.destroy();
-    this._cancelPress();
-    this._held = 0;
-    this._unlisten();
-    if (this.active) this.end(this.active.node);
-    this.root.removeEventListener('pointerdown', this._down);
-    this.root.removeEventListener('dragstart', this._native);
-    this.root.removeEventListener('wheel', this._wheel, {capture: true});
-    document.removeEventListener('click', this._click, true);
-    this.root.removeAttribute('data-draggable');
-  }
-
-  // The scrolling surface arbitrates touch hold versus pan before taking the item.
-  touchHold(e) {
-    if (!this.enabled || !this.layer || this.active || this._press) return null;
-    const initial = this.pick(e);
-    if (!initial) return null;
-    return () => {
-      const current = this.pick(e);
-      if (!this.enabled || !this.layer || !current || current.item !== initial.item || !initial.el.isConnected) return false;
-      this._arm(e, current);
-      this._start(e);
-      return true;
-    };
-  }
-
-  _onDown(e) {
-    if (e.pointerType === 'touch') return;
-    if (!this.enabled || !this.layer || this._press || this.active) return;
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    if (e.altKey) return;
-    const p = this.pick(e);
-    if (!p) return;
-    this._arm(e, p);
-  }
-
-  _arm(e, p) {
-    this._press = {id: e.pointerId, type: e.pointerType, x: e.clientX, y: e.clientY, p};
-    window.addEventListener('pointermove', this._moveW, true);
-    window.addEventListener('pointerup', this._upW, true);
-    window.addEventListener('pointercancel', this._upW, true);
-    document.addEventListener('selectstart', this._block, true);
-    document.addEventListener('contextmenu', this._block, true);
-  }
-
-  _onMove(e) {
-    const pr = this._press;
-    if (!pr || e.pointerId !== pr.id) return;
-    const d = Math.hypot(e.clientX - pr.x, e.clientY - pr.y);
-
-    if (d > MOUSE_SLOP) this._start(e);
-  }
-
-  _onUp(e) {
-    const pr = this._press;
-    if (pr && e.pointerId === pr.id) { this._cancelPress(); return; }
-    if (this._held && e.pointerId === this._held) {
-      this._releasedId = e.pointerId;
-      this._held = 0;
-      this._eatUntil = performance.now() + CLICK_EAT_MS;
-      this._unlisten();
+  setEnabled(on) { this.enabled = !!on; this._sync(); }
+  _sync() {
+    const enabled = !!(this.enabled && this.layer);
+    this.root.toggleAttribute('data-draggable', enabled);
+    if (!enabled) {
+      this.surface?.close();
+      this.surface = null;
+      this.cancel();
+    } else if (!this.surface) {
+      const relay = e => this.carrying.get(e.pointerId)?.control?.input(e) ?? false;
+      this.surface = inputPort(this.root.ownerDocument)?.register(this.surfaceNode, {
+        intercept: e => e.type === 'pointerdown' && e.button === 0 && !e.altKey &&
+          !!this.pick(e),
+        pointerdown: e => {
+          if (!this.carrying.get(e.pointerId)?.following) return this._down(e);
+          relay(e);
+          return {bindTarget: false};
+        },
+        cursor: id => this.carrying.has(id) ? 'grabbing' : null,
+        pointermove: e => this._move(e),
+        pointerup: e => this._up(e),
+        pointercancel: e => this._cancel(e.pointerId),
+        cancelFollow: id => this._cancel(id),
+        heldWheel: relay,
+        key: e => e.code === 'Escape' && this.presses.has(e.pointerId) ? false : relay(e),
+        cancelKey: e => { if (e.code === 'Space') relay({...e, type: 'keyup'}); },
+        reset: () => this.cancel(),
+      });
     }
   }
 
-  _cancelPress() {
-    const pr = this._press;
-    if (!pr) return;
-    this._press = null;
-    if (!this._held) this._unlisten();
+  end(node = this.active?.node) {
+    const a = this.copies.get(node);
+    if (!a) return false;
+    this._release(a);
+    this.copies.delete(node);
+    node.remove();
+    this.onEnd?.(a);
+    return true;
+  }
+  _release(a) {
+    a.following?.();
+    a.following = null;
+    if (this.carrying.get(a.id) === a) this.carrying.delete(a.id);
+  }
+  _cancel(id) {
+    clearTimeout(this.presses.get(id)?.timer);
+    this.presses.delete(id);
+    this.clicks.delete(id);
+    const a = this.carrying.get(id);
+    if (a) {
+      a.control?.cancel();
+      this._release(a);
+    }
+    this._unlisten();
+  }
+  cancel() {
+    for (const pr of this.presses.values()) clearTimeout(pr.timer);
+    this.presses.clear();
+    this.clicks.clear();
+    for (const a of this.copies.values()) a.control?.cancel();
+    this._unlisten();
+  }
+  destroy() {
+    this._touch?.destroy();
+    this.surface?.close();
+    this.cancel();
+    this.events.abort();
+    for (const node of this.copies.keys()) this.end(node);
+    this.root.removeAttribute('data-draggable');
   }
 
+  // Тач до удержания принадлежит прокрутке.
+  touchHold(e) {
+    if (!this.enabled || !this.layer) return null;
+    const initial = this.pick(e);
+    if (!initial) return null;
+    return () => {
+      if (!this._valid(initial, e)) return false;
+      this._arm(e, initial);
+      return this._start(e, this.presses.get(e.pointerId), false);
+    };
+  }
+  _valid(p, e) {
+    return this.enabled && this.layer && p.el.isConnected && this.pick(e)?.item === p.item;
+  }
+  _down(e) {
+    this.clicks.delete(e.pointerId);
+    if (!this.enabled || !this.layer || e.button !== 0 || e.altKey) return false;
+    if (e.pointerType === 'touch' && typeof e.pointerId !== 'object') return false;
+    const p = this.pick(e);
+    if (!p) return false;
+    this._arm(e, p);
+    if (e.pointerType === 'touch') {
+      const pr = this.presses.get(e.pointerId);
+      pr.timer = setTimeout(() => this._start(e, pr, false), HOLD_MS);
+    }
+    // После снятия копии строка может уйти из окна виртуализации.
+    return {bindTarget: false};
+  }
+  _arm(e, p) {
+    this.presses.set(e.pointerId, {e, p, held: false});
+    if (typeof e.pointerId === 'object' || this.session) return;
+    this.session = new AbortController();
+    const opts = {capture: true, signal: this.session.signal};
+    window.addEventListener('pointermove', ev => this._move(ev), opts);
+    window.addEventListener('pointerup', ev => this._up(ev), opts);
+    window.addEventListener('pointercancel', ev => this._cancel(ev.pointerId), opts);
+    window.addEventListener('dragenter', ev => {
+      if (!Array.from(ev.dataTransfer?.types || []).includes('Files')) return;
+      for (const [id, pr] of this.presses) if (typeof id === 'number' && pr.e.pointerType === 'mouse') this._cancel(id);
+    }, opts);
+    window.addEventListener('blur', () => this.cancel(), {signal: this.session.signal});
+    document.addEventListener('selectstart', ev => { if (this.root.contains(ev.target)) ev.preventDefault(); }, opts);
+    document.addEventListener('contextmenu', ev => { if (this.presses.has(ev.pointerId)) ev.preventDefault(); }, opts);
+  }
   _unlisten() {
-    window.removeEventListener('pointermove', this._moveW, true);
-    window.removeEventListener('pointerup', this._upW, true);
-    window.removeEventListener('pointercancel', this._upW, true);
-    document.removeEventListener('selectstart', this._block, true);
-    document.removeEventListener('contextmenu', this._block, true);
+    if (!this.session) return;
+    for (const id of this.presses.keys()) if (typeof id !== 'object') return;
+    this.session.abort();
+    this.session = null;
   }
-
-  // Чтение раскладки — здесь, в обработчике события.
-  _start(e) {
-    const pr = this._press;
-    this._press = null;
-    const {item, el} = pr.p;
-    if (!el.isConnected) { this._unlisten(); return; }
-    const sel = window.getSelection && window.getSelection();
-    if (sel && sel.rangeCount) sel.removeAllRanges();
-    const r = el.getBoundingClientRect();
+  _move(e) {
+    const pr = this.presses.get(e.pointerId);
+    if (pr && !pr.held) {
+      if (!e.buttons) { this._cancel(e.pointerId); return; }
+      const distance = Math.hypot(e.clientX - pr.e.clientX, e.clientY - pr.e.clientY);
+      if (pr.e.pointerType === 'touch') {
+        if (distance > TOUCH_SLOP) this._cancel(e.pointerId);
+      } else if (distance > MOUSE_SLOP) this._start(e, pr, false);
+    } else if (typeof e.pointerId === 'object') this.carrying.get(e.pointerId)?.control?.input(e);
+  }
+  _up(e) {
+    const id = e.pointerId, pr = this.presses.get(id);
+    if (!pr) return;
+    clearTimeout(pr.timer);
+    this.presses.delete(id);
+    this._unlisten();
+    if (typeof id === 'object') {
+      if (pr.held) this.carrying.get(id)?.control?.input(e);
+      else if (this.sticky && !id.temporary && e.button === 0 && this._valid(pr.p, e)) this._start(e, pr, true);
+    } else if (pr.held || this.sticky) {
+      const rec = {pr};
+      this.clicks.set(id, rec);
+      setTimeout(() => { if (this.clicks.get(id) === rec) this.clicks.delete(id); }, CLICK_EAT_MS);
+    }
+  }
+  _click(e) {
+    const id = e.pointerId ?? 1, rec = this.clicks.get(id);
+    this.clicks.delete(id);
+    if (rec?.pr.held) { e.preventDefault(); e.stopPropagation(); return; }
+    if (!this.sticky || e.button !== 0 || !this.enabled || !this.layer) return;
+    const pr = rec?.pr || (e.pointerType === 'touch' ? {e, p: this.pick(e)} : null);
+    if (pr?.p && this._valid(pr.p, e)) this._start(e, pr, true);
+  }
+  _start(e, pr, sticky) {
+    const id = pr.e.pointerId;
+    if (!this._valid(pr.p, pr.e)) { this._cancel(id); return false; }
+    const {item, el} = pr.p, r = el.getBoundingClientRect();
+    const sel = window.getSelection?.();
+    if (typeof id === 'number' && !sticky && sel?.rangeCount && this.root.contains(sel.anchorNode)) sel.removeAllRanges();
     const node = snapshot(el, this.layer, this.context());
-    this._held = pr.id;
-    this.active = {node, item, el};
-    if (this.onStart) this.onStart({item, node, pointerId: pr.id, clientX: e.clientX, clientY: e.clientY,
-                                    offsetX: pr.x - r.left, offsetY: pr.y - r.top});
+    const a = {node, item, el, id, sticky};
+    if (sticky && typeof id === 'object') a.following = this.surface.follow(id);
+    pr.held = true;
+    this.copies.set(node, a);
+    this.carrying.set(id, a);
+    a.control = this.onStart?.({item, node, sticky, pointerId: id, pointerType: e.pointerType,
+      clientX: e.clientX, clientY: e.clientY, buttons: e.buttons,
+      offsetX: pr.e.clientX - r.left, offsetY: pr.e.clientY - r.top,
+      connected: () => typeof id !== 'object' || id.temporary || !!this.surface?.connected(id),
+      unfollow: () => { a.following?.(); a.following = null; },
+      release: () => this._release(a)});
+    return true;
   }
 }

@@ -32,69 +32,102 @@ import { dropTexts as DT } from './texts.js';
 const SNIFF = { K: 24, D0: 40, MAX: 56, SPRING: 0.22 };   // ×3–4 к первой пробе (владелец, 19.10)
 const ASK_MS = 120;   // досылка кандидатов — пачкой, не чаще
 
-export function installDropTarget({ engine, host, binding, inView, content, palettes, files, wake }) {
-  let s = null;   // { kind, key, item, allow: Set, asked: Set, pend: Set, timer, over, x, y }
-  // подсветка ноды под курсором (dragover): тело и хэндл эффекта движка
-  let hl = { b: -1, h: -1 };
-  function lightTo(act) {
-    const b = act && s && s.allow.has(act) ? binding.nodeOfActivity(act) : -1;
-    if (b === hl.b) return;
-    if (hl.h >= 0) engine.removeNodeEffect(hl.h);
-    hl = { b, h: b >= 0 ? engine.addNodeEffect(b, 'highlight') : -1 };
-  }
-  const actOf = (nodeId) => (nodeId ? binding.activityOfNode(+String(nodeId).split('.')[0]) : null);
-  const refOf = (act) => { const i = binding.nodeOfActivity(act); return i >= 0 ? engine.nodeIdOf(i) : null; };
+export function installDropTarget({ engine, host, binding, mirror, inView, content, palettes, files, wake, visible = () => true }) {
+  const gestures = new Map(), pending = new Map(), sniffs = new Map(), lights = new Map();
+  let raf = 0;
   const hostXY = (cx, cy) => { const r = host.getBoundingClientRect(); return [cx - r.left, cy - r.top, r]; };
-  // точка над ОТКРЫТОЙ частью графа: не за краем и не под панелью поверх графа (setViewInsets) — ноды под панелью не цели
-  const overGraph = (x, y, r) => { const ins = engine.getViewInsets(); return x >= ins.left && y >= ins.top && x <= r.width - ins.right && y <= r.height - ins.bottom; };
-
-  // кандидаты → кто может принять (палитра — модуль, файлы — сразу) → можно; ответ на прошлую сессию — мимо
-  const allowed = (sess, list) => (sess.kind === 'files'
-    ? Promise.resolve(new Set(list.filter((a) => files.accepts(a))))
-    : palettes.targets(sess.key, sess.item, list));
-  function ask(acts) {
-    const sess = s;
-    const list = acts.filter((a) => a && !sess.asked.has(a));
-    if (!list.length) return;
-    for (const a of list) sess.asked.add(a);
-    allowed(sess, list).then((ok) => {
-      if (s !== sess) return;
-      const refs = [];
-      for (const a of ok) { sess.allow.add(a); const r = refOf(a); if (r) refs.push(r); }
-      if (refs.length) engine.addDropTargets(refs);
-      if (sess.over) { sniffTo(sess.over); lightTo(sess.over); }
+  function under(x, y, r) {
+    const ins = engine.getViewInsets();
+    if (x < ins.left || y < ins.top || x > r.width - ins.right || y > r.height - ins.bottom) return null;
+    return engine.nodeAt(x, y);
+  }
+  // Номер места недостаточен и в движке, и в зеркале. Сохраняем обе
+  // привязки ещё до отправки списка кандидатов.
+  function endpoint(ref) {
+    if (!ref) return null;
+    const i = Number(ref.split('.')[0]), act = binding.activityOfNode(i);
+    if (!act || engine.nodeIdOf(i) !== ref) return null;
+    const slot = mirror.byId.get(act);
+    if (slot === undefined || !mirror.alive(slot)) return null;
+    return {ref, act, i, birth: binding.birthOfBody(i), slot, gen: mirror.A.sgen[slot]};
+  }
+  function same(a, b) {
+    return !!a && !!b && a.ref === b.ref && a.act === b.act && a.birth === b.birth && a.slot === b.slot && a.gen === b.gen;
+  }
+  function current(s) {
+    return gestures.get(s.owner) === s && !s.owner.cancelled && s.owner.connected?.() !== false && visible() &&
+      s.world === mirror.world && s.resets === mirror.resets &&
+      (s.kind === 'files' || (palettes.byKey(s.key) === s.palette && s.list && palettes.items(s.key) === s.list));
+  }
+  function ask(s, refs) {
+    const candidates = [];
+    for (const ref of refs) {
+      if (s.asked.has(ref)) continue;
+      const a = endpoint(ref);
+      if (a) { s.asked.set(ref, a); candidates.push(a); }
+    }
+    if (!candidates.length) return;
+    const ids = candidates.map(a => a.act);
+    const query = s.kind === 'files' ? Promise.resolve(new Set(ids.filter(id => files.accepts(id))))
+      : palettes.targets(s.key, s.item, ids);
+    query.then(ok => {
+      if (!current(s) || s.released) return;
+      const add = [];
+      for (const a of candidates) {
+        if (!same(a, endpoint(a.ref))) continue;
+        s.answers.set(a.ref, ok.has(a.act));
+        if (ok.has(a.act)) add.push(a.ref);
+      }
+      if (add.length) engine.addDropTargets(add, s.owner);
+      paint();
       wake();
     });
   }
-  const inViewActs = (ids) => ids.map(actOf).filter(Boolean);
-  const offInView = inView.watch((entered) => {
-    if (!s) return;
-    for (const a of inViewActs(entered)) s.pend.add(a);
-    if (!s.timer) s.timer = setTimeout(() => { if (!s) return; s.timer = 0; const l = [...s.pend]; s.pend.clear(); ask(l); }, ASK_MS);
+  const offInView = inView.watch((entered, left) => {
+    for (const s of gestures.values()) {
+      if (s.released) continue;
+      for (const ref of left) s.pend.delete(ref);
+      for (const ref of entered) if (!s.asked.has(ref)) s.pend.add(ref);
+      if (!s.timer && s.pend.size) s.timer = setTimeout(() => {
+        s.timer = 0;
+        if (current(s) && !s.released) ask(s, s.pend);
+        s.pend.clear();
+      }, ASK_MS);
+    }
   });
 
-  // --- «нюханье» ---
-  const sniffs = new Map();   // el → { x, y, tx, ty }
-  let raf = 0;
-  // Поле ввода ноды открыто — содержимое не «нюхает»: сдвиг увёл бы поле из виду, а в него как раз несут файл
-  // (владелец, 27.10). Подсветка остаётся.
-  const inputShown = (act) => { const c = content.contentOf(act); return !!(c && c.inputShown && c.inputShown()); };
-  function sniffTo(act) {
-    for (const v of sniffs.values()) { v.tx = 0; v.ty = 0; }
-    if (act && inputShown(act)) act = null;
-    const el = act ? content.elOf(act) : null, i = act ? binding.nodeOfActivity(act) : -1;
-    if (el && i >= 0 && s) {
-      const r = engine.screenRectOf(i);
-      if (r) {
-        const [x, y] = hostXY(s.x, s.y);
-        const dx = x - (r.x + r.w / 2), dy = y - (r.y + r.h / 2), d = Math.hypot(dx, dy);
-        const mag = Math.min(SNIFF.MAX, SNIFF.K * Math.log(1 + d / SNIFF.D0)), sign = s.allow.has(act) ? 1 : -1;
-        const v = sniffs.get(el) || { x: 0, y: 0, tx: 0, ty: 0 };
-        v.tx = d > 0.5 ? sign * mag * dx / d : 0; v.ty = d > 0.5 ? sign * mag * dy / d : 0;
-        sniffs.set(el, v);
-      }
+  // Высветить цель достаточно один раз. Сдвигом содержимого управляет
+  // первый вошедший курсор, до ухода или отмены именно его жеста.
+  let entered = 0;
+  function paint() {
+    const over = new Map(), bright = new Set();
+    for (const s of gestures.values()) {
+      if (s.released) continue;
+      const a = s.over, answer = a && s.answers.get(a.ref);
+      const mark = !a ? null : answer == null ? 'wait' : answer ? 'allow' : 'deny';
+      if (mark !== s.mark) { s.mark = mark; s.owner.indicate?.(mark); }
+      if (!a) continue;
+      if (answer) bright.add(a.ref);
+      if (!over.has(a.ref) || over.get(a.ref).order > s.order) over.set(a.ref, s);
     }
-    if (!raf) raf = requestAnimationFrame(stepSniff);
+    for (const [ref, h] of lights) if (!bright.has(ref)) {
+      if (h >= 0) engine.removeNodeEffect(h);
+      lights.delete(ref);
+    }
+    for (const ref of bright) if (!lights.has(ref)) lights.set(ref, engine.addNodeEffect(ref, 'highlight'));
+    for (const v of sniffs.values()) { v.tx = 0; v.ty = 0; }
+    for (const [ref, s] of over) {
+      const {act, i} = s.over;
+      if (content.contentOf(act)?.inputShown?.()) continue;
+      const el = content.elOf(act), r = el && engine.screenRectOf(i);
+      if (!r) continue;
+      const dx = s.x - (r.x + r.w / 2), dy = s.y - (r.y + r.h / 2), d = Math.hypot(dx, dy);
+      const mag = Math.min(SNIFF.MAX, SNIFF.K * Math.log(1 + d / SNIFF.D0)), sign = s.answers.get(ref) ? 1 : -1;
+      const v = sniffs.get(el) || {x: 0, y: 0};
+      v.tx = d > 0.5 ? sign * mag * dx / d : 0; v.ty = d > 0.5 ? sign * mag * dy / d : 0;
+      sniffs.set(el, v);
+    }
+    if (sniffs.size && !raf) raf = requestAnimationFrame(stepSniff);
   }
   function stepSniff() {
     raf = 0;
@@ -109,62 +142,128 @@ export function installDropTarget({ engine, host, binding, inView, content, pale
     if (busy) raf = requestAnimationFrame(stepSniff);
   }
 
-  const off = DragLayer.addTarget({
-    start(payload, cx, cy) {
-      if (!payload || !((payload.kind === 'palette' && palettes) || (payload.kind === 'files' && files))) return;
-      s = { kind: payload.kind, payload, key: payload.key, item: payload.item, allow: new Set(), asked: new Set(), pend: new Set(), timer: 0, over: null, x: cx, y: cy };
-      engine.setDropTargets({ allow: [] });
-      ask(inViewActs(inView.ids()));
-      wake();
-    },
-    move(cx, cy) {
-      if (!s) return;
-      s.x = cx; s.y = cy;
-      const [x, y, r] = hostXY(cx, cy);
-      engine.dragPointer(x, y);
-      s.over = overGraph(x, y, r) ? actOf(engine.nodeAt(x, y)) : null;
-      if (s.over && !s.asked.has(s.over)) ask([s.over]);
-      sniffTo(s.over);
-      lightTo(s.over);
-      wake();
-    },
-    // файлы из ОС: можно ли бросить в эту точку (курсор «копировать» или «нельзя» у браузера)
-    accepts(cx, cy) {
-      if (!s || s.kind !== 'files') return false;
-      const [x, y, r] = hostXY(cx, cy);
-      if (!overGraph(x, y, r)) return false;
-      const act = actOf(engine.nodeAt(x, y));
-      return !!act && files.accepts(act);
-    },
-    async drop(cx, cy) {
-      if (!s) return null;
-      const sess = s, [x, y, r] = hostXY(cx, cy);
-      if (!overGraph(x, y, r)) return null;   // не над открытой частью графа — не моё
-      const act = actOf(engine.nodeAt(x, y));
-      if (!act) return { ok: false };
-      if (sess.kind === 'files') {
-        if (!files.accepts(act)) return { ok: false, note: t(DT.no) };
-        return files.deliver(act, sess.payload.files) ? { ok: true } : { ok: false, note: t(DT.noFiles) };
-      }
-      const ok = await palettes.targets(sess.key, sess.item, [act]);   // переспрос при отпускании (владелец, 16.10)
-      if (!ok.has(act)) return { ok: false, note: t(DT.no) };
-      palettes.drop(sess.key, sess.item, act).then((res) => {
+
+  function locate(s) {
+    const [x, y, r] = hostXY(s.cx, s.cy);
+    s.x = x; s.y = y;
+    const ref = under(x, y, r);
+    if (ref && !s.asked.has(ref)) ask(s, [ref]);
+    const a = s.asked.get(ref);
+    if (a !== s.over) s.order = ++entered;
+    s.over = a && same(a, endpoint(ref)) ? a : null;
+  }
+
+  function release(owner) {
+    const s = gestures.get(owner);
+    if (!s || s.released) return;
+    clearTimeout(s.timer);
+    s.released = true;
+    engine.dragPointer(null, null, owner);
+    engine.setDropTargets(null, owner);
+    owner.indicate?.(null);
+    paint();
+    wake();
+  }
+  function end(owner) {
+    release(owner);
+    gestures.delete(owner);
+    const op = pending.get(owner);
+    if (op && !op.sent) pending.delete(owner);
+  }
+  function cancel() {
+    for (const owner of gestures.keys()) owner.cancel();
+  }
+
+  // Подтверждение живёт дольше захвата, автопана и подсветки. После
+  // отправки только результат команды снимает занятость этого действия.
+  async function confirm(s, a, cx, cy) {
+    const {owner, key, item, source, world, resets} = s;
+    for (const {action} of pending.values()) {
+      if (action.world === world && action.resets === resets && action.key === key &&
+          action.item === item && same(action.target, a)) return {ok: false};
+    }
+    const action = Object.freeze({attempt: owner.number, key, item, source, world, resets, target: Object.freeze(a)});
+    const op = {action, sent: false};
+    pending.set(owner, op);
+    try {
+      const ok = await palettes.targets(key, item, [a.act]);
+      if (pending.get(owner) !== op || !current(s) || !s.list.includes(action.source) || !same(a, endpoint(action.target.ref))) return {ok: false};
+      if (!ok.has(a.act)) return {ok: false, note: t(DT.no)};
+      const command = palettes.drop(key, item, a.act);
+      op.sent = true;
+      command.then(res => {
         if (res.status === 'done') return;
-        DragLayer.say(res.reason === 'already' ? (res.text || t(DT.already)) : t(DT.failed, { reason: res.text || res.reason || res.status }), cx, cy);
-      });
-      return { ok: true };
-    },
-    end() {
-      if (!s) return;
-      clearTimeout(s.timer);
-      s = null;
-      engine.setDropTargets(null);
-      engine.dragPointer(null);
-      lightTo(null);
-      sniffTo(null);
+        DragLayer.say(res.reason === 'already' ? (res.text || t(DT.already)) :
+          t(DT.failed, {reason: res.text || res.reason || res.status}), cx, cy);
+      }).finally(() => pending.delete(owner));
+      return {ok: true};
+    } finally {
+      if (!op.sent) pending.delete(owner);
+    }
+  }
+
+  const off = DragLayer.addTarget({
+    start(payload, cx, cy, owner) {
+      if (!visible() || !(payload.kind === 'palette' && palettes || payload.kind === 'files' && files)) return;
+      const s = {owner, kind: payload.kind, payload, key: payload.key, item: payload.item, source: payload.source,
+        palette: payload.kind === 'palette' && palettes.byKey(payload.key), world: mirror.world, resets: mirror.resets,
+        answers: new Map(), asked: new Map(), pend: new Set(), timer: 0, over: null, cx, cy};
+      if (s.kind === 'palette') {
+        const list = palettes.items(s.key);
+        if (!s.palette || !list?.includes(s.source)) return;
+        s.list = list;
+      }
+      gestures.set(owner, s);
+      engine.setDropTargets({allow: []}, owner);
+      ask(s, inView.ids());
       wake();
     },
+    move(cx, cy, owner, e) {
+      const s = gestures.get(owner);
+      if (!s || s.released) return;
+      if (!current(s)) { owner.cancel(); return; }
+      s.cx = cx; s.cy = cy;
+      locate(s);
+      engine.dragPointer(s.x, s.y, owner, e);
+      paint();
+      wake();
+    },
+    control: (owner, e) => gestures.has(owner) && engine.dragControl(owner, e),
+    accepts(cx, cy, owner) {
+      const s = gestures.get(owner);
+      if (s?.kind !== 'files' || !current(s)) return false;
+      const a = endpoint(under(...hostXY(cx, cy)));
+      return !!a && files.accepts(a.act);
+    },
+    drop(cx, cy, owner) {
+      const s = gestures.get(owner);
+      if (!s || !current(s)) return null;
+      const a = endpoint(under(...hostXY(cx, cy)));
+      if (!a) return null;
+      if (s.kind === 'files') {
+        if (!files.accepts(a.act)) return {ok: false, note: t(DT.no)};
+        return files.deliver(a.act, s.payload.files) ? {ok: true} : {ok: false, note: t(DT.noFiles)};
+      }
+      return confirm(s, a, cx, cy);
+    },
+    release, end,
   });
 
-  return { destroy() { off(); offInView(); if (hl.h >= 0) engine.removeNodeEffect(hl.h); if (raf) cancelAnimationFrame(raf); for (const el of sniffs.keys()) el.style.translate = ''; sniffs.clear(); } };
+  return {
+    cancel,
+    afterFrame() {
+      if (!gestures.size) return;
+      for (const s of gestures.values()) {
+        if (!current(s)) { s.owner.cancel(); continue; }
+        if (!s.released) locate(s);
+      }
+      paint();
+    },
+    destroy() {
+      cancel(); off(); offInView();
+      if (raf) cancelAnimationFrame(raf);
+      for (const el of sniffs.keys()) el.style.translate = '';
+      sniffs.clear();
+    },
+  };
 }

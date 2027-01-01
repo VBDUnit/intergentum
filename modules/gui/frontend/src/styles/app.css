@@ -762,6 +762,9 @@ body { background: var(--app-bg); }
 .palette__search[data-none] > .palette__count { color: var(--danger); }
 /* перенос элемента (core/drag-layer.js): «рука взяла» везде, поверх курсоров движка и контролов */
 html[data-carrying], html[data-carrying] * { cursor: grabbing !important; }
+.drag-mark { position: fixed; left: 0; top: 0; pointer-events: none; background: var(--app-bg); color: var(--ink);
+  font: 700 14px/20px var(--font-ui, system-ui); border: 1px solid currentColor; border-radius: 50%; width: 20px; text-align: center; }
+.drag-mark[data-state="deny"] { color: var(--danger); }
 .palette__feed > .ctrl-feed { height: 100%; }
 /* элементы палитры — во всю ширину ленты: токены ленты (а не её классы) — копия при переносе несёт их с собой (Л-35 п. 6) */
 .palette__feed > .ctrl-feed { --msg-max-w: 100%; --msg-min-w: 100%; --msg-indent: 0px; }

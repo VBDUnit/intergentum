@@ -19,8 +19,10 @@
    Тень (владелец, 19.10): элемент «приподнимается» над экраном — под копией тень (спрайт размытого прямоугольника движка,
    32:9, по теме), плавно проявляется и чуть отъезжает вправо-вниз; на броске / отмене — опускается обратно.
 
-   Цели: addTarget({ start(payload), move(x, y), drop(x, y) → результат | Promise | null (не моё), end(),
-   accepts?(x, y) → bool }) → отписка. Слушатель без drop — только наблюдает за переносом (линии связей глушат
+   У каждой копии собственный owner до ответа цели. События цели:
+   start(payload, x, y, owner), move(x, y, owner, event), control(owner, event),
+   release(owner) при отпускании, drop(x, y, owner) → результат | Promise | null (не моё),
+   end(owner) при завершении, accepts?(x, y, owner) для браузера. Слушатель без drop — только наблюдает за переносом (линии связей глушат
    подсказки, links-layer.js).
 
    ФАЙЛЫ ИЗ ОС (проводник, рабочий стол) — второй вид переноса, тот же договор целей: payload { kind: 'files', files }.
@@ -46,7 +48,8 @@ const SHADOW = {
 
 let layer = null;
 const targets = new Set();
-let cur = null;   // { node, shadow, pointerId, sticky, offsetX, offsetY, x0, y0, payload, end, x, y, busy }
+const carries = new Map();
+let serial = 0;   // { node, shadow, pointerId, sticky, offsetX, offsetY, x0, y0, payload, end, x, y, busy }
 
 function el() {
   if (layer) return layer;
@@ -59,7 +62,7 @@ function el() {
 }
 
 // тень под копией: тот же прямоугольник, растянутый так, чтобы ядро спрайта легло под элемент
-function makeShadow(n) {
+function makeShadow(n, c) {
   const [aw, ah] = SHADOW.atlas, [rx, ry, rw, rh] = SHADOW.rect, [cx, cy, cw, ch] = SHADOW.core;
   const w = parseFloat(n.style.width) || n.offsetWidth, h = parseFloat(n.style.height) || n.offsetHeight;
   const kx = w / cw, ky = h / ch, theme = Theme.get();
@@ -79,6 +82,7 @@ function makeShadow(n) {
   st.transition = `opacity ${SHADOW.liftMs}ms ease, translate ${SHADOW.liftMs}ms ease, scale ${SHADOW.liftMs}ms ease`;
   n.parentNode.insertBefore(s, n);
   requestAnimationFrame(() => {   // поднялся: тень проявляется и отъезжает вправо-вниз, элемент чуть крупнее
+    if (c.done) return;
     st.opacity = String(SHADOW.opacity[theme === 'light' ? 'light' : 'dark']);
     st.translate = `${SHADOW.lift[0]}px ${SHADOW.lift[1]}px`;
     st.scale = '1.02';
@@ -88,34 +92,40 @@ function makeShadow(n) {
   return s;
 }
 
-function place(x, y) {
-  const c = cur;
+function place(c, x, y) {
+  c.mark.style.transform = `translate(${x + 12}px, ${y + 14}px)`;
   c.x = x; c.y = y;
   const t = `translate(${x - c.offsetX - c.x0}px, ${y - c.offsetY - c.y0}px)`;
   c.node.style.transform = t;
   if (c.shadow) c.shadow.style.transform = t;
 }
 
-function each(fn) { for (const t of targets) { try { fn(t); } catch (e) { console.error('[перетаскивание] цель упала:', e); } } }
-
-function listen(on) {
-  const f = on ? window.addEventListener.bind(window) : window.removeEventListener.bind(window);
-  f('pointermove', onMove, true);
-  f('pointerup', onUp, true);
-  f('pointerdown', onDown, true);
-  f('pointercancel', onCancel, true);
-  f('keydown', onKey, true);
-  f('contextmenu', onContext, true);
-  f('click', onClick, true);
+function each(fn) {
+  for (const t of targets) {
+    try { fn(t); } catch (e) { console.error('[перетаскивание] цель упала:', e); }
+  }
 }
 
-function finish(ok, note) {
-  const c = cur;
-  if (!c) return;
-  cur = null;
-  listen(false);
-  document.documentElement.removeAttribute('data-carrying');
-  each((t) => t.end && t.end());
+function gesture(pointerId, pointerType) {
+  const c = {pointerId, pointerType, number: ++serial, cancelled: false};
+  c.cancel = () => finish(c, false, null, true);
+  return c;
+}
+
+function refreshCursor() {
+  document.documentElement.toggleAttribute('data-carrying', !!mouse());
+}
+
+function finish(c, ok, note, cancelled = false) {
+  if (c.done) return;
+  c.done = true;
+  c.cancelled = cancelled;
+  if (c === ext) { extEnd(); return; }
+  if (carries.get(c.pointerId) === c) carries.delete(c.pointerId);
+  c.release?.();
+  refreshCursor();
+  each(t => t.end?.(c));
+  c.mark.remove();
   const n = c.node, s = c.shadow;
   if (note) say(note, c.x, c.y);
   // опускается: тень гаснет и подъезжает под элемент
@@ -135,55 +145,100 @@ function finish(ok, note) {
   }
 }
 
-function onMove(e) {
-  if (!cur || cur.busy || (!cur.sticky && e.pointerId !== cur.pointerId)) return;
-  place(e.clientX, e.clientY);
-  each((t) => t.move && t.move(e.clientX, e.clientY));
+function mouse() {
+  for (const c of carries.values()) if (typeof c.pointerId === 'number' && c.pointerType === 'mouse') return c;
 }
 
-// бросок в точку: цели по очереди, первая взявшая решает
-async function dropAt(x, y) {
-  const c = cur;
-  place(x, y);
-  c.busy = true;   // копия стоит, пока цели решают
-  let res = null;
+function eat(e) {
+  e.preventDefault?.();
+  e.stopImmediatePropagation?.();
+}
+
+async function offer(c, x, y) {
   for (const t of targets) {
+    if (c.cancelled) break;
     if (!t.drop) continue;
-    try { res = await t.drop(x, y); } catch (err) { console.error('[перетаскивание] цель упала:', err); res = { ok: false }; }
-    if (res) break;
+    try {
+      const result = await t.drop(x, y, c);
+      if (result) return result;
+    } catch (err) {
+      console.error('[перетаскивание] цель упала:', err);
+      break;
+    }
   }
-  if (cur === c) finish(!!(res && res.ok), res && res.note);
 }
 
-function onUp(e) {
-  if (!cur || cur.sticky || e.pointerId !== cur.pointerId) return;
-  dropAt(e.clientX, e.clientY);
+async function dropAt(c, x, y) {
+  place(c, x, y);
+  c.busy = true;
+  c.unfollow?.();
+  each(t => t.release?.(c));
+  const result = await offer(c, x, y);
+  finish(c, !!result?.ok, result?.note);
 }
-// липкий режим: щелчок левой — бросок, правой — отмена. Щелчок целиком (нажатие, отпускание, click, меню) перенос
-// съедает — граф и прочие его не видят; хвост щелчка (отпускание и click) приходит уже после броска — его тоже
-const EAT_MS = 600;
-let eatUntil = 0;
-function eat(e) { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); }
-function onDown(e) {
-  if (!cur || !cur.sticky || cur.busy) return;
-  eat(e);
-  eatUntil = performance.now() + EAT_MS;
-  if (e.button === 0) dropAt(e.clientX, e.clientY); else finish(false);
+
+function input(c, e) {
+  if (!c || c.done) return false;
+  if (e.type === 'keydown' && e.code === 'Escape') { c.cancel(); return true; }
+  if (c.busy) return false;
+  if (e.type === 'pointercancel') { c.cancel(); return true; }
+  if (e.type === 'pointermove') {
+    if (!c.sticky && !e.buttons) { c.cancel(); return true; }
+    place(c, e.clientX, e.clientY);
+    each(t => t.move?.(c.x, c.y, c, e));
+    return true;
+  }
+  if (e.type === 'pointerup' && !c.sticky) {
+    dropAt(c, e.clientX, e.clientY);
+    return true;
+  }
+  if (e.type === 'pointerdown' && c.sticky) {
+    if (e.button === 0) dropAt(c, e.clientX, e.clientY);
+    else c.cancel();
+    return true;
+  }
+  for (const t of targets) if (t.control?.(c, e)) return true;
+  return false;
 }
-function onClick(e) { if (cur && cur.sticky) eat(e); }
-function onContext(e) { if (cur && cur.sticky) e.preventDefault(); }
-// хвост щелчка после броска / отмены липкого переноса (слушатели переноса уже сняты)
-for (const type of ['pointerup', 'mouseup', 'click', 'contextmenu']) {
-  window.addEventListener(type, (e) => {
-    if (performance.now() >= eatUntil) return;
+
+// Только продолжение принятого липкого щелчка. Следующий down даже
+// того же указателя начинает новый жест и не попадает под подавление.
+const consumed = new Map();
+function native(e) {
+  const id = e.pointerId;
+  let c = carries.get(id);
+  if (e.type === 'pointerdown') {
+    consumed.delete(id);
+    // Новое касание получает новый pointerId. Липкий тап может продолжить
+    // только следующее касание, а мышь и перо сохраняют свои ключи.
+    if (!c && e.pointerType === 'touch') {
+      c = [...carries.values()].find(a => a.sticky && !a.busy && a.pointerType === 'touch' && typeof a.pointerId === 'number');
+    }
+    if (!c?.sticky || c.busy) return;
+    consumed.set(id, c.number);
     eat(e);
-    if (type === 'click' || type === 'contextmenu') eatUntil = 0;   // щелчок кончился
-  }, true);
+  } else if (consumed.has(id) && e.type !== 'pointermove') {
+    if (e.type === 'pointercancel') consumed.delete(id);
+    else {
+      const number = consumed.get(id);
+      setTimeout(() => { if (consumed.get(id) === number) consumed.delete(id); }, 600);
+    }
+    eat(e);
+    return;
+  }
+  input(c, e);
 }
-function onCancel(e) { if (cur && !cur.sticky && e.pointerId === cur.pointerId) finish(false); }
-function onKey(e) { if (cur && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); } }
+function nativeCommand(e) {
+  let c = mouse();
+  if (!c && e.type !== 'wheel') {
+    for (const a of carries.values()) if (typeof a.pointerId === 'number') {
+      if (c) return;
+      c = a;
+    }
+  }
+  if (c && input(c, e)) eat(e);
+}
 
-// --- файлы из ОС -----------------------------------------------------------------------------------------------------
 let ext = null;   // { payload, x, y, quiet }
 const hasFiles = (dt) => !!dt && Array.prototype.indexOf.call(dt.types || [], 'Files') >= 0;
 // поле ввода, которое примет файл само (у поля либы — свой приём файлов; закрытое поле не в счёт)
@@ -192,23 +247,25 @@ function extQuiet() { clearTimeout(ext.quiet); ext.quiet = setTimeout(() => extE
 function extEnd() {
   if (!ext) return;
   clearTimeout(ext.quiet);
+  const c = ext;
   ext = null;
-  each((t) => t.end && t.end());
+  each(t => t.end?.(c));
 }
 function onExtOver(e) {
-  if (cur || !hasFiles(e.dataTransfer)) return;
+  if (!hasFiles(e.dataTransfer)) return;
   const x = e.clientX, y = e.clientY;
   if (!ext) {
-    ext = { payload: { kind: 'files', files: null }, x, y, quiet: 0 };
-    each((t) => t.start && t.start(ext.payload, x, y));
+    for (const c of carries.values()) if (typeof c.pointerId === 'number' && c.pointerType === 'mouse' && !c.busy) c.cancel();
+    ext = Object.assign(gesture(null, 'files'), {payload: {kind: 'files', files: null}, x, y, quiet: 0});
+    each((t) => t.start && t.start(ext.payload, x, y, ext));
   }
   ext.x = x; ext.y = y;
   extQuiet();
-  if (e.type === 'dragover') each((t) => t.move && t.move(x, y));
+  if (e.type === 'dragover') each((t) => t.move && t.move(x, y, ext));
   if (composerAt(e)) return;                                 // поле ввода решает само
   e.preventDefault();                                        // иначе бросок не придёт, а браузер откроет файл
   let ok = false;
-  for (const t of targets) { try { if (t.accepts && t.accepts(x, y)) { ok = true; break; } } catch (err) { console.error('[перетаскивание] цель упала:', err); } }
+  for (const t of targets) { try { if (t.accepts && t.accepts(x, y, ext)) { ok = true; break; } } catch (err) { console.error('[перетаскивание] цель упала:', err); } }
   e.dataTransfer.dropEffect = ok ? 'copy' : 'none';
 }
 function onExtLeave(e) {
@@ -216,7 +273,7 @@ function onExtLeave(e) {
   if (ext && !e.relatedTarget) { clearTimeout(ext.quiet); ext.quiet = setTimeout(() => extEnd(), 80); }
 }
 async function onExtDrop(e) {
-  if (cur || !hasFiles(e.dataTransfer)) return;
+  if (!hasFiles(e.dataTransfer)) return;
   if (!ext) onExtOver(e);
   const c = ext;
   if (composerAt(e)) { extEnd(); return; }                   // взяло поле ввода
@@ -227,24 +284,37 @@ async function onExtDrop(e) {
   c.payload.files = list.filter((f) => f && (f.size > 0 || f.type));
   const x = e.clientX, y = e.clientY;
   clearTimeout(c.quiet);
-  let res = null;
-  if (c.payload.files.length) {
-    for (const t of targets) {
-      if (!t.drop) continue;
-      try { res = await t.drop(x, y); } catch (err) { console.error('[перетаскивание] цель упала:', err); res = { ok: false }; }
-      if (res) break;
-    }
-  }
+  const res = c.payload.files.length ? await offer(c, x, y) : null;
   if (ext === c) extEnd();
   if (res && res.note) say(res.note, x, y);
 }
 if (typeof window !== 'undefined') {
+  for (const name of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) window.addEventListener(name, native, true);
+  for (const name of ['click', 'contextmenu']) window.addEventListener(name, e => {
+    const id = e.pointerId ?? mouse()?.pointerId;
+    if (consumed.has(id)) {
+      eat(e);
+      if (name === 'click') consumed.delete(id);
+    } else {
+      const c = carries.get(id);
+      if (c?.sticky && !c.busy) eat(e);
+    }
+  }, true);
+  window.addEventListener('keydown', nativeCommand, true);
+  window.addEventListener('keyup', nativeCommand, true);
+  window.addEventListener('wheel', nativeCommand, {capture: true, passive: false});
   window.addEventListener('dragenter', onExtOver, true);
   window.addEventListener('dragover', onExtOver, true);
   window.addEventListener('dragleave', onExtLeave, true);
   window.addEventListener('drop', onExtDrop, true);
+  const reset = () => {
+    consumed.clear();
+    for (const c of carries.values()) c.cancel();
+    extEnd();
+  };
+  window.addEventListener('blur', reset);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) reset(); });
 }
-
 // Реплика у точки экрана: всплывает и гаснет (заготовка — анимацию реакции придумать)
 export function say(text, x, y) {
   if (!text) return;
@@ -261,21 +331,40 @@ export function say(text, x, y) {
 
 export const DragLayer = {
   get el() { return el(); },
-  get active() { return cur ? cur.payload : ext ? ext.payload : null; },
+  get active() { return carries.values().next().value?.payload || ext?.payload || null; },
   addTarget(t) { targets.add(t); return () => targets.delete(t); },
   /* Источник отдаёт копию. info — { node, pointerId, clientX, clientY, offsetX, offsetY } (у ленты — onDragStart);
      payload — что тащим (цели читают); end(node) — убрать копию у источника; opts.sticky — липкий режим (щелчок). */
   carry(info, payload, end, opts = {}) {
-    if (cur) finish(false);
-    const n = info.node;
-    cur = { node: n, pointerId: info.pointerId, sticky: !!opts.sticky, offsetX: info.offsetX, offsetY: info.offsetY,
-      x0: parseFloat(n.style.left) || 0, y0: parseFloat(n.style.top) || 0, payload, end, x: info.clientX, y: info.clientY, busy: false };
-    cur.shadow = makeShadow(n);
-    listen(true);
-    // курсор «рука взяла» на всё время переноса — как у пана холста (app.css: [data-carrying])
-    document.documentElement.setAttribute('data-carrying', '');
-    place(info.clientX, info.clientY);
-    each((t) => t.start && t.start(payload, info.clientX, info.clientY));
+    const n = info.node, id = info.pointerId;
+    const prev = carries.get(id);
+    if (prev) {
+      // У принятого броска своё подтверждение. Новая копия может начать
+      // движение, пока цель ещё отвечает на предыдущий запрос.
+      if (prev.busy) carries.delete(id);
+      else prev.cancel();
+    }
+    const c = Object.assign(gesture(id, info.pointerType || 'mouse'), {
+      node: n, sticky: !!(opts.sticky || info.sticky), offsetX: info.offsetX, offsetY: info.offsetY,
+      x0: parseFloat(n.style.left) || 0, y0: parseFloat(n.style.top) || 0,
+      payload, end, connected: info.connected, unfollow: info.unfollow, release: info.release,
+    });
+    c.shadow = makeShadow(n, c);
+    c.mark = document.createElement('span');
+    c.mark.className = 'drag-mark';
+    c.mark.hidden = true;
+    el().append(c.mark);
+    c.indicate = state => {
+      c.mark.hidden = !state;
+      c.mark.dataset.state = state || '';
+      c.mark.textContent = state === 'allow' ? '✓' : state === 'wait' ? '…' : '×';
+    };
+    carries.set(id, c);
+    refreshCursor();
+    place(c, info.clientX, info.clientY);
+    each(t => t.start?.(payload, c.x, c.y, c));
+    each(t => t.move?.(c.x, c.y, c, info));
+    return {input: e => input(c, e), cancel: c.cancel};
   },
   say,
 };

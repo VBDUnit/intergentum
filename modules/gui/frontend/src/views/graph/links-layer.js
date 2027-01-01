@@ -74,9 +74,9 @@ export function createLinksLayer(engine, binding, mirror, links, host, fly, inVi
   // Пока что-то переносят (элемент палитры над нодами — core/drag-layer.js), подсказки линий молчат: курсор занят
   // переносом, подсказка «агент X → агент Y» тут не к месту (владелец, 19.10.2026). Подсказку показывает движок по
   // тексту линии — молчание = текста нет (null), после переноса тексты возвращаются.
-  let muted = false;
+  const muted = new Set();
   function tipOf(k, from, to, arrow) {
-    if (muted) return null;
+    if (muted.size) return null;
     if (k[0] === 'w') return resolve(T(LT.lineWait, names(from, to)));
     if (arrow === 'both') return resolve(T(LT.lineTwo, names(from, to)));
     return arrow === 'start' ? resolve(T(LT.lineOne, names(to, from))) : resolve(T(LT.lineOne, names(from, to)));
@@ -217,7 +217,7 @@ export function createLinksLayer(engine, binding, mirror, links, host, fly, inVi
 
   const retip = () => { for (const [k, c] of lines) if (ov.isLive(c.h)) ov.set(c.h, { tooltip: tipOf(k, c.from, c.to, c.arrow) }); wake(); };
   const offs = [
-    DragLayer.addTarget({ start() { muted = true; retip(); }, end() { muted = false; retip(); } }),
+    DragLayer.addTarget({ start(payload, x, y, owner) { muted.add(owner); retip(); }, end(owner) { muted.delete(owner); retip(); } }),
     links.watch((what) => {
       if (what === 'view') pending.clear();
       dirty = true;

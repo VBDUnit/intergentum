@@ -103,6 +103,7 @@ export class Feed {
       // node, pointerId, clientX, clientY, offsetX, offsetY}); конец — feed.endDrag(node).
       dragLayer: null,
       draggable: false,
+      stickyDrag: false,
       onDragStart: null,
       padScreens: 1,
       // Группа: (m) → {key, title?} | null. Подряд идущие с одним key — одна
@@ -213,7 +214,7 @@ export class Feed {
     // Л-35. Берётся строка-сообщение целиком (не служебная плашка, не правка), но
     // не с её кнопок, ссылок, полей и интерактивных чанков — их щелчок свой.
     this._drag = new DragSource({
-      root: this.node, surfaceOwnsTouch: true, layer: this.opts.dragLayer, enabled: this.opts.draggable,
+      root: this.node, surface: this.reel.win, sticky: this.opts.stickyDrag, surfaceOwnsTouch: true, layer: this.opts.dragLayer, enabled: this.opts.draggable,
       pick: (e) => {
         if (this.lod < 2 || this._hidden) return null;
         const t = e.target;
@@ -232,11 +233,10 @@ export class Feed {
         return {className: this.node.className, attrs};
       },
       onStart: (info) => {
-        this._dragId = info.item ? info.item.id : null;
         this._paintDragSource();
-        if (this.opts.onDragStart) this.opts.onDragStart(info);
+        return this.opts.onDragStart?.(info);
       },
-      onEnd: () => { this._dragId = null; this._paintDragSource(); },
+      onEnd: () => this._paintDragSource(),
     });
 
     this.touch = attachTouchScroll(this.node, {
@@ -701,7 +701,7 @@ export class Feed {
     if (it.fresh) it.fresh = false;
     // Исходник перетаскивания — по id, а не по узлу: строка может уйти в пул и вернуться
     // другим сообщением, пока хозяин ведёт копию.
-    h.node.toggleAttribute('data-drag-source', this._dragId != null && it.id === this._dragId);
+    h.node.toggleAttribute('data-drag-source', this._drag.has(it.id));
     this._watchTxt(h);
     return h;
   }
@@ -710,13 +710,13 @@ export class Feed {
   setDragLayer(el) { this.opts.dragLayer = el || null; this._drag.setLayer(el); }
   setDraggable(on) { this.opts.draggable = !!on; this._drag.setEnabled(on); }
   // Конец — хозяин: убрать копию из слоя и вернуть исходнику вид.
-  endDrag(node) { return this._drag.end(node); }
+  endDrag(node) { return this._drag?.end(node) ?? false; }
   get dragging() { return this._drag.active ? this._drag.active.item : null; }
   _paintDragSource() {
     for (const [k, h] of this.reel.mounted) {
       if (!h || h.kind !== 'msg') continue;
       const r = this.rows[k], it = r && this.msgs[r.i];
-      h.node.toggleAttribute('data-drag-source', !!it && this._dragId != null && it.id === this._dragId);
+      h.node.toggleAttribute('data-drag-source', !!it && this._drag.has(it.id));
     }
   }
 
@@ -946,6 +946,7 @@ export class Feed {
   }
 
   onHide() {
+    this._drag.cancel();
     this._cancelScroll();
     const s = this.captureView();
     this._hidden = true;

@@ -13,6 +13,15 @@ const pointerEvents = new Set(['pointerenter', 'pointerleave', 'pointerdown', 'p
 export function createInputRouter(win, wake, trackHover) {
   const doc = win.document;
   const surfaces = new Map(), sources = new Set(), held = new Map();
+  // Липкая копия остаётся у своего курсора между отпусканием и
+  // следующим нажатием. Захвата кнопки в этом промежутке нет.
+  const following = new Map();
+  function stopFollowing(key, reason) {
+    const s = following.get(key);
+    if (!s) return;
+    following.delete(key);
+    s.handlers.cancelFollow?.(key, reason);
+  }
   const nativeWheel = {}, bindings = new WeakMap();
   const keys = new Set(), focused = new Map();
   const popups = new Map();
@@ -217,6 +226,7 @@ export function createInputRouter(win, wake, trackHover) {
   }
 
   function resetSurface(surface, reason) {
+    for (const [key, s] of following) if (s === surface) stopFollowing(key, reason);
     for (const menu of tapPopups) if (menu.anchor.path.includes(surface)) menu.close();
     for (const press of [...held.values()]) if (press.surface === surface) cancel(press, reason);
     releaseFocus(cur => cur.path.includes(surface));
@@ -233,6 +243,7 @@ export function createInputRouter(win, wake, trackHover) {
   }
 
   function reset(reason) {
+    for (const key of following.keys()) stopFollowing(key, reason);
     keyboardRoute.reset();
     for (const popup of [...tapPopups]) popup.close();
     for (const press of [...held.values()]) cancel(press, reason);
@@ -304,6 +315,12 @@ export function createInputRouter(win, wake, trackHover) {
       hasFocusWithin: key => !!address(key) && !!surface.within?.has(key),
       focusedBy: () => [...surface.within || []].filter(key => address(key) === surface),
       native: e => route(surface, e, null),
+      connected: key => keys.has(key) && live(surface),
+      follow(key) {
+        if (!keys.has(key) || key.temporary || !live(surface) || following.has(key)) return null;
+        following.set(key, surface);
+        return () => { if (following.get(key) === surface) following.delete(key); };
+      },
       cancelPointer(id, reason) {
         const press = held.get(id);
         if (press?.surface === surface) cancel(press, reason);
@@ -345,6 +362,7 @@ export function createInputRouter(win, wake, trackHover) {
 
     function remove(p, reason) {
       if (!pointers.delete(p.handle)) return;
+      stopFollowing(p.key, reason);
       p.group.delete(p.key.id);
       if (!p.group.size) devices.delete(p.key.device);
       for (const kb of keyboards.values()) if (kb.pointer === p) kb.bind(null);
@@ -376,9 +394,11 @@ export function createInputRouter(win, wake, trackHover) {
         const press = held.get(key);
         if (e.press != null && e.press !== (press?.number ?? p.wait)) return false;
         if (e.type === 'pointercancel') {
+          const followed = following.has(key);
+          stopFollowing(key, e.reason || 'cancel');
           if (press) cancel(press, e.reason || 'cancel');
           if (temporary) remove(p, 'cancel');
-          return !!press;
+          return !!press || followed;
         }
         if (!Number.isInteger(e.buttons) || e.buttons < 0 ||
             !Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) return false;
@@ -390,7 +410,12 @@ export function createInputRouter(win, wake, trackHover) {
         }
         if (doc.hidden) return false;
         const target = doc.elementFromPoint(e.clientX, e.clientY);
-        const modal = e.type === 'pointerdown' || press ? modalRoot() : doc.activeElement?.closest?.(':modal');
+        const follower = following.get(key);
+        const modal = e.type === 'pointerdown' || press || follower ? modalRoot() : doc.activeElement?.closest?.(':modal');
+        if (follower && !available(follower, key, modal)) {
+          stopFollowing(key, 'target');
+          return false;
+        }
         if (modal && press && !modal.contains(press.surface.node)) {
           cancel(press, 'modal');
           return false;
@@ -406,20 +431,22 @@ export function createInputRouter(win, wake, trackHover) {
         }
         if (e.type === 'wheel') {
           if (![0, 1, 2].includes(e.deltaMode ?? 0)) return false;
+          const receiver = press?.surface || follower;
+          if (receiver?.handlers.heldWheel?.(e)) { wake?.(); return true; }
           p.wheelView = path.find(s => s.handlers.wheelLeave);
           const ok = wheel(path, e, key);
           if (ok) wake?.();
           return ok;
         }
-        const surface = hit(path, e);
+        const surface = follower || hit(path, e);
         if (!press && e.type === 'pointerdown') {
           const menu = popups.get(key) || (temporary && tapPopup(key));
           if (menu && !menu.contains(target)) menu.close();
         }
         p.last = e;
-        if (!press || e.type === 'pointerup') observe(p, path, e);
+        if (!press || e.type === 'pointerup') observe(p, follower ? [] : path, e);
         if (!temporary) {
-          trackHover?.(key, e.buttons || e.type === 'pointerleave' ? null : target);
+          trackHover?.(key, follower || e.buttons || e.type === 'pointerleave' ? null : target);
         }
         if (!press && p.hover !== surface) {
           if (live(p.hover)) p.hover.handlers.pointerleave?.(e);
@@ -494,8 +521,17 @@ export function createInputRouter(win, wake, trackHover) {
     return source;
   }
 
+  // Системный перенос подавляет продолжение нажатия браузерной мыши.
+  // Захваты устройств из других источников продолжают жить.
+  function filesEntering(e) {
+    if (!Array.from(e.dataTransfer?.types || []).includes('Files')) return;
+    for (const press of held.values()) {
+      if (!press.pointer && press.last.pointerType === 'mouse') cancel(press, 'files');
+    }
+  }
   const blur = () => reset('blur');
   const visibility = () => { if (doc.hidden) reset('hidden'); };
+  win.addEventListener('dragenter', filesEntering, true);
   win.addEventListener('blur', blur);
   doc.addEventListener('visibilitychange', visibility);
   return {
@@ -504,6 +540,7 @@ export function createInputRouter(win, wake, trackHover) {
     dispose() {
       if (closed) return;
       closed = true;
+      win.removeEventListener('dragenter', filesEntering, true);
       win.removeEventListener('blur', blur);
       doc.removeEventListener('visibilitychange', visibility);
       for (const source of [...sources]) source.close();

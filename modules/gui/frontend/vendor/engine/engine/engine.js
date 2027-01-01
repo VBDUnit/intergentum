@@ -810,9 +810,10 @@
     }
     return best >= 0 ? this.nodeIdOf(best) : null;
   };
-  Engine.prototype.setDropTargets = function (o) { return this.dragT ? this.dragT.set(o) : false; };
-  Engine.prototype.addDropTargets = function (list) { return this.dragT ? this.dragT.add(list) : 0; };
-  Engine.prototype.dragPointer = function (x, y) { if (this.dragT) this.dragT.pointer(x == null ? null : x, y); };
+  Engine.prototype.setDropTargets = function (o, owner) { return this.dragT ? this.dragT.set(o, owner) : false; };
+  Engine.prototype.addDropTargets = function (list, owner) { return this.dragT ? this.dragT.add(list, owner) : 0; };
+  Engine.prototype.dragPointer = function (x, y, owner, ev) { this.dragT?.pointer(x, y, owner, ev); };
+  Engine.prototype.dragControl = function (owner, ev) { return this.dragT?.control(owner, ev) || false; };
   // ПЕРЕЛЁТ К МИРОВОМУ ПРЯМОУГОЛЬНИКУ: вписать с полем CFG.cameraFitPad (общая часть flyTo) — в видимую часть холста
   Engine.prototype._flyToRect = function (minX, minY, maxX, maxY, durSec) {
     const CFG = this.cfg, Vw = this._view();
@@ -1032,7 +1033,7 @@
     if (this._camG && this._camG.tm) clearTimeout(this._camG.tm);
     this._camG = null;
     if (this.draw) this.draw.stop();
-    if (this.dragT) this.dragT.pointer(null);   // сессия перетаскивания: слушатели window сняты
+    if (this.dragT) this.dragT.clear();   // сессия перетаскивания: слушатели window сняты
     if (this._raf) cancelAnimationFrame(this._raf);
     this._raf = 0;
     if (this._ro) { this._ro.disconnect(); this._ro = null; }

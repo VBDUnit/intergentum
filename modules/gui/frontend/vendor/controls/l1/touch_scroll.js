@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 import { Ticker } from './ticker.js';
 
-const TOUCH_SLOP = 8;
+export const TOUCH_SLOP = 8, HOLD_MS = 400;
 const DECAY_MS = 180, STOP_SPEED = 0.035, RELEASE_PAUSE_MS = 90;
 
 // Only surfaces currently coasting do work in the shared animation loop.
@@ -71,7 +71,7 @@ export function attachTouchScroll(node, { scroll, horizontal, accepts, tap, cons
     const long = hold?.(e);
     if (long) timer = setTimeout(() => {
       if (press?.mode === 'tap' && long()) press.mode = 'hold';
-    }, 400);
+    }, HOLD_MS);
   }, true);
   listen(node, 'pointermove', e => {
     if (!press || press.id !== e.pointerId || (press.mode === 'hold' || press.mode === 'cancel')) return;
