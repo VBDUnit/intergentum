@@ -1261,7 +1261,7 @@
   // ═══════════════════ СКОУП ФАКТА (единственный) ═══════════════════
   // Двигает ВСЁ фактическое к целевому за шаг dt и возвращает признак «все цели достигнуты».
   // Цели здесь можно только ЧИТАТЬ. Зовётся из engine.animate_fact_to_targets_calculation,
-  // который держит флаг скоупа; сам флаг не проверяем — вызов из другого места ловит страж.
+  // который держит флаг скоупа. Проверяем его и в покое, когда записей может не быть.
   //
   // dt РЕАЛЬНЫЙ (кап в engine): на 120 Гц шаг вдвое мельче, движение вдвое короче, скорость та же.
   // dtFade — шаг ЛИНЕЙНЫХ каналов (ореол, падение прозрачности) по настенному времени (Д-9); не задан — dt (приёмки)
@@ -1270,10 +1270,7 @@
     if (this._halted) return true;
     const n = this.count;
     const fl = this.flags;
-    // ДОСТУП ТОЛЬКО ЧЕРЕЗ ОБЁРТКИ (§2.1). Локальные короткие имена — это функции, не ленты.
-    const px = (i) => this.get_fact_pos_x(i), py = (i) => this.get_fact_pos_y(i);
-    const setPos = (i, x, y) => this.set_fact_pos(i, x, y);
-    const sw = (i) => this.get_fact_size_w(i), sh = (i) => this.get_fact_size_h(i);
+    this.check_factial_scope();
     this._tickNo++;
     // timeSec НЕ здесь: расписание идёт по РЕАЛЬНОМУ времени и накапливается в engine.stable_tick,
     // а сюда приходит dt анимации (обрезанный капом). Смешивать их нельзя — под дросселем это
@@ -1283,24 +1280,16 @@
     if (this._lifecycleAssert && (this._tickNo % this._lifecycleEvery) === 0) this._structAssert();
     if (this._halted) return true;
 
-    // Фаза A: движение к целям, заданным tidy-tree (демиург пишет slotDX/slotDY на структурном событии).
-    // Никакой физики. Тело линейно интерполируется к своей цели.
-    //
-    // M6 · Множественные корни в одной комнате стопкой по Y. Корень (parentIdx=-1) для не-комнаты:
-    // цель = anchorX, anchorY + stackY. stackY считаем ЛЕНИВО через _rootStack (SoA int-буфер: индекс корня
-    // среди корней своей комнаты; заполняется на spawn через wake/relayout). Здесь — читаем и используем
-    // rootStackY[i] * roomBandH * 0.5 как смещение вниз.
-    //
+    // Фаза A. Пружины ведут тела к целям, двигая родителей раньше детей.
+    if (tel) tel.mark('layout');
     // M4a_a · Адаптивная скорость + snap — сохранены, но закон движения СМЕНЁН (цикл 0 «спокойный граф»):
     // ЭКСПОНЕНТА → КРИТИЧЕСКИ ДЕМПФИРОВАННАЯ ПРУЖИНА. У экспоненты скорость максимальна в первый
     // кадр после смены цели (16% пути/кадр при k=0.157) — глаз видел рывок (трасса: 71px/кадр,
     // константное отношение 0.843 — сигнатура экспоненты). У пружины скорость — состояние
     // (velX/velY), непрерывна всегда: плавный разгон, плавное торможение, смена цели на полпути
     // легальна. a = ω²·(цель−pos) − 2ω·v; полу-неявный Эйлер (v += a·dt; pos += v·dt),
-    // устойчив при ω·dt < 2. Шторм (overload principle) ускоряет ω множителем (1+moving/mref);
-    // ω·dt ≥ 1 — штормовой клапан: телепорт на цель (fast completion under overload).
+    // Ускорение при перегрузке и ограничение шага описаны ниже.
     // Snap: близко К цели И медленно → точная постановка, v=0 (иначе не сходится checksum).
-    if (tel) tel.mark('layout');
     const om0 = CFG.springOmega;
     const mref = CFG.movingRef;
     // Ф-1 (замер Э7а, вердикт 10k §4) · буст перегрузки — ОДИН на тик, от счётчика ПРОШЛОГО
@@ -1329,7 +1318,7 @@
     if (anim) {
       for (let i = 0; i < n; i++) {
         if (!(fl[i] & F_ALIVE) || !(this.get_pin_weight(i) > 0)) continue;
-        Graph.math.localFactToWorld(this, i, px(i), py(i), s2);
+        Graph.math.localFactToWorld(this, i, this.get_fact_pos_x(i), this.get_fact_pos_y(i), s2);
         this.set_fact_pin_snap(i, s2[0], s2[1]);
         pinCount++;
       }
@@ -1354,26 +1343,21 @@
       // parentIdx<0 — корень леса: цель = собственный anchorX/Y (стопка корневых комнат пишет anchorY снаружи).
       let tx, ty;
       if (p < 0) {
-        // 2C · корень леса. Для ROOM: anchor = верхне-левый угол рамки → цель = центр = anchor + tgtW/2. Для тел: anchor = центр.
-        // 2H · TL-ВЛАДЕНИЕ КОРНЕВЫХ: хранимая позиция корневой комнаты = её ЛЕВЫЙ-ВЕРХНИЙ угол,
-        // цель = якорь стека (константа). Прежнее «центр = anchor + tgtW/2» делало X функцией ШИРИНЫ:
-        // нода родилась → tgtW +Δ → центр едет на Δ/2 → через матрицу едет ВСЁ содержимое (ёрзание
-        // автора, направление детерминировано). Ширина больше не входит в уравнение X никаким путём.
-        if (this.cls[i] === CLSR) { tx = this.get_target_anchor_x(i); ty = this.get_target_anchor_y(i); }
-        else                      { tx = this.get_target_anchor_x(i); ty = this.get_target_anchor_y(i); }
-      }
-      else if (this.cls[p] === CLSR) {
+        // Корневая комната хранит левый верхний угол, прочие тела — центр.
+        // В обоих случаях якорь уже в нужной системе координат.
+        tx = this.get_target_anchor_x(i); ty = this.get_target_anchor_y(i);
+      } else if (this.cls[p] === CLSR) {
         // 2D₁ · граница метрики: interior root в Local своей комнаты. slotDX/DY уже в Local(комнаты). posX[p] в другой метрике — не участвует.
         tx = this.get_target_slot_x(i); ty = this.get_target_slot_y(i);
-      }
-      else {
+      } else {
         // Обычный tidy-ребёнок в той же Local, что и родитель.
-        tx = px(p) + this.get_target_slot_x(i); ty = py(p) + this.get_target_slot_y(i);
+        tx = this.get_fact_pos_x(p) + this.get_target_slot_x(i); ty = this.get_fact_pos_y(p) + this.get_target_slot_y(i);
       }
-      const dx = tx - px(i), dy = ty - py(i);
+      const x = this.get_fact_pos_x(i), y = this.get_fact_pos_y(i);
+      const dx = tx - x, dy = ty - y;
       if (!anim) {                       // анимация выключена — телепорт на цель, скорость в ноль
         if (dx !== 0 || dy !== 0) {
-          setPos(i, tx, ty);
+          this.set_fact_pos(i, tx, ty);
           if (this.cls[i] === CLSR) this.matGen[i] = (this.matGen[i] | 0) + 1;
         }
         this.set_fact_vel(i, 0, 0);
@@ -1383,18 +1367,22 @@
       const vx = this.get_fact_vel_x(i), vy = this.get_fact_vel_y(i);
       const v2 = (vx * vx + vy * vy) * dt2;
       if (d2 < snapEps2 && v2 < snapEps2) {
-        // 1.4 · матрица = f(pos) → снап тоже движение: без бампа кэш застынет на до-снапной позиции
-        if (this.cls[i] === CLSR && (px(i) !== tx || py(i) !== ty)) this.matGen[i] = (this.matGen[i] | 0) + 1;
-        setPos(i, tx, ty); this.set_fact_vel(i, 0, 0); continue;
+        // Позиция и скорость сходятся независимо. Даже при совпадении позиции
+        // надо погасить остаток скорости. Object.is различает +0 и −0 в ленте.
+        if (!Object.is(x, tx) || !Object.is(y, ty)) {
+          if (this.cls[i] === CLSR && (x !== tx || y !== ty)) this.matGen[i] = (this.matGen[i] | 0) + 1;
+          this.set_fact_pos(i, tx, ty);
+        }
+        if (!Object.is(vx, 0) || !Object.is(vy, 0)) this.set_fact_vel(i, 0, 0);
+        continue;
       }
       const nvx = vx + (om * om * dx - 2 * om * vx) * dt;
       const nvy = vy + (om * om * dy - 2 * om * vy) * dt;
       this.set_fact_vel(i, nvx, nvy);
-      setPos(i, px(i) + nvx * dt, py(i) + nvy * dt);
+      this.set_fact_pos(i, x + nvx * dt, y + nvy * dt);
       if (this.cls[i] === CLSR) this.matGen[i] = (this.matGen[i] | 0) + 1;     // 2A: то же для промежуточных шагов
       localMoving++;
     }
-    this.activeCount = localMoving;
 
     // ════════ ПРОХОД 3: ОБНУЛЕНИЕ ЛИШНЕЙ СКОРОСТИ ════════
     // У незалоченного обнуляется МИРОВАЯ, у залоченного — ЛОКАЛЬНАЯ. Решение автора:
@@ -1442,24 +1430,47 @@
         // ОБРАТНО В ЛОКАЛЬНЫЕ: вычитается УЖЕ НОВАЯ цепочка (после прохода 2) — именно так
         // компенсируется смещение комнат за этот кадр. Факт через факт — закон соблюдён.
         Graph.math.worldFactToLocal(this, i, nx, ny, l2);
-        setPos(i, l2[0], l2[1]);
+        this.set_fact_pos(i, l2[0], l2[1]);
         // ЛОКАЛЬНАЯ СКОРОСТЬ ПИНА ОБНУЛЕНА проходом 3 и так и остаётся: пока тело залочено,
         // его состояние живёт в мировой скорости, локальная не используется.
       }
-      this.activeCount = localMoving;
     }
+    this.activeCount = localMoving;
     if (tel) tel.markEnd('layout');
     this._phaseGuard('layout->relax'); if (this._halted) return true;
 
-    // Фаза B: устарела — комнаты теперь обычные узлы tidy-дерева (parentIdx=эмиттер для вложенных,
-    // parentIdx=-1 + стопка anchorY для корневых). Их движение считает Phase A вместе со всеми телами.
-
-    // Фаза C: релаксация параметров (opacity/morph/size) — плавное появление/исчезновение и рост.
-    // M4a_a: тот же множитель localMoving/mref + snap. Перегрузка легализует ускорение
-    // ЛЮБОЙ анимации в шторм («fast completion under overload is not a decorative transient;
-    // it is the escape from illegibility»).
     if (tel) tel.mark('relax');
-    const boost = 1 + localMoving / mref;
+    this.relaxCount = this._stepAppearance(dt, dtFade, anim);
+    if (tel) tel.markEnd('relax');
+    this._phaseGuard('relax->dirty'); if (this._halted) return true;
+
+    // REBASE ЗДЕСЬ БОЛЬШЕ НЕ ЖИВЁТ. Он писал и цели, и факт всем телам изнутри анимации —
+    // прямое нарушение обеих дисциплин. Теперь это особая операция отдельным шагом тика
+    // (engine.rebase_if_need → global_move_world), после дросселя и до вывода в DOM.
+
+    // Фаза D: dirty=alive + checksum + NaN-страж
+    let d = 0, cs = 0 >>> 0;
+    for (let i = 0; i < n; i++) if (fl[i] & F_ALIVE) {
+      const x = this.get_fact_pos_x(i), y = this.get_fact_pos_y(i);
+      if (this._nanGuard && !(Number.isFinite(x) && Number.isFinite(y))) {
+        this._halted = true;
+        console.error('[Intergentum] NaN в позиции i=' + i + ' на тике ' + this._tickNo);
+        return;
+      }
+      this.dirty[d++] = i;
+      cs = (Math.imul(cs ^ (x | 0), 2654435761) ^ (y | 0)) >>> 0;
+    }
+    this.dirtyN = d; this._checksum = cs;
+    // ПРЕДИКАТ ПОКОЯ: ни одно тело не движется и ни один скаляр не доезжает.
+    // Факт-рамки комнат добавляет к нему демиург (вторая половина скоупа факта).
+    return this.activeCount === 0 && this.relaxCount === 0;
+  };
+
+  // Фаза C. Пока положение меняется, размер и остальные каналы могут уже
+  // совпадать с целями. Сверяем их здесь, после шага всех пружин, включая пины.
+  Universe.prototype._stepAppearance = function (dt, dtFade, anim) {
+    const CFG = this.cfg, n = this.count, fl = this.flags;
+    const boost = 1 + this.activeCount / CFG.movingRef;
     const ro = CFG.rateOpacity * dt * boost;
     const rm = CFG.rateMorph   * dt * boost;
     const rs = CFG.rateSize    * dt * boost;
@@ -1486,60 +1497,48 @@
     let relaxActive = 0;   // 2E · незавершённые лерпы size/opacity/morph: idle-дроссель не имеет права замораживать полёт
     for (let i = 0; i < n; i++) {
       if (!(fl[i] & F_ALIVE)) continue;
-      // opacity
-      { const t = this.get_target_opacity(i), c = this.get_fact_opacity(i), d = t - c;
-        if (d > 0)      this.set_fact_opacity(i, (oSnap || d < snapEps) ? t : c + d * ro);
-        else if (d < 0) this.set_fact_opacity(i, (-d <= opFall) ? t : c - opFall); }
+      const op = this.get_fact_opacity(i), targetOp = this.get_target_opacity(i);
+      const m = this.get_fact_morph(i), tm = this.get_target_morph(i);
+      const w = this.get_fact_size_w(i), h = this.get_fact_size_h(i);
+      const tw = this.get_target_size_w(i), th = this.get_target_size_h(i);
+      const g = this.get_fact_glow(i), tg = this.get_target_glow(i);
+      const sameMorph = Object.is(m, tm), sameSize = Object.is(w, tw) && Object.is(h, th);
+      // Даже при полном совпадении каналов нулевая цель может требовать удаления.
+      if (targetOp !== 0 && op === targetOp && g === tg && sameMorph && sameSize) continue;
+
+      const diff = targetOp - op;
+      if (diff > 0) this.set_fact_opacity(i, (oSnap || diff < snapEps) ? targetOp : op + diff * ro);
+      else if (diff < 0) this.set_fact_opacity(i, (-diff <= opFall) ? targetOp : op - opFall);
       // G2 · растворился до порога → в reap-очередь (Демиург сделает реальный free после тика).
       // Условие tgtOpacity===0 отсекает новорождённых (у них opacity=0, но цель=1).
-      if (!(fl[i] & F_DYING) && this.get_target_opacity(i) === 0 && this.get_fact_opacity(i) <= reapOp) {
+      if (!(fl[i] & F_DYING) && targetOp === 0 && this.get_fact_opacity(i) <= reapOp) {
         // 2F · инвариант владения: tgtOpacity=0 легально пишет только демиург — узелкам и (РК) телам комнат.
         // F_DISSOLVE (64) — растворение по команде хозяина (demiurge.dissolve живой ноды, патч 3): законно, не аномалия
-        if (this.get_target_morph(i) > 0.5 && this.cls[i] !== CLS.ROOM && !(fl[i] & F_DISSOLVE)) console.error('[Intergentum] АНОМАЛИЯ: нода i=' + i + ' с tgtOpacity=0 — кто-то гасит живую в обход kill');
+        if (tm > 0.5 && this.cls[i] !== CLS.ROOM && !(fl[i] & F_DISSOLVE)) console.error('[Intergentum] АНОМАЛИЯ: нода i=' + i + ' с tgtOpacity=0 — кто-то гасит живую в обход kill');
         fl[i] |= F_DYING; this._reap.push(i, this.gen[i]);
       }
-      // morph
-      { const t = this.get_target_morph(i), c = this.get_fact_morph(i), d = t - c;
-        this.set_fact_morph(i, (mSnap || (d < snapEps && d > -snapEps)) ? t : c + d * (d < 0 ? rmB : rm)); }
-      // size W · ставка зависит от НАПРАВЛЕНИЯ (см. rateSizeBack в конфиге)
-      { const t = this.get_target_size_w(i), c = sw(i), d = t - c;
-        this.set_fact_size(i, (sSnap || (d < snapEps && d > -snapEps)) ? t : c + d * (d < 0 ? rsB : rs), sh(i)); }
-      // size H
-      { const t = this.get_target_size_h(i), c = sh(i), d = t - c;
-        this.set_fact_size(i, sw(i), (sSnap || (d < snapEps && d > -snapEps)) ? t : c + d * (d < 0 ? rsB : rs)); }
-      // glow (линейно, см. выше)
-      { const t = this.get_target_glow(i), c = this.get_fact_glow(i), d = t - c;
-        if (d > 0)      this.set_fact_glow(i, (d <= glowUp) ? t : c + glowUp);
-        else if (d < 0) this.set_fact_glow(i, (-d <= glowDn) ? t : c - glowDn); }
-      // 2E · счёт незавершённых (после записей этого кадра): тело ещё летит к целям → мир busy
-      if (sw(i) !== this.get_target_size_w(i) || sh(i) !== this.get_target_size_h(i) ||
-          this.get_fact_opacity(i) !== this.get_target_opacity(i) || this.get_fact_morph(i) !== this.get_target_morph(i) ||
-          this.get_fact_glow(i) !== this.get_target_glow(i)) relaxActive++;
-    }
-    this.relaxCount = relaxActive;
-    if (tel) tel.markEnd('relax');
-    this._phaseGuard('relax->dirty'); if (this._halted) return true;
-
-    // REBASE ЗДЕСЬ БОЛЬШЕ НЕ ЖИВЁТ. Он писал и цели, и факт всем телам изнутри анимации —
-    // прямое нарушение обеих дисциплин. Теперь это особая операция отдельным шагом тика
-    // (engine.rebase_if_need → global_move_world), после дросселя и до вывода в DOM.
-
-    // Фаза D: dirty=alive + checksum + NaN-страж
-    let d = 0, cs = 0 >>> 0;
-    for (let i = 0; i < n; i++) if (fl[i] & F_ALIVE) {
-      if (this._nanGuard && !(Number.isFinite(px(i)) && Number.isFinite(py(i)))) {
-        this._halted = true;
-        console.error('[Intergentum] NaN в позиции i=' + i + ' на тике ' + this._tickNo);
-        return;
+      if (!sameMorph) {
+        const d = tm - m;
+        this.set_fact_morph(i, (mSnap || (d < snapEps && d > -snapEps)) ? tm : m + d * (d < 0 ? rmB : rm));
       }
-      this.dirty[d++] = i;
-      cs = (Math.imul(cs ^ (px(i) | 0), 2654435761) ^ (py(i) | 0)) >>> 0;
+      if (!sameSize) {
+        // Направление и ставка независимы для осей, запись размера общая.
+        const dw = tw - w, dh = th - h;
+        this.set_fact_size(i,
+          (sSnap || (dw < snapEps && dw > -snapEps)) ? tw : w + dw * (dw < 0 ? rsB : rs),
+          (sSnap || (dh < snapEps && dh > -snapEps)) ? th : h + dh * (dh < 0 ? rsB : rs));
+      }
+      const dg = tg - g;
+      if (dg > 0) this.set_fact_glow(i, (dg <= glowUp) ? tg : g + glowUp);
+      else if (dg < 0) this.set_fact_glow(i, (-dg <= glowDn) ? tg : g - glowDn);
+      // После записи берём округлённый факт из Float32. Один вклад на тело.
+      if (this.get_fact_size_w(i) !== tw || this.get_fact_size_h(i) !== th ||
+          this.get_fact_opacity(i) !== targetOp || this.get_fact_morph(i) !== tm ||
+          this.get_fact_glow(i) !== tg) relaxActive++;
     }
-    this.dirtyN = d; this._checksum = cs;
-    // ПРЕДИКАТ ПОКОЯ: ни одно тело не движется и ни один скаляр не доезжает.
-    // Факт-рамки комнат добавляет к нему демиург (вторая половина скоупа факта).
-    return this.activeCount === 0 && this.relaxCount === 0;
+    return relaxActive;
   };
+
   // ═══════════════ ЗАКОН ПАРЕНИЯ ═══════════════
   // Скоуп ФАКТА. Парящая бусина движется не к цели (целевых и укладочных у неё нет), а пружиной к ДВИЖУЩЕЙСЯ точке:
   //     точка(i, τ) = факт(родитель) + floatHome(i) + wiggle(i, τ)
