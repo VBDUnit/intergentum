@@ -44,6 +44,8 @@
     // у залоченного — локальная. Поэтому конвертация скоростей НЕ НУЖНА и флаг «был запинен»
     // НЕ НУЖЕН: состояние не может устареть, оно пересоздаётся каждый кадр.
     this.worldVelX_fact = F(); this.worldVelY_fact = F();
+    // Потерянная при округлении часть шага пружины. Геометрия читает только факт.
+    this._carryX = F(); this._carryY = F();
     // СНИМОК мировой позиции пина, взятый ДО того как сдвинулся хоть один факт в этом кадре.
     // float64: это точка отсчёта для восстановления, её округлять нельзя.
     this.pinSnapX_fact = new Float64Array(cap); this.pinSnapY_fact = new Float64Array(cap);
@@ -484,10 +486,12 @@
   Universe.prototype.set_fact_pos = function (i, x, y) {
     this.check_factial_scope();
     this.posX_fact[i] = x; this.posY_fact[i] = y;
+    this._carryX[i] = this._carryY[i] = 0;
   };
   Universe.prototype.set_fact_vel = function (i, vx, vy) {
     this.check_factial_scope();
     this.velX_fact[i] = vx; this.velY_fact[i] = vy;
+    if (vx === 0 && vy === 0) this._carryX[i] = this._carryY[i] = 0;
   };
   Universe.prototype.set_fact_size = function (i, w, h) {
     this.check_factial_scope();
@@ -816,6 +820,7 @@
   Universe.prototype.set_fact_world_vel = function (i, vx, vy) {
     this.check_factial_scope();
     this.worldVelX_fact[i] = vx; this.worldVelY_fact[i] = vy;
+    if (vx === 0 && vy === 0) this._carryX[i] = this._carryY[i] = 0;
   };
 
   // ─────────────── СНИМОК МИРОВОЙ ПОЗИЦИИ ПИНА ───────────────
@@ -1157,6 +1162,7 @@
                      'instant_world_node_width', 'instant_world_node_height'])
       { const a = new Float32Array(n); a.set(this[k]); this[k] = a; }
     // МИРОВАЯ СКОРОСТЬ и СНИМОК — тоже растут (забытая лента уже стоила NaN на 10k тел)
+    this._carryX = F(this._carryX); this._carryY = F(this._carryY);
     this.worldVelX_fact = F(this.worldVelX_fact); this.worldVelY_fact = F(this.worldVelY_fact);
     for (const k of ['pinSnapX_fact', 'pinSnapY_fact'])
       { const a = new Float64Array(n); a.set(this[k]); this[k] = a; }
@@ -1272,6 +1278,26 @@
     this.settle[i] = 0;
   };
 
+  // Цель ребёнка может оказаться между двумя координатами Float32. Если
+  // уже стоим в ближайшей, пружине по этой оси остаётся погасить скорость.
+  // Для пина переносим мировое смещение в исходную локальную систему.
+  function springGap(x, delta, eps2) {
+    return 2 * delta * delta >= eps2 && Math.fround(x + delta) === x ? 0 : delta;
+  }
+
+  // Далеко от начала координат целый шаг пружины иногда пропадает при
+  // записи Float32. Копим только такие шаги к цели, до первого изменения оси.
+  // Ниже eps/√2 по обеим осям работает обычный круговой порог снапа.
+  function springPosition(u, i, x, y, nx, ny, dx, dy, eps2) {
+    const stalledX = 2 * dx * dx >= eps2 && (nx - x) * dx > 0 && Math.fround(nx) === x;
+    const stalledY = 2 * dy * dy >= eps2 && (ny - y) * dy > 0 && Math.fround(ny) === y;
+    if (stalledX && u._carryX[i] * dx > 0) nx += u._carryX[i];
+    if (stalledY && u._carryY[i] * dy > 0) ny += u._carryY[i];
+    u.set_fact_pos(i, nx, ny);
+    if (stalledX && u.get_fact_pos_x(i) === x) u._carryX[i] = nx - x;
+    if (stalledY && u.get_fact_pos_y(i) === y) u._carryY[i] = ny - y;
+  }
+
   // ═══════════════════ СКОУП ФАКТА (единственный) ═══════════════════
   // Двигает ВСЁ фактическое к целевому за шаг dt и возвращает признак «все цели достигнуты».
   // Цели здесь можно только ЧИТАТЬ. Зовётся из engine.animate_fact_to_targets_calculation,
@@ -1378,14 +1404,19 @@
         tx = this.get_fact_pos_x(p) + this.get_target_slot_x(i); ty = this.get_fact_pos_y(p) + this.get_target_slot_y(i);
       }
       const x = this.get_fact_pos_x(i), y = this.get_fact_pos_y(i);
-      const dx = tx - x, dy = ty - y;
+      let dx = tx - x, dy = ty - y;
       if (!anim) {                       // анимация выключена — телепорт на цель, скорость в ноль
-        if (dx !== 0 || dy !== 0) {
+        tx = Math.fround(tx); ty = Math.fround(ty);
+        if (x !== tx || y !== ty) {
           this.set_fact_pos(i, tx, ty);
           if (this.cls[i] === CLSR) this.matGen[i] = (this.matGen[i] | 0) + 1;
         }
         this.set_fact_vel(i, 0, 0);
         continue;
+      }
+      if (p >= 0 && this.cls[p] !== CLSR) {
+        dx = springGap(x, dx, snapEps2);
+        dy = springGap(y, dy, snapEps2);
       }
       const d2 = dx * dx + dy * dy;
       const vx = this.get_fact_vel_x(i), vy = this.get_fact_vel_y(i);
@@ -1393,6 +1424,7 @@
       if (d2 < snapEps2 && v2 < snapEps2) {
         // Позиция и скорость сходятся независимо. Даже при совпадении позиции
         // надо погасить остаток скорости. Object.is различает +0 и −0 в ленте.
+        tx = Math.fround(tx); ty = Math.fround(ty);
         if (!Object.is(x, tx) || !Object.is(y, ty)) {
           if (this.cls[i] === CLSR && (x !== tx || y !== ty)) this.matGen[i] = (this.matGen[i] | 0) + 1;
           this.set_fact_pos(i, tx, ty);
@@ -1403,8 +1435,9 @@
       const nvx = vx + (om * om * dx - 2 * om * vx) * dt;
       const nvy = vy + (om * om * dy - 2 * om * vy) * dt;
       this.set_fact_vel(i, nvx, nvy);
-      this.set_fact_pos(i, x + nvx * dt, y + nvy * dt);
-      if (this.cls[i] === CLSR) this.matGen[i] = (this.matGen[i] | 0) + 1;     // 2A: то же для промежуточных шагов
+      springPosition(this, i, x, y, x + nvx * dt, y + nvy * dt, dx, dy, snapEps2);
+      if (this.cls[i] === CLSR && (x !== this.get_fact_pos_x(i) || y !== this.get_fact_pos_y(i)))
+        this.matGen[i] = (this.matGen[i] | 0) + 1;     // 2A: то же для промежуточных шагов
       localMoving++;
     }
 
@@ -1423,12 +1456,14 @@
         // ЦЕЛЬ: только из целевых величин (слоты + якорь) — закон дисциплины.
         // Она неподвижна между перекладками — пружине есть куда ехать без погони за целью.
         Graph.math.localTargetToWorld(this, i, t2);
-        const dx = t2[0] - wx, dy = t2[1] - wy;
+        const x = this.get_fact_pos_x(i), y = this.get_fact_pos_y(i);
+        const dx = springGap(x, t2[0] - wx, snapEps2), dy = springGap(y, t2[1] - wy, snapEps2);
         const vx = this.get_fact_world_vel_x(i), vy = this.get_fact_world_vel_y(i);
         let nx, ny, nvx, nvy;
         const d2 = dx * dx + dy * dy;
         const v2 = (vx * vx + vy * vy) * dt2;
-        if (d2 < snapEps2 && v2 < snapEps2) {
+        const snapped = d2 < snapEps2 && v2 < snapEps2;
+        if (snapped) {
           // СНАП И ЗАСЫПАНИЕ ТОЖЕ В МИРОВЫХ: локальный порог здесь бессмыслен
           nx = t2[0]; ny = t2[1]; nvx = 0; nvy = 0;
         } else {
@@ -1441,7 +1476,10 @@
         // ОБРАТНО В ЛОКАЛЬНЫЕ: вычитается УЖЕ НОВАЯ цепочка (после прохода 2) — именно так
         // компенсируется смещение комнат за этот кадр. Факт через факт — закон соблюдён.
         Graph.math.worldFactToLocal(this, i, nx, ny, l2);
-        this.set_fact_pos(i, l2[0], l2[1]);
+        if (snapped) this.set_fact_pos(i, l2[0], l2[1]);
+        else springPosition(this, i, x, y, l2[0], l2[1], dx, dy, snapEps2);
+        if (this.cls[i] === CLSR && (x !== this.get_fact_pos_x(i) || y !== this.get_fact_pos_y(i)))
+          this.matGen[i] = (this.matGen[i] | 0) + 1;
         // ЛОКАЛЬНАЯ СКОРОСТЬ ПИНА ОБНУЛЕНА проходом 1 и так и остаётся: пока тело залочено,
         // его состояние живёт в мировой скорости, локальная не используется.
       }

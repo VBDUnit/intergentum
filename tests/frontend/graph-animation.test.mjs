@@ -197,3 +197,78 @@ test('Уже прозрачный узелок с нулевой целью по
   assert.equal(step(u), true);
   assert.deepEqual(u.drainReap(), [a]);
 });
+
+test('Пружина доезжает до соседней координаты Float32 при разной частоте кадров и после роста мира', () => {
+  for (const pin of [0, 1]) for (const fps of [30, 60, 144, 240]) for (const sign of [-1, 1]) {
+    const u = universe({}, 1);
+    const x = sign * 5_000_000;
+    const i = body(u, ROOM, -1, x, -x, {pin});
+    const initial = u.matGen[i];
+    assert.deepEqual(G.math.getRoomMatrix(u, i, {}), {sx: 1, tx: x, ty: -x});
+    scoped(u, 'targets', () => u.set_target_anchor(i, x + sign * 0.5, -x - sign));
+    assert.equal(step(u, 1 / fps), false);
+    assert.equal(u.get_fact_pos_x(i), x);
+    assert.equal(u.matGen[i], initial);
+    body(u, AGENT, -1, 0, 0);
+    let elapsed = 1;
+    while (elapsed++ < 4 * fps && !step(u, 1 / fps)) {
+      assert.ok(Math.abs(u.get_fact_pos_x(i) - x) <= 0.5);
+      assert.ok(Math.abs(u.get_fact_pos_y(i) + x) <= 1);
+    }
+    assert.equal(u.activeCount, 0, JSON.stringify({pin, fps, sign}));
+    assert.deepEqual([u.get_fact_pos_x(i), u.get_fact_pos_y(i)], [x + sign * 0.5, -x - sign]);
+    assert.deepEqual([u.get_fact_vel_x(i), u.get_fact_vel_y(i), u.get_fact_world_vel_x(i), u.get_fact_world_vel_y(i)], [0, 0, 0, 0]);
+    const v = u.matGen[i];
+    assert.deepEqual(G.math.getRoomMatrix(u, i, {}), {sx: 1, tx: x + sign * 0.5, ty: -x - sign});
+    assert.ok(v > initial);
+    assert.equal(step(u, 1 / fps), true);
+    assert.equal(u.matGen[i], v);
+  }
+});
+
+test('Остаток шага не переносится при смене направления, пина или прямой установке позиции', () => {
+  for (const change of ['reverse', 'pin', 'unpin', 'place', 'reuse']) {
+    const u = universe(), x = 5_000_000, pin = change === 'unpin' ? 1 : 0;
+    const a = body(u, AGENT, -1, x, 0, {pin});
+    const b = body(u, AGENT, -1, x, 0, {pin});
+    scoped(u, 'targets', () => u.set_target_anchor(a, x + 0.5, 0));
+    for (let k = 0; k < 9; k++) step(u);
+    assert.equal(u.get_fact_pos_x(a), x);
+    if (change === 'reuse') {
+      u.free(a);
+      assert.equal(body(u, AGENT, -1, x, 0), a);
+    } else if (change === 'pin' || change === 'unpin') {
+      u.set_pin_weight(a, 1 - pin);
+      u.set_pin_weight(b, 1 - pin);
+    } else scoped(u, 'fact', () => {
+      if (change === 'place') u.set_fact_pos(a, x, 0);
+      u.set_fact_vel(b, u.get_fact_vel_x(a), 0);
+    });
+    const goal = x + (change === 'reverse' ? -0.5 : 0.5);
+    scoped(u, 'targets', () => {
+      u.set_target_anchor(a, goal, 0);
+      u.set_target_anchor(b, goal, 0);
+    });
+    for (let k = 0; k < 60; k++) {
+      step(u);
+      assert.equal(u.get_fact_pos_x(a), u.get_fact_pos_x(b), change);
+    }
+    assert.equal(u.get_fact_pos_x(a), goal, change);
+    assert.equal(u.activeCount, 0, change);
+  }
+});
+
+test('Доезд ребёнка к сумме родителя и слота учитывает достижимую точность локальной позиции', () => {
+  for (const pin of [0, 1]) {
+    const u = universe();
+    const p = body(u, AGENT, -1, 5_000_000, -5_000_000);
+    const i = body(u, AGENT, p, 0.125, -0.125, {pin});
+    assert.equal(step(u), true);
+    assert.equal(u.activeCount, 0);
+    assert.deepEqual([u.get_fact_pos_x(i), u.get_fact_pos_y(i)], [5_000_000, -5_000_000]);
+    scoped(u, 'targets', () => u.set_target_slot(i, 0.875, -0.875));
+    for (let t = 0; t < 180; t++) step(u);
+    assert.equal(u.activeCount, 0);
+    assert.deepEqual([u.get_fact_pos_x(i), u.get_fact_pos_y(i)], [5_000_001, -5_000_001]);
+  }
+});

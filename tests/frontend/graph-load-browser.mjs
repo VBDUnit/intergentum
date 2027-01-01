@@ -152,6 +152,20 @@ async function trial(mode) {
   engine.step(1 / 60);
   if (stats.upВызовов !== hands.length || router?.captures) throw Error('Release mismatch');
   source?.close();
+  // Вне интервала измерения. После отпускания даём пружинам до четырёх
+  // секунд модельного времени. Первый тихий такт может предшествовать перекладке.
+  if (mode !== 'baseline') {
+    const u = engine.universe, maxSteps = 4 * 60;
+    let steps = 0;
+    while (steps < maxSteps && engine.idleState(performance.now()).minIntervalSec < engine.cfg.idleMaxSec) {
+      engine.step(1 / 60);
+      steps++;
+    }
+    if (u.activeCount || u.relaxCount || engine.idleState(performance.now()).minIntervalSec < engine.cfg.idleMaxSec) {
+      throw Error('Graph still moving after release ' + JSON.stringify({steps, moving: u.activeCount, appearance: u.relaxCount}));
+    }
+    result.idleSteps = steps;
+  }
   router?.dispose();
   engine.detach();
   return result;
