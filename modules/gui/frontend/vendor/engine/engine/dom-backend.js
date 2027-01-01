@@ -1960,8 +1960,7 @@
   // Границы уже посчитаны в факте. Для показа осталось выяснить, в каких
   // комнатах есть хотя бы одно тело, в том числе у вложенных комнат.
   // Каждого предка отмечаем один раз, независимо от порядка их индексов.
-  DomBackend.prototype._rooms = function (u, d, cam) {
-    const CFG = this.cfg;
+  DomBackend.prototype._indexRooms = function (u) {
     // Геометрия, рамка и заливка принадлежат одному поколению слота.
     // При отсечении камерой сохраняем все три, при смене поколения снимаем вместе.
     this.roomFrames.forEach((rf, r) => {
@@ -1979,7 +1978,6 @@
       this._roomList = new Int32Array(u.flags.length);
     }
     const occupied = this._occupied, rooms = this._roomList;
-    this._roomVis.fill(0, 0, u.count);
     occupied.fill(0, 0, u.count);
     let count = 0;
     for (let i = 0; i < u.count; i++) {
@@ -1989,6 +1987,16 @@
         occupied[r] = 1;
       }
     }
+    this._roomCount = count;
+    this._roomVersion = u.orderVersion;
+  };
+
+  DomBackend.prototype._rooms = function (u, d, cam) {
+    // Состав комнат меняется вместе с деревом. Видимость и геометрию
+    // определяем заново даже при одном лишь движении камеры.
+    if (!this._occupied || u._orderDirty || this._roomVersion !== u.orderVersion) this._indexRooms(u);
+    const CFG = this.cfg, occupied = this._occupied, rooms = this._roomList, count = this._roomCount;
+    this._roomVis.fill(0, 0, u.count);
     const k = cam.scale, cx = cam.x, cy = cam.y;
     for (let j = 0; j < count; j++) {
       const r = rooms[j];

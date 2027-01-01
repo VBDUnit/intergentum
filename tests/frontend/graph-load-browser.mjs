@@ -49,17 +49,22 @@ async function setup(mode) {
 async function trial(mode) {
   const {engine, router, card, host, body} = await setup(mode);
   const {stats} = engine.director;
-  const source = mode === 'streams' ? router.connect() : null;
-  const hz = source ? 1000 : 125;
+  const varying = mode === 'varying';
+  const source = mode === 'streams' || varying ? router.connect() : null;
+  const hz = varying ? 500 : source ? 1000 : 125;
   const rect = engine.screenRectOf(body), start = card.getBoundingClientRect();
-  const edges = source ? ['left', 'right'] : ['right'];
-  const hands = edges.map((edge, id) => {
-    const x0 = edge === 'left' ? rect.x + 2 : rect.x + rect.w - 2;
-    const clientY = rect.y + rect.h / 2;
+  const edges = varying ? ['right', 'left', 'bottom', 'top'] : source ? ['left', 'right'] : ['right'];
+  const pointers = edges.map((edge, id) => {
+    const vertical = edge === 'bottom' || edge === 'top';
+    const center = vertical ? rect.x + rect.w / 2 : rect.y + rect.h / 2;
+    const origin = vertical ? (edge === 'top' ? rect.y + 2 : rect.y + rect.h - 2)
+      : (edge === 'left' ? rect.x + 2 : rect.x + rect.w - 2);
     const pointer = source?.pointer(id);
-    return {edge, x0, x: x0,
+    const rate = {right: 0.0027, left: 0.0039, bottom: 0.0021, top: 0.0034}[edge];
+    return {edge, origin, pos: origin, rate,
       send(type) {
-        const sample = {clientX: this.x, clientY, button: type === 'pointermove' ? -1 : 0, buttons: type === 'pointerup' ? 0 : 1};
+        const sample = {clientX: vertical ? center : this.pos, clientY: vertical ? this.pos : center,
+          button: type === 'pointermove' ? -1 : 0, buttons: type === 'pointerup' ? 0 : 1};
         if (pointer) {
           if (!pointer.send({type, ...sample})) throw Error('Refused ' + type + ' at ' + edge);
         } else {
@@ -67,9 +72,10 @@ async function trial(mode) {
         }
       }};
   });
+  const hands = varying ? pointers.slice(0, 1) : pointers;
   for (const hand of hands) hand.send('pointerdown');
   if (stats.жестов !== hands.length) throw Error('Missed edge ' + JSON.stringify({rect, start, stats}));
-  async function measure(ms) {
+  async function measure(ms, responses) {
     const before = {...stats};
     let sent = 0, pending = 0, maxQueue = 0, inputMs = 0, maxError = 0;
     const work = [], delays = [], received = [], intervals = [];
@@ -85,14 +91,14 @@ async function trial(mode) {
       while (sent < due) {
         const t = ++sent * 1000 / hz;
         for (const h of hands) {
-          h.x = h.x0 + 34 * Math.sin(t * (h.edge === 'right' ? 0.0027 : 0.0039));
+          h.pos = h.origin + 34 * Math.sin(t * h.rate);
           const skipped = stats.moveДроссель;
           const arrival = performance.now();
           h.send('pointermove');
           if (stats.moveДроссель === skipped) {
             h.due = origin + t;
             h.arrival = arrival;
-            h.expected = start[h.edge] + h.x - h.x0;
+            h.expected = start[h.edge] + h.pos - h.origin;
             pending++;
           }
         }
@@ -136,6 +142,7 @@ async function trial(mode) {
     }
     const merged = pending - delays.length;
     if (router && merged !== stats.moveОбъединено - before.moveОбъединено) throw Error('Coalescing mismatch');
+    if (responses) responses.push(...received);
     return {mode, hz, frames: work.length, raw, throttled: raw - pending, merged,
       representatives: delays.length, writes: stats.moveПрименено - before.moveПрименено, maxError,
       input95: percentile(inputs, 0.95), tick95: percentile(ticks, 0.95), read95: percentile(reads, 0.95),
@@ -144,13 +151,32 @@ async function trial(mode) {
       gap95: percentile(intervals, 0.95), worstGap: Math.max(...intervals)};
   }
   await measure(quick ? 1200 : 5000);
-  const result = await measure(duration);
+  let result;
+  if (varying) {
+    // Первый край удерживается всю минуту. Остальные присоединяются и
+    // отпускаются без сброса мира, прогрева или перезапуска первого захвата.
+    const phases = [1, 2, 4, 3, 2, 1], parts = [], responses = [];
+    for (const count of phases) {
+      while (hands.length < count) {
+        const next = pointers[hands.length];
+        next.send('pointerdown');
+        hands.push(next);
+      }
+      while (hands.length > count) hands.pop().send('pointerup');
+      if (router.captures !== count) throw Error('Capture mismatch ' + router.captures);
+      parts.push({count, ...await measure(duration / phases.length, responses)});
+    }
+    // Каждый итоговый отсчёт имеет одинаковый вес, независимо от числа
+    // одновременно удерживаемых краёв и количества кадров в отрезке.
+    result = {mode, parts, response95: percentile(responses, 0.95),
+      representatives: responses.length, late: responses.filter(v => v > 2000 / 60).length};
+  } else result = await measure(duration);
   result.cards = engine.dom.cards.size;
   result.rooms = engine.dom.roomEls.size;
   result.ph = {...engine.telemetry.ph};
   for (const h of hands) h.send('pointerup');
   engine.step(1 / 60);
-  if (stats.upВызовов !== hands.length || router?.captures) throw Error('Release mismatch');
+  if (stats.upВызовов !== pointers.length || stats.upХолостых || router?.captures) throw Error('Release mismatch');
   source?.close();
   // Вне интервала измерения. После отпускания даём пружинам до четырёх
   // секунд модельного времени. Первый тихий такт может предшествовать перекладке.
@@ -186,10 +212,10 @@ async function run() {
       results.push(result);
     } finally { frame.remove(); }
   }
-  // Сначала проверяем нагрузку двумя независимыми источниками движения.
-  await one('streams');
+  const varying = query.has('varying');
+  await one(varying ? 'varying' : 'streams');
   const timely = results[0].response95 <= 2000 / 60;
-  if (query.has('streams')) return {ok: quick || timely, quick, results};
+  if (varying || query.has('streams')) return {ok: quick || timely, quick, results};
   for (let i = 0; i < (quick ? 1 : 5); i++) {
     for (const m of i % 2 ? ['current', 'baseline'] : ['baseline', 'current']) await one(m);
   }

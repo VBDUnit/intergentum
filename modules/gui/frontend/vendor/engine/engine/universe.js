@@ -58,6 +58,7 @@
     // Любая запись факта или цели вида возвращает тело в расчёт до полного совпадения.
     // Байт на слот сохраняет порядок индексов, в том числе у очереди удаления.
     this._appearancePending = new Uint8Array(cap);
+    this.roomBoundsDirty = new Uint8Array(cap);   // изменился вклад нод в рамку комнаты
     this._stepPins = [];   // индексы пинов в порядке снимка, используются только внутри такта
     // G1 · личный отступ тела для раскладки, в OWN-units тела. Заменяет глобальные CFG.colGap/rowGap:
     // halfSpanX = (tgtW/2 + padX) × ownScale. Узелок жрёт меньше места чем нода. GHOSTS_PLAN §0/§6.
@@ -198,7 +199,10 @@
     this.dirty = new Int32Array(cap);
     this.dirtyN = 0;
     // M2: сон/пробуждение + активность
-    this.settle = new Int32Array(cap);     // счётчик «тихих» кадров подряд
+    // 0 — локальную пружину нужно посчитать, 1 — достигла цели в этом
+    // такте, 2 — с прошлого такта осталась на месте. Запись любого входа
+    // обнуляет счётчик. Пины идут по мировому снимку и не засыпают здесь.
+    this.settle = new Int32Array(cap);
     // РК · смерть комнаты: событийные счётчики членства (пишет только демиург, контракт СМЕРТЬ_КОМНАТЫ)
     this.memberLive = new Int32Array(cap);   // живые АКТИВНОСТИ-члены (носители F_ACT_LIVE)
     this.memberTotal = new Int32Array(cap);  // живые ТЕЛА-члены (flags&1), включая узелки
@@ -416,6 +420,7 @@
   Universe.prototype.set_target_slot = function (i, dx, dy) {
     this.check_target_scope();
     if (this._detTrace && this.detached[i]) this._detTraceHit(i, 'слот', this.slotDX_target[i], this.slotDY_target[i], dx, dy);
+    this.settle[i] = 0;
     this.slotDX_target[i] = dx; this.slotDY_target[i] = dy;
   };
   // ХУК ОТЛАДКИ ОТОРВАННЫХ (запрос автора 15.10.2026): включён (engine.debug.traceDetached(true)) — любая запись цели
@@ -432,6 +437,7 @@
   Universe.prototype.set_target_anchor = function (i, x, y) {
     this.check_target_scope();
     if (this._detTrace && this.detached[i]) this._detTraceHit(i, 'якорь', this.anchorX_target[i], this.anchorY_target[i], x, y);
+    this.settle[i] = 0;
     this.anchorX_target[i] = x; this.anchorY_target[i] = y;
   };
   Universe.prototype.set_target_size = function (i, w, h) {
@@ -444,9 +450,16 @@
     this._appearancePending[i] = 1;
     this.tgtOpacity_target[i] = v;
   };
+  // Учитываются локальные позиции и размеры нод. Движение самой комнаты
+  // переносит всё содержимое целиком, вклад её рамки идёт в родителя отдельно.
+  Universe.prototype.invalidateMemberBounds = function (i) {
+    const r = this.roomIdx[i];
+    if (r >= 0 && this.cls[i] !== CLS.ROOM) this.roomBoundsDirty[r] = 1;
+  };
   Universe.prototype.set_target_morph = function (i, v) {
     this.check_target_scope();
     this._appearancePending[i] = 1;
+    this.invalidateMemberBounds(i);
     this.tgtMorph_target[i] = v;
   };
   Universe.prototype.set_target_glow = function (i, v) {
@@ -485,17 +498,21 @@
   };
   Universe.prototype.set_fact_pos = function (i, x, y) {
     this.check_factial_scope();
+    this.settle[i] = 0;
+    this.invalidateMemberBounds(i);
     this.posX_fact[i] = x; this.posY_fact[i] = y;
     this._carryX[i] = this._carryY[i] = 0;
   };
   Universe.prototype.set_fact_vel = function (i, vx, vy) {
     this.check_factial_scope();
+    this.settle[i] = 0;
     this.velX_fact[i] = vx; this.velY_fact[i] = vy;
     if (vx === 0 && vy === 0) this._carryX[i] = this._carryY[i] = 0;
   };
   Universe.prototype.set_fact_size = function (i, w, h) {
     this.check_factial_scope();
     this._appearancePending[i] = 1;
+    this.invalidateMemberBounds(i);
     this.sizeW_fact[i] = w; this.sizeH_fact[i] = h;
   };
   Universe.prototype.set_fact_opacity = function (i, v) {
@@ -552,6 +569,7 @@
   // Всё это чинится молча и поздно, поэтому чиним на входе: отрицательное и нечисловое → 0
   // («на это тело не смотрим»), бесконечность → максимальный конечный float32.
   Universe.prototype.set_pin_weight = function (i, w) {
+    this.settle[i] = 0;
     const v = +w;
     if (!(v > 0)) { this.pinned[i] = 0; return 0; }        // NaN, минус, ноль → пина нет
     if (v === Infinity) { this.pinned[i] = 3.4028234663852886e38; return this.pinned[i]; }
@@ -819,6 +837,7 @@
   Universe.prototype.get_fact_world_vel_y = function (i) { return this.worldVelY_fact[i]; };
   Universe.prototype.set_fact_world_vel = function (i, vx, vy) {
     this.check_factial_scope();
+    this.settle[i] = 0;
     this.worldVelX_fact[i] = vx; this.worldVelY_fact[i] = vy;
     if (vx === 0 && vy === 0) this._carryX[i] = this._carryY[i] = 0;
   };
@@ -1152,6 +1171,7 @@
     for (const k of ['firstChild','lastChild','nextSibling','prevSibling']) this[k] = Im1(this[k]);
     this.settle = I(this.settle);
     { const a = new Uint8Array(n); a.set(this._appearancePending); this._appearancePending = a; }
+    this.roomBoundsDirty = new Uint8Array(n);   // рост меняет порядок, все рамки будут пересчитаны
     // INSTANT-СЛОЙ — тоже растёт (забытая лента в реестре уже стоила NaN на 10k тел)
     { const im = new Uint8Array(n); im.set(this.instant_node_mode); this.instant_node_mode = im; }
     { const a = new Uint8Array(n); a.set(this._instantListed); this._instantListed = a; }
@@ -1268,6 +1288,7 @@
     }
     for (let i = 0; i < n; i++) if ((fl[i] & F_ALIVE) && !seen[i]) { this._orderRank[i] = m; ord[m++] = i; }
     this._instantDirty = true;
+    this.settle.fill(0, 0, n);   // при смене родителя меняется и источник цели
     this._orderN = m; this._orderDirty = 0;
     this.orderVersion++;
   };
@@ -1354,13 +1375,13 @@
     // со следующим НЕЛЬЗЯ: если комната лежит в массиве раньше своего пина, снимок взялся
     // бы от УЖЕ СДВИНУТОЙ цепочки, и точка отсчёта была бы потеряна.
     const s2 = this._pinScratch || (this._pinScratch = [0, 0]);
-    const pins = this._stepPins;
+    const pins = this._stepPins, settle = this.settle;
     let pinCount = 0;
     if (anim) {
       // Заодно гасим неиспользуемую скорость. Снимок читает только позиции.
       // При смене типа пружины импульс по-прежнему не переносится между системами координат.
       for (let i = 0; i < n; i++) {
-        if (!(fl[i] & F_ALIVE)) continue;
+        if (settle[i] || !(fl[i] & F_ALIVE)) continue;
         if (!(this.get_pin_weight(i) > 0)) {
           if (!Object.is(this.get_fact_world_vel_x(i), 0) || !Object.is(this.get_fact_world_vel_y(i), 0))
             this.set_fact_world_vel(i, 0, 0);
@@ -1389,6 +1410,13 @@
       // В счёт движущихся не входят — иначе вечно «едут» и бустят пружины всем.
       if (fl[i] & F_FLOAT) continue;
       const p = this.parentIdx[i];
+      // Дети комнаты движутся в её координатах. У остальных цель зависит
+      // от позиции родителя. Даже последний шаг родителя (1) должен дойти
+      // до детей в этом проходе. Порядок обхода — от родителей к детям.
+      if (anim && settle[i] && (p < 0 || this.cls[p] === CLSR || settle[p] === 2)) {
+        if (settle[i] === 1) settle[i] = 2;
+        continue;
+      }
       // M6 · тело (в т.ч. КОМНАТА) с parentIdx>=0 — обычный узел tidy: цель = родитель.posX + slotDX/DY.
       // parentIdx<0 — корень леса: цель = собственный anchorX/Y (стопка корневых комнат пишет anchorY снаружи).
       let tx, ty;
@@ -1430,6 +1458,7 @@
           this.set_fact_pos(i, tx, ty);
         }
         if (!Object.is(vx, 0) || !Object.is(vy, 0)) this.set_fact_vel(i, 0, 0);
+        settle[i] = 1;
         continue;
       }
       const nvx = vx + (om * om * dx - 2 * om * vx) * dt;

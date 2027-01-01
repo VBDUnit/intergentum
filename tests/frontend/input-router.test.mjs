@@ -864,6 +864,59 @@ test('Захваченные края уточняются без повторн
   router.dispose();
 });
 
+test('Граф из покоя принимает потоки разной частоты и отпускает каждый край один раз', () => {
+  const {router, graph, win, doc} = setup();
+  const {u, r, host, director, fullTick, actions} = graph(11);
+  const source = router.connect();
+  let time = 0;
+  win.performance.now = () => time;
+  doc.elementFromPoint = () => host;
+  const hands = Array.from({length: 17}, (_, j) => {
+    const x = 90 + 190 * (j % 6), y = 345 + 115 * Math.floor(j / 6);
+    const i = body(u, AGENT, r, x, y, {w: 100, h: 60});
+    u.set_resize_attrs(i, true, 10, 10, 1500, 1000);
+    const pointer = source.pointer(j * 7 % 17);
+    if (j % 3) source.keyboard(17 - j).bind(pointer);
+    return {i, x, stride: 1 << (j % 4), dx: 0,
+      send(type) { assert.ok(pointer.send(event(type, 11 + x + 50 + this.dx, 19 + y))); }};
+  });
+  for (let k = 0; k < 3; k++) fullTick();
+  assert.equal(u.activeCount, 0);
+  let held = 0;
+  for (const n of [1, 3, 7, 17, 5, 2, 1, 0]) {
+    while (held < n) hands[held++].send('pointerdown');
+    while (held > n) hands[--held].send('pointerup');
+    assert.equal(router.captures, n);
+    assert.equal(director.grabs.size, n);
+    const before = director.stats.moveПрименено;
+    // Одинаковый конец кадра для 125, 250, 500 и 1000 отсчётов в секунду.
+    for (let dt = 1; dt <= 32; dt++) {
+      time++;
+      for (let j = 0; j < n; j++) {
+        const h = hands[j];
+        if (time % h.stride) continue;
+        h.dx = 1 + (time + j) % 18;
+        h.send('pointermove');
+      }
+    }
+    assert.equal(director.stats.moveПрименено, before);
+    fullTick();
+    // После отпускания соседей комната сама может двигаться. Центр ноды
+    // хранится в её локальных координатах с точностью Float32.
+    for (const h of hands.slice(0, n)) {
+      assert.equal(u.get_fact_size_w(h.i), 100 + h.dx);
+      assert.equal(u.get_fact_pos_x(h.i), Math.fround(h.x + h.dx / 2 - u.get_fact_pos_x(r)));
+    }
+  }
+  fullTick();
+  assert.equal(director.stats.upВызовов, hands.length);
+  assert.equal(director.stats.upХолостых, 0);
+  assert.deepEqual(actions.sort((a, b) => a[1] - b[1]), hands.map(h => ['resize', h.i]));
+  assert.equal(director.grabs.size, 0);
+  source.close();
+  router.dispose();
+});
+
 test('Захват движения проверяет окно и поколение до доставки. Колесо и отпускание ищут фактическую цель', () => {
   const {router, doc} = setup();
   const start = new Surface(), other = new Surface(), modal = new Surface();

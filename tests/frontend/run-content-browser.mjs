@@ -67,7 +67,7 @@ try {
   if (load) await command('Emulation.setDeviceMetricsOverride', {
     width: 720, height: 520, deviceScaleFactor: 1, mobile: false,
   }, sessionId);
-  const options = load ? ['quick', 'streams'] : ['geometry'];
+  const options = load ? ['quick', 'streams', 'varying'] : ['geometry'];
   const flags = options.filter(k => process.argv.includes('--' + k)).map(k => k + '=1');
   const geometry = flags.length ? '?' + flags.join('&') : '';
   const graph = process.argv.includes('--graph-input');

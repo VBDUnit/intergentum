@@ -50,6 +50,124 @@ test('Рамка получает вклад вложенных комнат д�
   update([left, right, root, other]);
 });
 
+test('Покой пружины сохраняется до записи входа, последний сдвиг родителя доходит до потомков', () => {
+  const u = universe({snapEps: 0.05});
+  const room = body(u, ROOM, -1, 200, 300);
+  const a = body(u, AGENT, room, 10, 0);
+  const b = body(u, AGENT, a, 20, 0);
+  const c = body(u, AGENT, b, 30, 0);
+  const other = body(u, AGENT, room, 50, 0);
+  const slot = u.get_target_slot_x, reads = [];
+  u.get_target_slot_x = function (i) { reads.push(i); return slot.call(this, i); };
+  function advance(expected) {
+    reads.length = 0;
+    assert.equal(step(u), true);
+    assert.deepEqual(reads, expected);
+  }
+  assert.equal(step(u), true);
+  advance([]);
+  scoped(u, 'targets', () => u.set_target_slot(a, 10.03125, 0));
+  advance([a, b, c]);
+  assert.equal(u.get_fact_pos_x(c), 60.03125);
+  advance([]);
+  scoped(u, 'targets', () => u.set_target_anchor(room, 200.03125, 300));
+  advance([]);  // перенос комнаты не меняет локальные позиции
+  assert.equal(u.get_fact_pos_x(room), 200.03125);
+  scoped(u, 'fact', () => u.set_fact_pos(other, 50.015625, 0));
+  advance([other]);
+  assert.equal(u.get_fact_pos_x(other), 50);
+  scoped(u, 'fact', () => u.set_fact_world_vel(other, 5, 0));
+  advance([other]);
+  assert.equal(u.get_fact_world_vel_x(other), 0);
+  scoped(u, 'fact', () => u.set_fact_vel(b, 10, 0));
+  assert.equal(step(u), false);
+  assert.ok(u.get_fact_pos_x(b) > 30.03125);
+  assert.ok(u.get_fact_pos_x(c) > 60.03125);
+});
+
+test('После покоя ребёнок следует за пином родителя на следующем такте, за локальным сдвигом сразу', () => {
+  const u = universe();
+  const a = body(u, AGENT, -1, 100, 10);
+  const b = body(u, AGENT, a, 20, 10);
+  for (let k = 0; k < 3; k++) step(u);
+  u.set_pin_weight(a, 1);
+  scoped(u, 'targets', () => u.set_target_anchor(a, 100.03125, 10));
+  step(u);
+  assert.equal(u.get_fact_pos_x(a), 100.03125);
+  assert.equal(u.get_fact_pos_x(b), 120);  // мировой проход после локального
+  step(u);
+  assert.equal(u.get_fact_pos_x(b), 120.03125);
+  u.set_pin_weight(a, 0);
+  for (let k = 0; k < 3; k++) step(u);
+  scoped(u, 'targets', () => u.set_target_anchor(a, 100.0625, 10));
+  scoped(u, 'fact', () => u.set_fact_pos(a, 100.0625, 10));
+  step(u);
+  assert.equal(u.get_fact_pos_x(b), 120.0625);
+  u.cfg.enableAnimations = false;
+  scoped(u, 'targets', () => u.set_target_anchor(a, 500, 60));
+  step(u);
+  assert.deepEqual([u.get_fact_pos_x(b), u.get_fact_pos_y(b)], [520, 70]);
+});
+
+test('Охват нод пересчитывается только в изменившейся комнате, в том числе при уменьшении', () => {
+  const u = universe({layoutOrientation: 'h', frameL: 0, frameT: 0, frameR: 0, frameB: 0, enableAnimations: false}, 4);
+  const d = new G.Demiurge(u);
+  const r = body(u, ROOM, -1, 0, 0);
+  const a = body(u, AGENT, r, 0, 0);
+  const edge = body(u, AGENT, r, 300, 0);
+  const s = body(u, ROOM, -1, 500, 0);
+  const neighbor = body(u, AGENT, s, 100, 50);
+  const size = u.get_fact_size_w, reads = [];
+  u.get_fact_size_w = function (i) { reads.push(i); return size.call(this, i); };
+  function check(w, expected) {
+    reads.length = 0;
+    scoped(u, 'fact', () => d.updateFactFrames(1 / 60));
+    assert.deepEqual(reads, expected);
+    assert.equal(u.get_fact_frame_w(r), w);
+    assert.equal(u.get_fact_frame_w(s), 100);
+  }
+  check(400, [a, edge, neighbor]);
+  check(400, []);
+  scoped(u, 'fact', () => u.set_fact_pos(edge, 200, 0));
+  check(300, [a, edge]);
+  scoped(u, 'fact', () => u.set_fact_size(edge, 40, 100));
+  check(270, [a, edge]);
+  scoped(u, 'targets', () => u.set_target_morph(edge, 0));
+  check(100, [a]);
+  scoped(u, 'targets', () => u.set_target_morph(edge, 1));
+  check(270, [a, edge]);
+  // Намерение временно меняет участие в укладке при прежней цели формы.
+  for (const kind of [3, 5]) {
+    u.setIntent(edge, kind);
+    d._memDirty(edge);
+    scoped(u, 'targets', () => d._resolveMembership());
+    check(kind === 3 ? 100 : 270, kind === 3 ? [a] : [a, edge]);
+  }
+  u.free(edge);
+  check(100, [a, neighbor]);
+  assert.equal(body(u, AGENT, s, 100, 50), edge);
+  check(100, [a, edge, neighbor]);
+});
+
+test('Новая рамка вложенной комнаты замещает старый вклад в родителя при сжатии', () => {
+  const u = universe({layoutOrientation: 'h', frameL: 0, frameT: 0, frameR: 0, frameB: 0, roomFrameRate: 6});
+  const d = new G.Demiurge(u);
+  const root = body(u, ROOM, -1, 0, 0);
+  body(u, AGENT, root, 0, 0);
+  const child = body(u, ROOM, root, 300, 0);
+  const a = body(u, AGENT, child, 0, 0, {w: 200});
+  const update = () => scoped(u, 'fact', () => d.updateFactFrames(1 / 60));
+  update();
+  assert.equal(u.get_fact_frame_w(root), 450);
+  scoped(u, 'fact', () => u.set_fact_size(a, 100, 100));
+  update();
+  assert.ok(d._frameMoving > 0);
+  for (let k = 0; k < 180; k++) update();
+  assert.equal(d._frameMoving, 0);
+  assert.equal(u.get_fact_frame_w(child), 100);
+  assert.equal(u.get_fact_frame_w(root), 400);
+});
+
 test('В покое нет повторных записей положения и вида, при ресайзе обе оси записываются вместе', () => {
   const u = universe({rateSize: 2, rateSizeBack: 4});
   const room = body(u, ROOM, -1, 0, 0);

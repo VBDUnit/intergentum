@@ -1327,38 +1327,39 @@
     return flx !== lx || fly !== ly || fw !== w || fh !== h;
   };
 
-  // старое имя оставлено: его зовут приёмки и headless-прогоны
-  Demiurge.prototype.updateFactFrames = function (dt) {
-    if (!(dt > 0)) dt = this.cfg.dt;   // внешние вызывающие (приёмки) могут не дать шаг
-    const u = this.u, N = u.count, CLSR = CLS.ROOM;
-    const frame = this._factFrame || (this._factFrame = [0, 0, 0, 0]);
-    let a = this._factAcc;
-    if (!a || a.minX.length < u.cap) {
-      const C = u.cap;
-      a = this._factAcc = { minX: new Float32Array(C), minY: new Float32Array(C),
-        maxX: new Float32Array(C), maxY: new Float32Array(C), has: new Uint8Array(C), fresh: new Uint8Array(C),
-        first: new Int32Array(MAX_ROOM_DEPTH + 1), last: new Int32Array(MAX_ROOM_DEPTH + 1), next: new Int32Array(C) };
-    }
-    this._frameMoving = 0;
-    a.has.fill(0, 0, N);
+  // Только структура. Списки меняются вместе с порядком дерева, в том числе
+  // при повторном занятии индекса. Вставкой с конца сохраняем возрастание
+  // индексов и у комнат одной глубины, и у нод внутри комнаты.
+  Demiurge.prototype._indexFactFrames = function (a) {
+    const u = this.u;
+    u.parentOrder();
     a.first.fill(-1);
-    // В том же проходе, что и охват членов, собираем комнаты по глубине.
-    // Списки живут один такт. Индексы после free могут вернуться в любом порядке.
-    let maxD = 0;
-    for (let i = 0; i < N; i++) {
+    a.body.fill(-1);
+    a.maxD = 0;
+    for (let i = u.count - 1; i >= 0; i--) {
       if (!(u.flags[i] & 1)) continue;
-      if (u.cls[i] === CLSR) {
+      if (u.cls[i] === CLS.ROOM) {
         const depth = this._roomDepth(i);
-        if (depth > maxD) maxD = depth;
-        if (a.first[depth] < 0) a.first[depth] = i;
-        else a.next[a.last[depth]] = i;
-        a.last[depth] = i;
-        a.next[i] = -1;
-        continue;
+        if (depth > a.maxD) a.maxD = depth;
+        a.next[i] = a.first[depth];
+        a.first[depth] = i;
+        u.roomBoundsDirty[i] = 1;
+      } else {
+        const r = u.roomIdx[i];
+        if (r < 0) continue;
+        a.next[i] = a.body[r];
+        a.body[r] = i;
       }
+    }
+    a.version = u.orderVersion;
+  };
+
+  Demiurge.prototype._measureMembers = function (a, r) {
+    const u = this.u;
+    a.has[r] = 0;
+    for (let i = a.body[r]; i >= 0; i = a.next[i]) {
       if (u.flags[i] & 128) continue;   // ПАРЯЩАЯ: рамке — ни цели, ни факту — безразлична
       if (u.get_target_morph(i) < 0.5) continue;   // любой узелок рамке не нужен — правило то же, что у цели рамки
-      const r = u.roomIdx[i]; if (r < 0) continue;
       const w2 = u.get_fact_size_w(i) * 0.5 * u.rscale[i], h2 = u.get_fact_size_h(i) * 0.5 * u.rscale[i];   // 1.5 · рисуемый размер логический → ×rscale
       const x = u.get_fact_pos_x(i), y = u.get_fact_pos_y(i);
       const x0 = x - w2, x1 = x + w2, y0 = y - h2, y1 = y + h2;
@@ -1368,9 +1369,31 @@
         if (y0 < a.minY[r]) a.minY[r] = y0; if (y1 > a.maxY[r]) a.maxY[r] = y1;
       }
     }
+    u.roomBoundsDirty[r] = 0;
+  };
+
+  // старое имя оставлено: его зовут приёмки и headless-прогоны
+  Demiurge.prototype.updateFactFrames = function (dt) {
+    if (!(dt > 0)) dt = this.cfg.dt;   // внешние вызывающие (приёмки) могут не дать шаг
+    const u = this.u;
+    const frame = this._factFrame || (this._factFrame = [0, 0, 0, 0]);
+    let a = this._factAcc;
+    if (!a || a.minX.length < u.cap) {
+      const C = u.cap;
+      a = this._factAcc = { minX: new Float32Array(C), minY: new Float32Array(C),
+        maxX: new Float32Array(C), maxY: new Float32Array(C), has: new Uint8Array(C), fresh: new Uint8Array(C),
+        first: new Int32Array(MAX_ROOM_DEPTH + 1), body: new Int32Array(C), next: new Int32Array(C) };
+    }
+    if (u._orderDirty || a.version !== u.orderVersion) this._indexFactFrames(a);
+    this._frameMoving = 0;
+    // До добавления вложенных рамок восстанавливаем охват собственных нод.
+    // Движение рамки, отступы и масштаб камеры проверяются на каждом такте.
+    for (let dd = a.maxD; dd >= 0; dd--) for (let r = a.first[dd]; r >= 0; r = a.next[r]) {
+      if (u.roomBoundsDirty[r]) this._measureMembers(a, r);
+    }
     // Вложенная комната вносит вклад до расчёта родительской, даже если
     // её индекс меньше. На каждом уровне сохраняем порядок возрастания индекса.
-    for (let dd = maxD; dd >= 0; dd--) for (let r = a.first[dd]; r >= 0; r = a.next[r]) {
+    for (let dd = a.maxD; dd >= 0; dd--) for (let r = a.first[dd]; r >= 0; r = a.next[r]) {
       // 1.5 · рамочные отступы факта — в масштабе СОДЕРЖИМОГО комнаты, как и в _updateRoomFrameFor
       const moving = this.projectFactFrame(r, dt, a.has[r], a.minX[r], a.minY[r], a.maxX[r], a.maxY[r], frame);
       a.fresh[r] = 0;
@@ -1384,6 +1407,9 @@
       const lx = flx, ly = fly, w = fw, h = fh;                         // вклад в родителя — от ФАКТА, как и раньше
       const pr = u.roomIdx[r];
       if (pr >= 0) {                                              // вклад в родителя
+        // После объединения здесь уже не только собственные ноды. Перед
+        // следующим тактом родителю нужен чистый охват, в том числе при сжатии.
+        u.roomBoundsDirty[pr] = 1;
         // 1.5 · факт-рамка вложенной УЖЕ плоская (её члены мельче через свой rscale) —
         // перевода «из метрики комнаты в метрику родителя» (прежние 0.25 = 0.5×0.5) больше
         // не требуется: метрика одна. Осталась только «половина габарита», и вклад берётся
@@ -1586,6 +1612,7 @@
       if (!(i >= 0 && i < u.count) || !(u.flags[i] & 1) || u.cls[i] === CLSR) continue;
       const want = this._viewIsNode(i) || u.memberKids[i] > 0, isM = !(u.flags[i] & 128);
       if (want === isM) continue;
+      u.invalidateMemberBounds(i);
       const p = u.parentIdx[i], pAlive = p >= 0 && (u.flags[p] & 1);
       if (want) {
         u.flags[i] &= ~128;
