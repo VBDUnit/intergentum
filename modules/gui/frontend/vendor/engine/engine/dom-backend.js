@@ -655,7 +655,7 @@
     const CFG = this.cfg;
     const t = telemetry;
     if (camera._dirty || this._gridDirty) { this._grid(camera); camera._dirty = false; this._gridDirty = false; }
-    if (t) t.mark('rooms'); this._u = u; this._roomsRd(u); this._rooms(u, demiurge, camera); if (t) t.markEnd('rooms');
+    if (t) t.mark('rooms'); this._u = u; this._rooms(u, demiurge, camera); if (t) t.markEnd('rooms');
     if (t) t.mark('overlays'); this._roomOverlays(camera); if (t) t.markEnd('overlays');
     if (t) t.mark('bodies'); this._bodies(u, demiurge, camera); if (t) t.markEnd('bodies');
     this._raisePriority(u);
@@ -736,13 +736,12 @@
     const CFG = this.cfg;
     const k = camera.scale;
     // скрыть оверлеи комнат, которых больше нет
-    this.roomOverlays.forEach((ov, r) => { if (!this.roomRects.has(r)) ov.style.display = 'none'; });
+    this.roomOverlays.forEach((ov, r) => { if (!this.roomRects.has(r) && ov.style.display !== 'none') ov.style.display = 'none'; });
     this.roomRects.forEach((rect, r) => {
       let ov = this.roomOverlays.get(r);
       if (!ov) {
         ov = document.createElement('div');
         ov.style.cssText = 'position:absolute;left:0;top:0;overflow:hidden;transform-origin:0 0;';
-        this._bgSet(ov, mix(rect.tone, 0.08), 'backgroundColor');   // опакная заливка — перекрывает фоновую сетку внутри
         this.roomOverlayLayer.appendChild(ov);
         this.roomOverlays.set(r, ov);
         ov._k = -1;
@@ -756,9 +755,9 @@
       if (ov._sx !== sx || ov._sy !== sy) { ov.style.transform = 'translate(' + sx.toFixed(1) + 'px,' + sy.toFixed(1) + 'px)'; ov._sx = sx; ov._sy = sy; }
       if (ov._sw !== sw) { ov.style.width = sw.toFixed(1) + 'px'; ov._sw = sw; }
       if (ov._sh !== sh) { ov.style.height = sh.toFixed(1) + 'px'; ov._sh = sh; }
-      // сетка пересчитывается только при смене зума/темы; фаза — по мировому углу комнаты
-      if (ov._k !== k || ov._ang !== rect.angle) {
-        ov._k = k; ov._ang = rect.angle;
+      // Сетка зависит от масштаба, вложенности и тона комнаты.
+      if (ov._k !== k || ov._ang !== rect.angle || ov._tone !== rect.tone) {
+        ov._k = k; ov._ang = rect.angle; ov._tone = rect.tone;
         // мелкий зум: гасим сетку, ставим сплошную заливку под «плотность сетки издалека» (цвет ≈ усреднённая сетка)
         if (k < CFG.roomGridMinK) {
           ov.style.backgroundImage = 'none';
@@ -1317,64 +1316,6 @@
     } else el._radFrac = 0;
   };
 
-  // к2 (вердикт two_matrices §4.3) · rd-МАТРИЦА УДАЛЕНА. После к1 она стала тождественно
-  // равна матрице ядра (рамка ушла из трансляции целиком), а после 1.5 обе стали чистой
-  // трансляцией. Сведение оказалось не «одна функция с параметром-источником», а просто
-  // ОДНОЙ функцией: параметр оказался ненужен. Рендер зовёт math.getRoomMatrix /
-  // math.getWorldPos напрямую; демпфер применяется ТОЛЬКО к рисуемым граням обводки.
-
-  // Пасс A · демпфер рисуемых граней ВСЕХ живых комнат (не только видимых) ДО основного прохода:
-  // грани РОДИТЕЛЬСКОЙ цепи обязаны быть свежими независимо от порядка итерации и видимости
-  // (скрытая рамка при видимом содержимом — легально). После к2 это ЕДИНСТВЕННОЕ, что осталось
-  // от rd: сглаживание линии обводки, не система координат.
-  DomBackend.prototype._roomsRd = function (u) {
-    const CFG = this.cfg;
-    const om = CFG.springOmega, sdt = CFG.dt;
-    // свип мёртвых/переиспользованных слотов (gen-гард) — ВМЕСТО прежнего roomFrames.clear()
-    // каждый кадр: clear обнулял состояние пружины каждый кадр — сглаживатель D был ПЛАЦЕБО
-    // (rd инициализировался фактом заново → рисовался сырой факт; найдено замером jerk 60px).
-    this.roomFrames.forEach((rf0, r0) => {
-      if (!(u.flags[r0] & 1) || u.cls[r0] !== CLS.ROOM || rf0.gen !== (u.gen[r0] | 0)) this.roomFrames.delete(r0);
-    });
-    for (let r = 0; r < u.count; r++) {
-      if (!(u.flags[r] & 1) || u.cls[r] !== CLS.ROOM) continue;
-      const fx = u.get_fact_frame_lx(r), fy = u.get_fact_frame_ly(r);
-      const fr2 = fx + u.get_fact_frame_w(r), fb2 = fy + u.get_fact_frame_h(r);
-      const gx = u.get_target_frame_lx(r), gy = u.get_target_frame_ly(r);
-      const gr2 = gx + u.get_target_size_w(r), gb2 = gy + u.get_target_size_h(r);
-      // цель D-грани = max-наружу(факт, прогноз) — вердикт D_form
-      const tl = gx < fx ? gx : fx, tt = gy < fy ? gy : fy;
-      const tr3 = gr2 > fr2 ? gr2 : fr2, tb3 = gb2 > fb2 ? gb2 : fb2;
-      let rf = this.roomFrames.get(r);
-      if (!rf) { rf = { gen: u.gen[r] | 0, x: 0, y: 0, w: 0, h: 0, dx: 0, dy: 0, dw: 0, dh: 0, floor: 0 }; this.roomFrames.set(r, rf); }
-      // ДОЛГ Э13 ЗАКРЫТ · ТРЕТИЙ НАБОР ЧИСЕЛ У КОМНАТЫ УДАЛЁН (требование автора: только цель и факт).
-      //
-      // Здесь стояла пружина на четырёх гранях рамки: восемь чисел состояния (dlx/dly/drx/dby +
-      // скорости vl/vt/vr/vb), которые доезжали до фактических граней со сглаживанием. Это и был
-      // третий набор — не цель и не факт, а собственная динамика рамки.
-      //
-      // Почему его можно удалить только теперь. Демпфер ставился против симптома «рамка дёргается
-      // при рождении», и симптом был реален: в ту эпоху рамка участвовала в трансформации координат,
-      // поэтому её ступенька телепортировала ВСЁ содержимое комнаты. К 1.6 обе причины мертвы —
-      // рамка ушла из трансляции (rd-матрица стала тождественна матрице ядра), а сама рамка
-      // считается по ЦЕЛЯМ содержимого, которые между перекладками стоят неподвижно.
-      //
-      // Что остаётся: грани рисуются прямо по факту. Гладкость НАСЛЕДУЕТСЯ от тел — они движутся
-      // пружиной с плавным разгоном, а максимум непрерывных траекторий непрерывен (смена
-      // тела-держателя даёт излом скорости, но не скачок позиции). Своей динамики рамке не нужно.
-      let dl = fx, dt2 = fy, dr = fr2, db = fb2, floored = 0;
-      void om; void sdt; void tl; void tt; void tr3; void tb3;
-      if (fx < dl) { dl = fx; floored++; }
-      if (fy < dt2) { dt2 = fy; floored++; }
-      if (fr2 > dr) { dr = fr2; floored++; }
-      if (fb2 > db) { db = fb2; floored++; }
-      rf.floor = floored;
-      if (floored) this._edgeFloor = (this._edgeFloor || 0) + floored;
-      // поля-остатки удалённого демпфера не пишутся и не читаются: рисуемая рамка берёт тот же
-      // доезжающий факт, что и всё остальное (см. пасс отрисовки)
-    }
-  };
-
   // G2-D · лёгкий рендер узелка: div (тело, opacity) > glow-спрайт (opacity=glow) + точка.
   // Двухуровневая прозрачность вложенностью: итог ореола = opacity × glow — ореол
   // физически не может быть ярче узелка. Живёт в чанке комнаты (Local-координаты,
@@ -1457,7 +1398,7 @@
     if (!(i >= 0) || !(u.flags[i] & 1)) return false;
     if (u.cls[i] === CLS.ROOM) {
       const rf = this.roomFrames.get(i);
-      if (!rf || !(rf.w > 0)) return false;
+      if (!rf || rf.gen !== (u.gen[i] | 0) || !(rf.w > 0)) return false;
       out4[0] = rf.x; out4[1] = rf.y; out4[2] = rf.x + rf.w; out4[3] = rf.y + rf.h; return true;
     }
     const wp = this._rwp || (this._rwp = new Float32Array(2));
@@ -2021,46 +1962,57 @@
   // Каждого предка отмечаем один раз, независимо от порядка их индексов.
   DomBackend.prototype._rooms = function (u, d, cam) {
     const CFG = this.cfg;
-    if (!this._occupied || this._occupied.length < u.count) this._occupied = new Uint8Array(u.flags.length);
-    if (!this._roomVis || this._roomVis.length < u.count) this._roomVis = new Uint8Array(u.flags.length);
-    const occupied = this._occupied;
+    // Геометрия, рамка и заливка принадлежат одному поколению слота.
+    // При отсечении камерой сохраняем все три, при смене поколения снимаем вместе.
+    this.roomFrames.forEach((rf, r) => {
+      if ((u.flags[r] & 1) && u.cls[r] === CLS.ROOM && rf.gen === (u.gen[r] | 0)) return;
+      this.roomEls.get(r)?.remove();
+      this.roomOverlays.get(r)?.remove();
+      this.roomEls.delete(r);
+      this.roomOverlays.delete(r);
+      this.roomRects.delete(r);
+      this.roomFrames.delete(r);
+    });
+    if (!this._occupied || this._occupied.length < u.count) {
+      this._occupied = new Uint8Array(u.flags.length);
+      this._roomVis = new Uint8Array(u.flags.length);
+      this._roomList = new Int32Array(u.flags.length);
+    }
+    const occupied = this._occupied, rooms = this._roomList;
     this._roomVis.fill(0, 0, u.count);
     occupied.fill(0, 0, u.count);
+    let count = 0;
     for (let i = 0; i < u.count; i++) {
-      if (!(u.flags[i] & 1) || u.cls[i] === CLS.ROOM) continue;
+      if (!(u.flags[i] & 1)) continue;
+      if (u.cls[i] === CLS.ROOM) { rooms[count++] = i; continue; }
       for (let r = u.roomIdx[i]; r >= 0 && !occupied[r] && (u.flags[r] & 1) && u.cls[r] === CLS.ROOM; r = u.roomIdx[r]) {
         occupied[r] = 1;
       }
     }
     const k = cam.scale, cx = cam.x, cy = cam.y;
-    for (let r = 0; r < u.count; r++) {
-      if (!(u.flags[r] & 1) || u.cls[r] !== CLS.ROOM) continue;
-      let el = this.roomEls.get(r);
-      if (!occupied[r]) { if (el && el.style.display !== 'none') el.style.display = 'none'; this.roomRects.delete(r); continue; }
-      // Н-2' · РЕНДЕР БОЛЬШЕ НЕ СЧИТАЕТ ГАБАРИТ КОМНАТЫ (единый владелец — демиург);
-      // Приёмка читает ЧИСТЫЙ ФАКТ (rf.x/y/w/h — матрица ЯДРА); рисуемое (rf.dx/dy/dw/dh) —
-      // rd-грани через rd-МАТРИЦУ (rd-цепь родителей): рамка и содержимое едут вместе.
+    for (let j = 0; j < count; j++) {
+      const r = rooms[j];
+      let el = this.roomEls.get(r), rf = this.roomFrames.get(r);
+      if (!occupied[r]) {
+        if (el && el.style.display !== 'none') el.style.display = 'none';
+        this.roomRects.delete(r);
+        if (rf) rf.w = rf.h = rf.dw = rf.dh = 0;
+        continue;
+      }
+      if (!rf) {
+        rf = { gen: u.gen[r] | 0, x: 0, y: 0, w: 0, h: 0, dx: 0, dy: 0, dw: 0, dh: 0, floor: 0 };
+        this.roomFrames.set(r, rf);
+      }
+      // Факт рамки уже рассчитан демиургом. Переводим его в мир один раз,
+      // сохраняя для отрисовки прежний порядок операций с краями.
       const mR = Graph.math.getRoomMatrix(u, r, this._mRoom || (this._mRoom = { sx: 1, tx: 0, ty: 0 }));
       const fx = u.get_fact_frame_lx(r), fy = u.get_fact_frame_ly(r);
-      const rf = this.roomFrames.get(r);
-      if (!rf) continue;   // не бывает (пасс A создал), страховка
-      rf.x = mR.sx * fx + mR.tx; rf.y = mR.sx * fy + mR.ty;
-      rf.w = u.get_fact_frame_w(r) * mR.sx; rf.h = u.get_fact_frame_h(r) * mR.sx;
-      const mD = mR;   // к2: rd-матрица удалена — та же матрица, отличаются только рисуемые грани
-      // ДОЛГ Э13 ДОБИТ · ПОЛЯ-ОСТАТКИ УДАЛЁННОГО ДЕМПФЕРА БОЛЬШЕ НЕ ЧИТАЮТСЯ.
-      //
-      // Здесь стояло чтение rf.fdl/fdt/fdr/fdb — четыре поля прежнего сглаживателя. Пружину и
-      // скорости я удалил, а эти поля оставил, и рендер продолжал рисовать ИХ: они писались один
-      // раз при создании записи и после не обновлялись никогда. То есть рисовался замороженный
-      // снимок первого кадра, а при реапе создавалась новая запись — и рамка мгновенно прыгала на
-      // свежий факт. Ровно тот скачок, который автор видел глазами («узелок пропал — ширина
-      // комнаты мгновенно уменьшилась»), при уже сделанной правке габарита.
-      //
-      // Теперь рисуется ТОТ ЖЕ доезжающий факт, что и в rf.x/y/w/h: одна величина, одна истина.
-      const dl = fx, dt2 = fy, dr = fx + u.get_fact_frame_w(r), db = fy + u.get_fact_frame_h(r);
-      const x = mD.sx * dl + mD.tx, y = mD.sx * dt2 + mD.ty;
-      const w = (dr - dl) * mD.sx, h = (db - dt2) * mD.sx;
-      rf.dx = x; rf.dy = y; rf.dw = w; rf.dh = h;
+      const fw = u.get_fact_frame_w(r), fh = u.get_fact_frame_h(r);
+      const x = mR.sx * fx + mR.tx, y = mR.sx * fy + mR.ty;
+      const w = (fx + fw - fx) * mR.sx, h = (fy + fh - fy) * mR.sx;
+      rf.x = rf.dx = x; rf.y = rf.dy = y;
+      rf.w = fw * mR.sx; rf.h = fh * mR.sx;
+      rf.dw = w; rf.dh = h;
       // Та же область, что и у карточек. Рамка для линий и навигации
       // известна даже вдали от экрана. DOM и сетка там не нужны.
       const sx = (x - cx) * k, sy = (y - cy) * k, sw = w * k, sh = h * k;
@@ -2084,19 +2036,7 @@
         el._cap = cap; el.appendChild(cap);
         this.roomEls.set(r, el); this.roomsLayer.appendChild(el);
       }
-      // ЗАКОН АВТОРА · ВИД ПРИМЕНЯЕТСЯ ПРИ МОНТИРОВАНИИ ПОД ТЕЛО, А НЕ ПРИ СОЗДАНИИ ЭЛЕМЕНТА.
-      //
-      // Дефект, который это закрывает (симптом автора: сине-серая плашка подписи на оливковой
-      // рамке): значения, зависящие от тела, запекались в cssText В ВЕТКЕ СОЗДАНИЯ. Элементы
-      // переиспользуются после смерти комнаты, поэтому новый жилец получал плашку прошлого.
-      // Моя первая правка обновляла только разметку — фон и две границы плашки оставались чужими,
-      // то есть я починил мелкое и оставил то, что занимает всю плашку. Причина такой ошибки —
-      // тон запечён СТРОКОЙ в четырёх местах, и обновление требует помнить весь список: тот же
-      // сорт грабель, что список лент в free().
-      //
-      // Теперь мест нет — есть одна точка, и она исполняется на каждом монтировании. Отпечаток
-      // вида включает ВСЁ, от чего зависит вид (поколение, тон, ярлык, pid), а не только ступень:
-      // прежний кэш по ступени пропускал смену тона при том же уровне детализации.
+      // Подпись и вид обновляются вместе, в том числе при смене тона на том же уровне детализации.
       const vfp = (u.gen[r] | 0) + '|' + tone + '|' + (m.label || '') + '|' + (m.pid || '');
       if (el._vfp !== vfp) {
         el._cap.style.background = TMP_ROOM_CAP_PLAIN ? 'transparent' : mix(tone, 0.22);
@@ -2147,7 +2087,7 @@
       if (!rrc) { rrc = { x: 0, y: 0, w: 0, h: 0, tone: tone, angle: 0 }; this.roomRects.set(r, rrc); }
       // СЕТКА ПО ВЛОЖЕННОСТИ (10.10.2026, решение автора): корневая — прямая, вложенная — 45°, дальше чередуются
       { let dp = 0, p = u.roomIdx[r]; while (p >= 0 && dp < 64) { dp++; p = u.roomIdx[p]; } rrc.angle = dp & 1 ? 45 : 0; }
-      rrc.x = x; rrc.y = y; rrc.w = w; rrc.h = h; rrc.op = rop;
+      rrc.x = x; rrc.y = y; rrc.w = w; rrc.h = h; rrc.op = rop; rrc.tone = tone;
     }
   };
 
@@ -2552,7 +2492,7 @@
     this.edgeEls.length = 0;
     this._ehEls = []; this._ehUsed = []; this._ehN = 0;
     this._pool = {};
-    this._occupied = null;
+    this._occupied = this._roomVis = this._roomList = null;
     this._viewState = this._periphery = null;
     this._liveDom = 0;
     this._lastScale = -1;
@@ -2563,7 +2503,6 @@
     this._shCold = []; this._shS = null;   // тени ушли вместе с чанками (и тёплый кэш атласа — перезаведётся)
     this._chunkTr = null;
     this._chunkWillChange = false;
-    if (this._roomVis) this._roomVis.fill(0);
   };
 
   // ── ФОН, ДОСТУПНЫЙ ЭФФЕКТАМ (node-fx.js) ──

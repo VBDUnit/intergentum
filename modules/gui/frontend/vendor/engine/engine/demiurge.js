@@ -11,6 +11,7 @@
 
   // КОНФИГ — у экземпляра: this.cfg (= u.cfg), модульного CFG нет.
   const CLS = Graph.Universe.CLS;
+  const MAX_ROOM_DEPTH = 32;   // предел обхода цепочки roomIdx в _roomDepth
 
   const PRESETS = {
     gui:   { cls: CLS.GUI,   w: 805, h: 397, mass: 3 },   // приветственная плашка (автор 10.10.2026: размер с его стенда); было 550×257, 240×104
@@ -1335,38 +1336,41 @@
     if (!a || a.minX.length < u.cap) {
       const C = u.cap;
       a = this._factAcc = { minX: new Float32Array(C), minY: new Float32Array(C),
-        maxX: new Float32Array(C), maxY: new Float32Array(C), has: new Uint8Array(C), depth: new Uint8Array(C) };
+        maxX: new Float32Array(C), maxY: new Float32Array(C), has: new Uint8Array(C), fresh: new Uint8Array(C),
+        first: new Int32Array(MAX_ROOM_DEPTH + 1), last: new Int32Array(MAX_ROOM_DEPTH + 1), next: new Int32Array(C) };
     }
     this._frameMoving = 0;
-    if (!a.fresh || a.fresh.length < u.cap) a.fresh = new Uint8Array(u.cap);
-    for (let r = 0; r < N; r++) if ((u.flags[r] & 1) && u.cls[r] === CLSR) a.has[r] = 0;
+    a.has.fill(0, 0, N);
+    a.first.fill(-1);
+    // В том же проходе, что и охват членов, собираем комнаты по глубине.
+    // Списки живут один такт. Индексы после free могут вернуться в любом порядке.
+    let maxD = 0;
     for (let i = 0; i < N; i++) {
-      if (!(u.flags[i] & 1) || u.cls[i] === CLSR) continue;
+      if (!(u.flags[i] & 1)) continue;
+      if (u.cls[i] === CLSR) {
+        const depth = this._roomDepth(i);
+        if (depth > maxD) maxD = depth;
+        if (a.first[depth] < 0) a.first[depth] = i;
+        else a.next[a.last[depth]] = i;
+        a.last[depth] = i;
+        a.next[i] = -1;
+        continue;
+      }
       if (u.flags[i] & 128) continue;   // ПАРЯЩАЯ: рамке — ни цели, ни факту — безразлична
       if (u.get_target_morph(i) < 0.5) continue;   // любой узелок рамке не нужен — правило то же, что у цели рамки
       const r = u.roomIdx[i]; if (r < 0) continue;
       const w2 = u.get_fact_size_w(i) * 0.5 * u.rscale[i], h2 = u.get_fact_size_h(i) * 0.5 * u.rscale[i];   // 1.5 · рисуемый размер логический → ×rscale
-      const x0 = u.get_fact_pos_x(i) - w2, x1 = u.get_fact_pos_x(i) + w2, y0 = u.get_fact_pos_y(i) - h2, y1 = u.get_fact_pos_y(i) + h2;
+      const x = u.get_fact_pos_x(i), y = u.get_fact_pos_y(i);
+      const x0 = x - w2, x1 = x + w2, y0 = y - h2, y1 = y + h2;
       if (!a.has[r]) { a.minX[r] = x0; a.maxX[r] = x1; a.minY[r] = y0; a.maxY[r] = y1; a.has[r] = 1; }
       else {
         if (x0 < a.minX[r]) a.minX[r] = x0; if (x1 > a.maxX[r]) a.maxX[r] = x1;
         if (y0 < a.minY[r]) a.minY[r] = y0; if (y1 > a.maxY[r]) a.maxY[r] = y1;
       }
     }
-    // РК-фикс · порядок финализации = ГЛУБИНА (глубокие раньше), НЕ индекс: с реальной
-    // смертью комнат freelist выдаёт вложенным индексы МЕНЬШЕ родительских, и обход
-    // N-1→0 финализировал родителя ДО вклада вложенной — факт терял её (замер:
-    // r104 fact 219.5 при резерве 519, ratio 0.423 — ровно без вложенной 16<104).
-    // O(R·depth) без аллокаций: проход по уровням глубины, depth ≤ 5.
-    let maxD = 0;
-    for (let r = 0; r < N; r++) {
-      if (!(u.flags[r] & 1) || u.cls[r] !== CLSR) continue;
-      let dep = 0, x = u.roomIdx[r];
-      while (x >= 0 && dep < 32) { dep++; x = u.roomIdx[x]; }
-      a.depth[r] = dep; if (dep > maxD) maxD = dep;
-    }
-    for (let dd = maxD; dd >= 0; dd--) for (let r = 0; r < N; r++) {
-      if (!(u.flags[r] & 1) || u.cls[r] !== CLSR || a.depth[r] !== dd) continue;
+    // Вложенная комната вносит вклад до расчёта родительской, даже если
+    // её индекс меньше. На каждом уровне сохраняем порядок возрастания индекса.
+    for (let dd = maxD; dd >= 0; dd--) for (let r = a.first[dd]; r >= 0; r = a.next[r]) {
       // 1.5 · рамочные отступы факта — в масштабе СОДЕРЖИМОГО комнаты, как и в _updateRoomFrameFor
       const moving = this.projectFactFrame(r, dt, a.has[r], a.minX[r], a.minY[r], a.maxX[r], a.maxY[r], frame);
       a.fresh[r] = 0;
@@ -1384,8 +1388,8 @@
         // перевода «из метрики комнаты в метрику родителя» (прежние 0.25 = 0.5×0.5) больше
         // не требуется: метрика одна. Осталась только «половина габарита», и вклад берётся
         // от Left/Top (рамка растёт вправо-вниз от тела), а не центрированно.
-        const x0 = u.get_fact_pos_x(r) + lx, x1 = u.get_fact_pos_x(r) + lx + w;
-        const y0 = u.get_fact_pos_y(r) + ly, y1 = u.get_fact_pos_y(r) + ly + h;
+        const x0 = u.get_fact_pos_x(r) + lx, x1 = x0 + w;
+        const y0 = u.get_fact_pos_y(r) + ly, y1 = y0 + h;
         if (!a.has[pr]) { a.minX[pr] = x0; a.maxX[pr] = x1; a.minY[pr] = y0; a.maxY[pr] = y1; a.has[pr] = 1; }
         else {
           if (x0 < a.minX[pr]) a.minX[pr] = x0; if (x1 > a.maxX[pr]) a.maxX[pr] = x1;
@@ -1607,7 +1611,7 @@
     if (i >= 0 && i < u.count && (u.flags[i] & 1) && (u.flags[i] & 128)) return;
     this.aligner.added(i);
   };
-  Demiurge.prototype._roomDepth = function (r) { const u = this.u; let d = 0, x = u.roomIdx[r]; while (x >= 0 && d < 32) { d++; x = u.roomIdx[x]; } return d; };
+  Demiurge.prototype._roomDepth = function (r) { const u = this.u; let d = 0, x = u.roomIdx[r]; while (x >= 0 && d < MAX_ROOM_DEPTH) { d++; x = u.roomIdx[x]; } return d; };
 
   // БЭКЕНД выравнивателя: демиург предъявляет четыре операции укладки. На 1.6 этот
   // объект заменится контурным укладчиком — больше ничего менять не придётся.

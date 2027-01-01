@@ -106,7 +106,7 @@ function rooms() {
   const {demiurge: d, dom, universe: u} = e;
   try {
     const root = d.spawnRoom({instant: true});
-    const child = d.spawnRoom({instant: true, parentRoom: root});
+    const child = d.spawnRoom({instant: true, parentRoom: root, tone: '#a43b68'});
     const leaf = d.spawn({preset: 'agent', roomId: child, instant: true});
     tick(e);
     const r = e.screenRectOf(leaf), c = e.camera.screenToWorld(r.x + r.w / 2, r.y + r.h / 2, {});
@@ -120,9 +120,33 @@ function rooms() {
       }
       check(e.isVisible(leaf) === visible, 'Lost nested agent');
     }
-    u.free(leaf);
+    // У старой и новой комнат могут совпасть индекс, угол сетки и масштаб.
+    // В промежутке между освобождением и повторным занятием слота кадра нет.
+    const color = () => dom.roomOverlays.get(child).style.backgroundColor;
+    const first = color();
+    d.meta[child].tone = '#215522';
     dom.writeFrame(e.camera, u, e.telemetry, d);
-    check(!dom.isDrawn(u, root) && !dom.isDrawn(u, child), 'Empty ancestor still drawn');
+    check(color() !== first, 'Room overlay ignored the current tone');
+    const previous = color();
+    const frame = dom.roomEls.get(child), overlay = dom.roomOverlays.get(child);
+    u.free(leaf);
+    u.free(child);
+    const next = d.spawnRoom({instant: true, parentRoom: root, tone: '#327ac6'});
+    const agent = d.spawn({preset: 'agent', roomId: next, instant: true});
+    check(next === child, 'Expected room slot reuse');
+    check(!dom.bodyWorldRect(u, next, []), 'Stale geometry before the first frame of a new generation');
+    tick(e);
+    check(!frame.isConnected && !overlay.isConnected, 'Old room elements still mounted');
+    check(dom.isDrawn(u, next) && color() !== previous,
+      'Room overlay inherited the previous generation');
+    u.free(agent);
+    dom.writeFrame(e.camera, u, e.telemetry, d);
+    check(!dom.isDrawn(u, root) && !dom.isDrawn(u, next), 'Empty ancestor still drawn');
+    check(!dom.bodyWorldRect(u, root, []) && !dom.bodyWorldRect(u, next, []), 'Stale geometry of empty rooms');
+    u.free(next);
+    dom.writeFrame(e.camera, u, e.telemetry, d);
+    check(!dom.roomRects.has(next) && !dom.roomFrames.has(next) &&
+      !dom.roomEls.has(next) && !dom.roomOverlays.has(next), 'Retired room retained by renderer');
   } finally { example.close(); }
 }
 
@@ -228,7 +252,7 @@ async function setup() {
   viewBudget();
   await cycles();
   window.graphStand = {start, trace, close: () => app.close()};
-  return {ok: true, results: ['Two engines with independent cameras, grips and button', 'Nested room exit and reentry',
+  return {ok: true, results: ['Two engines with independent cameras, grips and button', 'Nested room visibility, tone and slot reuse',
     'Center and periphery share the view budget', '100 view, source and world lifecycles']};
 }
 window.contentTestDone = setup().catch(e => ({ok: false, error: e.stack}));

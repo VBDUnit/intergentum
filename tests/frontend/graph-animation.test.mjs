@@ -2,11 +2,53 @@
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { AGENT, ROOM, body, universe, scoped } from './graph-fixture.mjs';
+import { AGENT, ROOM, G, body, universe, scoped } from './graph-fixture.mjs';
 
 function step(u, dt = 1 / 60, dtFade) {
   return scoped(u, 'fact', () => u.animate_fact_to_targets_calculation(dt, dtFade));
 }
+
+test('Рамка получает вклад вложенных комнат до расчёта родителя, в том числе после повторного занятия слота', () => {
+  const u = universe({layoutOrientation: 'h', frameL: 0, frameT: 0, frameR: 0, frameB: 0, enableAnimations: false}, 4);
+  const d = new G.Demiurge(u);
+  const order = [], project = d.projectFactFrame;
+  d.projectFactFrame = function (r, ...args) {
+    order.push(r);
+    return project.call(this, r, ...args);
+  };
+  function update(expected) {
+    order.length = 0;
+    scoped(u, 'fact', () => d.updateFactFrames(1 / 60));
+    assert.deepEqual(order, expected);
+    assert.equal(d._frameMoving, 0);
+  }
+  const slot = body(u, AGENT, -1, 0, 0);
+  const root = body(u, ROOM, -1, 0, 0);
+  u.free(slot);
+  const left = body(u, ROOM, root, 40, 50);
+  const right = body(u, ROOM, root, 300, 30);
+  assert.equal(left, slot);
+  update([left, right, root]);
+  const nested = body(u, ROOM, left, 10, 10);
+  const leaf = body(u, AGENT, nested, 50, 50);
+  body(u, AGENT, right, 30, 30, {w: 60, h: 60});
+  body(u, AGENT, root, -800, -800, {bead: true});
+  const floating = body(u, AGENT, root, 900, 900);
+  u.flags[floating] |= G.Universe.F_FLOAT;
+  update([nested, left, right, root]);
+  assert.deepEqual([u.get_fact_frame_lx(root), u.get_fact_frame_ly(root),
+    u.get_fact_frame_w(root), u.get_fact_frame_h(root)], [50, 30, 310, 130]);
+  const version = u.matGen[root];
+  update([nested, left, right, root]);
+  assert.equal(u.matGen[root], version);
+  u.free(leaf);
+  u.free(nested);
+  update([left, right, root]);
+  assert.equal(u.get_fact_frame_w(left), 0);
+  const other = body(u, ROOM, -1, 0, 0);
+  assert.equal(other, nested);
+  update([left, right, root, other]);
+});
 
 test('В покое нет повторных записей положения и вида, при ресайзе обе оси записываются вместе', () => {
   const u = universe({rateSize: 2, rateSizeBack: 4});
