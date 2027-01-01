@@ -38,7 +38,6 @@
     // Шрифт/скругление/бордер — всё масштабируется единым CSS transform (canvas-based zoom, как Figma/ComfyUI).
     this.roomChunks = new Map();  // roomIdx | -1 → div
     this._chunkWillChange = false;// текущее will-change на чанках
-    this._placedFocus = new Set();
   }
 
   DomBackend.prototype.attach = function (host) {
@@ -831,22 +830,12 @@
   DomBackend.prototype._bodies = function (u, d, cam) {
     const CFG = this.cfg;
     this._d = d;
-    const meta = d.meta, k = cam.scale, cx = cam.x, cy = cam.y, vw = cam.vw, vh = cam.vh, M = CFG.frustumMargin;
-    const L0 = CFG.lodPx[0], L1 = CFG.lodPx[1], L2 = CFG.lodPx[2];
-    // Фазность зума: пока k меняется — чанки тянут (мыло легально и кратко).
-    // Когда k стоит resettleFrames кадров подряд — РЕСЕТТЛ: KS := k, все видимые переложены на новом KS
-    // одной волной через _placeCard (cache-miss по KS тригерит перевёрстку и перепозицию). Чанки scale=1.
-    if (k !== this._lastK) { this._lastK = k; } // 2D₃: KS-фазность убрана — canvas-zoom через CSS transform как Figma
+    const k = cam.scale, cx = cam.x, cy = cam.y, vw = cam.vw, vh = cam.vh, M = CFG.frustumMargin;
     const frame = (this._frameNo = (this._frameNo | 0) + 1);
     if (this._wantMount) this._wantMount.length = 0;
     if (this._wantLod) this._wantLod.length = 0;
-    // M5 · регулятор плотности. budget адаптивно ползёт между budgetFloor и CFG.domBudget по
-    // перцентилю p95 из телеметрии. Инвариант «наглядность важнее fps»: не режем ниже budgetFloor
-    // (иначе граф перестаёт нести функцию осведомления, ради которой существует). Инерция:
-    // Shrink 6%/кадр под нагрузкой (быстрое проседание), grow 2%/кадр в запасе (осторожный возврат).
-    // Бюджет СТАТИЧЕСКИЙ. Адаптивное сжатие по времени кадра убрано: время кадра зависит от
-    // множества факторов (физика на 30k тел доминирует), и скрытие карточек его не лечит —
-    // регулятор резал DOM за чужие тормоза и прижимался к полу при 40 видимых нодах.
+    // Бюджет статический. Время кадра зависит и от физики, поэтому по нему
+    // нельзя решать, сколько карточек оставить на экране.
     this._budget = CFG.domBudget;
     // Видимость комнат уже определена при выводе рамок. Корни без
     // комнаты проходят обычную проверку тела по границам экрана.
@@ -856,82 +845,88 @@
     const fx = cx + vw / (2 * k), fy = cy + vh / (2 * k), fRw = CFG.focusRadiusPx / k, fR2 = fRw * fRw;
     const budget = this._budget | 0;
     let live = 0;
-    // M5 · агрегат «×N»: талли скрытых тел по комнатам. Считаем ТОЛЬКО тела, которые КОМНАТА видима
-    // И тело в кадре, но выпало по lodCullPx (мелко) или по budget — то есть «видеть бы, но не можем».
-    // Мёртвых, комнат-вне-фрустума, тел-вне-фрустума НЕ таллим — их не должно быть видно вообще.
+    // В «×N» попадают тела в видимой области, которым не хватило бюджета
+    // после проверки размера карточки и границ экрана.
     const hidden = this._hiddenByRoom || (this._hiddenByRoom = new Map());
     hidden.clear();
     const tallyHidden = (i) => {
       const rr = u.roomIdx[i]; if (rr < 0) return;
       hidden.set(rr, (hidden.get(rr) | 0) + 1);
     };
+    // Снимок на один кадр. Карты остаются владельцами видов, отметки
+    // нужны только для пропуска пустых снятий и уже размещённого фокуса.
+    // Снимаем по-прежнему в порядке обхода, до повторного использования из пула.
+    if (!this._viewState || this._viewState.length < u.count) {
+      this._viewState = new Uint8Array(u.flags.length);
+      this._periphery = new Uint32Array(u.flags.length);
+    }
+    const state = this._viewState, periphery = this._periphery, MOUNTED = 1, FOCUSED = 2;
+    state.fill(0, 0, u.count);
+    for (const i of this.cards.keys()) state[i] = MOUNTED;
+    for (const i of this.beads.keys()) state[i] = MOUNTED;
     // Слоты с фокусом остаются смонтированными даже за экраном (§7ж).
     // Несколько фокусов занимают одно место в бюджете на карточку.
-    const placed = this._placedFocus;
-    placed.clear();
     const bodies = this.engine?.director?.focusBodies;
     if (bodies) for (const [key, { i: fb, gen }] of bodies) {
       if (!(u.flags[fb] & 1) || u.gen[fb] !== gen || u.cls[fb] === CLS.ROOM || u.get_fact_morph(fb) < CFG.beadViewUntil) {
         bodies.delete(key);
         continue;
       }
-      if (placed.has(fb)) continue;
-      placed.add(fb);
+      if (state[fb] === FOCUSED) continue;
+      state[fb] = FOCUSED;
       Graph.math.getWorldPos(u, fb, this._wp);
       const ws = Graph.math.getWorldScale(u, fb), w = u.get_fact_size_w(fb) * ws, h = u.get_fact_size_h(fb) * ws;
       if (this.beads.has(fb)) this._releaseBead(fb, frame);
       this._placeCard(fb, u, cam, (this._wp[0] - w / 2 - cx) * k, (this._wp[1] - h / 2 - cy) * k, w * k, h * k, k, frame, true);
       live++;
     }
-    for (let i = 0; i < u.count; i++) {
-      if (u.cls[i] === CLS.ROOM) continue;
-      if (!(u.flags[i] & 1)) { this._releaseView(i, frame); continue; }   // мёртвое — в пул
-      if (placed.size && placed.has(i)) continue;
-      const ri = u.roomIdx[i];
-      if (ri >= 0 && !rv[ri]) { this._releaseView(i, frame); continue; }  // комната вне фрустума
-      // 2D₁ · posX/posY в Local тела; мировая позиция — через rd-матрицу (едет с рисуемой рамкой).
-      Graph.math.getWorldPos(u, i, this._wp);
-      const wpx = this._wp[0], wpy = this._wp[1];
-      const ws = Graph.math.getWorldScale(u, i);
-      const dwx = wpx - fx, dwy = wpy - fy;
-      if (dwx * dwx + dwy * dwy > fR2) continue;                    // не фокус — во втором проходе
-      const w = u.get_fact_size_w(i) * ws, h = u.get_fact_size_h(i) * ws;
-      const sx = (wpx - w / 2 - cx) * k, sy = (wpy - h / 2 - cy) * k, sw = w * k, sh = h * k;
-      // УЗЕЛКИ НЕ КУЛЛИМ по размеру: они ВСЕГДА мельче lodCullPx (12×12 мировых),
-      // но это их нормальный вид, а не «слишком далеко чтобы различить». Без этого исключения
-      // все мёртвые активности просто не рисуются — на экране остаются голые линии.
-      if (sw < CFG.lodCullPx && u.get_target_morph(i) > 0.5) { this._releaseView(i, frame); continue; }
-      if (sx > vw + M || sy > vh + M || sx + sw < -M || sy + sh < -M) { this._releaseView(i, frame); continue; }
-      if (live >= budget) { this._releaseView(i, frame); tallyHidden(i); continue; }
-      if (u.get_fact_morph(i) < CFG.beadViewUntil) {                          // G2-D · вид узелка, не карточка
-        if (sw < CFG.beadCullPx) { this._releaseView(i, frame); continue; }   // мелочь при отдалении — скрыт
-        if (this.cards.has(i)) this._releaseCard(i, frame);
-        this._placeBead(i, u, frame); live++;
-      } else {
-        if (this.beads.has(i)) this._releaseBead(i, frame);
-        this._placeCard(i, u, cam, sx, sy, sw, sh, k, frame); live++;
-      }
-    }
-    for (let i = 0; i < u.count; i++) {
-      if (!(u.flags[i] & 1) || u.cls[i] === CLS.ROOM) continue;
-      const el0 = this.cards.get(i);
-      if (el0 && el0._frame === frame) continue;                    // уже размещено в проходе 1
-      const ri = u.roomIdx[i];
-      if (ri >= 0 && !rv[ri]) { this._releaseView(i, frame); continue; }
-      Graph.math.getWorldPos(u, i, this._wp);
-      const ws = Graph.math.getWorldScale(u, i);
-      const w = u.get_fact_size_w(i) * ws, h = u.get_fact_size_h(i) * ws;
-      const sx = (this._wp[0] - w / 2 - cx) * k, sy = (this._wp[1] - h / 2 - cy) * k, sw = w * k, sh = h * k;
-      if (sw < CFG.lodCullPx && u.get_target_morph(i) > 0.5) { this._releaseView(i, frame); continue; }   // узелки не куллим — см. выше
-      if (sx > vw + M || sy > vh + M || sx + sw < -M || sy + sh < -M) { this._releaseView(i, frame); continue; }
-      if (live >= budget) { this._releaseView(i, frame); tallyHidden(i); continue; }
-      if (u.get_fact_morph(i) < CFG.beadViewUntil) {                          // G2-D · вид узелка
-        if (sw < CFG.beadCullPx) { this._releaseView(i, frame); continue; }
-        if (this.cards.has(i)) this._releaseCard(i, frame);
-        this._placeBead(i, u, frame); live++;
-      } else {
-        if (this.beads.has(i)) this._releaseBead(i, frame);
-        this._placeCard(i, u, cam, sx, sy, sw, sh, k, frame); live++;
+    // Только периферия откладывается на второй проход. Каждое тело
+    // занимает одно место или один раз учитывается в «скрыто», включая бусины.
+    let deferred = 0;
+    for (let pass = 0; pass < 2; pass++) {
+      const n = pass ? deferred : u.count;
+      for (let j = 0; j < n; j++) {
+        const i = pass ? periphery[j] : j;
+        if (!pass) {
+          if (state[i] === FOCUSED) continue;
+          const ri = u.roomIdx[i];
+          if (!(u.flags[i] & 1) || u.cls[i] === CLS.ROOM || (ri >= 0 && !rv[ri])) {
+            if (state[i] === MOUNTED) this._releaseView(i, frame);
+            continue;
+          }
+        }
+        Graph.math.getWorldPos(u, i, this._wp);
+        const wpx = this._wp[0], wpy = this._wp[1];
+        if (!pass) {
+          const dwx = wpx - fx, dwy = wpy - fy;
+          if (dwx * dwx + dwy * dwy > fR2) { periphery[deferred++] = i; continue; }
+        }
+        const ws = Graph.math.getWorldScale(u, i);
+        const w = u.get_fact_size_w(i) * ws, h = u.get_fact_size_h(i) * ws;
+        const sx = (wpx - w / 2 - cx) * k, sy = (wpy - h / 2 - cy) * k, sw = w * k, sh = h * k;
+        // Узелки по природе мелкие, для них действует свой порог.
+        if ((sw < CFG.lodCullPx && u.get_target_morph(i) > 0.5) ||
+            sx > vw + M || sy > vh + M || sx + sw < -M || sy + sh < -M) {
+          if (state[i] === MOUNTED) this._releaseView(i, frame);
+          continue;
+        }
+        if (live >= budget) {
+          if (state[i] === MOUNTED) this._releaseView(i, frame);
+          tallyHidden(i);
+          continue;
+        }
+        if (u.get_fact_morph(i) < CFG.beadViewUntil) {
+          if (sw < CFG.beadCullPx) {
+            if (state[i] === MOUNTED) this._releaseView(i, frame);
+            continue;
+          }
+          if (this.cards.has(i)) this._releaseCard(i, frame);
+          this._placeBead(i, u, frame);
+        } else {
+          if (this.beads.has(i)) this._releaseBead(i, frame);
+          this._placeCard(i, u, cam, sx, sy, sw, sh, k, frame);
+        }
+        live++;
       }
     }
     this._liveDom = live;
@@ -2540,7 +2535,6 @@
   };
   DomBackend.prototype.reset = function () {
     this._unmountAll();
-    this._placedFocus.clear();
     this.engine?.director?.focusBodies.clear();
     this.cardsLayer.textContent = '';
     this.edgesLayer.textContent = '';
@@ -2559,6 +2553,7 @@
     this._ehEls = []; this._ehUsed = []; this._ehN = 0;
     this._pool = {};
     this._occupied = null;
+    this._viewState = this._periphery = null;
     this._liveDom = 0;
     this._lastScale = -1;
     this._gridDirty = true;

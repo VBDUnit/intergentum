@@ -426,7 +426,8 @@ async function graphCases() {
     left.focus(p.key); right.focus(q.key); left.focus(r.key);
     engine.flyToPoint(pa[0] + 100000, pa[1] + 100000, 0, 1); step(2);
     check(engine.dom.cards.get(a) === first && engine.dom.cards.get(b) === second &&
-      engine.dom._placedFocus.size === 2, 'two offscreen cards protected by three independent foci');
+      engine.director.focusBodies.size === 3 && engine.dom.cards.size === 2 && engine.dom._liveDom === 2,
+      'two offscreen cards protected by three independent foci');
     p.close(); q.close(); step(2);
     check(engine.dom.cards.get(a) === first && !engine.dom.cards.has(b), 'only the card without focus is recycled');
     left.close(); right.close(); src.close();

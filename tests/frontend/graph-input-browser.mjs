@@ -126,6 +126,58 @@ function rooms() {
   } finally { example.close(); }
 }
 
+// Настоящие пулы карточек и бусин. В бюджет вмещается ровно один вид.
+// Повторная проверка в том же кадре не должна вытеснять уже показанное.
+function viewBudget() {
+  const example = open([host]), [e] = example.engines;
+  const {demiurge: d, dom, universe: u, camera} = e;
+  const show = () => dom.writeFrame(camera, u, e.telemetry, d);
+  try {
+    const roomId = d.spawnRoom({instant: true});
+    const card = d.spawn({preset: 'agent', roomId, instant: true});
+    tick(e);
+    const bead = d.spawn({preset: 'agent', roomId, parentId: card});
+    for (let i = 0; i < 15; i++) tick(e);
+    const center = i => Intergentum.graph.math.getWorldPos(u, i, [0, 0]);
+    const [x, y] = center(bead);
+    e.flyToPoint(x, y, 0, 1);
+    e.cfg.focusRadiusPx = 1;
+    show();
+    check(dom.cards.has(card) && dom.beads.has(bead), 'Both views available before limit ' +
+      JSON.stringify({x, y, card: e.screenRectOf(card), bead: e.screenRectOf(bead), morph: u.get_fact_morph(bead),
+        cards: [...dom.cards.keys()], beads: [...dom.beads.keys()]}));
+    const first = dom.beads.get(bead);
+    const [cx, cy] = center(card);
+    check(Math.hypot(x - cx, y - cy) > 2, 'Card must be peripheral');
+    e.cfg.domBudget = 1;
+    show();
+    check(dom.beads.get(bead) === first && first.isConnected && !dom.cards.has(card) &&
+      dom._liveDom === 1 && dom._hiddenByRoom.get(roomId) === 1, 'Central bead lost to second pass');
+    e.flyToPoint(cx, cy, 0, 1);
+    show();
+    check(dom.cards.has(card) && !dom.beads.has(bead) && dom._hiddenByRoom.get(roomId) === 1,
+      'Central card must win one place');
+    e.cfg.focusRadiusPx = 10000;
+    show();
+    check(dom._hiddenByRoom.get(roomId) === 1, 'Count a hidden body only once');
+    e.cfg.domBudget = 2;
+    show();
+    check(dom.cards.has(card) && dom.beads.has(bead) && !dom._hiddenByRoom.size, 'Both views return');
+    let retired = 0;
+    const release = dom._releaseView;
+    dom._releaseView = function (i, frame) { retired++; release.call(this, i, frame); };
+    e.flyToPoint(cx + 100000, cy, 0, 1);
+    show();
+    check(retired === 2 && !dom.cards.size && !dom.beads.size, 'Both views retired once');
+    show();
+    check(retired === 2, 'No pool work for invisible rooms');
+    e.flyToPoint(cx, cy, 0, 1);
+    show();
+    check(dom.cards.size === 1 && dom.beads.size === 1 && !u.stats.poolAudit.corpses,
+      'Both pools survive a camera round trip');
+  } finally { example.close(); }
+}
+
 async function cycles() {
   const example = open([]), {router} = example;
   let subscriptions;
@@ -173,9 +225,10 @@ async function setup() {
   }
   await parallel();
   rooms();
+  viewBudget();
   await cycles();
   window.graphStand = {start, trace, close: () => app.close()};
   return {ok: true, results: ['Two engines with independent cameras, grips and button', 'Nested room exit and reentry',
-    '100 view, source and world lifecycles']};
+    'Center and periphery share the view budget', '100 view, source and world lifecycles']};
 }
 window.contentTestDone = setup().catch(e => ({ok: false, error: e.stack}));
