@@ -53,6 +53,10 @@
     // G1 · узелки. glow — opacity СПРАЙТА ореола, свой отдельный канал; в DOM множится на opacity тела
     // (вложенные div) → ореол ФИЗИЧЕСКИ не может быть ярче самого узелка. GHOSTS_PLAN §3.3.
     this.glow_fact = F(); this.tgtGlow_target = F();
+    // Любая запись факта или цели вида возвращает тело в расчёт до полного совпадения.
+    // Байт на слот сохраняет порядок индексов, в том числе у очереди удаления.
+    this._appearancePending = new Uint8Array(cap);
+    this._stepPins = [];   // индексы пинов в порядке снимка, используются только внутри такта
     // G1 · личный отступ тела для раскладки, в OWN-units тела. Заменяет глобальные CFG.colGap/rowGap:
     // halfSpanX = (tgtW/2 + padX) × ownScale. Узелок жрёт меньше места чем нода. GHOSTS_PLAN §0/§6.
     this.padX = F(); this.padY = F();
@@ -329,6 +333,7 @@
     this.matGen[i] = (this.matGen[i] | 0) + 1;   // C·этап1: новая матрица (для комнат — реальная, для тел не важно)
     this.matCachedChain[i] = -1;                 // -1 никогда не совпадёт с суммой chain (int32) → первое чтение всегда пересчитывает
     this.flags[i] = 1;                       // alive, awake
+    this._appearancePending[i] = 1;
     this.domSlot[i] = -1; this.parentIdx[i] = -1; this.roomIdx[i] = -1;
     this.firstChild[i] = -1; this.lastChild[i] = -1;
     this.nextSibling[i] = -1; this.prevSibling[i] = -1;
@@ -429,18 +434,22 @@
   };
   Universe.prototype.set_target_size = function (i, w, h) {
     this.check_target_scope();
+    this._appearancePending[i] = 1;
     this.tgtW_target[i] = w; this.tgtH_target[i] = h;
   };
   Universe.prototype.set_target_opacity = function (i, v) {
     this.check_target_scope();
+    this._appearancePending[i] = 1;
     this.tgtOpacity_target[i] = v;
   };
   Universe.prototype.set_target_morph = function (i, v) {
     this.check_target_scope();
+    this._appearancePending[i] = 1;
     this.tgtMorph_target[i] = v;
   };
   Universe.prototype.set_target_glow = function (i, v) {
     this.check_target_scope();
+    this._appearancePending[i] = 1;
     this.tgtGlow_target[i] = v;
   };
   Universe.prototype.set_target_box = function (i, w, h) {
@@ -482,18 +491,22 @@
   };
   Universe.prototype.set_fact_size = function (i, w, h) {
     this.check_factial_scope();
+    this._appearancePending[i] = 1;
     this.sizeW_fact[i] = w; this.sizeH_fact[i] = h;
   };
   Universe.prototype.set_fact_opacity = function (i, v) {
     this.check_factial_scope();
+    this._appearancePending[i] = 1;
     this.opacity_fact[i] = v;
   };
   Universe.prototype.set_fact_morph = function (i, v) {
     this.check_factial_scope();
+    this._appearancePending[i] = 1;
     this.morph_fact[i] = v;
   };
   Universe.prototype.set_fact_glow = function (i, v) {
     this.check_factial_scope();
+    this._appearancePending[i] = 1;
     this.glow_fact[i] = v;
   };
   Universe.prototype.set_fact_frame = function (i, lx, ly, w, h) {
@@ -1133,6 +1146,7 @@
       'livingChildCount','depthFromLive','childOrder','memberLive','memberTotal','memberKids']) this[k] = I(this[k]);   // G1 · узелки · РК · вне укладки
     for (const k of ['firstChild','lastChild','nextSibling','prevSibling']) this[k] = Im1(this[k]);
     this.settle = I(this.settle);
+    { const a = new Uint8Array(n); a.set(this._appearancePending); this._appearancePending = a; }
     // INSTANT-СЛОЙ — тоже растёт (забытая лента в реестре уже стоила NaN на 10k тел)
     { const im = new Uint8Array(n); im.set(this.instant_node_mode); this.instant_node_mode = im; }
     { const a = new Uint8Array(n); a.set(this._instantListed); this._instantListed = a; }
@@ -1314,13 +1328,23 @@
     // со следующим НЕЛЬЗЯ: если комната лежит в массиве раньше своего пина, снимок взялся
     // бы от УЖЕ СДВИНУТОЙ цепочки, и точка отсчёта была бы потеряна.
     const s2 = this._pinScratch || (this._pinScratch = [0, 0]);
+    const pins = this._stepPins;
     let pinCount = 0;
     if (anim) {
+      // Заодно гасим неиспользуемую скорость. Снимок читает только позиции.
+      // При смене типа пружины импульс по-прежнему не переносится между системами координат.
       for (let i = 0; i < n; i++) {
-        if (!(fl[i] & F_ALIVE) || !(this.get_pin_weight(i) > 0)) continue;
+        if (!(fl[i] & F_ALIVE)) continue;
+        if (!(this.get_pin_weight(i) > 0)) {
+          if (!Object.is(this.get_fact_world_vel_x(i), 0) || !Object.is(this.get_fact_world_vel_y(i), 0))
+            this.set_fact_world_vel(i, 0, 0);
+          continue;
+        }
+        if (!Object.is(this.get_fact_vel_x(i), 0) || !Object.is(this.get_fact_vel_y(i), 0))
+          this.set_fact_vel(i, 0, 0);
         Graph.math.localFactToWorld(this, i, this.get_fact_pos_x(i), this.get_fact_pos_y(i), s2);
         this.set_fact_pin_snap(i, s2[0], s2[1]);
-        pinCount++;
+        pins[pinCount++] = i;
       }
     }
     let localMoving = 0;
@@ -1331,7 +1355,7 @@
     for (let k = 0; k < ordN; k++) {
       const i = ord[k];
       if (!(fl[i] & F_ALIVE)) continue;
-      // ПРОХОД 2 ИДЁТ БЕЗ ПИНОВ: их ведёт проход 4 ОДНОЙ мировой пружиной.
+      // ПРОХОД 2 ИДЁТ БЕЗ ПИНОВ: их ведёт проход 3 ОДНОЙ мировой пружиной.
       // Иначе локальная пружина обновит скорость по локальной цели, а позицию мы потом
       // перезапишем — скорость останется мусором.
       if (anim && this.get_pin_weight(i) > 0) continue;
@@ -1384,20 +1408,7 @@
       localMoving++;
     }
 
-    // ════════ ПРОХОД 3: ОБНУЛЕНИЕ ЛИШНЕЙ СКОРОСТИ ════════
-    // У незалоченного обнуляется МИРОВАЯ, у залоченного — ЛОКАЛЬНАЯ. Решение автора:
-    // благодаря этому конвертация скоростей НЕ НУЖНА вовсе и флаг «был запинен в прошлом кадре»
-    // тоже: неактуальное состояние не доживает до следующего кадра. Цена — при защёлкивании
-    // и снятии пина импульс теряется (нода на миг замирает) — предсказуемо и дёшево.
-    if (anim) {
-      for (let i = 0; i < n; i++) {
-        if (!(fl[i] & F_ALIVE)) continue;
-        if (this.get_pin_weight(i) > 0) this.set_fact_vel(i, 0, 0);
-        else                this.set_fact_world_vel(i, 0, 0);
-      }
-    }
-
-    // ════════ ПРОХОД 4: МИРОВОЙ ШАГ ПРУЖИНЫ ЗАЛОЧЕННЫХ ════════
+    // ════════ ПРОХОД 3: МИРОВОЙ ШАГ ПРУЖИНЫ ЗАЛОЧЕННЫХ ════════
     // Суть всей работы: у пина ОДНА пружина вместо цепочки из N штук. Замер показал:
     // собственный путь пина был 0, а комнаты его цепочки прошли 104 и 65 px за секунду,
     // утащив его на 80 px. Здесь этого больше не происходит: восстанавливаем мировую позицию
@@ -1405,8 +1416,8 @@
     if (anim && pinCount) {
       const t2 = this._pinTScratch || (this._pinTScratch = [0, 0]);
       const l2 = this._pinLScratch || (this._pinLScratch = [0, 0]);
-      for (let i = 0; i < n; i++) {
-        if (!(fl[i] & F_ALIVE) || !(this.get_pin_weight(i) > 0)) continue;
+      for (let j = 0; j < pinCount; j++) {
+        const i = pins[j];
         // ФАКТ: снимок, взятый ДО движения цепочки — именно он, а не текущая позиция
         const wx = this.get_fact_pin_snap_x(i), wy = this.get_fact_pin_snap_y(i);
         // ЦЕЛЬ: только из целевых величин (слоты + якорь) — закон дисциплины.
@@ -1431,7 +1442,7 @@
         // компенсируется смещение комнат за этот кадр. Факт через факт — закон соблюдён.
         Graph.math.worldFactToLocal(this, i, nx, ny, l2);
         this.set_fact_pos(i, l2[0], l2[1]);
-        // ЛОКАЛЬНАЯ СКОРОСТЬ ПИНА ОБНУЛЕНА проходом 3 и так и остаётся: пока тело залочено,
+        // ЛОКАЛЬНАЯ СКОРОСТЬ ПИНА ОБНУЛЕНА проходом 1 и так и остаётся: пока тело залочено,
         // его состояние живёт в мировой скорости, локальная не используется.
       }
     }
@@ -1494,9 +1505,10 @@
     // заданные 5 секунд; экспонента тянула бы «почти ноль» бесконечно.
     const opFall = anim ? CFG.ghostFadePerSec * dtL : Infinity;
     const reapOp = CFG.ghostReapOpacity;
-    let relaxActive = 0;   // 2E · незавершённые лерпы size/opacity/morph: idle-дроссель не имеет права замораживать полёт
+    const pending = this._appearancePending;
+    let relaxActive = 0;
     for (let i = 0; i < n; i++) {
-      if (!(fl[i] & F_ALIVE)) continue;
+      if (!pending[i] || !(fl[i] & F_ALIVE)) continue;
       const op = this.get_fact_opacity(i), targetOp = this.get_target_opacity(i);
       const m = this.get_fact_morph(i), tm = this.get_target_morph(i);
       const w = this.get_fact_size_w(i), h = this.get_fact_size_h(i);
@@ -1504,7 +1516,7 @@
       const g = this.get_fact_glow(i), tg = this.get_target_glow(i);
       const sameMorph = Object.is(m, tm), sameSize = Object.is(w, tw) && Object.is(h, th);
       // Даже при полном совпадении каналов нулевая цель может требовать удаления.
-      if (targetOp !== 0 && op === targetOp && g === tg && sameMorph && sameSize) continue;
+      if (targetOp !== 0 && op === targetOp && g === tg && sameMorph && sameSize) { pending[i] = 0; continue; }
 
       const diff = targetOp - op;
       if (diff > 0) this.set_fact_opacity(i, (oSnap || diff < snapEps) ? targetOp : op + diff * ro);
@@ -1535,6 +1547,8 @@
       if (this.get_fact_size_w(i) !== tw || this.get_fact_size_h(i) !== th ||
           this.get_fact_opacity(i) !== targetOp || this.get_fact_morph(i) !== tm ||
           this.get_fact_glow(i) !== tg) relaxActive++;
+      // Даже уже прозрачное тело должно пройти проверку смерти.
+      else if (targetOp !== 0) pending[i] = 0;
     }
     return relaxActive;
   };

@@ -56,7 +56,7 @@ test('В покое нет повторных записей положения 
   const a = body(u, AGENT, room, 200, 200);
   assert.equal(step(u), true);
   const writes = [];
-  for (const name of ['set_fact_pos', 'set_fact_vel', 'set_fact_morph', 'set_fact_size', 'set_fact_opacity', 'set_fact_glow']) {
+  for (const name of ['set_fact_pos', 'set_fact_vel', 'set_fact_world_vel', 'set_fact_morph', 'set_fact_size', 'set_fact_opacity', 'set_fact_glow']) {
     const set = u[name];
     u[name] = function (...args) { writes.push([name, ...args]); set.call(this, ...args); };
   }
@@ -67,6 +67,43 @@ test('В покое нет повторных записей положения 
   assert.deepEqual(writes, [['set_fact_size', a, 120, 70]]);
   assert.equal(u.relaxCount, 1);
   assert.deepEqual([...u.dirty.subarray(0, u.dirtyN)], [room, a]);
+});
+
+test('После доезда вида проверяются только изменённые тела, в том числе при записи факта', () => {
+  const u = universe({enableAnimations: false}, 2);
+  const a = body(u, AGENT, -1, 0, 0);
+  const b = body(u, AGENT, -1, 100, 0);
+  const reads = [], glow = u.get_target_glow;
+  u.get_target_glow = function (i) { reads.push(i); return glow.call(this, i); };
+  function advance(expected) {
+    reads.length = 0;
+    assert.equal(step(u), true);
+    assert.deepEqual(reads, expected);
+  }
+  advance([a, b]);
+  advance([]);
+  for (const [channel, next, read] of [
+    ['size', [145, 85], 'size_h'], ['glow', [0.75], 'glow'], ['opacity', [0.5], 'opacity'], ['morph', [0.25], 'morph']
+  ]) {
+    scoped(u, 'targets', () => u['set_target_' + channel](a, ...next));
+    advance([a]);
+    assert.equal(u['get_fact_' + read](a), next.at(-1));
+    advance([]);
+    scoped(u, 'fact', () => u['set_fact_' + channel](b, ...next));
+    advance([b]);
+    assert.equal(u['get_fact_' + read](b), u['get_target_' + read](b));
+    advance([]);
+  }
+  scoped(u, 'targets', () => u.set_target_size(a, 180, 90));
+  const c = body(u, AGENT, -1, 200, 0);
+  advance([a, c]);
+  assert.equal(u.get_fact_size_w(a), 180);
+  u.free(a);
+  advance([]);
+  const again = body(u, AGENT, -1, 20, 0);
+  assert.equal(again, a);
+  advance([again]);
+  advance([]);
 });
 
 test('Доезд определяется после округления размера в Float32, одинаковая позиция не гасит импульс', () => {
@@ -80,6 +117,37 @@ test('Доезд определяется после округления раз
   assert.equal(step(u), false);
   assert.equal(u.activeCount, 1);
   assert.ok(u.get_fact_pos_x(a) > 100);
+});
+
+test('Снимок пинов предшествует движению комнаты, смена пина гасит только прежнюю скорость', () => {
+  const u = universe({springOmega: 8}, 2);
+  const room = body(u, ROOM, -1, 100, 300);
+  const a = body(u, AGENT, room, 20, 50, {pin: 1});
+  const b = body(u, AGENT, room, 50, 20, {pin: 1});
+  scoped(u, 'targets', () => u.set_target_anchor(room, 200, 300));
+  scoped(u, 'fact', () => {
+    u.set_fact_vel(a, 1000, -0);
+    u.set_fact_world_vel(a, 10, 0);
+    u.set_fact_vel(b, -0, -10);
+  });
+  const snapshots = [], save = u.set_fact_pin_snap;
+  u.set_fact_pin_snap = function (...args) { snapshots.push(args); save.call(this, ...args); };
+  assert.equal(step(u, 1 / 32), false);
+  assert.deepEqual(snapshots, [[a, 120, 350], [b, 150, 320]]);
+  assert.ok(u.get_fact_pos_x(room) > 100);
+  assert.deepEqual([u.get_fact_vel_x(a), u.get_fact_vel_y(a), u.get_fact_vel_x(b), u.get_fact_vel_y(b)], [0, 0, 0, 0]);
+  assert.ok(u.get_fact_world_vel_x(a) > u.get_fact_world_vel_x(b));
+  snapshots.length = 0;
+  u.set_pin_weight(a, 0);
+  u.free(b);
+  const c = body(u, AGENT, -1, 10, 30, {pin: 1});
+  assert.equal(c, b);
+  assert.deepEqual(snapshots, [[c, 0, 0]]);   // при повторном занятии слот очищается
+  snapshots.length = 0;
+  step(u);
+  assert.deepEqual(snapshots, [[c, 10, 30]]);
+  assert.equal(u.get_fact_world_vel_x(a), 0);
+  assert.notEqual(u.get_fact_vel_x(a), 0);
 });
 
 test('Последний шаг комнаты обновляет матрицу один раз и гасит остаточную скорость', () => {
