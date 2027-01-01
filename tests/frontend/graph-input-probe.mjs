@@ -180,6 +180,66 @@ function handoff(kind) {
   return frames;
 }
 
+// Раздельно считаем такт, комнату и внутренние шаги решателя. Эти
+// наблюдатели работают только на численном стенде, вне замеров времени.
+function counters() {
+  const {send, input, director, d, u, fullTick, actions} = scene();
+  const picks = G.ResizeHit.pick, up = input._up, solve = director._physStep;
+  const stabilize = d.stabilize_nodes_targets_calculation;
+  const counts = {picks: 0, cancels: {}, frames: [], layouts: [], actions};
+  G.ResizeHit.pick = function (...args) { counts.picks++; return picks(...args); };
+  input._up = function (e, reason) {
+    if (reason !== 'up' && this.pointers.has(e.pointerId)) {
+      counts.cancels[reason] = (counts.cancels[reason] || 0) + 1;
+    }
+    return up.call(this, e, reason);
+  };
+  director._physStep = function (group) {
+    solve.call(this, group);
+    const {room, result, P} = group;
+    const groups = new Set(), reverted = new Set();
+    if (result.independent) for (let k = 0; k < P.n; k++) if (!P.role[k]) {
+      const id = BP.movementGroup(P, k);
+      groups.add(id);
+      if (P._touch[k] === 2) reverted.add(id);
+    }
+    counts.frames.at(-1).steps.push({room, groups: groups.size, revertedGroups: reverted.size,
+      iterations: result.iters || 0, revertedBodies: result.reverted || 0, stop: result.stop});
+  };
+  d.stabilize_nodes_targets_calculation = function (did) {
+    counts.layouts.push({frame: counts.frames.length, priority: u.get_priority_body(), handedOff: [...u._layoutPriority]});
+    return stabilize.call(this, did);
+  };
+  function frame() {
+    counts.frames.push({held: director.grabs.size, steps: []});
+    fullTick();
+  }
+  try {
+    send('down', 1, 100, 200, 1);
+    send('down', 2, 300, 200, 2);
+    send('down', 3, 700, 200, 3);
+    for (let f = 0; f < 3; f++) {
+      for (let k = 1; k <= 20; k++) {
+        const t = 20 + f * 20 + k;
+        send('move', 1, 110 - t / 2, 200, t);
+        send('move', 2, 290 + t / 2, 200, t);
+        send('move', 3, 690 + t / 2, 200, t);
+      }
+      frame();
+    }
+    send('cancel', 1, 70, 200, 82);
+    send('up', 2, 331, 200, 83);
+    send('up', 3, 735, 200, 84);
+    frame(); frame();
+    send('down', 4, 930, 390, 90);
+    send('lostpointercapture', 4, 930, 390, 92);
+    frame();
+    const st = director.stats;
+    return {...counts, movesIncludingUp: st.move, merged: st.moveОбъединено, throttled: st.moveДроссель,
+      writes: st.moveПрименено, roomIterations: st.физИтераций, live: input.pointers.size};
+  } finally { G.ResizeHit.pick = picks; input.dispose(); }
+}
+
 function latency() {
   const { send, tick } = scene(), ms = [];
   send('down', 21, 200, 137, 100);
@@ -203,5 +263,5 @@ console.log(JSON.stringify({
   gestures: { single: resizeTrace(false), edges: resizeTrace(true), jam: gestureTrace(false),
     chain: gestureTrace(true), roots: roomTrace(false), nested: roomTrace(true), reuse: reuseTrace() },
   handoff: Object.fromEntries(['free', 'overlap', 'resize'].map(kind => [kind, handoff(kind)])),
-  moveAndTickMsP95: latency(),
+  counters: counters(), moveAndTickMsP95: latency(),
 }, null, 2));

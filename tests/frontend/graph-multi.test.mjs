@@ -258,3 +258,25 @@ test('После удаления цели указатель берёт дру�
   assert.deepEqual(rect(s, b), [615, 200, 230, 160]);
   assert.deepEqual(s.actions, [['resize', b]]);
 });
+
+test('Кадр берёт последнюю точку допущенной серии, следующий допуск остаётся за каждым краем', () => {
+  const s = scene({config: {gestureMoveMinDt: .02}});
+  const {send, tick, director} = s;
+  send('down', 1, 100, 200, 100);
+  send('down', 2, 300, 200, 119);
+  send('move', 1, 95, 200, 122);
+  send('move', 1, 90, 200, 125);
+  send('move', 2, 310, 200, 126);
+  tick();
+  assert.deepEqual(rect(s), [195, 200, 210, 160]);
+  send('move', 1, 85, 200, 138);
+  send('move', 2, 315, 200, 139);
+  send('move', 2, 320, 200, 141);
+  tick();
+  assert.deepEqual(rect(s), [205, 200, 230, 160]);
+  assert.equal(director.stats.moveОбъединено, 2);
+  assert.equal(director.stats.moveДроссель, 2);
+  send('up', 2, 325, 200, 142);
+  tick();
+  assert.deepEqual(rect(s), [205, 200, 240, 160]);
+});

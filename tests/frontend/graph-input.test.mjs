@@ -2,11 +2,33 @@
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { scene } from './graph-input-fixture.mjs';
+import { createInputRouter } from '../../modules/gui/frontend/src/core/input-router.js';
+import { scene, Surface } from './graph-input-fixture.mjs';
+
+// Один набор ожидаемых результатов для самостоятельной библиотеки,
+// браузерного маршрута GUI и GUI с доступной, но молчащей парой.
+function checkInput(name, run) {
+  for (const mode of ['standalone', 'DOM', 'DOM + idle source']) test(mode + ' · ' + name, t => {
+    run(options => {
+      if (mode === 'standalone') return scene(options);
+      const win = new Surface();
+      win.document = new Surface();
+      win.performance = performance;
+      const router = createInputRouter(win);
+      if (mode === 'DOM + idle source') {
+        const source = router.connect();
+        source.keyboard(1).bind(source.pointer(1));
+      }
+      const graph = scene({...options, win, inputPort: router.port});
+      t.after(() => { graph.input.dispose(); router.dispose(); });
+      return {...graph, router};
+    });
+  });
+}
 
 for (const pointerType of ['mouse', 'pen', 'touch']) {
-  test(pointerType + ' · тап и перенос за шапку, последняя точка до снятия instant', () => {
-    const { send, host, u, a, actions, tick, input } = scene();
+  checkInput(pointerType + ' · тап и перенос за шапку, последняя точка до снятия instant', makeScene => {
+    const { send, host, u, a, actions, tick, input } = makeScene();
     send('down', 21, 200, 200, 10, { pointerType });
     send('up', 21, 200, 200, 20, { pointerType });
     tick(); tick();
@@ -25,8 +47,8 @@ for (const pointerType of ['mouse', 'pen', 'touch']) {
 }
 
 for (const pointerType of ['mouse', 'pen']) for (const button of [0, 2]) {
-  test(pointerType + ' · правый край, кнопка ' + button, () => {
-    const { send, u, a, actions, tick } = scene();
+  checkInput(pointerType + ' · правый край, кнопка ' + button, makeScene => {
+    const { send, u, a, actions, tick } = makeScene();
     const down = { pointerType, button, buttons: button || 1 };
     send('down', 21, 300, 200, 100, down);
     send('move', 21, 340, 200, 133, down);
@@ -42,8 +64,8 @@ for (const pointerType of ['mouse', 'pen']) for (const button of [0, 2]) {
   });
 }
 
-test('Средняя кнопка над нодой и ЛКМ на фоне ведут холст', () => {
-  const { send, camera, actions } = scene();
+checkInput('Средняя кнопка над нодой и ЛКМ на фоне ведут холст', makeScene => {
+  const { send, camera, actions } = makeScene();
   for (const [x, button] of [[200, 1], [930, 0]]) {
     const down = { button, buttons: button ? 4 : 1 };
     send('down', 2, x, 200, 10, down);
@@ -54,8 +76,8 @@ test('Средняя кнопка над нодой и ЛКМ на фоне ве
   assert.deepEqual(actions, [['pan', 'mouse'], ['pan', 'mouse']]);
 });
 
-test('Колесо, Ctrl и дробные дельты трекпада, один зум на событие', () => {
-  const { send, camera, actions, engine } = scene();
+checkInput('Колесо, Ctrl и дробные дельты трекпада, один зум на событие', makeScene => {
+  const { send, camera, actions, engine } = makeScene();
   for (const [deltaX, deltaY] of [[.25, .75], [-.75, -.25]]) {
     assert.ok(send('wheel', undefined, 290, 90, 50, { deltaX, deltaY }).defaultPrevented);
   }
@@ -71,8 +93,8 @@ test('Колесо, Ctrl и дробные дельты трекпада, оди
   assert.deepEqual(actions.map(a => a[0]), ['pan', 'pan', 'pinch', 'wheel']);
 });
 
-test('Щипок двух пальцев и продолжение пана оставшимся', () => {
-  const { send, camera, actions } = scene();
+checkInput('Щипок двух пальцев и продолжение пана оставшимся', makeScene => {
+  const { send, camera, actions } = makeScene();
   const touch = { pointerType: 'touch' };
   send('down', 21, 800, 390, 100, touch);
   send('down', 33, 900, 390, 110, touch);
@@ -87,9 +109,9 @@ test('Щипок двух пальцев и продолжение пана ос
   assert.deepEqual(actions, [['pinch', 'touch'], ['pan', 'touch']]);
 });
 
-test('Неявное завершение, потеря захвата и поздний up не дают щелчок', () => {
+checkInput('Неявное завершение, потеря захвата и поздний up не дают щелчок', makeScene => {
   for (const type of ['cancel', 'lostpointercapture', 'blur', 'move']) {
-    const { send, input, host, win, actions, tick } = scene();
+    const { send, input, host, win, actions, tick, router } = makeScene();
     send('down', 7, 200, 137, 100);
     if (type === 'blur') win.send(type);
     else send(type, 7, 200, 137, 109, { buttons: 0 });
@@ -99,12 +121,13 @@ test('Неявное завершение, потеря захвата и поз
     assert.equal(host.captured.size, 0);
     assert.deepEqual(actions, []);
     input.dispose();
+    router?.dispose();
     assert.ok([...host.listeners.values(), ...win.listeners.values()].every(s => !s.size));
   }
 });
 
-test('Подлёт к краю: скорость и отказ от случайного ресайза', () => {
-  const { send, input, u, a } = scene({ config: { gestureMaxApproachSpeedPx: 300 } });
+checkInput('Подлёт к краю: скорость и отказ от случайного ресайза', makeScene => {
+  const { send, input, u, a } = makeScene({ config: { gestureMaxApproachSpeedPx: 300 } });
   send('move', 21, 1100, 200, 100, { buttons: 0 });
   send('move', 21, 300, 200, 110, { buttons: 0 });
   assert.equal(input._approachSpeed(120, 21), 80000);
@@ -114,8 +137,8 @@ test('Подлёт к краю: скорость и отказ от случай
   assert.equal(u.get_target_size_w(a), 200);
 });
 
-test('Контекстное меню и двойной щелчок адресованы одной ноде', () => {
-  const { engine, send, a, actions } = scene();
+checkInput('Контекстное меню и двойной щелчок адресованы одной ноде', makeScene => {
+  const { engine, send, a, actions } = makeScene();
   engine.flyTo = ids => actions.push(['flyTo', ...ids]);
   assert.ok(send('contextmenu', 21, 200, 137, 20, { button: 2 }).defaultPrevented);
   for (const t of [40, 80]) {
@@ -127,8 +150,8 @@ test('Контекстное меню и двойной щелчок адрес�
     ['onNodeDblClick', a], ['fly', 'mouse'], ['flyTo', a]]);
 });
 
-test('Подлёт и наведение независимы даже при чередовании движений', () => {
-  const { send, input, a, b } = scene();
+checkInput('Подлёт и наведение независимы даже при чередовании движений', makeScene => {
+  const { send, input, a, b } = makeScene();
   for (const [id, x, t] of [[21, 200, 100], [33, 1900, 110], [21, 201, 120], [33, 600, 130]]) {
     send('move', id, x, 137, t, { buttons: 0 });
   }
@@ -140,8 +163,8 @@ test('Подлёт и наведение независимы даже при ч
   assert.equal(input.states.get(33).hover, b);
 });
 
-test('Конкурирующий пан продолжает с актуальной точки, без скачка', () => {
-  const { send, camera, input } = scene();
+checkInput('Конкурирующий пан продолжает с актуальной точки, без скачка', makeScene => {
+  const { send, camera, input } = makeScene();
   send('down', 21, 800, 400, 100);
   send('down', 33, 900, 400, 110);
   send('move', 21, 802, 400, 120);

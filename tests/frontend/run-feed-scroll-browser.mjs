@@ -12,6 +12,8 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const baselineRoot = process.argv.includes('--baseline') ? process.env.FEED_BASELINE_ROOT : null;
 if (process.argv.includes('--baseline') && !baselineRoot) throw Error('Set FEED_BASELINE_ROOT to the baseline checkout');
+const input = process.argv.includes('--silent-input') ? 'silent' : process.argv.includes('--gui-input') ? 'gui' : 'standalone';
+if (baselineRoot && input !== 'standalone') throw Error('Baseline has no input router');
 const sourceRoot = baselineRoot ? resolve(baselineRoot) + sep : root;
 const server = createServer(async (request, response) => {
   try {
@@ -65,7 +67,7 @@ try {
   await command('Runtime.enable', {}, sessionId);
   await command('Browser.grantPermissions', { origin: `http://127.0.0.1:${server.address().port}`,
     permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
-  await command('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/tests/frontend/feed-scroll-browser.html` }, sessionId);
+  await command('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/tests/frontend/feed-scroll-browser.html?input=${input}` }, sessionId);
   const evaluate = async expression => {
     const answer = await command('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId);
     if (answer.exceptionDetails) throw Error(answer.exceptionDetails.exception.description);
@@ -201,7 +203,7 @@ try {
   const structure = baseline ? null : await call('structureCases');
   const graph = baseline ? null : await call('graphCase');
   if (!baseline) {
-    await evaluate("import('./input-browser.mjs').then(m => { window.inputs = m.mountInputs(); })");
+    await evaluate("import('./input-browser.mjs').then(m => { window.inputs = m.mountInputs(feedProbe.router); })");
     try {
       await mouse('mousePressed', 80, 50);
       await mouse('mouseReleased', 80, 50);
@@ -226,6 +228,24 @@ try {
   if (!baseline) assert.deepEqual(await call('editorSelections'), {
     selected: [['milk', 1, true], ['**', 1, true]], text: ['milk', '**milk**'],
   });
+  if (!baseline) {
+    await call('startComposition');
+    try {
+      const confirm = async code => {
+        for (const type of ['rawKeyDown', 'keyUp']) {
+          await command('Input.dispatchKeyEvent', {type, code: 'Enter', key: 'Enter', modifiers: 2,
+            windowsVirtualKeyCode: code}, sessionId);
+        }
+      };
+      await command('Input.imeSetComposition', {text: 'とり', selectionStart: 2, selectionEnd: 2}, sessionId);
+      await confirm(229);
+      assert.deepEqual(await call('compositionState'), {events: ['compositionstart'], commits: [], focused: true, rich: true});
+      await command('Input.insertText', {text: '鳥'}, sessionId);
+      await confirm(13);
+      assert.deepEqual(await call('compositionState'), {events: ['compositionstart', 'compositionend'],
+        commits: [['ime', 'milk鳥']], focused: true, rich: true});
+    } finally { await call('endComposition'); }
+  }
   const waiting = await call('waitingBounds');
   const editor = baseline ? null : await call('editorClipboard');
   const plain = baseline ? null : await call('editorPlain');
@@ -262,13 +282,14 @@ try {
       }
       await input('touchEnd');
       const released = await call('touchPosition');
-      await pause(75);
-      const glide = await call('touchPosition');
+      const glide = await call('coastAfter', released.position);
       assert(released.position > initial.position, kind + ' follows the finger');
       assert(glide.position > released.position, kind + ' coasts after release');
       await input('touchStart', 185);
       await input('touchEnd');
       const stopped = await call('touchPosition');
+      assert(await evaluate('feedProbe.braking'), kind + ' still coasting at braking contact');
+      assert.equal(stopped.scrolling, false, kind + ' braking contact ends inertia');
       await pause(90);
       assert.deepEqual(await call('touchPosition'), stopped, kind + ' stays stopped');
       assert(!stopped.taps && !stopped.focused, kind + ' braking tap has no action');
@@ -304,7 +325,9 @@ try {
     await input('touchEnd');
     assert.equal((await call('touchPosition')).holds, 1, 'swipe cancels the long press');
   }
-  console.log(JSON.stringify({ messageActions, reflow, streaming, synthetic, drag, structure, graph, waiting, editor, plain, browser_errors: errors }));
+  assert.equal(await evaluate('feedProbe.router?.captures ?? 0'), 0, 'No residual input captures');
+  await evaluate('feedProbe.router?.dispose()');
+  console.log(JSON.stringify({ input, messageActions, reflow, streaming, synthetic, drag, structure, graph, waiting, editor, plain, browser_errors: errors }));
   assert.deepEqual(errors, []);
   for (const run of drag) {
     assert(run.steps.every(s => s.pointer?.[4]), 'pointer captured throughout');

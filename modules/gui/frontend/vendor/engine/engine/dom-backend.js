@@ -848,19 +848,9 @@
     // множества факторов (физика на 30k тел доминирует), и скрытие карточек его не лечит —
     // регулятор резал DOM за чужие тормоза и прижимался к полу при 40 видимых нодах.
     this._budget = CFG.domBudget;
-    // M3 sub-3 · PER-ROOM CULLING. Комната в мире — AABB (roomRects, мир-коорды, заполнены _rooms до _bodies).
-    // Строим карту roomVis[roomIdx]=1/0 за O(R). В телесном цикле — если комната не видна, тело пропускаем
-    // сразу, без отдельного фрустум-теста. На 30k телах в 10 комнатах с видимыми 3 — отбрасываем 70% железом.
-    // roomIdx=-1 (корни без комнат) — всегда видимы (выйдут в обычный фрустум-тест ниже).
-    const roomVis = this._roomVis || (this._roomVis = new Uint8Array(u.count));
-    if (roomVis.length < u.count) this._roomVis = new Uint8Array(u.count);
+    // Видимость комнат уже определена при выводе рамок. Корни без
+    // комнаты проходят обычную проверку тела по границам экрана.
     const rv = this._roomVis;
-    rv.fill(0);
-    const wLeft = cx - M / k, wTop = cy - M / k, wRight = cx + (vw + M) / k, wBot = cy + (vh + M) / k;
-    this.roomRects.forEach((rect, r) => {
-      if (rect.x + rect.w < wLeft || rect.x > wRight || rect.y + rect.h < wTop || rect.y > wBot) return;
-      rv[r] = 1;
-    });
     // Приоритет бюджета DOM на фокус: проход 1 материализует то, что рядом с центром экрана,
     // проход 2 добивает периферию до потолка. Радиус — экранный, в мир делится на зум.
     const fx = cx + vw / (2 * k), fy = cy + vh / (2 * k), fRw = CFG.focusRadiusPx / k, fR2 = fRw * fRw;
@@ -2031,71 +2021,28 @@
   };
 
 
-  // M3: AABB комнат за ОДИН проход по телам (обход цепочки комнат), O(N·depth) вместо O(R·N).
-  // Позиция рамки — экранная (translate + screen w/h), граница фикс 1.5px (не масштабируется).
+  // Границы уже посчитаны в факте. Для показа осталось выяснить, в каких
+  // комнатах есть хотя бы одно тело, в том числе у вложенных комнат.
+  // Каждого предка отмечаем один раз, независимо от порядка их индексов.
   DomBackend.prototype._rooms = function (u, d, cam) {
     const CFG = this.cfg;
-    const acc = this._roomAcc || (this._roomAcc = {});
-    for (const r in acc) acc[r].has = false;
-    for (let r = 0; r < u.count; r++) {
-      if ((u.flags[r] & 1) && u.cls[r] === CLS.ROOM) {
-        let a = acc[r]; if (!a) a = acc[r] = { minX: 0, minY: 0, maxX: 0, maxY: 0, has: false };
-        a.minX = 1e9; a.minY = 1e9; a.maxX = -1e9; a.maxY = -1e9; a.has = false;
-      }
-    }
-    const pad = CFG.roomPad;
-    const FP = Graph.framePads(CFG), FL = FP.L, FT = FP.T, FR = FP.R, FB = FP.B;   // ориентация укладки (П-2)
-    // 2D · padding — константа в room-space (Local(r) до умножения на собственный масштаб). В world она
-    // умножается на getWorldScale(r) — та же цепь матриц, что и тела внутри (padding должен компаундиться по depth,
-    // иначе на глубине d он в 2^d раз больше контента — баг K1 из letter_frame_padding_verdict).
-    const roomPfs = this._roomPfs || (this._roomPfs = new Float32Array(u.count + 16));
+    if (!this._occupied || this._occupied.length < u.count) this._occupied = new Uint8Array(u.flags.length);
+    if (!this._roomVis || this._roomVis.length < u.count) this._roomVis = new Uint8Array(u.flags.length);
+    const occupied = this._occupied;
+    this._roomVis.fill(0, 0, u.count);
+    occupied.fill(0, 0, u.count);
     for (let i = 0; i < u.count; i++) {
       if (!(u.flags[i] & 1) || u.cls[i] === CLS.ROOM) continue;
-      Graph.math.getWorldPos(u, i, this._wp);
-      const ws = Graph.math.getWorldScale(u, i);
-      const w = u.get_fact_size_w(i) * ws, h = u.get_fact_size_h(i) * ws;
-      const l = this._wp[0] - w / 2, t = this._wp[1] - h / 2, rr = this._wp[0] + w / 2, b = this._wp[1] + h / 2;
-      const a = acc[u.roomIdx[i]];   // ТОЛЬКО непосредственная комната
-      if (a) { if (l < a.minX) a.minX = l; if (t < a.minY) a.minY = t; if (rr > a.maxX) a.maxX = rr; if (b > a.maxY) a.maxY = b; a.has = true; }
-    }
-    // 2D K1 fix · посчитать depth-scale каждой комнаты (без её собственного own_sx — padding учитывает только уровни ВЫШЕ).
-    // Цепочка roomIdx с потолком — letter_canvas_freeze_protocol §2: легальных циклов без верхней границы больше не бывает.
-    if (roomPfs.length < u.count) this._roomPfs = new Float32Array(u.count + 16);
-    const pfsArr = this._roomPfs;
-    for (let r = 0; r < u.count; r++) {
-      if (!(u.flags[r] & 1) || u.cls[r] !== CLS.ROOM) continue;
-      let s = 1, rc = u.roomIdx[r], hop = 0;
-      while (rc >= 0 && hop < 32) { s *= 0.5; rc = u.roomIdx[rc]; hop++; }
-      if (hop >= 32) console.warn('roomIdx chain > 32 at r=' + r + ' — dumping chain'); // потолок цепи
-      pfsArr[r] = s;
-    }
-    // вложенные комнаты оборачиваются родителем С ЗАЗОРОМ: глубочайшие первыми,
-    // каждая отдаёт РОДИТЕЛЮ свой padded-фрейм (не сырые тела) → родитель добавит свой pad вокруг.
-    const rlist = this._roomDepth || (this._roomDepth = []);
-    rlist.length = 0;
-    for (let r = 0; r < u.count; r++) {
-      if (!(u.flags[r] & 1) || u.cls[r] !== CLS.ROOM) continue;
-      let dep = 0, rc = u.roomIdx[r]; while (rc >= 0) { dep++; rc = u.roomIdx[rc]; }
-      acc[r].depth = dep; rlist.push(r);
-    }
-    rlist.sort((x, y) => acc[y].depth - acc[x].depth);
-    for (let q = 0; q < rlist.length; q++) {
-      const r = rlist[q], a = acc[r]; if (!a.has) continue;
-      const pr = u.roomIdx[r], p = pr >= 0 ? acc[pr] : null;
-      if (!p) continue;
-      // 2D K1 · padding в world = FL × pfs(nested), т.к. в room-space (Local nested) padding = FL, а world сжат в pfs(nested) раз.
-      const pfs = pfsArr[r] || 1;
-      const fl = a.minX - FL * pfs, ft = a.minY - FT * pfs, frr = a.maxX + FR * pfs, fb = a.maxY + FB * pfs;
-      if (fl < p.minX) p.minX = fl; if (ft < p.minY) p.minY = ft; if (frr > p.maxX) p.maxX = frr; if (fb > p.maxY) p.maxY = fb; p.has = true;
+      for (let r = u.roomIdx[i]; r >= 0 && !occupied[r] && (u.flags[r] & 1) && u.cls[r] === CLS.ROOM; r = u.roomIdx[r]) {
+        occupied[r] = 1;
+      }
     }
     const k = cam.scale, cx = cam.x, cy = cam.y;
     for (let r = 0; r < u.count; r++) {
       if (!(u.flags[r] & 1) || u.cls[r] !== CLS.ROOM) continue;
-      const a = acc[r];
       let el = this.roomEls.get(r);
-      if (!a || !a.has) { if (el) el.style.display = 'none'; this.roomRects.delete(r); continue; }
+      if (!occupied[r]) { if (el && el.style.display !== 'none') el.style.display = 'none'; this.roomRects.delete(r); continue; }
       // Н-2' · РЕНДЕР БОЛЬШЕ НЕ СЧИТАЕТ ГАБАРИТ КОМНАТЫ (единый владелец — демиург);
-      // acc[r] только «есть ли видимое содержимое». rd-пружины оттикали в _roomsRd (пасс A).
       // Приёмка читает ЧИСТЫЙ ФАКТ (rf.x/y/w/h — матрица ЯДРА); рисуемое (rf.dx/dy/dw/dh) —
       // rd-грани через rd-МАТРИЦУ (rd-цепь родителей): рамка и содержимое едут вместе.
       const mR = Graph.math.getRoomMatrix(u, r, this._mRoom || (this._mRoom = { sx: 1, tx: 0, ty: 0 }));
@@ -2119,6 +2066,15 @@
       const x = mD.sx * dl + mD.tx, y = mD.sx * dt2 + mD.ty;
       const w = (dr - dl) * mD.sx, h = (db - dt2) * mD.sx;
       rf.dx = x; rf.dy = y; rf.dw = w; rf.dh = h;
+      // Та же область, что и у карточек. Рамка для линий и навигации
+      // известна даже вдали от экрана. DOM и сетка там не нужны.
+      const sx = (x - cx) * k, sy = (y - cy) * k, sw = w * k, sh = h * k;
+      const margin = CFG.frustumMargin;
+      if (sx + sw < -margin || sy + sh < -margin || sx > cam.vw + margin || sy > cam.vh + margin) {
+        if (el && el.style.display !== 'none') el.style.display = 'none';
+        this.roomRects.delete(r);
+        continue;
+      }
       const m = d.meta[r], tone = m.tone || '#888';
       if (!el) {
         el = document.createElement('div');
@@ -2171,7 +2127,6 @@
         else el.style.border = '1.5px solid ' + mix(tone, 0.6 + 0.4 * rgq);
         el._rg = rgq;
       }
-      const sx = (x - cx) * k, sy = (y - cy) * k, sw = w * k, sh = h * k;
       if (el._sx !== sx || el._sy !== sy) { el.style.transform = 'translate(' + sx.toFixed(1) + 'px,' + sy.toFixed(1) + 'px)'; el._sx = sx; el._sy = sy; }
       if (el._sw !== sw) { el.style.width = sw.toFixed(1) + 'px'; el._sw = sw; }
       if (el._sh !== sh) { el.style.height = sh.toFixed(1) + 'px'; el._sh = sh; }
@@ -2192,6 +2147,7 @@
       const capS = Math.min(1, k * 1.6);
       if (el._capS !== capS) { el._cap.style.transform = 'scale(' + capS.toFixed(3) + ')'; el._capS = capS; }
       // прямоугольник для экранного оверлея (заливка+сетка) — в мировых координатах
+      this._roomVis[r] = 1;
       let rrc = this.roomRects.get(r);
       if (!rrc) { rrc = { x: 0, y: 0, w: 0, h: 0, tone: tone, angle: 0 }; this.roomRects.set(r, rrc); }
       // СЕТКА ПО ВЛОЖЕННОСТИ (10.10.2026, решение автора): корневая — прямая, вложенная — 45°, дальше чередуются
@@ -2602,7 +2558,7 @@
     this.edgeEls.length = 0;
     this._ehEls = []; this._ehUsed = []; this._ehN = 0;
     this._pool = {};
-    this._roomAcc = {};
+    this._occupied = null;
     this._liveDom = 0;
     this._lastScale = -1;
     this._gridDirty = true;

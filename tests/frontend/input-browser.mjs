@@ -10,8 +10,8 @@ import { ColorField } from '../../modules/gui/frontend/vendor/controls/l4/color_
 
 // Два настоящих холста и перекрывающая один из них панель. Скрипты движка
 // уже загружены опытом с выходом ленты из видимой части графа.
-export function mountInputs() {
-  const router = createInputRouter(window);
+export function mountInputs(sharedRouter) {
+  const router = sharedRouter || createInputRouter(window);
   setInputPort(document, router.port);
   const surface = (left, top, width, height) => {
     const node = document.createElement('div');
@@ -139,8 +139,7 @@ export function mountInputs() {
       Button.release(button);
       for (const e of engines) e.detach();
       for (const node of [...canvases, panel]) node.remove();
-      setInputPort(document, null);
-      router.dispose();
+      if (!sharedRouter) { setInputPort(document, null); router.dispose(); }
     },
   };
 }

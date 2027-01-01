@@ -139,12 +139,34 @@ async function editors() {
 }
 
 function fifteen() {
-  const fields = devices.map(() => lease(Composer));
-  for (let i = fields.length - 1; i >= 0; --i) fields[i].focus(devices[i].key);
-  for (const part of ['α', '🇰🇷', '漢字', '🙌🏿']) devices.forEach((d, i) => d.write(i + part));
-  check(fields.every((f, i) => f.rich === (i === 14) && text(f) === i + 'α' + i + '🇰🇷' + i + '漢字' + i + '🙌🏿' &&
-    f.node.querySelector('.ctrl-text-range')), '15 writers, one rich editor, 14 literal sources, interleaved Unicode');
-  fields.forEach(f => f.dispose());
+  const count = devices.length;
+  for (const reverse of [false, true]) {
+    const fields = devices.map(() => lease(Composer));
+    const extra = router.connect();
+    try {
+      // Второй источник заново использует те же ID в обратном порядке.
+      // Клавиатуры не совпадают по ID с целями. Ввод чередуется по полям.
+      const writers = reverse ? devices.map((_, i) => {
+        const id = count - i - 1;
+        const p = extra.pointer(id), k = extra.keyboard((id + 1) % count);
+        k.bind(p);
+        return {key: p.key, k, write: text => k.send({type: 'text', text})};
+      }) : devices;
+      const order = Array.from(fields.keys());
+      if (!reverse) order.reverse();
+      for (const i of order) fields[i].focus(writers[i].key);
+      for (const part of ['α', '🇰🇷', '漢字', '🙌🏿']) writers.forEach((d, i) => d.write(i + part));
+      const values = fields.map((_, i) => i + 'α' + i + '🇰🇷' + i + '漢字' + i + '🙌🏿');
+      check(fields.every((f, i) => f.rich === (i === order[0]) && text(f) === values[i] &&
+        f.node.querySelector('.ctrl-text-range')), '15 writers, one rich editor, interleaved Unicode, reverse=' + reverse);
+      if (reverse) {
+        writers.forEach((d, i) => { if (i % 3 === 1) d.k.close(); });
+        writers.forEach(d => d.write('!'));
+        check(fields.every((f, i) => text(f) === values[i] + (i % 3 === 1 ? '' : '!')),
+          '15 pointers and 10 keyboards keep their original destinations');
+      }
+    } finally { fields.forEach(f => f.dispose()); extra.close(); }
+  }
 }
 
 async function otherFields() {

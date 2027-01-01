@@ -306,6 +306,7 @@ export function createInputRouter(win, wake, trackHover) {
           return false;
         }
         if (role?.bindTarget === false) next.binding = null;
+        next.captureMoves = role?.captureMoves === true;
       } catch (error) {
         cancel(next, 'error');
         throw error;
@@ -430,7 +431,11 @@ export function createInputRouter(win, wake, trackHover) {
           return false;
         }
         if (doc.hidden) return false;
-        const target = doc.elementFromPoint(e.clientX, e.clientY);
+        // Пан и изменение рамки не ищут цель броска. Как при DOM-захвате,
+        // до отпускания адресуем движение самой поверхности. Проверки
+        // поколения, окна, модальности и кнопок остаются общими.
+        const captured = press?.captureMoves && e.type === 'pointermove' && !p.wheelView;
+        const target = captured ? press.surface.node : doc.elementFromPoint(e.clientX, e.clientY);
         const follower = following.get(key);
         const modal = e.type === 'pointerdown' || press || follower ? modalRoot() : doc.activeElement?.closest?.(':modal');
         if (follower && !available(follower, key, modal)) {
@@ -444,7 +449,7 @@ export function createInputRouter(win, wake, trackHover) {
         Object.assign(e, { pointerId: key, pointerType, target });
         keyboardRoute.decorate(e, key);
         const outside = modal && (!target || !modal.contains(target));
-        let path = e.type === 'pointerleave' || outside ? [] : pathTo(target);
+        let path = captured || e.type === 'pointerleave' || outside ? [] : pathTo(target);
         if (!admits(path, key)) path = [];
         if (p.wheelView && (!path.includes(p.wheelView) || e.type === 'pointerdown')) {
           p.wheelView.handlers.wheelLeave(key);
@@ -459,7 +464,7 @@ export function createInputRouter(win, wake, trackHover) {
           if (ok) wake?.();
           return ok;
         }
-        const surface = follower || hit(path, e);
+        const surface = press && e.type === 'pointermove' ? press.surface : follower || hit(path, e);
         if (!press && e.type === 'pointerdown') {
           const menu = popups.get(key) || (temporary && tapPopup(key));
           if (menu && !menu.contains(target)) menu.close();

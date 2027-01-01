@@ -7,9 +7,23 @@ import { EditorRow, MessageRow } from '../../modules/gui/frontend/vendor/control
 import { ChunkRegistry } from '../../modules/gui/frontend/vendor/controls/l4/chunk_host.js';
 import { Brakes } from '../../modules/gui/frontend/vendor/controls/l1/brakes.js';
 import { Ticker } from '../../modules/gui/frontend/vendor/controls/l1/ticker.js';
+// Один и тот же документ во всех опытах, включая возврат поля из пула.
+// Динамический импорт оставляет исходную версию без зависимости от порта.
+const mode = new URLSearchParams(location.search).get('input');
+let router;
+if (mode === 'gui' || mode === 'silent') {
+  const {createInputRouter} = await import('../../modules/gui/frontend/src/core/input-router.js');
+  const {setInputPort} = await import('../../modules/gui/frontend/vendor/controls/l1/input.js');
+  router = createInputRouter(window);
+  setInputPort(document, router.port);
+  if (mode === 'silent') {
+    const source = router.connect();
+    source.keyboard(1).bind(source.pointer(1));
+  }
+}
 const host = document.querySelector('#host');
 let feed;
-let pointer, captureError;
+let pointer, captureError, imeRow;
 const originalCapture = Element.prototype.setPointerCapture;
 Element.prototype.setPointerCapture = function(id) {
   try { return originalCapture.call(this,id); }
@@ -94,6 +108,7 @@ function rowActionInfo(id) {
 }
 let touchView, taps, holds;
 globalThis.feedProbe = {
+  router,
   async startMessageActions() {
     feed?.destroy();
     feed = null;
@@ -210,7 +225,17 @@ globalThis.feedProbe = {
   },
   touchPosition() {
     return { position: touchView ? touchView.virt.visualY : feed.reel.fraction(),
+      scrolling: (touchView || feed).touch.scrolling,
       taps, holds, focused: !!touchView?.ta && document.activeElement === touchView.ta };
+  },
+  async coastAfter(position) {
+    // Ждём фактического сдвига от инерции. До обработки следующего
+    // нажатия контролом фиксируем, была ли ещё инерция в этот момент.
+    for (let i = 0; i < 10 && this.touchPosition().position === position; i++) await frame();
+    this.braking = false;
+    window.addEventListener('pointerdown', () => { this.braking = this.touchPosition().scrolling; },
+      {capture: true, once: true});
+    return this.touchPosition();
   },
   async readingCase() {
     const reel = mount(140, i => i === 137 ? [3200, 3200] : [50, 50]);
@@ -395,7 +420,7 @@ globalThis.feedProbe = {
   async graphCase() {
     feed.destroy(); feed = null;
     const { testFeedFrustum } = await import('./feed-frustum-browser.mjs');
-    return testFeedFrustum(host);
+    return testFeedFrustum(host, router);
   },
   waitingBounds() {
     feed?.destroy(); feed = null;
@@ -441,6 +466,26 @@ globalThis.feedProbe = {
       });
       return { selected, text: rows.map(r => r.composer.body.textContent) };
     } finally { for (const row of rows) EditorRow.release(row); }
+  },
+  startComposition() {
+    const row = EditorRow.lease(), commits = [], events = [];
+    row.mount(host, {msg: {id: 'ime', chunks: [{type: 'text', text: 'milk'}]}, rich: true,
+      onCommit(id, chunks) { commits.push([id, chunks.map(c => c.text).join('')]); }});
+    const {body} = row.composer;
+    const record = e => events.push(e.type);
+    for (const type of ['compositionstart', 'compositionend']) body.addEventListener(type, record);
+    imeRow = {row, commits, events, record};
+    row.composer.setSelection(4, 0);
+  },
+  compositionState() {
+    const {row, commits, events} = imeRow;
+    return {commits, events, focused: document.activeElement === row.composer.body, rich: row.composer.rich};
+  },
+  endComposition() {
+    const {row, record} = imeRow;
+    for (const type of ['compositionstart', 'compositionend']) row.composer.body.removeEventListener(type, record);
+    EditorRow.release(row);
+    imeRow = null;
   },
   async editorClipboard() {
     const msg = { id: 'edited', chunks: [{type: 'text', text: '**bold** and *italic*'}] };

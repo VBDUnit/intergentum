@@ -48,7 +48,7 @@
     this.focusBodies = new Map(); // указатель (null — DOM) → тело и поколение, контракт §7ж
     this._w = { x: 0, y: 0 };     // скретч: мировая точка курсора
     this._s2 = [0, 0];
-    this.stats = { жестов: 0, кликовБусины: 0, move: 0, moveПрименено: 0, moveДроссель: 0, moveПауза: 0,
+    this.stats = { жестов: 0, кликовБусины: 0, move: 0, moveПрименено: 0, moveДроссель: 0, moveОбъединено: 0, moveПауза: 0,
                    instantЗаписей: 0, upВызовов: 0, upХолостых: 0, перекладокЗапрошено: 0, толчков: 0, физИтераций: 0,
                    // автопины: за последний тик
                    пинов: 0, поставлено: 0, снято: 0, стравливается: 0, ставкаМакс: 0, камера: 'стоит', комнатОтсечено: 0, телПроверено: 0, tickMs: 0 };
@@ -201,12 +201,18 @@
       return false;
     }
     g.lastP = p;
+    // Ограничиваем частоту допуска на каждый захват. Пока уже допущенное
+    // движение ждёт общего расчёта, уточняем точку до последнего отсчёта.
+    if (g.pending) {
+      this.stats.moveОбъединено++;
+      return true;
+    }
     if (!opts?.force && p.timeStamp - g.lastTs < (this.cfg.gestureMoveMinDt || 0) * 1000) {
       this.stats.moveДроссель++;
       return false;
     }
     g.lastTs = p.timeStamp;
-    g.accepted = p;
+    g.pending = true;
     return true;
   };
 
@@ -216,7 +222,10 @@
     let L = S.L, R = S.R, T = S.T, B = S.B, active = 0;
     for (const g of S.grabs.values()) {
       if (g.paused) continue;
-      if (flush) g.accepted = g.lastP;
+      if (flush || g.pending) {
+        g.accepted = g.lastP;
+        g.pending = false;
+      }
       const p = g.accepted || g.lastP;
       const w = cam.screenToWorld(p.sx, p.sy, this._w);
       const x = w.x - g.offX, y = w.y - g.offY;

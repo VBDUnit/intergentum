@@ -246,6 +246,53 @@ test('Произвольное число устройств и 100 повтор
   assert.ok([...win.listeners.values(), ...doc.listeners.values()].every(s => !s.size));
 });
 
+test('Отказ занятой поверхности при разном порядке подключения и снятия устройств локален', () => {
+  for (const n of [17, 31, 53]) {
+    const {router, doc} = setup();
+    const source = router.connect(), node = new Surface(), live = new Set(), keys = [];
+    doc.elementFromPoint = () => node;
+    router.port.register(node, {
+      pointerdown(e) {
+        if (live.size === n) return false;
+        live.add(e.pointerId);
+      },
+      pointercancel(e) { assert.ok(live.delete(e.pointerId)); },
+      pointerup(e) { assert.ok(live.delete(e.pointerId)); },
+      key(e) { keys.push(e.pointerId); return true; },
+    });
+    // Разные перестановки одного набора. У каждого третьего нет клавиатуры.
+    const order = step => Array.from({length: n}, (_, i) => i * step % n);
+    const devices = [];
+    for (const id of order(7)) {
+      const p = source.pointer(id), k = id % 3 ? source.keyboard(n - id) : null;
+      k?.bind(p);
+      assert.ok(p.send(event('pointerdown')));
+      devices[id] = {p, k, press: p.press};
+    }
+    const waiting = source.pointer(n);
+    assert.equal(waiting.send(event('pointerdown')), false);
+    assert.equal(waiting.send(event('pointerup')), false);
+    assert.equal(router.captures, n);
+    for (const id of order(13)) {
+      const {p, k, press} = devices[id];
+      assert.equal(p.press, press);
+      if (k) {
+        assert.ok(k.send({type: 'text', text: 'a'}));
+        assert.equal(keys.pop(), p.key);
+      }
+      if (id % 2) assert.ok(p.send(event('pointerup')));
+      p.close();
+      if (k) assert.equal(k.send({type: 'text', text: 'b'}), false);
+      if (id === 0) assert.ok(waiting.send(event('pointerdown')));
+      assert.equal(router.captures, live.size);
+    }
+    assert.deepEqual([...live], [waiting.key]);
+    source.close();
+    assert.equal(router.captures + live.size + keys.length, 0);
+    router.dispose();
+  }
+});
+
 test('Отмена одноразового контакта освобождает его номер и временную привязку', () => {
   const { router, doc, graph } = setup();
   const g = graph(11);
@@ -769,5 +816,85 @@ test('Обычная мышь, сенсорная панель и различи
   assert.equal(key(2, 'touch', 1), key(3, 'touch', 1));
   assert.notEqual(key(3, 'touch', 1), key(3, 'pen', 1));
   assert.notEqual(key(4, 'pen', 1), key(4, 'pen', 2));
+  router.dispose();
+});
+
+test('Захваченные края уточняются без повторного поиска. Отпускание другого указателя синхронно', () => {
+  const {router, graph, win, doc} = setup();
+  const {host, director, tick, actions, a, b, u} = graph(11);
+  const hits = [], passes = [];
+  let time = 0;
+  win.performance.now = () => time;
+  doc.elementFromPoint = x => { hits.push(x); return host; };
+  const step = director._physStep;
+  director._physStep = function(group) {
+    passes.push(group.held.map(s => [s.i, s.kind]));
+    return step.call(this, group);
+  };
+  const source = router.connect();
+  const left = source.pointer(0), right = source.pointer(1), other = source.pointer(2);
+  assert.ok(left.send(event('pointerdown', 111, 219)));
+  assert.ok(right.send(event('pointerdown', 311, 219)));
+  assert.ok(other.send(event('pointerdown', 611, 219)));
+  for (let n = 1; n <= 1000; n++) {
+    time = 20 + n;
+    assert.ok(left.send(event('pointermove', 111 - n / 50, 219)));
+    assert.ok(right.send(event('pointermove', 311 + n / 25, 219)));
+    if (n === 500) {
+      assert.ok(other.send(event('pointerup', 611, 219)));
+      assert.equal(router.captures, 2);
+      assert.deepEqual(actions, [['onNodeClick', b]]);
+    }
+  }
+  assert.deepEqual(hits, [111, 311, 611, 611]);
+  assert.equal(director.stats.move, 2000);
+  assert.equal(director.stats.moveОбъединено, 1998);
+  assert.equal(passes.length, 0);
+  tick();
+  // Щелчок по B доставлен. Само тело участвует в заключительном
+  // расчёте до применения факта, пока обе кромки A ещё захвачены.
+  assert.deepEqual(passes, [[[a, 'gesture'], [b, 'ending']]]);
+  assert.deepEqual(u.instant_get_node_place(a, []), [210, 200, 260, 160]);
+  assert.ok(left.send(event('pointerup', 90, 219)));
+  assert.ok(right.send(event('pointerup', 352, 219)));
+  tick(); tick();
+  assert.equal(router.captures, 0);
+  assert.deepEqual(actions, [['onNodeClick', b], ['resize', a]]);
+  assert.deepEqual(hits.slice(4), [90, 352]);
+  router.dispose();
+});
+
+test('Захват движения проверяет окно и поколение до доставки. Колесо и отпускание ищут фактическую цель', () => {
+  const {router, doc} = setup();
+  const start = new Surface(), other = new Surface(), modal = new Surface();
+  const log = [];
+  doc.body = doc.activeElement = new Surface();
+  doc.elementFromPoint = x => x < 300 ? start : other;
+  let alive = true;
+  router.port.register(start, {
+    pointerdown: () => ({captureMoves: true}),
+    valid: () => alive,
+    pointermove: e => log.push(e.target === start && e.clientX),
+    pointerup: e => log.push(e.target === other && 'up'),
+    pointercancel: (_, reason) => log.push(reason),
+  });
+  router.port.register(other, {wheel: () => log.push('wheel')});
+  const pointer = router.connect().pointer(5);
+  for (const cause of ['up', 'target', 'modal', 'buttons0']) {
+    assert.ok(pointer.send(event('pointerdown')));
+    if (cause === 'up') {
+      pointer.send(event('pointermove', 341));
+      pointer.send(event('wheel', 341, 100, {deltaX: 0, deltaY: 1}));
+    } else {
+      alive = cause !== 'target';
+      doc.querySelector = () => cause === 'modal' ? modal : null;
+      pointer.send(event('pointermove', 345, 160, {buttons: cause === 'buttons0' ? 0 : 1}));
+      alive = true;
+      doc.querySelector = () => null;
+    }
+    pointer.send(event('pointerup', 345));
+    assert.equal(router.captures, 0);
+  }
+  assert.deepEqual(log, [341, 'wheel', 'up', 'target', 'modal', 'buttons0']);
   router.dispose();
 });

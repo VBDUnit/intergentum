@@ -167,7 +167,8 @@
         if (!['content', 'claim', 'click'].includes(rec.role) && self._slotBody(e.target) >= 0) e.stopPropagation?.();
         rec.start = e;
         if (['gesture', 'content', 'click'].includes(rec.role)) rec.session = self.director.grabs.get(e.pointerId);
-        return { bindTarget: rec.role === 'content' || rec.role === 'claim' };
+        return { bindTarget: rec.role === 'content' || rec.role === 'claim',
+          captureMoves: rec.role === 'gesture' || rec.role === 'pan' || rec.role === 'cam' };
       },
       pointermove(e) { self._move(e); },
       pointerup(e) { self._up(e, 'up'); },

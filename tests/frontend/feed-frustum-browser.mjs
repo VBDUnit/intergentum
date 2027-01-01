@@ -14,7 +14,7 @@ import * as B from '../../modules/gui/frontend/src/stream/frame/build.js';
 
 function check(condition, description) { if (!condition) throw Error(description); }
 
-export async function testFeedFrustum(host) {
+export async function testFeedFrustum(host, sharedRouter) {
   const base = '/modules/gui/frontend/vendor/engine/';
   for (const path of (await (await fetch(base + 'SCRIPTS.txt')).text()).trim().split('\n')) {
     const script = document.createElement('script');
@@ -22,7 +22,7 @@ export async function testFeedFrustum(host) {
     await new Promise((resolve, reject) => { script.onload = resolve; script.onerror = reject; document.head.append(script); });
   }
   host.style.cssText = 'position:relative;width:760px;height:550px';
-  const router = createInputRouter(window);
+  const router = sharedRouter || createInputRouter(window);
   setInputPort(document, router.port);
   const engine = Intergentum.graph.createEngine({ inputPort: router.port, autoRun: false, startScenario: false, hostLifecycle: true,
     config: { debugHud: false, assetsBase: base + 'assets/' } });
@@ -110,7 +110,10 @@ export async function testFeedFrustum(host) {
       engine.input.pointers.size === 0, 'content gesture leaves camera still and releases both contacts');
     await parallelFeeds(engine, router, content.contentOf('agent').view, feeds, sinks, frames);
     return { anchor: restored.ids[0], before: before.anchorY, after: restored.anchorY, tailRestored: true, acquired, released };
-  } finally { content.destroy(); binding.destroy(); engine.detach(); router.dispose(); setInputPort(document, null); }
+  } finally {
+    content.destroy(); binding.destroy(); engine.detach();
+    if (!sharedRouter) { router.dispose(); setInputPort(document, null); }
+  }
 }
 
 async function parallelFeeds(engine, router, view, feeds, sinks, frames) {

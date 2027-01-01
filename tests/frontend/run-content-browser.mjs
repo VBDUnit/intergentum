@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 // Запуск: node tests/frontend/run-content-browser.mjs. Только stdlib Node и установленный Chromium.
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { readFile, mkdtemp, rm } from 'node:fs/promises';
 import { resolve, extname } from 'node:path';
@@ -9,21 +9,26 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
+const load = process.argv.includes('--graph-load');
 const server = createServer(async (request, response) => {
   try {
     const pathname = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
     const path = resolve(root, pathname.startsWith('/static/')
       ? 'modules/gui/frontend/' + pathname.slice('/static/'.length) : '.' + pathname);
     if (!path.startsWith(root)) { response.writeHead(403); response.end(); return; }
-    const body = await readFile(path);
+    const body = load && /^\/baseline\/vendor\/engine\/[a-zA-Z0-9_./-]+$/.test(pathname) && !pathname.includes('..')
+      ? execFileSync('git', ['show', 'e9ba30ba:modules/gui/frontend/' + pathname.slice('/baseline/'.length)], {cwd: root})
+      : await readFile(path);
     response.writeHead(200, { 'Access-Control-Allow-Origin': '*', 'Content-Type': ({ '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css' })[extname(path)] || 'application/octet-stream' });
     response.end(body);
   } catch { response.writeHead(404); response.end(); }
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const profile = await mkdtemp(resolve(tmpdir(), 'content-browser-'));
+const rendering = load ? ['--disable-gpu'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
+if (load && process.argv.includes('--single-raster')) rendering.push('--num-raster-threads=1');
 const chrome = spawn('/usr/bin/chromium', ['--headless', '--no-sandbox', '--disable-dev-shm-usage',
-  '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'],
+  ...rendering, '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'],
 { stdio: ['ignore', 'ignore', 'pipe'] });
 let socket, inputTimer, serial = 0;
 const waiters = new Map(), errors = [];
@@ -59,24 +64,39 @@ try {
   const { targetId } = await command('Target.createTarget', { url: 'about:blank' });
   const { sessionId } = await command('Target.attachToTarget', { targetId, flatten: true });
   await command('Runtime.enable', {}, sessionId);
-  const geometry = process.argv.includes('--geometry') ? '?geometry=1' : '';
+  if (load) await command('Emulation.setDeviceMetricsOverride', {
+    width: 720, height: 520, deviceScaleFactor: 1, mobile: false,
+  }, sessionId);
+  const options = load ? ['quick', 'streams'] : ['geometry'];
+  const flags = options.filter(k => process.argv.includes('--' + k)).map(k => k + '=1');
+  const geometry = flags.length ? '?' + flags.join('&') : '';
+  const graph = process.argv.includes('--graph-input');
   const links = process.argv.includes('--link-input');
   const drag = links || process.argv.includes('--drag-input');
-  const page = drag ? 'drag-input-browser.html' : process.argv.includes('--embedded-viewers') ? 'embedded-viewers-browser.html'
+  const page = load ? 'graph-load-browser.html' : graph ? 'graph-input-browser.html' : drag ? 'drag-input-browser.html' : process.argv.includes('--embedded-viewers') ? 'embedded-viewers-browser.html'
     : process.argv.includes('--multi-edit') ? 'multi-edit-browser.html'
     : process.argv.includes('--settings-folds') ? 'settings-folds-browser.html'
     : process.argv.includes('--gui-followup') ? 'gui-followup-browser.html'
     : process.argv.includes('--loops') ? 'loop-effects-browser.html' : 'content-browser.html';
   await command('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/tests/frontend/${page}${geometry}` }, sessionId);
-  if (!drag && page !== 'multi-edit-browser.html') inputTimer = setInterval(() => { command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65 }, sessionId).catch(() => {}); }, 20);
-  const deadline = Date.now() + 60000;
-  let value;
+  if (!load && !graph && !drag && page !== 'multi-edit-browser.html') inputTimer = setInterval(() => { command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65 }, sessionId).catch(() => {}); }, 20);
+  const deadline = Date.now() + (load ? 1200000 : 60000);
+  let value, progress;
   while (Date.now() < deadline) {
     const answer = await command('Runtime.evaluate', { expression: 'globalThis.contentTestDone', awaitPromise: true, returnByValue: true }, sessionId);
+    if (load) {
+      const probe = await command('Runtime.evaluate', {expression:'JSON.stringify(window.progress)', returnByValue:true}, sessionId);
+      const current = probe.result?.value;
+      if (current && current !== progress) { progress = current; console.error(current); }
+    }
     if (answer.result?.value) { value = answer.result.value; break; }
-    await new Promise(resolve => setTimeout(resolve, 50));
+    await new Promise(resolve => setTimeout(resolve, load ? 1000 : 50));
   }
   if (!value) throw Error('Browser stand did not finish');
+  if (graph && value.ok) {
+    const { runGraphInput } = await import('./run-graph-input.mjs');
+    await runGraphInput((method, params) => command(method, params, sessionId), value.results);
+  }
   if (drag && value.ok) {
     const { runDragInput } = await import('./run-drag-input.mjs');
     await runDragInput((method, params) => command(method, params, sessionId), value.results, links);
@@ -102,7 +122,7 @@ try {
       value.results.push('native Tab and Shift+Tab preserve independent logical focus');
     } finally { await evaluate('finishTabStand()'); }
   }
-  console.log(JSON.stringify({ ...value, browser_errors: errors }));
+  console.log(JSON.stringify({ ...value, ...(load ? {rendering} : {}), browser_errors: errors }));
   if (!value.ok || errors.length) process.exitCode = 1;
 } finally {
   clearInterval(inputTimer);
