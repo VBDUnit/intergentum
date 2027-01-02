@@ -35,6 +35,7 @@ export async function runGraphInput(command, results) {
         assert.equal(await evaluate('graphStand.disconnect()'), 1);
       }
       await press(p.edge, 'mouseReleased', 27);
+      if (pointerType === 'touch') await evaluate('graphStand.afterTouchResize()');
       await press(p.button, 'mousePressed');
       await press(p.button, 'mouseReleased');
       if (pointerType === 'touch') assert.ok(await evaluate('graphStand.waitButton()'), 'No touch click in ' + scenario);

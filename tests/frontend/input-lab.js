@@ -7,6 +7,7 @@
   const setup = byId('setup'), zones = byId('zones'), results = byId('results');
   const start = byId('start'), stop = byId('stop'), clear = byId('clear');
   const add = byId('add'), remove = byId('remove'), version = byId('version');
+  const trial = byId('trial'), expected = byId('expected'), pointerCount = byId('pointerCount');
   const copy = byId('copy'), copyStatus = byId('copyStatus'), copyText = byId('copyText');
   const probe = byId('probe'), probeStatus = byId('probeStatus'), probeHint = probeStatus.textContent;
   const targets = [], held = new Map(), pointerTypes = new Set(['mouse', 'pen', 'touch']);
@@ -39,6 +40,7 @@
     frame = 0;
     byId('active').textContent = held.size;
     byId('peak').textContent = run.peak;
+    byId('firstRelease').textContent = run.first?.change ?? '—';
     byId('interrupted').textContent = run.interrupted;
     for (const t of targets) {
       showPress(t);
@@ -97,8 +99,15 @@
     } else if (type === 'pointerup' || type === 'pointercancel' || type === 'lostpointercapture') {
       const owner = held.get(pointerId);
       if (owner) {
+        const before = held.size;
         owner.pressed--;
         held.delete(pointerId);
+        // Между кадрами могут прийти сразу все отпускания. Снимаем состояние на
+        // первом переходе, пока известна площадка захвата. ID в отчёт не нужен.
+        if (!run.first) {
+          run.first = {change: type === 'pointerup' ? before + ' → ' + held.size : 'Отмена',
+            type, number: owner.number, remaining: owner.pressed};
+        }
         if (type === 'lostpointercapture') count(owner, device, 'потеря захвата до отпускания');
       } else if (type !== 'lostpointercapture') count(t, device, 'нет начала на площадке');
     }
@@ -160,8 +169,16 @@
   // Общий источник для таблицы и текстового отчёта. В снимке нет ссылок на площадки и события.
   function snapshot(reason) {
     const title = '#' + (completed.length + 1) + ' · ' + run.label;
-    const summary = (reason || 'Проба идёт') + '. Одновременно нажато до ' + run.peak + '. ' +
+    let summary = (reason || 'Проба идёт') + '. Одновременно нажато до ' + run.peak + '. ' +
       (reason ? 'Прервано при остановке ' + run.interrupted : 'Сейчас нажато ' + held.size) + '.';
+    const first = run.first;
+    if (run.expected) summary += ' Ожидание при раздельном вводе ' + run.expected + ' → ' + (run.expected - 1) + '.';
+    if (first?.type === 'pointerup') {
+      summary += ' DOM при первом отпускании ' + first.change + '. На площадке ' + first.number +
+        ' осталось ' + first.remaining + '.';
+    } else if (first) {
+      summary += ' До первого отпускания произошла отмена на площадке ' + first.number + ' (' + first.type + ').';
+    } else if (run.expected) summary += ' Парное отпускание в DOM не зарегистрировано.';
     const counters = [];
     for (const t of targets) {
       const rows = [...t.rows.values()].sort((a, b) => a.device.localeCompare(b.device) || a.kind.localeCompare(b.kind));
@@ -391,10 +408,24 @@
     version.disabled = byId('mode').disabled = byId('multi').disabled = absent;
   }
   byId('state').onchange = source;
+  function chooseTrial() {
+    pointerCount.hidden = byId('holdGuide').hidden = !trial.selectedOptions[0]?.hasAttribute('data-holds');
+  }
+  trial.onchange = chooseTrial;
+  expected.oninput = () => expected.setCustomValidity('');
   version.oninput = () => version.setCustomValidity('');
   start.onclick = () => {
     if (run || checking || document.hidden || !document.hasFocus()) return;
-    const parts = [byId('trial').value || 'Опыт не указан', byId('state').value || 'Источник не указан'];
+    const parts = [trial.value || 'Опыт не указан', byId('state').value || 'Источник не указан'];
+    let pointers = null;
+    if (!pointerCount.hidden && (expected.value || expected.validity.badInput)) {
+      pointers = expected.valueAsNumber;
+      if (!Number.isSafeInteger(pointers) || pointers < 1) {
+        expected.setCustomValidity('Укажите целое число от 1 или оставьте поле пустым.');
+        expected.reportValidity();
+        return;
+      }
+    }
     if (!version.disabled) {
       if (version.value && !/^\d{1,4}(\.\d{1,4}){1,3}$/.test(version.value)) {
         version.setCustomValidity('Укажите только номер версии через точки или оставьте поле пустым.');
@@ -404,7 +435,7 @@
       parts.push(version.value || 'Версия не указана', byId('mode').value || 'Режим не указан',
         'Multi Keyboard ' + (byId('multi').value || 'не указано'));
     }
-    run = {label: parts.join(' · '), peak: 0, interrupted: 0};
+    run = {label: parts.join(' · '), peak: 0, interrupted: 0, first: null, expected: pointers};
     for (const t of targets) reset(t);
     byId('status').textContent = 'Идёт проба';
     refresh();
@@ -421,6 +452,7 @@
     results.replaceChildren();
     for (const t of targets) reset(t);
     for (const id of ['peak', 'interrupted']) byId(id).textContent = '0';
+    byId('firstRelease').textContent = '—';
     byId('status').textContent = 'Готово';
     refresh();
   };
@@ -428,6 +460,7 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden) finish('Вкладка скрыта'); });
   window.addEventListener('pagehide', () => finish('Страница закрыта'));
   source();
+  chooseTrial();
   addTarget();
   addTarget();
   byId('status').textContent = 'Готово';

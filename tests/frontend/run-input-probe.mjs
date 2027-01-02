@@ -131,10 +131,15 @@ export async function openProbeTest(origin) {
     await check(frame('Ж'.repeat(4100)), '(limit)');
     await check(frame(marker, 2), '(unexpected)');
     await check(frame(Buffer.concat([Buffer.from([3, 232]), Buffer.from(marker)]), 8), '(closed)');
-    for (const type of ['keyboard.key.notify.M2A', 'pointer.motion.notify.M2A']) {
-      await check(frame(JSON.stringify({type, key:marker})), '(unexpected)');
+    const unsolicited = ['keyboard.key.notify.M2A', 'pointer.motion.notify.M2A', 'pointer.button.notify.M2A']
+      .map(type => frame(JSON.stringify({type, hwid: marker, button: 1, key: marker})));
+    for (const message of unsolicited) {
+      await check(message, '(unexpected)');
     }
-    await check(Buffer.concat([frame(hello), frame(marker)]), versions);
+    // Уведомления могли прийти в том же чтении, что и первое сообщение.
+    await check(Buffer.concat([frame(hello), ...unsolicited]), versions);
+    assert.equal(await evaluate('document.querySelector("#active").textContent'), '0');
+    assert.equal(await evaluate('document.querySelector("#firstRelease").textContent'), '—');
     await check(null, 'timeout');
     results.push('rejects unsolicited input, binary, duplicate keys, invalid versions and oversized text, timeout closes');
 

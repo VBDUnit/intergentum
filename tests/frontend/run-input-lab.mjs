@@ -112,6 +112,7 @@ export async function runInputLab(command, results) {
   }
   assert.equal(await evaluate('document.getElementById("peak").textContent'), '2');
   assert.equal(await evaluate('document.getElementById("active").textContent'), '0');
+  assert.equal(await evaluate('document.getElementById("firstRelease").textContent'), 'Отмена');
   await command('Emulation.setTouchEmulationEnabled', {enabled: false});
   results.push('two concurrent contacts on different targets and cancellation');
 
@@ -132,6 +133,8 @@ export async function runInputLab(command, results) {
   assert.match(live, /#4 [^#]*Проба идёт.*Сейчас нажато 0/);
   assert.match(live, /без isTrusted.*pointerdown=1/);
   assert.match(live, /Площадка 2.*touch.*pointercancel=1/);
+  assert.match(live, /#2 [^#]*отмена на площадке [12] \(pointercancel\)/);
+  assert.doesNotMatch(live, /Ожидание при раздельном вводе/);
   assert.match(live, /с модификатором=1/);
   assert.doesNotMatch(live, /not-for-the-report|KeyA|127\.0\.0\.1|file:|pointerId/);
   assert.equal(await evaluate('document.querySelectorAll("details").length'), 3);
@@ -151,6 +154,72 @@ export async function runInputLab(command, results) {
   assert.deepEqual(await rows(), []);
   assert.equal(await evaluate('document.getElementById("copy").disabled'), true);
   results.push('loss of focus during capture, late release, clean restart');
+
+  // Два нажатия с одним мышиным ID в Chromium и два отдельных контакта.
+  // Физический вывод Windows и действительные устройства этим не проверяются.
+  const choose = (name, count) => evaluate(`(() => {
+    const trial = document.getElementById('trial'), expected = document.getElementById('expected');
+    trial.value = ${JSON.stringify(name)};
+    trial.dispatchEvent(new Event('change'));
+    expected.value = ${JSON.stringify(count)};
+    expected.dispatchEvent(new Event('input'));
+    return !!expected.offsetWidth;
+  })()`);
+  const release = () => evaluate('document.getElementById("firstRelease").textContent');
+  // Предыдущая проверка подменила поле уже после завершения пробы.
+  await evaluate('document.getElementById("version").value = ""');
+  assert.equal(await release(), '—');
+  assert.equal(await choose('Одна точка', '1.5'), true);
+  await click('start');
+  assert.ok(await evaluate('document.getElementById("stop").disabled'));
+  await choose('Одна точка', '2');
+  await click('start');
+  assert.equal(await evaluate('document.getElementById("stop").disabled'), false);
+  const one = await point(0);
+  await press('mousePressed', one);
+  await press('mousePressed', one);
+  await press('mouseReleased', one);
+  await press('mouseReleased', one);
+  await click('stop');
+  assert.equal(await release(), '1 → 0');
+  assert.equal(await evaluate('document.getElementById("peak").textContent'), '1');
+  assert.match(await copyReport(), /Ожидание при раздельном вводе 2 → 1\. DOM при первом отпускании 1 → 0/);
+
+  await command('Emulation.setTouchEmulationEnabled', {enabled: true, maxTouchPoints: 5});
+  for (const same of [true, false]) {
+    await choose(same ? 'Одна точка' : 'Разные площадки', '2');
+    await click('start');
+    assert.equal(await release(), '—');
+    const a = await point(0), b = same ? a : await point(1);
+    await touch('touchStart', [{id: 5, ...a}, {id: 9, ...b}]);
+    // В одном touchEnd сразу оба отпускания. Снимок после кадра потерял бы первое.
+    await evaluate(`window.bothUp = new Promise(resolve => {
+      let n = 0;
+      document.addEventListener('pointerup', function up(e) {
+        if (e.pointerType === 'touch' && ++n === 2) {
+          document.removeEventListener('pointerup', up);
+          resolve(true);
+        }
+      });
+    }); void 0`);
+    await touch('touchEnd', []);
+    await evaluate('window.bothUp');
+    await click('stop');
+    assert.equal(await release(), '2 → 1');
+    assert.equal(await evaluate('document.getElementById("active").textContent'), '0');
+    const summary = await evaluate('document.querySelector("#results details p").textContent');
+    assert.match(summary, /DOM при первом отпускании 2 → 1/);
+    assert.match(summary, same ? /На площадке 1 осталось 1/ : /На площадке [12] осталось 0/);
+  }
+  await command('Emulation.setTouchEmulationEnabled', {enabled: false});
+  const comparison = await copyReport();
+  assert.match(comparison, /#1 [^#]*1 → 0/);
+  assert.match(comparison, /#2 [^#]*2 → 1\. На площадке 1 осталось 1/);
+  assert.match(comparison, /#3 [^#]*2 → 1\. На площадке [12] осталось 0/);
+  assert.doesNotMatch(comparison, /pointerId|hwid|systemId|MouseMux ·/);
+  await click('clear');
+  assert.equal(await choose('Несколько устройств', '15'), false);
+  results.push('first release in DOM, one mouse ID 1 → 0, two contacts 2 → 1 on one or two pads, no simulated input in the report');
 
   await evaluate(`(() => {
     const state = document.getElementById('state');
@@ -180,7 +249,7 @@ export async function runInputLab(command, results) {
   const compact = await copyReport();
   assert.match(compact, /#1 .*2\.0\.1.*Multiplex/);
   assert.match(compact, /Площадка 17.*IME.*compositionstart=1/);
-  assert.doesNotMatch(compact, /probe-|#2 |Switched|3\.2\.1/);
+  assert.doesNotMatch(compact, /probe-|#2 |Switched|3\.2\.1|Ожидание при раздельном вводе/);
   await evaluate(`Object.defineProperty(navigator, 'clipboard', {value: {
     writeText: async () => { throw new DOMException('Refused', 'NotAllowedError'); }
   }, configurable: true})`);

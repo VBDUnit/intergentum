@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 import {mount} from './input-example.mjs';
 import {Clock} from '/static/src/core/clock.js';
+import {bindAction} from '/static/vendor/controls/l1/input.js';
 
 const base = '/static/vendor/engine/';
 const options = {wake: Clock.wake, autoRun: false, startScenario: false, hostLifecycle: true,
@@ -38,6 +39,62 @@ function open(hosts) {
 function at(pointer, type, pos, dx = 0, dy = 0) {
   return pointer.send({type: 'pointer' + type, clientX: pos.x + dx, clientY: pos.y + dy,
     buttons: type === 'up' ? 0 : 1, button: type === 'move' ? -1 : 0});
+}
+
+// Имитируем только переходы ЛКМ из таблицы Button Events публичного Web SDK.
+// Никакого подключения. Координаты уже в окне. Удержания ведут штатный
+// маршрутизатор и контрол, а не имитатор. Номера устройств вымышлены.
+function simulatedHolds() {
+  const down = 0x01, up = 0x02;
+  const fired = [];
+  const fixture = mount([], button, () => fired.push('left'));
+  const second = bindAction(right, () => fired.push('right'), () => true);
+  const {router} = fixture;
+  const point = node => {
+    const r = node.getBoundingClientRect();
+    return {x: r.left + 10, y: r.top + 10};
+  };
+  const a = point(button), b = point(right);
+  const pressed = node => node.hasAttribute('data-pointer-press');
+  try {
+    for (const count of [1, 2, 15]) {
+      const source = router.connect();
+      const ids = Array.from({length: count}, (_, i) => 101 * (i + 1));
+      const devices = new Map(ids.map((id, i) => [id, source.pointer(i + 1)]));
+      function transition(id, code, pos = a) {
+        const pointer = devices.get(id);
+        if (!pointer || (code !== down && code !== up)) return false;
+        return at(pointer, code === down ? 'down' : 'up', pos);
+      }
+      fired.length = 0;
+      for (const id of ids) check(transition(id, down), 'Missed independent down');
+      check(router.captures === count && pressed(button), 'Merged holds');
+      check(!transition(ids[0], down) && !transition(-1, up), 'Duplicate down or foreign up');
+      for (let i = count - 1; i >= 0; --i) {
+        check(transition(ids[i], up) && !transition(ids[i], up), 'Missing or repeated release');
+        check(router.captures === i && pressed(button) === (i > 0), 'Released a different hold');
+        check(fired.length === count - i, 'Expected one action per release');
+      }
+      if (count > 1) {
+        fired.length = 0;
+        const [first, other] = ids;
+        check(transition(first, down) && transition(other, down, b), 'Two targets missed');
+        check(transition(other, up, b) && !pressed(right) && pressed(button) && router.captures === 1,
+          'Release on another target cleared the first');
+        check(transition(first, up) && fired.join() === 'right,left', 'Wrong target or duplicate action');
+      }
+      fired.length = 0;
+      for (const id of ids) check(transition(id, down), 'New press after release');
+      devices.get(ids[0]).close();
+      check(router.captures === count - 1 && pressed(button) === (count > 1), 'Unplug cancelled another device');
+      source.close();
+      check(!router.captures && !pressed(button) && !transition(ids.at(-1), up) && !fired.length,
+        'Disconnect or stale release activated a control');
+    }
+  } finally {
+    second.close();
+    fixture.close();
+  }
 }
 
 function start(idle) {
@@ -83,6 +140,14 @@ function waitButton() {
     }, 3000);
     button.addEventListener('click', clicked, {once: true});
   });
+}
+
+// Отдельный тап начинается после отрисовки завершённого жеста. Ответ
+// touchEnd сам по себе не означает, что браузер уже перешёл к новому кадру.
+async function afterTouchResize() {
+  await nextFrame();
+  await nextFrame();
+  check(!app.router.captures && !app.engines[0].director.grabs.size, 'Touch resize still held');
 }
 
 // Одни и те же координаты у разных устройств допустимы. Обе копии одного действия
@@ -306,12 +371,14 @@ async function setup() {
     script.src = base + path;
     await new Promise((ok, no) => { script.onload = ok; script.onerror = () => no(Error(script.src)); document.head.append(script); });
   }
+  simulatedHolds();
   await parallel();
   rooms();
   viewBudget();
   await cycles();
-  window.graphStand = {start, trace, join, disconnect, waitButton, samePoint, close: () => app.close()};
-  return {ok: true, results: ['Two engines with independent cameras, grips and button', 'Nested room visibility, tone and slot reuse',
+  window.graphStand = {start, trace, join, disconnect, afterTouchResize, waitButton, samePoint, close: () => app.close()};
+  return {ok: true, results: ['simulated mouse button transitions through router and controls, 1, 2 and 15 devices, same point and separate targets, unplug',
+    'Two engines with independent cameras, grips and button', 'Nested room visibility, tone and slot reuse',
     'Center and periphery share the view budget', '100 view, source and world lifecycles']};
 }
 window.contentTestDone = setup().catch(e => ({ok: false, error: e.stack}));

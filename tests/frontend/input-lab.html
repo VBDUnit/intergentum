@@ -56,16 +56,21 @@
         <option value="">Не указано</option><option>Вкл.</option><option>Выкл.</option>
       </select>
     </label>
-    <label>Опыт
+    <label class="trial">Опыт
       <select id="trial">
         <option value="">Не указан</option>
         <option>Один комплект</option><option>Несколько устройств</option><option>Перо и касания</option>
-        <option>Разные площадки</option><option>Одна точка</option><option>Ввод в разные поля</option>
+        <option data-holds>Разные площадки</option><option data-holds>Одна точка</option><option>Ввод в разные поля</option>
         <option>Тачпад</option><option>Без клавиатуры</option><option>Переназначение</option>
         <option>Перекрытие окна</option><option>Потеря фокуса</option><option>Обрыв во время жеста</option>
       </select>
     </label>
+    <label id="pointerCount" hidden>Указателей
+      <input id="expected" type="number" min="1" step="1" placeholder="Число" autocomplete="off" aria-describedby="holdGuide">
+    </label>
   </fieldset>
+  <p id="holdGuide" class="note" hidden>Укажите число указателей для сравнения с ожидаемым результатом.
+    Нажмите всеми указателями и отпускайте их по одному.</p>
   <div class="tools">
     <button id="start" disabled>Начать пробу</button>
     <button id="stop" disabled>Завершить</button>
@@ -84,6 +89,7 @@
   <div class="summary">
     <div>Сейчас нажато <b id="active">0</b></div>
     <div>Одновременно <b id="peak">0</b></div>
+    <div>Первое отпускание <b id="firstRelease">—</b></div>
     <div>Прервано при остановке <b id="interrupted">0</b></div>
   </div>
   <p class="note">Площадки учитывают только события браузера. Смена окна останавливает пробу. Стенд не отправляет команды GUI.</p>
