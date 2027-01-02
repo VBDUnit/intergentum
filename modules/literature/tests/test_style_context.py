@@ -31,7 +31,7 @@ class StyleContextTest(TestCase):
         self.assertEqual(self.contrast_count('Not a prophecy.\n\nAn instruction.', 'en'), 1)
 
     def test_boundaries_and_invitations(self):
-        for text in ('— Алиса, а не хотите вы назавтра ещё немножко заработать?',
+        for text in ('— Вера, а не хотите вы послушать, как поют киты?',
                      'Иван, а не могли бы вы подвинуться?',
                      'Не пророчество.\n\n— Инструкция.',
                      'Не пророчество.\n\n# Глава 2\nИнструкция.',

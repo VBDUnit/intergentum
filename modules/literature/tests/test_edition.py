@@ -126,8 +126,8 @@ class EditionTest(IsolatedAsyncioTestCase):
         self.assertEqual((await voice.check(self.ctx, paths, pin))['invalid'], 1)
 
     async def test_reorder_deletion_and_name_edit(self):
-        pages, pin, params = await self.unit(phrase='Лука!\n— Кто?\n— Я.', who='N')
-        for bad in ('— Кто?\n— Лука!\n— Я.', '— Лука!\n— Я.', '— Антон!\n— Кто?\n— Я.'):
+        pages, pin, params = await self.unit(phrase='Олег!\n— Кто?\n— Я.', who='N')
+        for bad in ('— Кто?\n— Олег!\n— Я.', '— Олег!\n— Я.', '— Антон!\n— Кто?\n— Я.'):
             self.ctx.files[params['manuscript']] = bad.encode('utf-8-sig')
             self.assertEqual((await voice.check(self.ctx, pages, pin))['status'], 'unchecked')
 

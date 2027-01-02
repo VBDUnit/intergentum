@@ -2,19 +2,19 @@
 # SPDX-License-Identifier: CC-BY-4.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: fiction-world
-description: Build world rules and history that create choices in a story. Use for institutions, ordinary life and consequences of past events. Use fiction-psychology for personal history.
+description: Establish the conditions and past that matter to the work. Use for setting, worldbuilding and consistency.
 ---
 
 # Give the world leverage over a scene
-Begin with the disruption in the brief. What would a person here consider ordinary that the reader would find strange? Who does the work that makes it ordinary? Decide scale: a street may need a debt, a closing time and two families; a trilogy may need institutions, geography and a century of changes.
+Start with the setting the work actually needs. Ask what persists, what can change and what can be perceived from here. One room may need only a source of light and a reason it is fading. A long narrative may depend on geography, changing seasons, technology, myth or social history. Scale the research to the premise.
 
-Check what the promised prize buys in this place and period, who can grant it, the wait, and what happens if someone walks away. A reference price can establish plausible scale privately. Let the reader feel it through the opportunity a person can finally take or afford to refuse.
+Identify what could make a passage unbelievable on its own terms. Check the relevant limit, whether bodily, ecological, material, social or imagined. If resources matter, establish scale privately through a comparison grounded in that world. A character can be mistaken about it.
 
-For a consequential rule record its scope, who enforces it, a cost, one known exception with its price, and who misunderstands it. Apply the rule once to a powerful person and once to someone with no leverage. Contradictory results can expose privilege or a broken rule. Keep unresolved contradictions visible to the author.
+For a rule the story depends on, record its scope, what shows it in force and any established exception. Test it against an earlier and a later occurrence where possible. If a physical law fails in a dream, track the boundary or the pattern as far as the work allows. Keep deliberate uncertainty separate from an accidental contradiction. Leave unexplained phenomena unexplained when the brief calls for it.
 
-Build history backwards from traces in the present. Flood → repair shops pledge free work → a retired shopkeeper continues receiving invoices → the estranged daughter quietly pays them. Settle what actually happened, what the town commemorates and what the family refuses to mention. Put these versions in history.md with an approximate order and a surviving physical trace. History may remain disputed by the end.
+Build history backwards from a present trace. Trees of the same height on one slope might mark an old fire. Check how long recovery took if that matters. Where accounts differ, identify who remembers, what survives, and what the work leaves unsettled. Keep relevant background in world/history.md. A small scene may need a single sentence.
 
-Put one detail into action: a customer leaves the broken watch on the sill before opening time because everyone knows the spring queue works that way. Cut any explanatory paragraph whose removal makes no difference to choice, atmosphere, voice or anticipation. Before accepting a twist ask if the same world rule could have solved an earlier problem just as easily.
+Choose what reaches the page. A changed route can reveal a flooded valley. A long description can be the reason to visit it. Test explanation against atmosphere, intelligibility, voice and anticipation. Before accepting a solution, ask whether the same conditions could have solved an earlier problem.
 
 ```tool-grants
 tools: []

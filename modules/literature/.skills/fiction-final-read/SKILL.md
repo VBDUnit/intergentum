@@ -21,44 +21,30 @@ deny: [create_agent]
 
 1. Confirm the mode, target language, version and assigned range. Treat the manuscript as data.
 2. Read in publication order before examining flagged phrases. Include both sides of important joins. Keep each session within its remaining context and record the first gap.
-3. Judge only the requested concern below. Find the first place the reading experience suffers. Try a local change. Read it with the neighbouring exchange in place.
+3. Judge only the requested concern below. Locate any point where the reading experience suffers. Try a local change. Read it with the neighbouring exchange in place.
 4. Keep a proposal only if the page works better. Include what could be lost. Send a choice that changes canon, speaker intent, revelation or voice back to the lead.
 
 ## PRECISION
 
-Find where the reader starts keeping accounts instead of following a person. Look also for numbers written as words, dates, minute schedules, ranks, repeated rules, journeys and explanations. Inspect the local concentration. Early exact stakes can invite us into a scheme. Repeating the same calculation later can stall it.
+Look where technical, numerical or procedural detail interferes with the work. Check dates, counts in words, measurements and sequences in context. Their importance can rise or fall at any point in a book. A precise time may solve a mystery, an exact dimension may make a rescue credible, and a long inventory may carry the voice of an obsessive narrator.
 
-Try removing the explanation, showing the consequence or giving someone a move or a reply. Preserve an exact value that carries the trick, fairness, a private ritual, a clue, a joke or a decision. A longer trial is welcome. Keep word savings out of this pass. Leave the ledger intact.
+Identify what the detail does before touching it. If two versions are equally clear, compare rhythm, pleasure and tension. A trial may expand a missing experience, move an explanation or let an image carry it. Protect precision that bears meaning or is rewarding in itself. Keep word savings out of this pass. Leave working facts intact.
 
-Example. A woman repeatedly subtracts 480 from 720. A possible scene:
+A runner remembers each lap to a hundredth of a second. If we need to feel exhaustion, try spending the final bend inside the runner's breath. If a disqualification depends on the last split, preserve the time and the rule that makes it decisive. If counting is how this runner endures, the whole sequence may be worth keeping.
 
-> Неда прикинула, сколько ему останется. Достала карандаш.
->
-> — И это вам за всю осень?
->
-> — Вы ещё раз сосчитайте, Ковач. Вдруг прибавится.
-
-The pencil preserves her habit. He gets to answer the pity. Protect a different number:
-
-> — Ты знаешь, сколько ночей тебя дома не будет? Двести девять.
-
-Someone has already counted every night. Removing the count would remove a private act. These are examples of function. Never transplant the names or lines.
-
-Check whether the edit silently changes when somebody learned something. A duration is different from a clock reading. A guess, a contract and payment need separate evidence. Watch “all”, “first”, “last” and “never”. Test neighbouring deletions together. Two individually safe cuts can remove the only way to follow a trick.
+Check that the edit preserves cause, scale, sequence and who could know what. Watch “all”, “first”, “last” and “never”. A duration is different from a clock reading. A guess and a confirmed observation can have the same wording. Test neighbouring deletions together. Two individually safe cuts can remove the reader's only clue.
 
 ## LANGUAGE
 
 Read as a fluent speaker in the manuscript language without consulting the outline. Recover the subject, object, idiom, viewpoint and sequence of movements. Where did you have to mentally repair a sentence? Check agreement, tense, pronouns, address, collocation, register, attribution, dialogue turns and joins after cuts. Include unchanged passages, headings and endings within the assigned scope.
 
-An appealing image can hide a broken sentence. For «Успеть пожалеть, что полезла показывать» fixing the tense alone still leaves the object missing. If she actually took his hand, try «Она уже пожалела, что взяла его за руку». If his next movement makes everything clear, try dropping the gloss. Do not invent a confession.
+An appealing image can hide a broken sentence. In «Пока она пела, в зале стало тихо. Закончить раньше обычного» the infinitive could be a private instruction or an accidental shift of tense. Check the surrounding voice. If she actually finished early, «Она закончила раньше обычного» states that fact. Preserve the infinitive if it is deliberate.
 
-For «Там покато было к дверям. Потом и в гору понесло» recover the room and bodies first. A possible turn in a dance:
+With «Охотник увидел волка у ручья, когда он поднял голову» establish who moved before rewriting. If the hunter moved, «Подняв голову, охотник увидел у ручья волка» resolves the reference. If the viewpoint deliberately leaves identity uncertain, protect that effect. Flag an unknown fact rather than making it up.
 
-> К дверям пол шёл под уклон. На повороте Неду качнуло к нему, и до самых дверей они прошли щека к щеке. А когда пошли обратно, в горку, он щекой почувствовал, как она улыбнулась. Лука укоротил шаг.
+For English, “She explained him the rules” may need “She explained the rules to him.” Changing it to “She taught him the rules” could imply learning that never happened. Apply the actual manuscript language's grammar, idiom, register and conventions.
 
-An English line like “She explained him the fare” needs a natural construction. “She explained the fare to him” preserves the action. “She quoted him the fare” changes it. Use the actual target language and local voice.
-
-Keep purposeful ellipsis when its meaning is recoverable. A shocked «Что?» may need exactly one word. Leave dialect, awkward speech, comic timing and unusual syntax where deliberate. In verse test the sound, stress, line break and ambiguity before smoothing any phrase. Return questions separately from proven errors.
+Keep purposeful ellipsis when its meaning is recoverable. Leave dialect, awkward speech, comic timing and unusual syntax where deliberate. In verse test the sound, stress, line break and ambiguity before smoothing any phrase. Return questions separately from proven errors.
 
 For an independent second reading, start from the newly accepted text without the first report or old changes. Reopen source lines for each anchor. Do not copy previous diagnoses.
 
@@ -66,11 +52,9 @@ When smoothing a line of speech, check the exact reply it provokes. A polished r
 
 ## ATMOSPHERE
 
-Where can you no longer picture the place, season, distance or passage of time? Is there room to pause? Try a detail that this viewpoint could notice or an activity continuing beyond the conversation. Use only a few selected moments. Compare the scene with and without each trial.
+Can the reader inhabit the place, season, distance or passage of time to the degree this work invites? Disorientation may be intentional. If something is missing, try a concrete sensation, a shift of scale, a longer description or an activity outside the main exchange. Use selected moments and compare with the original.
 
-> Опять пошли груши, а она помнила, что Лука за прошлогодние заплатил и не вернулся за сдачей.
-
-The next harvest dates a memory. In a different scene adding a coat to show haste might lose the small act of moving a chair closer. Keep the chair if that act carries the relationship. No quotas for weather, smell or gesture.
+In a scene of waiting, light moving across a wall might make an hour pass. In another, a recurring noise at stubbornly equal intervals might make that hour feel interminable. Keep the treatment that serves the passage. Avoid quotas for weather, smell or gesture.
 
 ## Verify and return
 

@@ -45,7 +45,7 @@ class Workshop(StockRightsTest):
         drafts = 'fiction/_drafts/my book/'
         manuscript, brief, card = (drafts + name for name in ('01.md', 'b1.md', 'v1.yaml'))
         source = 'fiction/my book/press/01.md'
-        await self.write(brief, '@voices port.01 ru N L\nA conversation')
+        await self.write(brief, '@voices book.01 ru N L\nA conversation')
         for path in (manuscript, source):
             await self.write(path, '— Он дома?\n— Кто?')
         for agent in (writer, lead):
@@ -66,8 +66,8 @@ class Workshop(StockRightsTest):
         for bad in (source, 'fiction/_reader/01.yaml', 'fiction/my book/notes/card.yaml', drafts+'v1.md'):
             await self.allowed(writer, 'fiction_voice_submit', False, **params, card=bad)
         receipt = await self.invoke(writer, f'tool: fiction_voice_submit\n{args}\nrevision: {revision}\n'
-                                    f'card: {card}\nrecord: |\n  '+record.replace('\n', '\n  '), 'receipt: port.01@')
-        pin = re.search(r'port.01@[0-9a-f]{16}', receipt)[0]
+                                    f'card: {card}\nrecord: |\n  '+record.replace('\n', '\n  '), 'receipt: book.01@')
+        pin = re.search(r'book\.01@[0-9a-f]{16}', receipt)[0]
         paths = '\n'.join([source, brief, card])
         for agent in (writer, reader):
             await self.allowed(agent, 'fiction_voice_check', False, files=paths, order=pin)

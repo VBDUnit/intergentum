@@ -2,14 +2,14 @@
 # SPDX-License-Identifier: CC-BY-4.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: fiction-form-short-story
-description: Shape a short story around a decisive experience. Use for рассказ or short story.
+description: Shape a short story in the requested style and language. Use for рассказ or short fiction.
 ---
 
-Choose the smallest interval that contains the change. Give the author one sentence for the before and after, then choose two or three pressure points. Keep the project records brief; the world adviser, principal stewards and first reader still do their jobs. For every line of backstory ask which choice in this scene becomes harder or clearer once the reader knows it.
+Find what holds this story together. It may be one incident, a span of years, a sustained mood or the sound of the telling. Try a boundary close to the central experience and one farther away. Keep the span that makes the experience vivid. A moment can matter even if no one changes their mind. Keep workshop notes brief. Retain the setting adviser, stewards for actual principals and independent first reading.
 
-Use one handoff for a single scene. Carry the decisive relationship, the pressure that can change how someone speaks, the narrator's interest and what the reader will need to see. Put any dialogue map on the saved story as a whole. Skip chapter logistics.
+Use one handoff for a single scene. Carry the viewpoint, the narrator's interest, any relevant speaker behaviour and what the reader can perceive. Put any dialogue map on the saved story as a whole. Skip chapter logistics.
 
-For the galaxy migration, try the last afternoon on which an Earth address will still accept mail. A postal clerk must decide whether to post her son's letter addressed to their old house. The history of the fleet can surface in the stamps she is ordered to destroy. Give the scene time to acquire a rhythm before the decision. Let the last action alter the meaning of something already seen. A quiet ending can work without a twist. Test the first and last paragraphs together, cut a duplicated explanation and ask a cold reader when their understanding shifted.
+Read the start and end together. A first snowfall might interrupt a game, conclude a vigil or simply last the entire story. Let this work decide whether its ending resolves something, leaves an image, sustains a rhythm or cuts away. Ask the reader what stayed with them. A decisive turn is optional.
 
 ```tool-grants
 tools: []

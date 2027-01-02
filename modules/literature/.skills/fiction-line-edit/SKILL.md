@@ -15,9 +15,9 @@ For PILOT compare the supplied scenes without launching a child. Identify where 
 
 In that same PILOT test the preferred voice on the contrary specimen. What stays recognizable when pace or emotional distance changes? Which beautiful effect belongs only here? Give a page anchor. If a contrasting sample is missing, name the untested risk and let the lead try one.
 
-For FULL consider the experience across scenes as well as local polish. Ask where the reader gets to look around or anticipate a reply, where successive scenes demand the same kind of attention, and what life goes on away from the leads. Allow an abrasive stance or unanswered objection if it belongs to the work. Flag a dense run of bookkeeping or recurring awkward idiom for the lead's later focused pass. Avoid turning this assignment into several complete rewrites.
+For FULL consider the experience across scenes as well as local polish. Read for the work's own promise, including its intended audience, register and form. Where does attention deepen, wander or get ahead of the telling? Was a stretch hurried past that you wanted to inhabit? What continues beyond the viewpoint? A sustained pattern, abrasive stance or unanswered question may be deliberate. Flag obstructive exactness or recurring awkward idiom for later focused review. Keep proposals proportionate.
 
-Read a continuous stretch in order. Before consulting any intended speech notes, mark a place where you heard a distinctive voice or lost the speaker. Include who gained the floor or failed to answer. Compare an earlier or distant exchange if supplied. Then use only the lead's permitted extracts to test the discrepancy. Look at listener, knowledge, recent pressure and the response. A prepared break from habit may need its missing cue restored. An earned surprise can become a real change in the cast. If the line could belong to anyone, try changing what the person dares to do before polishing diction. Return the consequence, anchored trial or reason to keep, and any uncertainty once.
+Read a continuous stretch in order. For dialogue, before consulting speech notes, mark where you heard a distinctive voice or lost the speaker, if anywhere. Notice listening, play, shared language, interruptions or silence. Preserve a deliberate chorus. Compare an earlier or distant exchange if supplied. Then use only the lead's permitted extracts to test the discrepancy. Look at listener, knowledge, recent pressure and the response. A prepared break from habit may need its missing cue restored. An earned surprise can become a real change in the cast. If a line is unintentionally interchangeable, try changing the speaker's response to the situation before polishing diction. Return the consequence, anchored trial or reason to keep, and any uncertainty once.
 
 ## Commission the specialist
 
@@ -27,7 +27,7 @@ For a full line-edit assignment call `create_agent` with `role: literature.anti_
 tool: create_agent
 role: literature.anti_slop
 task: |
-  Review draft r2, fiction/_reader/orbit/r2/03.md, lines 1–90, Russian.
+  Review draft r2, fiction/_reader/book/r2/03.md, lines 1–90, Russian.
   Preserve the character's dry speech and the intent of the recurring bell.
   Inspect sentences and scene shapes. Return exact anchors and short trial edits.
   Report the scan status, ranges read and any remainder.
@@ -39,9 +39,9 @@ The child reply returns to you. Record its ID and scope once. Work on your own r
 
 ## Prepare a single set of edits
 
-Read the sections needed for your decisions. Check that the reader knows whose decision this is, what has changed, and which information has been disclosed. Read aloud in the manuscript's language for pace and cadence. For verse inspect line breaks, stress and sound with the whole stanza in view. Compare scene openings and exits across the batch when possible. If supplied with prior anchored examples, test whether the same structure repeats here.
+Read the sections needed for your decisions. Test whether readers can follow what must be clear and still hold the uncertainties the work needs. Read aloud in the manuscript's language for pace and cadence. For verse inspect line breaks, stress and sound with the whole stanza in view. Compare scene openings and exits across the batch when possible. If supplied with prior anchored examples, test whether the same structure repeats here.
 
-Treat scanner candidates as leads. Confirm exact anchors against the assigned revision. Combine any overlapping proposals into one edit and settle changes that pull the voice in different directions. Prefer a local repair that improves the scene. Allow more words for a necessary image, reaction or line of speech. Put substantial shifts in narrator, stakes, character choices or world facts back to the lead with the reason and the source passage.
+Treat scanner candidates as leads. Confirm exact anchors against the assigned revision. Combine any overlapping proposals into one edit and settle changes that pull the voice in different directions. Compare the original with a local trial in context. Try dwelling on a skipped experience where the page invites it. Protect effective omissions, sustained descriptions and time for response. A passage can earn its space through delight, disturbance or sound alone. Put substantial shifts in narrator, stakes, character choices or world facts back to the lead with the reason and the source passage.
 
 Return the exact path, revision, ranges read and specialist status. Give one ordered list of concrete edits with a source anchor, replacement or deletion and reason. If an anchor occurs twice, add its line number or a few exact surrounding words. For recurring problems include specific locations or a narrow example for rechecking the next batch. Say which other observations you considered and which decision is still open. For a narrow direct user request, return the requested rewritten passage where appropriate.
 

@@ -19,10 +19,10 @@ nodes:
     prompt: "Send staged paths and assigned ranges, or a short exact excerpt, to both readers separately. Collect both first impressions before sharing any. Ask one follow-up only if necessary. Return agreements, disagreements and quoted triggers to the graph."
   - name: opening
     role: literature.reader
-    prompt: "Read as a new reader. Mark the first change in your sympathy; quote its trigger. Reply to editor."
+    prompt: "Read as a new reader. What first held your attention or made it wander? Give a detail if one stood out. Reply to editor."
   - name: suspense
     role: literature.reader
-    prompt: "Read in order. Report where the supplied pages led you to expect something and quote the trigger. Mark retrospective judgments when the ending was already visible. Reply to editor."
+    prompt: "Read in order. Report an expectation, impression or question that stayed with you and its trigger. Mark retrospective judgments when the ending was already visible. Reply to editor."
 links:
   - between: ["{{self}}", editor]
     direction: forward
@@ -38,7 +38,7 @@ links:
     description: "One combined report after both replies."
 ```
 
-For an actor round prefer individually addressed briefs when hidden knowledge differs. Example to the daughter: “You paid the bills. The boy misnames the owner. Your father closes the register. What do you think he noticed? Give a choice, a cost and all three state deltas.” The boy's brief omits the bills. Treat proposals as alternatives until the author resolves the exchange. Assign one writer to a chapter revision; the lead owns the book.
+For character work prefer individually addressed briefs when knowledge differs. A witness who heard a crash through a wall should get only the sound and its context. Give the observer on the other side whatever they actually saw. Keep private interpretations separate. Treat proposals as alternatives until the author resolves the exchange. Assign one writer to a chapter revision. The lead owns the book.
 
 ```tool-grants
 tools: []

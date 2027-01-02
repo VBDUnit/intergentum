@@ -6,26 +6,26 @@ description: Replay hard story facts and event dependencies with TyphonLight. Us
 ---
 
 # Check an accepted sequence
-Author owns the ledger. For a novel with dependent events load this skill during the detailed plot pass; use calculate before drafting the affected chapters and again after a retcon. For shorter works use it if causality is difficult. Store the event data and last accepted checkpoint under plot/. Resolve in story time. Keep presentation order separate. Each id must be unique. Order the events consistently with their prerequisites. For simultaneous beats read the same prior state; if actions depend on one another split them; conflicting writes require an author decision. Branches start from independent copies of the same checkpoint. Merge only the branch the author accepts.
+Author owns the ledger. For a novel or long causal chain load this skill during the detailed pass. Use calculate before drafting dependent passages and again after changing a cause. For shorter works use it if causality is difficult. Store the event data and last accepted checkpoint under plot/. Check only actual constraints. A dream, a disputed account or a fictional law may have its own scope. Represent separate accounts with separate keys. Never invent dependencies to populate the check. Resolve in story time where known. Keep presentation order separate. Each id must be unique. Order the events consistently with their prerequisites. For simultaneous beats read the same prior state; if actions depend on one another split them; conflicting writes require an author decision. Branches start from independent copies of the same checkpoint. Merge only the branch the author accepts.
 
-Track concrete facts as flat, namespaced scalar keys, e.g. world.berths, loc.mira, knows.mira.letter, believes.mira.exile. A character can believe a falsehood. Absence of a key means unknown; declare false explicitly when justified. An event's needs are preconditions; writes are accepted effects. For a scarce resource record the old and new quantity and check arithmetic and bounds separately. A knowledge transfer needs a source and an event on the page or already accepted offstage. A dependency cycle cannot be satisfied by a single forward order; review the missing predecessor to distinguish a cycle from an omission or incorrect ordering.
+Track concrete facts as flat, namespaced scalar keys, e.g. world.daylight, loc.scout, knows.scout.path, believes.scout.safe. A character can believe a falsehood. Absence of a key means unknown; declare false explicitly when justified. An event's needs are preconditions; writes are accepted effects. For a scarce resource record the old and new quantity and check arithmetic and bounds separately. A knowledge transfer needs a source and an event on the page or already accepted offstage. A dependency cycle cannot be satisfied by a single forward order; review the missing predecessor to distinguish a cycle from an omission or incorrect ordering.
 
-Use one key per meaning and one stable scalar type per key. A boolean differs from 0 or 1. Integers and floats differ too. Normalize each field and its units before replay. Quote string IDs and string values such as "false". Separate "ever joined" from "holds the post now". Record an exit or expiry before the next scene relies on someone's presence. Reconcile simultaneous claims against the same prior state before creating accepted writes. Put a correction in the source event or a versioned amendment so replay can reproduce it.
+Use one key per meaning and one stable scalar type per key. A boolean differs from 0 or 1. Integers and floats differ too. Normalize each field and its units before replay. Quote string IDs and string values such as "false". Separate "has crossed before" from "is on the far side now". Record a return before a later scene relies on it. Reconcile simultaneous claims against the same prior state before creating accepted writes. Put a correction in the source event or a versioned amendment so replay can reproduce it.
 
 Pass the following as the inputs mapping to calculate. In real work derive inputs from the accepted text/notes. Keep the expression fixed and vary the data.
 
 ```yaml
-initial: {knows.mira.order: false, world.permit: pending}
+initial: {world.dusk: false, bloom.open: false}
 completed: []
 events:
   - id: E11
     after: []
-    needs: {world.permit: pending}
-    writes: {knows.mira.order: true}
+    needs: {world.dusk: false}
+    writes: {world.dusk: true}
   - id: E12
     after: [E11]
-    needs: {knows.mira.order: true}
-    writes: {world.permit: issued}
+    needs: {world.dusk: true}
+    writes: {bloom.open: true}
 ```
 
 Expression (the last value is the result):
@@ -76,7 +76,7 @@ calculate has no file access. The current grants accept up to 4,000 characters f
 2. On an empty issue, merge only the keys explicitly written by the batch into the full state and carry the returned completed IDs. A projected result cannot replace the full checkpoint. Keep unaffected facts. Check that the last ID is the planned one. Confirm each ID once in story order.
 3. On failure discard the entire attempted batch, including successful-looking earlier effects. Correct the first cause before a retry. If even one event with its required evidence cannot fit or a reply was compressed, record the last verified ID and the unchecked range. Avoid a debugging loop. Never claim a full pass from a sample.
 
-An omitted precondition will not be caught. Ask a continuity adviser to inspect whether prerequisites themselves match the manuscript. A machine may confirm someone has read a letter. It cannot conclude how that person ought to forgive, love or grieve. Keep those choices and alternative explanations with the author and character stewards.
+An omitted precondition will escape the check. Ask a continuity adviser to compare the declared conditions with the actual manuscript. A replay can verify an encoded dependency. It cannot decide how someone grieves, whether an ambiguity works or why a world follows these laws. Leave artistic choices with the author and character stewards.
 
 ```tool-grants
 tools:

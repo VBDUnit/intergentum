@@ -2,16 +2,16 @@
 # SPDX-License-Identifier: CC-BY-4.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: fiction-form-novel
-description: Build a novel across chapters and interlocking arcs. Use for роман and novel-length projects.
+description: Organize a novel across chapters, voices and narrative threads. Use for роман and novel-length projects.
 ---
 
-Choose the question that can stay alive for a whole book: who inherits the ship is answerable in one scene; what the heirs do to one another while nobody can leave can sustain decades. Draft two possible endings with different costs. Lay out the coarse turns before enumerating events. Give each major thread a desire, a decision and a collision with another thread. Reserve a separate character steward for each principal. Keep their private knowledge distinct.
+Find what can hold attention over a whole book. It may be a pursuit, a community changing across decades, a voice we want to follow or fragments that gradually form a pattern. Compare two plausible ways of ending, or two approaches to a fixed ending. Trace the main threads and their contact points. They can converge, diverge or remain in tension. Give each principal a character steward and keep their knowledge separate.
 
-Map reader effort as well as turns. Give the aftermath of a major discovery its own dramatic question. Select a few decisive scenes from a dense event ledger. Let routine disappear between them and linger where the reader wants to be. Calibrate the opening alone, then use fiction-chapter-room to choose feasible batches and protect both adjacent and distant connections.
+Map reader effort as well as turns. When an important discovery occurs, decide how much time its aftermath deserves. Choose which moments to inhabit, compress, omit or return to. A daily ritual may carry a whole chapter. Calibrate the opening alone, then use fiction-chapter-room to choose feasible batches and protect adjacent and distant connections.
 
 Mark presentation order separately from story time. At each major handoff carry what the reader has actually seen, the most recent pleasure or demand and a live expectation. A flashback may be new to the reader and old to the speaker. If one author inherits another's solution, ask whether the book gains from repeating it. Avoid a fixed alternation of moods or cliffhangers.
 
-In the detailed pass, trace consequences between distant chapters. If a chapter can move anywhere, test what decision should make the next one possible. Alternate compression and duration: twenty uneventful years may take a paragraph; spend pages on the first daughter who refuses her parents' destination. Track when a thread last appeared and what the reader will remember. End each session by saving a chapter, state changes and the next live decision. At revision reread the opening after the ending; find a detail that now carries a second meaning without predicting the solution.
+In the detailed pass, trace dependencies across chapters. Try moving a chapter. What would be lost in continuity, rhythm, accumulating feeling, argument or surprise? A modular book may permit more than one order. Track when a thread last appeared and what the reader will remember. Save the current unit, changes and next open question. At revision read the opening again after the ending and check how the book's promise has held or changed.
 
 ```tool-grants
 tools: []

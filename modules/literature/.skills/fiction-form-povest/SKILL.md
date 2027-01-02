@@ -2,12 +2,12 @@
 # SPDX-License-Identifier: CC-BY-4.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: fiction-form-povest
-description: Structure a mid-length narrative around one sustained line of change. Use for повесть or an English novella when length is the cue.
+description: Structure a mid-length narrative and choose which episodes to develop. Use for повесть or an English novella when length is the cue.
 ---
 
-Find a span that lets change accumulate: the first winter in a transfer station, three calls from the same ship, a daughter's apprenticeship. Establish one dominant line, then choose a handful of episodes where returning to the same person, room or job reveals a different relationship. Give an episode its own texture and local question. Each return must carry a consequence, a new freedom or a lost possibility from the last one.
+Choose a span and a centre of gravity for the requested length. Follow a journey, a relationship, a recurring place or an unfolding question. Give full space to a few episodes. Let the rest pass at the speed this telling needs. A return may reveal change, deepen familiarity or make the absence of change disturbing.
 
-Map the spine as episodes and intervals. Mark what happened during the gaps, who knows it and what trace reaches the reader. In the detailed event pass preserve knowledge and emotional residue across those gaps. On the first visit the mechanic removes her apprentice's hand from a valve. On the third she waits beside the same valve and lets the girl choose. Earn the difference in the middle. In revision combine episodes that perform the same turn and open up the one in which responsibility actually changes hands.
+Map episodes and intervals. Mark what happens between sections, who could know and which traces reach the page. Carry knowledge and emotional residue across gaps. In a continuous action, shifts of attention can divide the work. Compare two episodes that seem to do the same thing. Try shortening one, staying longer or preserving the repetition. Judge the sequence by the accumulating effect.
 
 ```tool-grants
 tools: []
