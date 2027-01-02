@@ -54,7 +54,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_documents.md" = "f2591ecab479efa76baad23c1661c4ec"
 "docs_ru/canon/architecture/modules/architecture_module_download.md" = "70b0bfbaedb74216edf001e60fcb3a9e"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
-"docs_ru/canon/architecture/modules/architecture_module_files.md" = "7b6a7406dad512de009724a967a4b9ff"
+"docs_ru/canon/architecture/modules/architecture_module_files.md" = "17992ae883e9a003dad4bc9c1665c7a4"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "ceffa0c5f0017b48efef817be408f1d3"
 "docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "7cd50df3700c07dff64411962873b1b2"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "51de4fa4dea4b0d31769c67d3b99701b"
@@ -77,16 +77,16 @@
 "docs_ru/canon/architecture/modules/architecture_module_net.md" = "46716604df05265630c3e2144c38bec4"
 "docs_ru/canon/architecture/modules/architecture_module_peripherals.md" = "909f10ba6f508b6eeb37e942467ea46a"
 "docs_ru/canon/architecture/modules/architecture_module_process_manager.md" = "853ee5c4d9ef4e6ed4195884ba79db90"
-"docs_ru/canon/architecture/modules/architecture_module_python_scripts.md" = "e313c81376cc027fb5a6d5424a3ea711"
+"docs_ru/canon/architecture/modules/architecture_module_python_scripts.md" = "383677592c5060c4e705a507e5ddaa60"
 "docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "5abcb3549a7d0d3d139c2c68bd3e9f34"
 "docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "eccecf48713b98c53ec2132f74988193"
 "docs_ru/canon/architecture/modules/architecture_module_resource_locks.md" = "3ed20c31132b667b323f44b0ce71a033"
-"docs_ru/canon/architecture/modules/architecture_module_roles.md" = "87bd4682a9ee63e0b905c1cda92b0dad"
-"docs_ru/canon/architecture/modules/architecture_module_safe_shell.md" = "36ba8035bc24ab650ad7992b0f286b67"
+"docs_ru/canon/architecture/modules/architecture_module_roles.md" = "c2aff6d5067fced7335616393533be0d"
+"docs_ru/canon/architecture/modules/architecture_module_safe_shell.md" = "2778c38f454a9fc9e247359f5b173c19"
 "docs_ru/canon/architecture/modules/architecture_module_search.md" = "6f8579467f6ed44e931c0464450bc702"
 "docs_ru/canon/architecture/modules/architecture_module_shell_commands.md" = "a75c030d034962cbec829ad145297ee5"
 "docs_ru/canon/architecture/modules/architecture_module_skills.md" = "c450ad7aff39204e43cc9dc0dda004c1"
-"docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "aa428db5ae78d7f1db8b51c88f2bef57"
+"docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "23fa3333ffcaf810d770616af51a4c73"
 "docs_ru/canon/architecture/modules/architecture_module_typhon_light.md" = "98744facad3d38d7d148206c7551ac9e"
 "docs_ru/canon/architecture/modules/architecture_module_universal_access.md" = "22cee78fe67d9ad5a517edde33885ec3"
 "docs_ru/canon/architecture/modules/architecture_module_video_audio.md" = "484e6b1523d6577a13def6812fed3444"
@@ -1714,4 +1714,9 @@ files = 161
 [[history]]
 date = "2026-12-30"
 verdict = "owner: TZ 8, paired source markers and response limits in universal_access (34d4420c)"
+files = 161
+
+[[history]]
+date = "2027-01-02"
+verdict = "owner: path access requests in Files, TyphonHeavy and SafeShell (a77e674e), package and command names in both Python runners, SafeShell and Roles (8cae6817)"
 files = 161
