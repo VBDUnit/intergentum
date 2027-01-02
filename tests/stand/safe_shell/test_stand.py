@@ -266,6 +266,21 @@ class RunTest(ShellStandCase):
         self.assertIn(f'path {self.work} has conflicting access modes', text)
         self.assertNotIn('[exit code: 0]', text)
 
+    async def test_corrected_paths_preserve_output_and_exit_status(self):
+        self.put('input.txt', b'payload\n')
+        source = f'{self.work}/input.txt'
+        output = f'{self.work}/not-allowed.txt'
+        for paths, count in [(f'{source} r', 0), (f'{source}:r\n{source}\tr', 1), (f'{source}\nr', 1)]:
+            answer = await self.call(f'cat "{source}"', 'cat', paths=paths)
+            text = self.text_of(answer)
+            self.assertEqual(self.script_output(answer, 'stdout'), ['payload\n'], text)
+            self.assertIn('[exit code: 0]', text)
+            self.assertEqual(text.count('In paths, interpreted'), count, text)
+        refused = self.text_of(await self.call(f'echo no > "{output}"', 'echo', paths=f'{output}:r'))
+        self.assertNotIn('[exit code: 0]', refused)
+        self.assertEqual(refused.count('In paths, interpreted'), 1, refused)
+        self.assertFalse(os.path.exists(output))
+
     async def test_repeated_path_with_the_same_mode_can_be_read(self):
         self.put('example.txt', b'repeated access rule\n')
         root = self.work.replace('\\', '/')
@@ -323,6 +338,8 @@ class WindowsPathsTest(ShellStandCase):
         unc_rules, _ = shell.rules_for(r'\\server\share r' + '\n' + r'//SERVER/share/archive r')
         self.assertIn(('//server/share/', 'ro'), unc_rules)
         self.assertFalse(any(path.lower().startswith('//server/share/archive') for path, _ in unc_rules))
+        for name in ('C:/Data/audio input.mp3', r'D:\notes', r'\\server\share'):
+            self.assertEqual(shell.rules_for(name + ':r'), shell.rules_for(name + ' r'))
 
 
 class PoolTest(ShellStandCase):

@@ -124,6 +124,12 @@ class SymbolicLinksTest(LinksCase):
         path = f'/mnt/attachments_in_feed_as_files/{self.root.value}'
         _, answer = await self.call(script='1', paths=f'{path} rw')
         self.assertIn('1', self.text_of(answer))
+        for separator in (' ', ':'):
+            script = f'with open("{path}/blocked.txt", "w") as f:\n    f.write("blocked")'
+            _, answer = await self.call(script=script, paths=path + separator + 'rw')
+            text = self.text_of(answer)
+            self.assertIn('Error while running', text)
+            self.assertEqual(text.count('In paths, interpreted'), int(separator == ':'), text)
 
     async def test_symbolic_link_with_an_allowed_target_reads(self):
         text = await self.read_text(f'{self.excepted}/inside.txt', f'{self.excepted} r')
@@ -138,7 +144,8 @@ class SymbolicLinksTest(LinksCase):
         volume = '/heavy-makedirs'
         _, created = await self.call('create_global_disk', name=volume, size='64MB')
         self.assertIn(volume, self.text_of(created))
-        path = f'{volume}/drafts/word/_rels'
-        script = f'import os\nos.makedirs({path!r}, exist_ok=True)\nos.path.isdir({path!r})'
-        _, answer = await self.call(script=script, paths=f'{volume}/drafts rw')
-        self.assertEqual(self.script_output(answer, 'value'), ['True'], self.text_of(answer))
+        for name, separator in [('drafts', ' '), ('other', '\n')]:
+            path = f'{volume}/{name}/word/_rels'
+            script = f'import os\nos.makedirs({path!r}, exist_ok=True)\nos.path.isdir({path!r})'
+            _, answer = await self.call(script=script, paths=f'{volume}/{name}{separator}rw')
+            self.assertEqual(self.script_output(answer, 'value'), ['True'], self.text_of(answer))

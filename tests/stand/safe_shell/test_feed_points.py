@@ -101,10 +101,12 @@ class FeedPointsTest(ShellStandCase):
         self.assertIn('OUTPUT_DIR', self.text_of(old))
         self.assertNotIn('[exit code: 0]', self.text_of(old))
         line = 'echo "$FEED_ATTACHMENTS_DIR"; echo fail > "$FEED_ATTACHMENTS_DIR/x"'
-        answer = await self.call(line, 'echo', paths='/mnt/attachments_in_feed_as_files rw')
-        text = self.text_of(answer)
-        self.assertIn('/mnt/attachments_in_feed_as_files/', text)
-        self.assertNotIn('[exit code: 0]', text)
+        for separator in (' ', ':'):
+            answer = await self.call(line, 'echo', paths='/mnt/attachments_in_feed_as_files' + separator + 'rw')
+            text = self.text_of(answer)
+            self.assertIn('/mnt/attachments_in_feed_as_files/', text)
+            self.assertNotIn('[exit code: 0]', text)
+            self.assertEqual(text.count('In paths, interpreted'), int(separator == ':'), text)
         self.assertFalse(any(self.meta_of(m, 'forward_group') for m in self.messages))
 
     async def test_redundant_feed_declaration_allows_execution(self):

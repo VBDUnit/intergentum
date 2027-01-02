@@ -127,12 +127,12 @@ def _normalize_declaration(entry, base_dir, style):
     return normalized
 
 
-def rules_for(paths_text, directories=None):
+def rules_for(paths_text, directories=None, *, corrections=None):
     """Перечень правил и стартовое место прогона."""
     base_dir = _active_base()
     style = path_style()
     declared = declarations(paths_text, lambda entry: _normalize_declaration(entry, base_dir, style),
-                            fold=style.windows)
+                            fold=style.windows, corrections=corrections)
     if directories is None:
         directories = feed_directories()
     mounts = []

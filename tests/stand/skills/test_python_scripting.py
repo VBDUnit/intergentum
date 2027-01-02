@@ -119,12 +119,16 @@ class PythonScriptingStand(SkillsStandCase):
                 self.assertNotIn('No skills are available', previous['load_skill']['description'])
                 for lang in ('en', 'ru'):
                     for lod in (0.0, 0.5, 1.0):
-                        for tool in ('calculate', 'run_python', 'run_python_file'):
+                        for tool in ('calculate', 'run_python', 'run_python_file', 'run_shell_command'):
                             if tool not in previous:
                                 continue
                             rendered = await rights.rerender_async(roles_state.CTX, previous[tool], lang, lod=lod)
                             root = rendered['description']
                             self.assertLessEqual(len(root), 500)
+                            if tool != 'calculate':
+                                self.assertIn('report.xlsx w', rendered['arguments']['paths']['description'])
+                            if tool == 'run_shell_command':
+                                continue
                             self.assertIn('exit(value)', root)
                             self.assertNotIn('file=', root)
                             self.assertNotIn('attachments[0]', root)
@@ -154,8 +158,12 @@ class PythonScriptingStand(SkillsStandCase):
                 self.assertIn('rows read 2', self.text(answer))
                 self.assertIn('15', self.text(answer))
                 if name == 'reviewer':
-                    verdict = await self.allowed_async(agent, 'run_python', {'script': '1', 'paths': 'outside.txt w'})
-                    self.assertFalse(verdict['allowed'])
+                    for tool, args in [('run_python', dict(script='1')), ('run_python_file', dict(path=path))]:
+                        for separator in (' ', ':', '\t', '\n'):
+                            for mode in ('r', 'w', 'rw'):
+                                declaration = 'outside.txt' + separator + mode
+                                verdict = await self.allowed_async(agent, tool, dict(args, paths=declaration))
+                                self.assertIs(verdict['allowed'], mode == 'r', (tool, declaration, verdict))
 
         heavy = importlib.import_module('modules.typhon_heavy.state')
         script_files = heavy.SETTINGS.scripts
@@ -561,6 +569,63 @@ publish_result("reopened")
             self.assertIn('table.csv', self.text(checked))
             self.assertTrue(self.allowed(worker, 'describe_package', {'package': 'Archives'}))
             self.assertFalse(self.allowed(worker, 'describe_package', {'package': 'Documents'}))
+
+    async def test_worker_paths_are_checked_and_explained_once_by_the_executor(self):
+        worker = await self.role('worker')
+        await self.load_skill(worker, 'files')
+        root = Path(self.workspace)
+        source, target, saved = (root / name for name in ('input file.txt', 'result.txt', 'copy.py'))
+        for path in (source, target, saved):
+            self.addCleanup(path.unlink, missing_ok=True)
+        source.write_bytes(b'payload')
+        script = ('with open("input file.txt") as f:\n    data = f.read()\n'
+                  'with open("result.txt", "w") as f:\n    f.write(data)\n'
+                  'publish_result(file="input file.txt")\nexit(data)')
+        saved.write_text(script, encoding='utf8')
+        line = f'echo -n payload > "{target.as_posix()}"; publish_result --file "{source.as_posix()}"'
+        cases = [('run_python', dict(script=script)), ('run_python_file', dict(path=saved.name)),
+                 ('run_shell_command', dict(line=line, commands='publish_result'))]
+        for tool, args in cases:
+            for paths, notes in [('input file.txt r\nresult.txt w', 0), ('input file.txt:r\nresult.txt\tw', 1)]:
+                with self.subTest(tool=tool, paths=paths):
+                    before = self.acts.kernel_get_feed_snapshot_non_atomic(worker).messages
+                    verdict = await self.allowed_async(worker, tool, dict(args, paths=paths))
+                    self.assertIs(verdict['allowed'], True, verdict)
+                    self.assertEqual(len(self.acts.kernel_get_feed_snapshot_non_atomic(worker).messages), len(before))
+                    answer = await self.call_from_feed(worker, tool, paths=paths, **args)
+                    text = self.text(answer)
+                    self.assertEqual(text.count('In paths, interpreted'), notes, text)
+                    self.assertTrue(target.is_file(), text)
+                    self.assertEqual(target.read_bytes(), b'payload')
+                    target.unlink()
+                    files = [c for c in answer.chunks if isinstance(c, BinaryChunk)]
+                    self.assertEqual(len(files), 1, text)
+                    self.assertEqual(bytes(await files[0].read_all_async()), b'payload')
+                    if tool == 'run_shell_command':
+                        self.assertIn('[exit code: 0]', text)
+                    else:
+                        self.assertEqual([c.text for c in answer.chunks
+                                          if c.meta.try_get(AREA_GLOBAL, 'script_output') == (True, 'value')],
+                                         ['payload'], text)
+            for bad in ('input file.txt:r\nresult.txt:w\nbad', 'input file.txt:r\nresult.txt:w\nresult.txt:r',
+                        'input file.txt:r\nresult.txt:w\n../outside:r', 'input file.txt:r\nresult.txt w\nr'):
+                with self.subTest(tool=tool, paths=bad):
+                    answer = await self.call_from_feed(worker, tool, paths=bad, **args)
+                    text = self.text(answer)
+                    self.assertIn('paths', text)
+                    self.assertNotIn('In paths, interpreted', text)
+                    self.assertFalse(target.exists(), text)
+                    self.assertFalse(any(isinstance(c, BinaryChunk) for c in answer.chunks))
+
+        script = 'publish_result(file="input file.txt")\n1 / 0'
+        saved.write_text(script, encoding='utf8')
+        for tool, args in [('run_python', dict(script=script)), ('run_python_file', dict(path=saved.name))]:
+            answer = await self.call_from_feed(worker, tool, paths='input file.txt\nr', **args)
+            text = self.text(answer)
+            self.assertIn('division by zero', text)
+            self.assertEqual(text.count('In paths, interpreted'), 1, text)
+            self.assertIn(r"'input file.txt\nr' as 'input file.txt r'", text)
+            self.assertEqual(sum(isinstance(c, BinaryChunk) for c in answer.chunks), 1, text)
 
     async def test_auto_paths_intersects_file_and_executor_rights(self):
         agent = self.agent()

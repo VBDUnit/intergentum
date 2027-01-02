@@ -38,7 +38,7 @@ from modules.typhon_heavy import access, channel, state, texts
 from modules.typhon_heavy.handlers import stopped as stop_delivery
 from modules.typhon_heavy.output import OutputReceiver
 from modules.typhon_heavy.lib import typhon_heavy as lib
-from modules.typhon_heavy.lib.path_access import ParseError
+from modules.typhon_heavy.lib.path_access import Corrections, ParseError
 from modules.typhon_heavy.lib.path_access.tree import DeclarationError
 
 NAME = 'run_python'
@@ -144,8 +144,9 @@ ARGUMENTS = (
     _argument('attachments', 'chunks', 'полные ID в порядке входов, повторы сохраняются в списке attachments',
               'Full attachment IDs in order. The script receives attachments with repeats.',
               optional=True),
-    _argument('paths', 'text', 'Путь от рабочей папки и режим r, w или rw. Одна запись в строке.',
-              'One working-folder path and mode (r, w or rw) per line. Omit for automatic access when enabled.',
+    _argument('paths', 'text', 'Путь от рабочей папки и режим r, w или rw. По одной записи в строке, например report.xlsx w.',
+              'One working-folder path and mode (r, w or rw) per line, e.g. report.xlsx w. '
+              'Omit for automatic access when enabled.',
               optional=True),
     _argument('inputs', 'text', 'входные значения YAML-словарём «имя: значение» (например «x: 21»); каждый ключ — '
                                 'переменная в скрипте; длинный текст — блоком «|»',
@@ -477,8 +478,9 @@ async def run_python(script, packages=None, attachments=None, paths=None, inputs
     if paths is None and caller is not None and not wrapped and state.SETTINGS.scripts.auto_working_dir:
         args = dict(script=script, packages=packages, attachments=attachments, inputs=inputs, context=context)
         paths = await access.automatic_paths(((caller, 'run_python', args),))
+    corrections = Corrections()
     try:
-        rules, base = access.rules_for(paths, directories)
+        rules, base = access.rules_for(paths, directories, corrections=corrections)
     except (ParseError, DeclarationError) as error:
         return _imported([texts.text('refused', reason=error.message(texts.language()))])
     except access.FontWriteError as error:
@@ -486,6 +488,7 @@ async def run_python(script, packages=None, attachments=None, paths=None, inputs
     except access.PathsError:
         reason = texts.text('too_many_paths', limit=access.MAX_EFFECTIVE_RULES)
         return _imported([texts.text('refused', reason=reason)])
+    notes = corrections.notes(texts.language())
     # Тип называется парой «пакет/класс» (библиотека 0.11): классы одного имени бывают у двух пакетов одного прогона
     # (`Font` у Pillow и у Documents), и без имени пакета это ошибка настройки до старта.
     values = [lib.create(type_name, as_=alias, facade=package.name)
@@ -493,7 +496,7 @@ async def run_python(script, packages=None, attachments=None, paths=None, inputs
     try:
         values_in = dict(values_in or {}, **_attachment_inputs(attachments or (), directories))
     except access.AttachmentProjectionError as error:
-        return _imported([texts.text('refused', reason=str(error))])
+        return _imported([texts.text('refused', reason=str(error)), *notes])
     # With no selected inputs, keep any existing user variable or package of this name.
     if 'attachments' not in aliases:
         values_in.setdefault('attachments', [])
@@ -519,14 +522,14 @@ async def run_python(script, packages=None, attachments=None, paths=None, inputs
         if file_effects.possible:
             segments += ['\n\n' if segments else '', texts.text('file_effects')]
         if segments:
-            stop_delivery.remember(activity, _imported(_compose(segments)), group)
+            stop_delivery.remember(activity, _imported([*_compose(segments), *notes]), group)
         raise
     except lib.TyphonError as error:
         # Отказ до отправки исполнителю (путь фасада или ядра вне белого списка) — тот же вид, исключением.
         if error.kind != lib.ErrorKind.HOST_SETUP:
             raise
         _report_host_setup(_describe_source(script), error)
-        return _imported([texts.host_setup_error(None)])
+        return _imported([texts.host_setup_error(None), *notes])
     finally:
         output.close()
     if not result.ok:
@@ -544,7 +547,7 @@ async def run_python(script, packages=None, attachments=None, paths=None, inputs
             and not (paths or '').strip() and any(package.name == 'Archives' for package in declared)):
         segments += ['\n\n', texts.text('archives_no_paths')]
     segments += ['\n\n', texts.variant('reminder')]
-    return _imported(_compose(segments), stopped=stopped)
+    return _imported([*_compose(segments), *notes], stopped=stopped)
 
 
 TOOLS = ((build_descriptor, run_python),)

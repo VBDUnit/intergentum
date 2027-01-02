@@ -116,10 +116,11 @@ def checked_input_filenames(attachments):
     return {chunk.attachment_reference: placed[key][1] for key, chunk in sources.items()}
 
 
-def _declared(paths_text, base_dir, fold=False):
+def _declared(paths_text, base_dir, fold=False, *, corrections=None):
     ctx = state.CTX
     return declarations(paths_text, lambda entry: spell_absolute(entry, base_dir, ctx.kernel_is_absolute_path_atomic,
-                                                                 ctx.kernel_sanitize_path_atomic), fold=fold)
+                                                                 ctx.kernel_sanitize_path_atomic),
+                        fold=fold, corrections=corrections)
 
 
 class FontWriteError(ValueError):
@@ -162,13 +163,13 @@ def link_exceptions():
     return found
 
 
-def rules_for(paths_text, directories=None):
+def rules_for(paths_text, directories=None, *, corrections=None):
     """Правила файловой системы и база относительных путей скрипта."""
     if directories is None:
         directories = feed_directories()
     base_dir = _active_base()
     fold = bool(paths_text) and state.CTX.kernel_get_act_atomic(act_names.PLATFORM_ACT_NAME).run().value.system == WINDOWS
-    declared = _declared(paths_text, base_dir, fold)
+    declared = _declared(paths_text, base_dir, fold, corrections=corrections)
     mounts = []
     if len(directories) > 1:
         root = directories[0]

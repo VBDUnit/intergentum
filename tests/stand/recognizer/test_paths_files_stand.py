@@ -58,7 +58,11 @@ class PathsFilesTest(RecognizerStandCase):
         with as_module(TESTER):
             current.meta.set(AREA_SEMILOCAL, 'path_access.working_dir', self.workspace + '/other')
         before = self.feed(self.agent_id)
-        for paths, allowed in [('allowed/item rw', False), ('allowed/item r', True), ('outside r', False)]:
+        cases = [('allowed/item rw', False), ('allowed/item r', True), ('outside r', False),
+                 ('allowed/item:r', True), ('allowed/item\tw', False), ('allowed/item\nr', True),
+                 ('outside:r', False), ('allowed/item:r\noutside\tr', False),
+                 ('allowed/item:r\nallowed/other', False), ('allowed/item r\nw', False)]
+        for paths, allowed in cases:
             with as_activity(TESTER, self.root):
                 result = await self.kernel.modules.kernel_call_module_function_async(
                     'recognizer', 'recognizer_check_tool_call_async', self.agent_id, 'collect', {'paths': paths})
@@ -66,12 +70,13 @@ class PathsFilesTest(RecognizerStandCase):
             self.assertIs(result['allowed'], allowed, result)
             self.assertEqual(result['reason'], 'allowed' if allowed else 'constraint')
             self.assertEqual(len(self.feed(self.agent_id)), len(before))
-            self.say(self.agent_id, f'tool: collect\npaths: {paths}')
+            call = self.kernel.kernel_generate_tool_call_text_atomic('collect', (('paths', paths),))
+            self.say(self.agent_id, call)
             self.assertTrue(await self.wait_for(lambda: self.feed(self.agent_id)[-1].chunks))
             answer = self.text_of(self.feed(self.agent_id)[-1])
             self.assertIn('permitted' if allowed else 'constraint', answer.lower())
             before = self.feed(self.agent_id)
-        self.assertEqual(self.got, ['allowed/item r'])
+        self.assertEqual(self.got, [paths for paths, allowed in cases if allowed])
 
     async def test_probe_from_running_tool_uses_its_pinned_directory(self):
         pinned = self.workspace + '/fixed'

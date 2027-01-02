@@ -15,7 +15,7 @@ from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from kernel.notifications import SEVERITY_WARNING
 from kernel.tools import ToolArgument
 from modules.safe_shell import shell, state, texts
-from modules.safe_shell.lib.path_access import ParseError
+from modules.safe_shell.lib.path_access import Corrections, ParseError
 from modules.safe_shell.lib.path_access.tree import DeclarationError
 from modules.safe_shell.lib.safeshell.host import WorkerDied
 from modules.safe_shell.lib.safeshell.parser import inspect
@@ -83,8 +83,9 @@ ARGUMENTS = (
     _argument('line', 'строка оболочки, можно многострочную', 'the shell line, possibly multi-line'),
     _argument('commands', 'дополнительные команды через запятую; базовые команды уже включены',
               'additional command names separated by commas; configured baseline commands are already enabled', optional=True),
-    _argument('paths', 'Путь от рабочей папки и режим r, w или rw. Одна запись в строке. Проверь pwd.',
-              'One working-folder path and mode (r, w or rw) per line. Check pwd for command operands.',
+    _argument('paths', 'Путь от рабочей папки и режим r, w или rw. По одной записи в строке, например report.xlsx w. '
+              'Проверь pwd.',
+              'One working-folder path and mode (r, w or rw) per line, e.g. report.xlsx w. Check pwd for command operands.',
               optional=True),
     _argument('context', 'зачем — что хотим узнать (для сжатия больших ответов)',
               'why — what we want to learn (used to compress large answers)', optional=True),
@@ -172,8 +173,9 @@ async def run_shell_command(line, commands=None, paths=None, context=None, attac
         args = dict(line=line, commands=commands, context=context, attachments=attachments)
         paths = await shell.automatic_paths(((caller, NAME, args),))
     directories = shell.feed_directories()
+    corrections = Corrections()
     try:
-        rules, place = shell.rules_for(paths, directories)
+        rules, place = shell.rules_for(paths, directories, corrections=corrections)
     except (ParseError, DeclarationError) as error:
         return _answer([texts.text('paths_rejected', reason=error.message(texts.language()))], None, used)
     except shell.FontWriteError as error:
@@ -181,6 +183,7 @@ async def run_shell_command(line, commands=None, paths=None, context=None, attac
     except shell.PathsError:
         refusal = texts.text('path_rules_rejected')
         return _answer([refusal], None, used)
+    notes = corrections.notes(texts.language())
     try:
         progress = RunProgress(state.CTX, used)
         output = Output(activity, attachments, state.SETTINGS.limits)
@@ -196,12 +199,13 @@ async def run_shell_command(line, commands=None, paths=None, context=None, attac
             CURRENT.reset(token)
     except WorkerDied as error:
         _report_worker_died(used, error)
-        return _answer([texts.variant('worker_died')], None, used)
+        return _answer([texts.variant('worker_died'), *notes], None, used)
     _report_failures(outcome)
     parts = _output_parts(outcome)
     automatic = sorted((set(outcome.executed) & baseline) - requested)
     if outcome.ok and outcome.code == 0 and automatic:
         parts.append(', '.join(automatic) + ' — ' + texts.variant('baseline_used'))
+    parts.extend(notes)
     parts.append(texts.text('exit_code', code=outcome.code))
     return _answer(parts, outcome.code, used)
 

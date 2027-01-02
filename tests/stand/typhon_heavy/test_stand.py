@@ -452,11 +452,14 @@ class WindowsPathTest(HeavyStandCase):
         for paths, folder, expected in (
             ('notes rw', base, ('C:/Users/user/Documents/notes', 'rw')),
             ('D:\\data r', None, ('D:/data', 'ro')),
+            ('D:\\data:r', None, ('D:/data', 'ro')),
+            ('D:/folder/file name\tw', None, ('D:/folder/file name', 'wo')),
             ('D:/ rw', None, ('D:/', 'rw')),
         ):
             self.assertEqual([(rule.path, rule.mode) for rule in access._declared(paths, folder).values()], [expected])
-        with self.assertRaisesRegex(ValueError, 'UNC'):
-            access._declared(r'\\server\share r', None)
+        for paths in (r'\\server\share r', r'\\server\share:r'):
+            with self.assertRaisesRegex(ValueError, 'UNC'):
+                access._declared(paths, None)
 
 
 if __name__ == '__main__':

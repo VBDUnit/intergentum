@@ -85,10 +85,10 @@ def path_key(path, fold):
     return (root + '/', *filter(None, tail.split('/')))
 
 
-def declarations(text, normalize, *, fold, policy=False, literal=False):
+def declarations(text, normalize, *, fold, policy=False, literal=False, corrections=None):
     """Normalize every entry, keep its source, and reject conflicting modes before any reduction."""
     by_path = {}
-    for entry in parse(text, policy=policy):
+    for entry in parse(text, policy=policy, corrections=corrections):
         if literal and _pattern(entry.path):
             raise DeclarationError(entry, 'pattern')
         path = normalize(entry)

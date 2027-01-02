@@ -240,9 +240,12 @@ class SkillsStandCase(ToolsAsyncContractCase):
 
     def allowed(self, activity_id, tool, arguments):
         verdict = self.call_module('recognizer', 'recognizer_check_tool_call', activity_id, tool, arguments)
+        self.assertIs(verdict['checked'], True, (tool, verdict))
         return verdict['allowed']
 
     async def allowed_async(self, activity_id, tool, arguments):
         """Проверка вызова с асинхронными узлами (`path.inside`): проверка запуска распознавателя."""
-        verdict = self.call_module('recognizer', 'recognizer_check_tool_call', activity_id, tool, arguments)
+        verdict = await self.call_module_async('recognizer', 'recognizer_check_tool_call_async',
+                                                activity_id, tool, arguments)
+        self.assertIs(verdict['checked'], True, (tool, verdict))
         return verdict
