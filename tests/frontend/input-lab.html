@@ -6,20 +6,31 @@
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; connect-src 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
   <title>Проверка ввода · Intergentum</title>
   <link rel="stylesheet" href="input-lab.css">
   <script defer src="input-lab.js"></script>
 </head>
 <body>
 <main>
-  <header><span>Intergentum &nbsp; / &nbsp; Стенд ввода</span><span id="status" role="status">Подготовка</span></header>
+  <header>
+    <span class="brand">
+      <svg aria-hidden="true" viewBox="0 0 32 28" width="32" height="28">
+        <path d="M1 1 19 13 10 14 6 22Z" fill="currentColor"/>
+        <path d="M30 7 12 19 21 20 25 28Z" fill="var(--signal)"/>
+      </svg>
+      Intergentum <span>Стенд ввода</span>
+    </span>
+    <span id="status" role="status">Подготовка</span>
+  </header>
   <h1>Что получает браузер</h1>
-  <p>Откройте страницу в отдельном окне. Начните пробу, нажмите на площадку и прокрутите колесо.
-    Для проверки клавиатуры щёлкните в поле и введите только пробные символы.</p>
+  <p>Укажите условия вручную и начните пробу. Нажмите на площадку, потяните или прокрутите колесо.
+    В поле ниже введите пробные символы. <strong>Буквы сразу стираются</strong>, растёт счётчик «Ввод».</p>
   <fieldset id="setup">
     <legend>Условия пробы</legend>
     <label>Внешний источник
       <select id="state">
+        <option value="">Не указан</option>
         <option>Отсутствует</option>
         <option>Запущен без интеграции</option>
         <option>Работает отдельно</option>
@@ -32,13 +43,19 @@
     </label>
     <label>Режим
       <select id="mode">
-        <option>Не указан</option><option>Native</option><option>Switched</option><option>Multiplex</option>
+        <option value="">Не указан</option><option>Native</option><option>Switched</option><option>Multiplex</option>
       </select>
     </label>
-    <label class="check"><input type="checkbox" id="multi"> Multi Keyboard</label>
+    <label>Multi Keyboard
+      <select id="multi">
+        <option value="">Не указано</option><option>Вкл.</option><option>Выкл.</option>
+      </select>
+    </label>
     <label>Опыт
       <select id="trial">
+        <option value="">Не указан</option>
         <option>Один комплект</option><option>Несколько устройств</option><option>Перо и касания</option>
+        <option>Разные площадки</option><option>Одна точка</option><option>Ввод в разные поля</option>
         <option>Тачпад</option><option>Без клавиатуры</option><option>Переназначение</option>
         <option>Перекрытие окна</option><option>Потеря фокуса</option><option>Обрыв во время жеста</option>
       </select>
@@ -53,9 +70,9 @@
   <section id="zones" aria-label="Площадки"></section>
   <template id="zone">
     <article>
-      <div class="pad"><strong></strong><span>Нажмите или потяните</span></div>
+      <div class="pad"><strong></strong><span></span></div>
       <textarea rows="1" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
-                placeholder="Пробный ввод" disabled></textarea>
+                placeholder="Пробный ввод · текст скрыт" disabled></textarea>
       <output></output>
     </article>
   </template>
@@ -64,10 +81,22 @@
     <div>Одновременно <b id="peak">0</b></div>
     <div>Прервано при остановке <b id="interrupted">0</b></div>
   </div>
-  <p class="note">Здесь учитываются только события этих площадок. Страница работает локально, без подключения
-    к SDK и GUI. Смена окна останавливает пробу. Браузер может объединять устройства в один поток.</p>
+  <p class="note">Смена окна останавливает пробу. Стенд видит только события браузера и не подключается к SDK или GUI.</p>
   <section>
-    <div class="tools"><h2>Результаты</h2><button id="clear" disabled>Очистить</button></div>
+    <div class="tools">
+      <h2>Результаты</h2>
+      <button id="copy" disabled>
+        <svg aria-hidden="true" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6">
+          <rect x="7" y="7" width="10" height="11" rx="2"/><path d="M4.5 13H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v.5"/>
+        </svg>
+        Скопировать отчёт
+      </button>
+      <button id="clear" disabled>Очистить</button>
+    </div>
+    <p id="copyStatus" role="status"></p>
+    <div id="fallback" hidden>
+      <textarea id="copyText" rows="6" readonly aria-label="Текст отчёта" spellcheck="false"></textarea>
+    </div>
     <p id="empty">После завершения пробы здесь появятся счётчики. Они сохраняются до закрытия страницы.</p>
     <div id="results"></div>
   </section>

@@ -32,6 +32,19 @@ export async function runInputLab(command, results) {
   await command('Page.bringToFront');
   await command('Emulation.setDeviceMetricsOverride', {width: 1100, height: 900, deviceScaleFactor: 1, mobile: false});
   assert.equal(await evaluate('location.hostname'), '127.0.0.1');
+  assert.equal(await evaluate('getComputedStyle(document.documentElement).colorScheme'), 'dark');
+  assert.equal(await evaluate('document.querySelector("#copy:disabled") !== null'), true);
+  await command('Browser.grantPermissions', {origin: await evaluate('location.origin'),
+    permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite']});
+  const copyReport = async () => {
+    await tap(await point(0, '#copy'));
+    return evaluate(`(async () => {
+      const state = document.querySelector('#copyStatus');
+      while (document.querySelector('#copy').disabled) await new Promise(requestAnimationFrame);
+      if (!state.textContent.includes('Скопировано')) throw Error('Copy failed');
+      return navigator.clipboard.readText();
+    })()`);
+  };
   await tap(await point(0));
   assert.equal((await rows()).length, 0);
   await click('remove');
@@ -69,9 +82,20 @@ export async function runInputLab(command, results) {
   await click('add');
   await command('Emulation.setTouchEmulationEnabled', {enabled: true, maxTouchPoints: 5});
   const touch = (type, touchPoints) => command('Input.dispatchTouchEvent', {type, touchPoints});
+  await evaluate(`(() => {
+    document.getElementById('state').value = 'Запущен без интеграции';
+    document.getElementById('state').dispatchEvent(new Event('change'));
+    document.getElementById('version').value = '3.2.1';
+    document.getElementById('trial').value = 'Несколько устройств';
+    document.getElementById('mode').value = 'Switched';
+    document.getElementById('multi').value = 'Вкл.';
+  })()`);
   await click('start');
   const left = {id: 1, ...await point(0)}, right = {id: 2, ...await point(1)};
   await touch('touchStart', [left, right]);
+  const held = await evaluate(`new Promise(resolve => requestAnimationFrame(() =>
+    resolve([...document.querySelectorAll('.pad.held span')].map(e => e.textContent))))`);
+  assert.deepEqual(held, ['Активных нажатий — 1', 'Активных нажатий — 1']);
   await touch('touchCancel', []);
   await click('stop');
   const second = await rows();
@@ -94,18 +118,39 @@ export async function runInputLab(command, results) {
   assert.equal(await evaluate('document.querySelectorAll(".held").length'), 0);
   await click('start');
   await tap(await point(1));
+  const live = await copyReport();
+  assert.match(live, /#1 .*Опыт не указан.*Источник не указан/);
+  assert.match(live, /#2 .*Несколько устройств.*3\.2\.1.*Switched.*Multi Keyboard.*Вкл\./);
+  assert.match(live, /#3 [^#]*Окно потеряло фокус.*Прервано при остановке 1/);
+  assert.match(live, /#4 [^#]*Проба идёт.*Сейчас нажато 0/);
+  assert.match(live, /без isTrusted.*pointerdown=1/);
+  assert.match(live, /Площадка 2.*touch.*pointercancel=1/);
+  assert.match(live, /с модификатором=1/);
+  assert.doesNotMatch(live, /not-for-the-report|KeyA|127\.0\.0\.1|file:|pointerId/);
+  assert.equal(await evaluate('document.querySelectorAll("details").length'), 3);
+  await tap(await point(1));
   await click('stop');
-  assert.equal(number(await rows(), 2, 'click'), 1);
+  assert.equal(number(await rows(), 2, 'click'), 2);
   assert.equal(await evaluate('document.querySelectorAll("details").length'), 4);
+  await evaluate(`document.querySelectorAll('details').forEach(item => item.open = false);
+    document.querySelector('summary').textContent = 'foreign-content';
+    document.getElementById('version').value = 'unvalidated-secret'`);
+  const saved = await copyReport();
+  assert.deepEqual(saved.match(/#\d+/g), ['#1', '#2', '#3', '#4']);
+  assert.match(saved, /#4 [^#]*Проба завершена[^#]*click=2/);
+  assert.doesNotMatch(saved, /Проба идёт|not-for-the-report|foreign-content|unvalidated-secret/);
+  results.push('one clipboard report for collapsed, completed and live trials, only counters and validated settings');
   await click('clear');
   assert.deepEqual(await rows(), []);
+  assert.equal(await evaluate('document.getElementById("copy").disabled'), true);
   results.push('loss of focus during capture, late release, clean restart');
 
   await evaluate(`(() => {
     const state = document.getElementById('state');
-    state.selectedIndex = 1;
+    state.value = 'Работает отдельно';
     state.dispatchEvent(new Event('change'));
     document.getElementById('version').value = '2.0.1';
+    document.getElementById('mode').value = 'Multiplex';
     for (let i = 0; i < 15; i++) document.getElementById('add').click();
   })()`);
   await command('Emulation.setDeviceMetricsOverride', {width: 350, height: 720, deviceScaleFactor: 2, mobile: false});
@@ -125,7 +170,43 @@ export async function runInputLab(command, results) {
   const report = await evaluate('document.querySelector("details").textContent');
   assert.match(report, /2\.0\.1/);
   assert.doesNotMatch(report, /probe-/);
+  const compact = await copyReport();
+  assert.match(compact, /#1 .*2\.0\.1.*Multiplex/);
+  assert.match(compact, /Площадка 17.*IME.*compositionstart=1/);
+  assert.doesNotMatch(compact, /probe-|#2 |Switched|3\.2\.1/);
+  await evaluate(`Object.defineProperty(navigator, 'clipboard', {value: {
+    writeText: async () => { throw new DOMException('Refused', 'NotAllowedError'); }
+  }, configurable: true})`);
+  await tap(await point(0, '#copy'));
+  const fallback = await evaluate(`(() => {
+    const f = document.getElementById('copyText');
+    return [!!f.offsetHeight, f.readOnly, f.selectionStart, f.selectionEnd, f.value];
+  })()`);
+  assert.deepEqual(fallback, [true, true, 0, compact.length, compact]);
   assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
+  await evaluate(`navigator.clipboard.writeText = () => new Promise((resolve, reject) => {
+    window.denyWrite = () => reject(new DOMException('Refused', 'NotAllowedError'));
+  })`);
+  await click('copy');
+  await click('clear');
+  await evaluate('window.denyWrite()');
+  assert.equal(await evaluate('document.getElementById("copyText").value'), '');
+  assert.equal(await evaluate('document.getElementById("fallback").hidden'), true);
+  assert.equal(await evaluate('document.getElementById("copy").disabled'), true);
+  await evaluate(`(() => {
+    Object.defineProperty(navigator, 'clipboard', {value: undefined});
+    const state = document.getElementById('state');
+    state.value = 'Отсутствует';
+    state.dispatchEvent(new Event('change'));
+  })()`);
+  await click('start');
+  await click('copy');
+  const local = await evaluate('document.getElementById("copyText").value');
+  assert.match(local, /#1 .*Отсутствует/);
+  assert.match(local, /Площадка 17 · нет событий/);
+  assert.doesNotMatch(local, /Multiplex|2\.0\.1|probe-/);
+  await click('stop');
+  results.push('selected plain text if clipboard is denied, no traces of earlier trials after clearing');
   assert.equal(await evaluate('performance.getEntriesByType("resource").every(r => new URL(r.name).origin === location.origin)'), true);
   results.push('17 targets, composition and focus change, compact viewport, no remote resources');
 }

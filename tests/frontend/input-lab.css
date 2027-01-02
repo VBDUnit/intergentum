@@ -1,50 +1,89 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* Copyright (c) 2026 Dmitry Moskvin (VBDUnit) */
+/* Тёплая тёмная палитра GUI. Стенд открывается отдельно, в том числе через file://. */
+:root {
+  color-scheme: dark;
+  --page: hsl(30 8% 12%);
+  --panel: hsl(30 8% 16%);
+  --sunk: hsl(30 8% 9%);
+  --raised: hsl(30 8% 20%);
+  --ink: hsl(30 8% 92%);
+  --muted: #beb8b0;
+  --line: #4a4641;
+  --accent: #ffb078;
+  --signal: #86debd;
+}
 * { box-sizing: border-box }
-body { margin: 0; background: #f5f6f3; color: #172f32; font: 16px/1.5 system-ui, sans-serif }
+body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.5 system-ui, sans-serif }
 main { width: min(1060px, 94%); margin: 22px auto 60px }
-header, .tools, .summary, fieldset { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem }
-header { justify-content: space-between; border-bottom: 1px solid #cbd6d1; padding-bottom: 14px; font-weight: 650 }
-#status, b { color: #066751 }
-#status::before { content: '●'; margin-right: .55em; color: #a0b7ae }
-.running #status::before { color: #0c9d6a }
-h1 { margin: 23px 0 0; font-size: clamp(1.7rem, 5vw, 2.45rem); letter-spacing: -.035em }
+header, .brand, .tools, .summary, fieldset { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem }
+header { justify-content: space-between; border-bottom: 1px solid var(--line); padding-bottom: 14px; font-weight: 650 }
+.brand svg { color: var(--accent) }
+.brand span { padding-left: .65rem; border-left: 1px solid var(--line); color: var(--muted); font-weight: 450 }
+#status, .summary b { color: var(--signal) }
+#status::before { content: '●'; margin-right: .55em; color: #908b82 }
+.running #status::before { color: var(--signal) }
+h1 { margin: 22px 0 0; font-size: clamp(1.7rem, 5vw, 2.45rem); letter-spacing: -.035em }
 h2 { margin: 0 auto 0 0; font-size: 1.25rem }
-p { max-width: 80ch; margin: .4em 0 1.3em; color: #44585b }
-button, select, input, textarea { font: inherit; color: inherit; background: white; border: 1px solid #b3c5bf;
+p { max-width: 88ch; margin: .4em 0 1.3em; color: var(--muted) }
+p strong { color: var(--ink); font-weight: 550 }
+button, select, input, textarea { font: inherit; color: inherit; background: var(--sunk); border: 1px solid #625d55;
   border-radius: 7px; padding: 8px 11px; min-width: 0; max-width: 100% }
 button, select { cursor: pointer }
-button:not(:disabled):hover { border-color: #066751; background: #ebf8f2 }
-button:disabled, fieldset:disabled { opacity: .6; cursor: default }
-#start { color: white; background: #096851; border-color: transparent; font-weight: 600 }
-#start:not(:disabled):hover { background: #004d40 }
-#stop:enabled { color: #93351a; border-color: currentColor }
-:focus-visible { outline: 3px solid #1287c6; outline-offset: 3px }
-fieldset { align-items: end; padding: 14px; background: #e8eee9; border: 0; border-radius: 12px; margin: 0; min-width: 0 }
+button { background: var(--raised); font-weight: 550; padding-inline: 14px }
+button:enabled:hover { background: #45413b; border-color: var(--muted) }
+:disabled { cursor: default }
+button:disabled, input:disabled, select:disabled { opacity: 1; color: #aaa59d; border-color: var(--line); background: var(--panel) }
+#start:enabled { color: #27170f; background: var(--accent); border-color: transparent; font-weight: 650 }
+#start:enabled:hover { background: #ffc499 }
+#stop:enabled { color: #ffa08a; border-color: #bf7563 }
+#add { margin-left: auto }
+#copy { display: inline-flex; gap: .5em; align-items: center }
+#copy:enabled { color: var(--signal); border-color: #659f89 }
+#copy:enabled:hover { background: #243f36 }
+:focus-visible { outline: 3px solid #8cc9ff; outline-offset: 3px }
+fieldset { align-items: end; padding: 14px; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 12px; margin: 0; min-width: 0 }
 legend { position: absolute; clip-path: inset(50%) }
-label { flex: 1 1 150px; display: grid; gap: 5px; font-size: .875rem; min-width: 0 }
+label { flex: 1 1 140px; display: grid; gap: 5px; font-size: .875rem; min-width: 0; color: var(--muted) }
 label:first-of-type, label:last-child { flex-basis: 210px }
-.check { display: flex; align-items: center; min-height: 39px }
-input[type=checkbox] { width: 18px; height: 18px; accent-color: #096851 }
+input, select { width: 100%; color: var(--ink); height: 40px }
+input::placeholder, textarea::placeholder { color: #aaa59d; opacity: 1 }
 .tools { margin: 17px 0 }
 #zones { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 265px), 1fr)); gap: 14px }
-article, details { min-width: 0; background: white; padding: 14px; border-radius: 12px; border: 1px solid #cbd6d1 }
-.pad { display: grid; align-content: center; justify-items: center; min-height: 128px; gap: 6px; border-radius: 7px;
-  background: radial-gradient(#c0d0cc .8px, transparent .9px) 0 0 / 13px 13px #f4f8f7 }
+article, details { min-width: 0; background: var(--panel); padding: 14px; border-radius: 12px; border: 1px solid var(--line) }
+.pad { display: grid; align-content: center; justify-items: center; min-height: 132px; gap: 5px; border-radius: 7px;
+  background: radial-gradient(#49453e .9px, transparent 1px) 0 0 / 14px 14px var(--sunk) }
 .running .pad { touch-action: none; user-select: none; cursor: crosshair }
-.pad.held { background: #c7f1dc; outline: 2px solid #096851; outline-offset: -2px }
+.pad.held { background: #184636; outline: 2px solid var(--signal); outline-offset: -2px }
 .pad strong { font-size: 1.15rem }
-.pad span, output, .note, details p { font-size: .875rem; color: #48635e }
-textarea { display: block; width: 100%; margin-top: 12px; resize: none; color: transparent; caret-color: #096851 }
-textarea::placeholder { color: #48635e }
-textarea::selection { color: transparent }
+.pad span, output, .note, #copyStatus, details p { font-size: .875rem; color: var(--muted) }
+.pad.held span { color: var(--signal) }
+textarea { display: block; width: 100%; margin-top: 12px }
+article textarea { resize: none; color: transparent; caret-color: var(--signal) }
+article textarea::selection { color: transparent }
 output { display: block; margin-top: 9px }
 .summary { gap: .6rem 1.7rem; margin-top: 1.25rem }
 b, output, td { font-variant-numeric: tabular-nums }
 .summary b { margin-left: .35rem; font-size: 1.2em }
+.summary + p { max-width: none }
+section:last-child { border-top: 1px solid var(--line) }
+#copyStatus { max-width: none }
+#copyStatus:empty { display: none }
+#copyText { margin-bottom: 14px; resize: vertical; font: 14px/1.5 ui-monospace, monospace }
 details { margin-bottom: 10px }
 summary { font-weight: 600; cursor: pointer }
+summary::marker { color: var(--accent) }
 details div { overflow-x: auto }
 table { border-collapse: collapse; width: 100%; text-align: left; font-size: .9rem }
-td, th { padding: .45rem .75rem; border-top: 1px solid #e0e9e3; white-space: nowrap }
-th { background: #f4f8f7 }
+td, th { padding: .45rem .75rem; border-top: 1px solid var(--line); white-space: nowrap }
+th { background: var(--raised) }
+tbody tr:hover { background: #38342e }
+@media (max-width: 620px) {
+  #add { margin-left: 0 }
+  h2 { width: 100% }
+  .tools { gap: .5rem }
+  .tools button { padding-inline: 9px; font-size: .9rem }
+  .brand span { display: none }
+  .summary { gap: .25rem 1rem }
+}
