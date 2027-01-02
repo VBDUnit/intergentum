@@ -11,6 +11,72 @@ from tests.stand.diag_smoke._support import SmokeStandCase, body_tokens, trace_k
 
 
 class SpecialistTeamTest(SmokeStandCase):
+    async def test_mixed_attachment_lists_under_stock_role_rights(self):
+        config = '''name = "mixed_attachments"
+timeout_sec = 90
+[root]
+kind = "agent"
+role = "worker"
+[expect]
+last_answer_contains = "HANDOFF COMPLETE"
+'''
+        script = r'''def reference(request, filename):
+    for part in request.split("attach_")[1:]:
+        if filename in part:
+            return "attach_" + part.split(filename)[0] + filename
+    return ""
+
+def agent(request):
+    a = reference(request, "__first.txt")
+    b = reference(request, "__second.txt")
+    if "You are a reviewer:" in request:
+        if "REVIEW.PARENT" not in request:
+            return "REVIEW.PARENT\ntool: get_alive_parent_id\nagents: true"
+        if "REVIEW.PREVIEW" not in request:
+            parent = request.split("nearest live ancestor: ")[-1].split()[0]
+            return "REVIEW.PREVIEW\ntool: send_message\ntarget_activity_id: " + parent + \
+                   "\ntext: Preview ready\nchunks: [" + b + "; " + a + ", " + b + "]"
+        return "REVIEW.DONE\ntool: finish_task\nanswer: Review completed\nattachments: " + a + ";" + b + "," + a
+    for stem in ["first", "second"]:
+        if "READ." + stem not in request:
+            return "READ." + stem + "\ntool: read_binary_file\npath: " + stem + ".txt"
+    materials = "\ntask: Check the files and return them.\nattachments: " + a + ", " + b + "; " + a
+    if "DENIED.REQUEST" not in request:
+        return "DENIED.REQUEST\ntool: create_agent\nrole: universal_access.research.tiny" + materials
+    if "CHECK.REQUEST" not in request:
+        return "CHECK.REQUEST\ntool: create_agent\nrole: reviewer" + materials
+    if "Review completed" in request:
+        return "HANDOFF COMPLETE"
+    return "Waiting for the review."
+
+def human(conversation):
+    if not conversation:
+        return "Have the reviewer check first.txt and second.txt."
+    if "HANDOFF COMPLETE" in conversation:
+        return "CLOSE"
+    return "WAIT"
+'''
+        scenario = self.scenario('mixed_attachments', config, script, {
+            'workdir/first.txt': 'first', 'workdir/second.txt': 'second'})
+        answer = await self.run_scenario(scenario)
+        folder, = map(Path, self.run_folders('mixed_attachments'))
+        self.assertIn('**Outcome:** passed', answer, (folder / 'conversation.md').read_text()[-2500:])
+        recording, = (p for p in (folder / 'workdir/recordings').iterdir() if p.is_dir())
+        state = trace_kit().build(str(recording))
+        activities = [*state.acts.values(), *state.dead.values()]
+        worker, reviewer = sorted((a for a in activities if a.kind == 'agent'), key=lambda a: a.created)
+        self.assertEqual(sum(a.tool == 'read_binary_file' for a in activities), 2)
+        self.assertTrue(any('argument «attachments» failed' in m.text() for m in worker.feed))
+
+        def ids(message):
+            return [chunk.id for chunk in message.chunks if chunk.text is None]
+
+        first, second = [ids(m)[0] for m in worker.feed if len(ids(m)) == 1]
+        self.assertNotEqual(first, second)
+        self.assertIn([first, second, first], [ids(m) for m in reviewer.feed])
+        self.assertEqual([ids(m) for m in worker.feed if 'Preview ready' in m.text()], [[second, first, second]])
+        self.assertEqual([ids(m) for m in worker.feed if 'Review completed' in m.text()], [[first, second, first]])
+
     async def test_illustrated_slide(self):
         example = Path(ROOT, 'modules/diag_smoke/examples/specialist_team')
         answer = await self.run_scenario(str(example))

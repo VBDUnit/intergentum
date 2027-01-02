@@ -138,6 +138,9 @@ class PathsTest(RecognizerStandCase):
         message = self.text_of(self.calls()[-1])
         self.assertIn('multiple attachments', message)
         self.assertIn('files[2]', message)
+        first = self.attach('first').attachment_reference
+        self.structured(f'{first}; {chunks[0].id.value}.bin, {first}')
+        self.assertIn('multiple attachments', self.text_of(self.calls()[-1]))
         self.assertFalse(self.reads())
         self.assertFalse(self.got)
 
@@ -305,20 +308,114 @@ class PathsTest(RecognizerStandCase):
         self.assertNotIn('sensitive-filename', repr(self.calls()))
         self.assertFalse(self.reads())
 
+    async def check_delivery(self, value, expected):
+        self.got.clear()
+        self.say(self.agent_id, f'tool: show\nfiles: {value}')
+        self.assertFalse(self.meta_of(self.calls()[-1]).get('recognizer.refused'), self.text_of(self.calls()[-1]))
+        self.assertFalse(self.reads())
+        self.assertTrue(await self.wait_for(lambda: bool(self.got)))
+        received = self.got[0]['files']
+        self.assertEqual(len(received), len(expected))
+        for actual, original in zip(received, expected):
+            self.assertIs(actual, original)
+
     async def test_punctuated_lists_use_existing_chunks_in_both_modes(self):
-        left, right = self.attach('photo-a'), self.attach('photo-b')
-        for enabled, value in (
-                (True, f'{left.attachment_reference}; {right.attachment_reference}'),
-                (False, f'{left.attachment_reference}, {right.attachment_reference}'),
-                (True, f'|-\n  {left.attachment_reference},\n  {right.attachment_reference}'),
-                (False, f'["{left.attachment_reference}", "{right.attachment_reference}"]')):
-            with self.subTest(enabled=enabled, value=value):
-                self.code('state').SETTINGS.attachments.allow_paths_instead_of_chunks = enabled
+        left = self.attach('image, version; 2')
+        right = TextChunk('original text', id_tail='note', extension='txt,md;plain')
+        with as_module(TESTER):
+            self.acts.kernel_add_message_atomic(self.agent_id, Message((right,), author=self.root))
+        a, b = left.attachment_reference, right.attachment_reference
+        old = f'attachment id={right.id.value}.{right.extension}'
+        pair = (left, right)
+        repeat = (*pair, left)
+        for enabled in (False, True):
+            self.code('state').SETTINGS.attachments.allow_paths_instead_of_chunks = enabled
+            for value, expected in (
+                    (a, (left,)), (f'{a}; {b}', pair), (f'{a},{b}', pair), (f'"{a}; {b}"', pair),
+                    (f'{a}, {b}; {a}', repeat), (f'{a};{b},{a}', repeat),
+                    (f'[{a}, {b}]', pair), (f'[{a}; {b}]', pair), (f'[{a},{b};{a}]', repeat),
+                    (f'"{a}", "{b}"', pair), (f'["{a}"; "{b}"]', pair), (f'["{a}", "{b}"]', pair),
+                    (f'|-\n  {a}\n  {b}', pair), (f'|-\n  {a},\n  {b}; {a}', repeat),
+                    (f'\n  - {a}\n  - {b}', pair), (old, (right,)), (f'{a}, {old}; {a}', repeat)):
+                with self.subTest(enabled=enabled, value=value):
+                    await self.check_delivery(value, expected)
+        self.assert_no_warnings(self.kernel)
+
+    async def test_implicit_list_limits_do_not_apply_to_explicit_items(self):
+        chunks = tuple(self.attach(str(i)) for i in range(17))
+        refs = [c.attachment_reference for c in chunks]
+        for auto in (False, True):
+            self.code('state').SETTINGS.attachments.allow_paths_instead_of_chunks = auto
+            for count in (10, 11, 16):
+                await self.check_delivery(','.join(refs[:count]), chunks[:count])
+            await self.check_delivery('[' + ';'.join([refs[0]] * 16) + ']', (chunks[0],) * 16)
+            for value in (','.join(refs), '[' + ','.join(refs) + ']'):
                 self.got.clear()
                 self.say(self.agent_id, f'tool: show\nfiles: {value}')
-                self.assertTrue(await self.wait_for(lambda: bool(self.got)))
-                self.assertEqual(self.got[0]['files'], (left, right))
-        self.assertEqual(self.reads(), [])
+                self.assertIn('JSON', self.text_of(self.calls()[-1]))
+                self.assertTrue(self.meta_of(self.calls()[-1]).get('recognizer.refused'))
+                self.assertFalse(self.got)
+            await self.check_delivery(json.dumps(refs), chunks)
+            await self.check_delivery('|-\n  ' + '\n  '.join(refs), chunks)
+        self.assert_no_warnings(self.kernel)
+
+    async def test_additional_search_budget_is_shared_by_lines_and_counts_cache_misses(self):
+        chunks = tuple(TextChunk(str(i)) for i in range(65))
+        with as_module(TESTER):
+            self.acts.kernel_add_message_atomic(self.agent_id, Message(chunks, author=self.root))
+
+        def lines(items):
+            groups = [';'.join(c.attachment_reference for c in items[i:i + 16]) for i in range(0, len(items), 16)]
+            return '|-\n  ' + '\n  '.join(groups)
+
+        repeated = chunks[:64] + chunks[:2]
+        await self.check_delivery(lines(repeated), repeated)
+        self.got.clear()
+        self.say(self.agent_id, 'tool: show\nfiles: ' + lines(chunks + chunks[:1]))
+        self.assertTrue(self.meta_of(self.calls()[-1]).get('recognizer.refused'))
+        self.assertIn('JSON', self.text_of(self.calls()[-1]))
+        self.assertFalse(self.got)
+        self.assertFalse(self.reads())
+        self.assert_no_warnings(self.kernel)
+
+    def test_bad_reference_list_never_becomes_a_path_or_a_literal(self):
+        a = self.attach('item').attachment_reference
+        for auto in (False, True):
+            self.code('state').SETTINGS.attachments.allow_paths_instead_of_chunks = auto
+            for value in ('[attach_missing.jpg,./image.jpg]', f'[{a},./image.jpg]', f'[./file.pdf;{a}]',
+                          f'./file.pdf,{a}', f'{a},, {a}', f'{a}; ;{a}', f'{a}, {a};', f'["{a}"; "{a}]',
+                          '|-\n  [./file.pdf\n  ./other.bin]', f'[{a},./unclosed.bin',
+                          f'[{a},./file.bin]extra', './file.bin,' + 'other,' * 20 + a,
+                          f'{a},attach_missing.jpg;{a}', f'{a}; write this sentence.', f'["{a}; {a}"]',
+                          f'|-\n  ./other.bin\n  {a}; attach_missing.jpg, {a}'):
+                with self.subTest(auto=auto, value=value):
+                    self.say(self.agent_id, f'tool: show\nfiles: {value}')
+                    self.assertFalse(self.reads())
+                    answer = self.calls()[-1]
+                    self.assertTrue(self.meta_of(answer).get('recognizer.refused'))
+                    self.assertIn('JSON', self.text_of(answer))
+                    self.assertFalse(self.got)
+        self.assert_no_warnings(self.kernel)
+
+    async def test_punctuation_in_prose_and_in_an_explicit_item(self):
+        prose = 'First, do this; then do that.'
+        for value in (prose, [prose], ['First, second; third']):
+            self.got.clear()
+            self.structured(value)
+            self.assertTrue(await self.wait_for(lambda: bool(self.got)))
+            chunk, = self.got[0]['files']
+            self.assertEqual(chunk.text, value[0] if isinstance(value, list) else value)
+        self.assertFalse(self.reads())
+        self.assert_no_warnings(self.kernel)
+
+    def test_secret_reference_list_is_not_echoed_in_the_error(self):
+        self.register_tool('private_input', arguments=(A('data', 'chunks', secret=True),))
+        self.right(self.agent_id, 'private_input')
+        self.say(self.agent_id, 'tool: private_input\ndata: [attach_private.txt;./secret.dat]')
+        self.assertIn('JSON', self.text_of(self.calls()[-1]))
+        self.assertNotIn('private.txt', repr(self.calls()))
+        self.assertNotIn('secret.dat', repr(self.calls()))
+        self.assertFalse(self.reads())
         self.assert_no_warnings(self.kernel)
 
     async def test_full_reference_preserves_punctuation_in_the_original_filename(self):
@@ -344,14 +441,35 @@ class PathsTest(RecognizerStandCase):
 
     async def test_visible_list_and_punctuated_file_path_use_ordinary_autoread(self):
         left, right = self.attach('left'), self.attach('right')
-        self.say(self.agent_id, f'tool: show\nfiles: |-\n  {left.attachment_reference}; {right.attachment_reference}\n  /a, b.bin')
+        a, b = left.attachment_reference, right.attachment_reference
+        self.say(self.agent_id, f'tool: show\nfiles: |-\n  {a}; {b}, {a}\n  /a, b; final.bin')
         slots = self.reads()
         self.assertEqual(len(slots), 1)
         read_call = next(message for message in self.calls() if self.meta_of(message).get('recognizer.path_read'))
-        self.assertIn('/a, b.bin', self.text_of(read_call))
+        self.assertIn('/a, b; final.bin', self.text_of(read_call))
+        self.attach('left')
         read = self.deliver(slots[0])
         self.assertTrue(await self.wait_for(lambda: bool(self.got)))
-        self.assertEqual(self.got[0]['files'], (left, right, read))
+        self.assertEqual(self.got[0]['files'], (left, right, left, read))
+        self.assertEqual(len(self.reads()), 1)
+
+    def test_removed_attachment_cannot_be_substituted_after_reading(self):
+        first = self.attach('item')
+        original = self.calls()[-1]
+        second = self.attach('second')
+        a, b = first.attachment_reference, second.attachment_reference
+        self.structured(f'{a}; {b}, {a}\n./file.bin')
+        slot, = self.reads()
+        with as_module(TESTER):
+            self.acts.kernel_remove_message_atomic(self.agent_id, original.id)
+        self.attach('item')
+        self.deliver(slot)
+        answer, = [m for m in self.calls() if self.meta_of(m).get('recognizer.tool') == 'show']
+        self.assertTrue(self.meta_of(answer).get('recognizer.refused'))
+        self.assertIn('files[1]', self.text_of(answer))
+        self.assertEqual(len(self.reads()), 1)
+        self.assertFalse(self.got)
+        self.assert_no_warnings(self.kernel)
 
     async def test_two_reads_then_target_with_ordinary_slot_and_secret(self):
         self.say(self.agent_id, 'tool: show\nfiles: ["/a.bin", "/b.bin"]\npassword: very-private')

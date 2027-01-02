@@ -6,17 +6,17 @@
 Явные пути готовит read_binary_file при включённой настройке совместимости.
 """
 import dataclasses
-import functools
 import re
 
 from kernel.entities.chunks import Chunk, TextChunk, attachment_reference_value
 from kernel.entities.predicates import MessagePredicate, SearchOptions
+from kernel.tools import SECRET_PLACEHOLDER_MARKER
 from modules.recognizer import state, texts
 from modules.recognizer.detector import loose_json
 from modules.recognizer.detector.model import FAIL_BUDGET, FAIL_NESTING, ParseFailure, StepBudget
 
 PATH_SEPARATORS = ('/', '\\')
-PENDING_PREFIX = '<SYSTEM-EDITED HISTORY: ATTACHMENT PENDING #'
+PENDING_PREFIX = f'<{SECRET_PLACEHOLDER_MARKER}: ATTACHMENT PENDING #'
 # Дополнительные поиски для неявного списка под замком. Явные списки этого бюджета не расходуют.
 _DELIMITED_LOOKUPS = 64
 _DELIMITED_PARTS = 16
@@ -108,7 +108,12 @@ def _items(value):
                 items, end, _ = loose_json.parse(text, 0, StepBudget(2 * len(text) + 1),
                                                  state.SETTINGS.detector.max_nesting)
             except ParseFailure as error:
-                if '"' in text or error.reason in (FAIL_BUDGET, FAIL_NESTING):
+                if error.reason in (FAIL_BUDGET, FAIL_NESTING):
+                    raise AttachmentBadList(value) from None
+                # Свободная запись [ID; ID] проверяется только как перечисление полных ссылок.
+                if value.strip().startswith('[') and text.endswith(']'):
+                    return (value,), True
+                if '"' in text or text.startswith('[') and ']' not in text:
                     raise AttachmentBadList(value) from None
                 return (value,), True           # например, настоящее имя [draft].pdf
             if text[end:].strip():
@@ -148,37 +153,67 @@ def _is_path(name):
     return any(separator in name for separator in PATH_SEPARATORS)
 
 
-def _delimited(name, lookup, budget):
-    """Только разбиение по одному разделителю и только на видимые вложения."""
-    matches = []
+def _delimited(name, lookup):
+    """Вернуть все ссылки или отказ. Только None допускает дальнейший разбор как пути или прозы."""
+    bracketed = name.startswith('[') and name.endswith(']')
+    if not bracketed:
+        if ',' not in name and ';' not in name:
+            return None
+        # Признак попытки проверяем по всей строке до ограничения числа частей.
+        # Даже последняя ссылка в ошибочном списке исключает чтение строки как пути.
+        candidates = re.finditer(r"""(?:^|[,;])\s*(?:\[\s*)?(?:["']\s*)?((?:attach_|chunk_|attachment id=)[^,;]*)""",
+                                 name, re.IGNORECASE)
+        if not any(attachment_reference_value(m[1].strip()) is not None for m in candidates):
+            return None
+    text = name[1:-1].strip() if bracketed else name
+    # У скаляра YAML "A", "B" внешняя пара уже снята колеёй. Восстанавливаем её
+    # только для проверки полных ссылок в этом аргументе, не меняя исходное значение.
+    if not bracketed and (quoted := re.match(r"""[^"',;]+(["'])\s*[,;]\s*\1""", text)):
+        text = quoted[1] + text + quoted[1]
 
-    def probe(part):
-        budget.charge()
-        return lookup(part)
+    cuts = [-1]
+    for separator in re.finditer('[,;]', text):
+        cuts.append(separator.start())
+        if len(cuts) > _DELIMITED_PARTS:
+            raise AttachmentListNeedsBoundaries(name)
+    cuts.append(len(text))
+    count = len(cuts) - 1
 
-    for separator in (',', ';'):
-        parts = name.split(separator, _DELIMITED_PARTS)
-        if not 2 <= len(parts) <= _DELIMITED_PARTS:
+    # Для каждой достижимой границы храним единственного предшественника либо
+    # None, если к ней ведут разные разбиения. Учитываются лишь пути до конца.
+    previous = {0: ()}
+    for start in range(count):
+        if start not in previous:
             continue
-        names = [part.strip() for part in parts]
-        if any(not part or '\n' in part for part in names):
+        first = text[cuts[start] + 1:cuts[start + 1]].strip()
+        head = attachment_reference_value(first.strip('"\'').strip())
+        if head is None:
             continue
-        resolved = []
-        for part in names:
-            chunk = probe(part)
-            if chunk is None:
+        # В attach_ оба знака закодированы ядром. У прежних ID они возможны
+        # в расширении, поэтому пробуем исходные отрезки до следующих границ.
+        last = start + 1 if head.casefold().startswith('attach_') else count
+        for end in range(start + 1, last + 1):
+            part = text[cuts[start] + 1:cuts[end]].strip()
+            if part.startswith(('"', "'")):
+                if part[-1] != part[0]:
+                    continue
+                part = part[1:-1].strip()
+            if '\n' in part or '\r' in part:
                 break
-            resolved.append((part, chunk))
-        else:
-            if matches:
-                raise AttachmentListNeedsBoundaries(name)
-            # Если несколько соседних частей сами образуют имя, у строки более одного прочтения.
-            for start in range(len(parts) - 1):
-                for end in range(start + 2, len(parts) + 1):
-                    if end - start < len(parts) and probe(separator.join(parts[start:end]).strip()) is not None:
-                        raise AttachmentListNeedsBoundaries(name)
-            matches = resolved
-    return matches
+            if end > start + 1 and part.count('.') > 1:
+                break  # У прежнего ID ровно одна точка перед расширением.
+            chunk = lookup(part, extra=True)
+            if chunk is not None:
+                previous[end] = None if end in previous or previous[start] is None else (start, Element(part, chunk))
+    if count not in previous:
+        raise AttachmentBadList(name)
+    if previous[count] is None:
+        raise AttachmentListNeedsBoundaries(name)
+    parts = []
+    while count:
+        count, part = previous[count]
+        parts.append(part)
+    return tuple(reversed(parts))
 
 
 def _path_form(name):
@@ -202,19 +237,21 @@ def _prose(line):
 def prepare(ctx, activity_id, value, *, selected=None):
     """До любых чтений определить все элементы одного аргумента."""
     items, scalar = _items(value)
-    if scalar and len(items) == 1 and items[0].strip().startswith('[') and items[0].strip().endswith(']'):
-        parts = [part.strip() for part in items[0].strip()[1:-1].split(',')]
-        if all(attachment_reference_value(part) is not None for part in parts):
-            items, scalar = parts, False
+    resolved = {}
+    budget = StepBudget(_DELIMITED_LOOKUPS)
 
-    @functools.cache
-    def lookup(name, identifier=None):
+    def lookup(name, *, extra=False):
         reference = attachment_reference_value(name)
-        if reference is not None:
-            return find_reference(ctx, activity_id, name, reference)
-        if '.' in name and not _is_path(name) and ctx.kernel_suggest_attachments_atomic(activity_id, name):
-            raise MissingAttachmentId(name)
-        return None
+        if reference is None:
+            return None
+        key = reference.casefold()
+        if key.startswith('attach_') and (',' in reference or ';' in reference):
+            return None  # Заведомо не одна полная ссылка, обход лент не нужен.
+        if key not in resolved:
+            if extra:
+                budget.charge()
+            resolved[key] = find_reference(ctx, activity_id, name, reference)
+        return resolved[key]
 
     def element(raw, explicit):
         name = raw.strip()
@@ -223,8 +260,11 @@ def prepare(ctx, activity_id, value, *, selected=None):
         if explicit and ('\n' in raw or '\r' in raw) and attachment_reference_value(name) is None:
             return Element(raw, TextChunk(raw), True)
         chunk = lookup(name)
-        if chunk is None and attachment_reference_value(name) is not None:
-            raise MissingAttachmentId(name)
+        if chunk is None:
+            # Подсказки по короткому имени имеют смысл только для целого элемента.
+            if attachment_reference_value(name) is not None or (
+                    '.' in name and not _is_path(name) and ctx.kernel_suggest_attachments_atomic(activity_id, name)):
+                raise MissingAttachmentId(name)
         if chunk is not None or _path_form(name):
             return Element(name, chunk)
         if _prose(name) or explicit and not re.search(r'[./\\]', name):
@@ -242,7 +282,7 @@ def prepare(ctx, activity_id, value, *, selected=None):
                 parts.append(Element(source, TextChunk(source), True))
             else:
                 try:
-                    chunk = lookup(source, identifier)
+                    chunk = lookup(source)
                     if chunk is None or chunk.id.value != identifier:
                         if attachment_reference_value(source) is not None:
                             raise MissingAttachmentId(source)
@@ -280,33 +320,23 @@ def prepare(ctx, activity_id, value, *, selected=None):
     if len(lines) > 1 and (len(lines) > 8 or any(
             not line.strip() or line.startswith('#') or '  ' in line for line in lines)):
         raise AmbiguousAttachment(value)
-    budget = StepBudget(_DELIMITED_LOOKUPS)
-    if len(names) > 1:
-        try:
-            joined = _delimited(value.strip(), lookup, budget)
-        except ParseFailure:
-            raise AttachmentListNeedsBoundaries(value) from None
-        if joined:
-            return tuple(Element(part, chunk) for part, chunk in joined)
+    # Перенос рядом с разделителем относится к тому же перечислению. Остальные
+    # строки самостоятельны (в частности, отдельный путь после списка ссылок).
+    if names[0].startswith('[') and names[-1].endswith(']'):
+        names = [value.strip()]  # Ошибочный список нельзя разбирать по строкам как пути.
+    elif len(names) > 1:
+        names = re.split(r'(?<![,;])\n(?![,;])', '\n'.join(names))
     parts = []
     try:
         for name in names:
-            resolved = None if lookup(name) is not None else _delimited(name, lookup, budget)
-            if resolved:
-                parts.extend(Element(part, chunk) for part, chunk in resolved)
+            group = None if lookup(name) is not None else _delimited(name, lookup)
+            if group is not None:
+                parts.extend(group)
             else:
-                parts.append(element(name, False))
+                parts.extend(element(line, False) for line in name.splitlines())
     except (MissingAttachmentId, AmbiguousAttachmentId) as error:
         error.position = len(parts) + 1 if len(names) > 1 else None
         raise
-    except AmbiguousAttachment:
-        try:
-            joined = _delimited(value.strip(), lookup, budget) if len(names) > 1 else None
-        except ParseFailure:
-            raise AttachmentListNeedsBoundaries(value) from None
-        if not joined:
-            raise
-        return tuple(Element(part, chunk) for part, chunk in joined)
     except ParseFailure:
         raise AttachmentListNeedsBoundaries(value) from None
     if all(part.literal for part in parts):

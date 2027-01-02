@@ -123,21 +123,21 @@ class RefuseTest(PipelineCase):
 
 
 class AttachmentTest(PipelineCase):
-    def test_attachment_by_displayed_name(self):
+    def test_legacy_full_id_is_shown_as_a_canonical_reference(self):
         self.right(self.agent_id, 'show')
         message = Message((TextChunk('содержимое', extension='txt'),), author=self.root)
         with as_module(TESTER):
             self.acts.kernel_add_message_atomic(self.agent_id, message)
-        name = message.chunks_non_atomic()[0].visible_name
-        self.say(self.agent_id, call('show', '{"files": "%s"}' % name))
+        chunk = message.chunks_non_atomic()[0]
+        self.say(self.agent_id, call('show', '{"files": "%s"}' % chunk.visible_name))
         self.assertEqual(len(self.children()), 1)
-        self.assertEqual(self.meta_of(self.answers()[0])['recognizer.args'], f'files={name}')
+        self.assertEqual(self.meta_of(self.answers()[0])['recognizer.args'], f'files={chunk.attachment_reference}')
 
     def attach(self, *texts):
         message = Message(tuple(TextChunk(text, extension='txt') for text in texts), author=self.root)
         with as_module(TESTER):
             self.acts.kernel_add_message_atomic(self.agent_id, message)
-        return [chunk.visible_name for chunk in message.chunks_non_atomic()]
+        return [chunk.attachment_reference for chunk in message.chunks_non_atomic()]
 
     def refusal(self):
         answers = self.answers()
