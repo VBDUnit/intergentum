@@ -92,6 +92,15 @@ class RunTest(ShellStandCase):
         self.assertEqual(self.meta_of(answer, 'safe_shell.commands_used'), ['echo', 'wc'])
         self.assert_no_warnings(self.kernel)
 
+    async def test_mixed_command_list_keeps_baseline_and_shell_syntax(self):
+        for names in ('echo; wc, head', ';wc,head;wc,,'):
+            reply = await self.call('echo "a;b,c" | head -n 1 | wc -c', names)
+            self.assertEqual(self.text_of(reply).splitlines()[0].strip(), '6', self.text_of(reply))
+            self.assertEqual('echo — ' in self.text_of(reply), 'echo' not in names)
+        for names in (None, '', ' , ; ;', 'WC;head'):
+            reply = await self.call('echo hello | wc -c', names)
+            self.assertNotIn('[exit code: 0]', self.text_of(reply))
+
     async def test_script_output_stdout_and_stderr_chunks(self):
         # Письмо сессии графов 02.11: вывод — чанком `script_output = stdout`, диагностика — `stderr`, ровно содержимое;
         # заголовок диагностики и код завершения — в чанках без метки; текст агенту (через перевод строки) — прежний.
@@ -415,6 +424,22 @@ class PublicTest(ShellStandCase):
 
 
 class CompositionTest(ShellStandCase):
+    async def test_reserved_command_separators_refuse_the_provider_file_and_baseline_entry(self):
+        from modules.safe_shell import catalog, schema
+        files = []
+        for i, name in enumerate(('one,two', 'one;two', 'valid')):
+            source = (f'from safeshell.declaration import command, main\n@command({name!r})\n'
+                      'class Example:\n    @main\n    async def run(self, ctx):\n        return 0\n')
+            self.put(f'commands{i}.py', source.encode())
+            files.append(('extra', os.path.join(self.work, f'commands{i}.py')))
+            if i < 2:
+                with self.assertRaisesRegex(ValueError, 'always_available'):
+                    schema.CommandsSettings(always_available=[name])
+        paths, commands, _libs = catalog.compose(files)
+        self.assertEqual(paths, (*catalog.builtin_paths(), files[-1][1]))
+        self.assertIn('valid', commands)
+        self.assertEqual(len(self.notifications(self.kernel, 'safe_shell.command_load_failed')), 2)
+
     async def test_conflicting_file_is_refused_and_reported(self):
         from modules.safe_shell import catalog
         paths, commands, libs = catalog.compose((('intruder', catalog.builtin_paths()[0]),))

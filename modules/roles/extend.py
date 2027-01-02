@@ -120,16 +120,21 @@ def _argument_tree(ctx, parsed, argument):
     return None
 
 
-def _plan(ctx, target, tool_name, argument, allow, *, refuse_deny=True, refuse_weak=True):
+def _plan(ctx, target, tool_name, argument, allow, *, retracting=False):
     """Без записи: запрет по цепочке — отказ; у цели только слабые права — отказ; права цели на тул с ограничениями
     аргумента."""
     tool = _tool(ctx, tool_name, argument)
     mode, value, ours = _mode(ctx, allow)
+    # Старое неоднозначное условие можно снять, но нельзя выдать или расширить им другое право.
+    if not retracting and (tool.name.casefold(), argument.casefold()) in trees.NAME_LISTS:
+        problem = trees.list_problem(ours)
+        if problem:
+            raise grants.GrantError(f'{tool.name}.{argument}: {problem}')
     parse = grants._parser(ctx)
     own, strong = [], False
     for entry in _chain(ctx, target, tool):
         if entry['deny']:
-            if refuse_deny:
+            if not retracting:
                 raise grants.GrantError(f'операция невозможна: на тул «{tool.name}» стоит запрет в ленте '
                                         f'{entry["activity"]} — расширять под вечным запретом бессмысленно')
             continue
@@ -141,7 +146,7 @@ def _plan(ctx, target, tool_name, argument, allow, *, refuse_deny=True, refuse_w
         if parsed is None:
             continue
         own.append(_Right(entry['activity'], entry['message'], True, _argument_tree(ctx, parsed, argument)))
-    if refuse_weak and own and not strong:
+    if not retracting and own and not strong:
         raise grants.GrantError(f'у активности на тул «{tool.name}» только слабое право: его потолок — сильное право '
                                 f'выше по родословной, расширение у неё не сработало бы')
     return _Plan(target, tool, argument, mode, value, ours, tuple(own))
@@ -376,7 +381,7 @@ def retract(activity_id, tool, argument_name, additional_allow):
     снимаются только наши конструкции; запрет в цепочке и слабость права отзыву не мешают (чистка мёртвого)."""
     ctx = state.CTX
     target = grants._activity_id(activity_id)
-    plan = _plan(ctx, target, tool, argument_name, additional_allow, refuse_deny=False, refuse_weak=False)
+    plan = _plan(ctx, target, tool, argument_name, additional_allow, retracting=True)
     if not plan.own:
         return RetractOutcome(REFUSED, f'у активности нет права на «{plan.tool.name}»: нечего отзывать')
 

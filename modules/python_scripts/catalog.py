@@ -16,6 +16,7 @@
 Собирается задачей по «все модули загружены» (арх §16) и заменяется целиком одним присваиванием."""
 import dataclasses
 import os
+import re
 
 from kernel.acts import names as act_names
 from kernel.modules.model import STATE_LOADED
@@ -24,6 +25,8 @@ from modules.python_scripts import link as worker_link, state
 
 #: Служебная подпапка модулей с фасадами — конвенция системы (`060` v26.53-d).
 FACADES_FOLDER = '.facades'
+#: Разделители packages зарезервированы и в имени фасада.
+PACKAGE_SEPARATOR = re.compile(r'[,;]')
 FACADE_SUFFIX = '.py'
 SERVICE_PREFIX = '_'
 
@@ -92,6 +95,9 @@ def compose(folders, records):
             record = records.get(path) or {'error': 'the Python process returned no record'}
             if record.get('error'):
                 failed(module, path, record['error'])
+                continue
+            if PACKAGE_SEPARATOR.search(record['name']):
+                failed(module, path, f"package name {record['name']!r} contains a reserved separator (comma or semicolon)")
                 continue
             package = Package(name=record['name'], module=module, path=path,
                               description=record.get('description', ''), entries=tuple(record.get('entries', ())),

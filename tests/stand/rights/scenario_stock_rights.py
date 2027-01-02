@@ -1237,6 +1237,51 @@ class StockRightsTest(SnapshotsAsyncContractCase):
         self.assertTrue(self._received(self.root, results[0]))
         self.assertFalse(self._received(self.root, results[1]))
 
+    async def test_name_list_help_and_full_runners_with_a_test_grant(self):
+        # The stock coder omits packages. Only this test agent receives a grant for the three test imports.
+        modules = self.kernel.modules
+        agent = self.caller
+        state = importlib.import_module('modules.python_scripts.state')
+        self.assertTrue(await self.wait_for(lambda: state.CATALOG is not None, seconds=60))
+        for tool in ('run_python', 'run_python_file', 'run_python_full', 'run_python_file_full', 'run_shell_command'):
+            info = self.tool(tool)
+            shell = tool == 'run_shell_command'
+            field = 'commands' if shell else 'packages'
+            for lang, words in (('en', ('comma', 'semicolon')), ('ru', ('запят', 'точк'))):
+                with self.subTest(tool=tool, lang=lang), as_module('tester'):
+                    argument = modules.kernel_call_module_function_non_atomic(
+                        'roles', 'roles_render_tool_description', info, lang, argument=field)
+                    for text in (self._render_help(info, lang, 0), argument):
+                        for word in words:
+                            self.assertIn(word, text)
+            chapter = 'Commands' if shell else 'Environment/Packages' if tool.endswith('_full') else 'Packages'
+            self.assertIn('mix', self._render_help(info, 'en', 1, chapter))
+
+        source = 'import Documents, Matplotlib, Codes\npublish_result("|".join(p.__name__ for p in (Documents, Matplotlib, Codes)))'
+        world.write_text(os.path.join(self.workdir, 'names.py'), source)
+        allow = {'constraint': 'assert: const.true'}
+        names = 'Documents, Matplotlib; Codes'
+        for tool, fields in (('read_file', ('path', 'max_len', 'mode', 'format')),
+                             ('run_python_full', ('script', 'packages')), ('run_python_file_full', ('path', 'packages'))):
+            args = dict.fromkeys(fields, allow)
+            if 'packages' in args:
+                args['packages'] = {'constraint': f'assert: str.value_in\nvalues: ["{names}"]'}
+            with as_module('tester'):
+                await modules.kernel_call_module_function_async(
+                    'roles', 'roles_set_tool_grant', agent, tool, dict(tool=tool, arguments=args), 'add')
+        for index, (tool, field) in enumerate((('run_python_full', ('script', source)),
+                                               ('run_python_file_full', ('path', 'names.py'))), 1):
+            with as_module('tester'):
+                call = self.kernel.kernel_generate_tool_call_text_atomic(tool, (field, ('packages', names)))
+            self._post_call(agent, call)
+
+            def received():
+                messages = self.kernel.activities.kernel_get_feed_messages_non_atomic(agent)
+                return sum('Documents|Matplotlib|Codes' in chunk.text for msg in messages
+                           for chunk in msg.chunks_non_atomic() if isinstance(chunk, TextChunk)) == index
+
+            self.assertTrue(await self.wait_for(received, seconds=30), tool)
+
     async def test_coder_script_inputs_inline_and_from_file(self):
         role = os.path.join(ROOT, 'modules', 'roles', '.roles', 'coder.md')
         arguments = {right['tool']: right['arguments'] for right in self._rights(role) if 'arguments' in right}

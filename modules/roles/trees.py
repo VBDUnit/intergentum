@@ -16,11 +16,46 @@ import copy
 VALUE_IN = 'any.value_in'
 OR = 'bool.at_least_n'
 _DECLARED_TRIM_CHARS = ' \t'
+# Только формы, которые можно объединять по отдельным именам. Старый разделитель зависит от тула.
 DECLARED_LISTS = {
     ('run_python', 'packages'): (';', False),
     ('run_python_file', 'packages'): (';', False),
     ('run_shell_command', 'commands'): (',', True),
 }
+
+# У Full та же грамматика имён, но отдельных полномочий для объединения списков это не даёт.
+NAME_LISTS = frozenset(DECLARED_LISTS) | {('run_python_full', 'packages'), ('run_python_file_full', 'packages')}
+# Порядок знаков не влияет на str.split_each, повторы и лишние разделители не входят в нашу форму.
+SEPARATORS = frozenset((',', ';'))
+
+
+def _has_separator(name):
+    return any(separator in name for separator in SEPARATORS)
+
+
+def list_problem(tree):
+    """Внешний value_in задаёт целые вызовы, внутри split_each перечисляются отдельные имена.
+
+    Нельзя превращать одно старое имя с запятой (у Shell с точкой с запятой) в два разрешения.
+    Проверяем также альтернативы с базовыми командами, не меняя форму ограничений.
+    """
+    pending = [(tree, False)]
+    while pending:
+        node, element = pending.pop()
+        if not isinstance(node, dict):
+            continue
+        kind = str(node.get('assert', '')).strip().casefold()
+        if element and kind in ('str.value_in', VALUE_IN):
+            names = node.get('values')
+            if isinstance(names, list) and any(isinstance(name, str) and _has_separator(name) for name in names):
+                return 'A name inside str.split_each contains a reserved comma or semicolon. List each name separately.'
+        if kind == 'str.split_each':
+            element = True
+        if 'inner' in node:
+            pending.append((node['inner'], element))
+        if isinstance(node.get('inners'), list):
+            pending.extend((inner, element) for inner in node['inners'])
+    return None
 
 
 class _Unchanged:
@@ -77,8 +112,11 @@ def add_branch(tree, condition):
 
 def _declared_inner(tree, separator, case_sensitive):
     """Варианты закрытого перечня. Проверяем всю форму, включая нормализацию."""
-    if (tree.get('assert') != 'str.split_each' or tree.get('separators') != [separator]
-            or set(tree) != {'assert', 'separators', 'inner'} or not isinstance(tree['inner'], dict)):
+    if (tree.get('assert') != 'str.split_each' or set(tree) != {'assert', 'separators', 'inner'}
+            or not isinstance(tree['inner'], dict)):
+        return ()
+    signs = tree['separators']
+    if signs != [separator] and not (isinstance(signs, list) and len(signs) == 2 and set(signs) == SEPARATORS):
         return ()
     parts = branches(tree['inner'])
     for part in parts:
@@ -92,7 +130,7 @@ def _declared_inner(tree, separator, case_sensitive):
         if (set(values) - {'assert', 'values', 'case_sensitive', 'yo_equals_ye'}
                 or values.get('case_sensitive', True) is not case_sensitive
                 or values.get('yo_equals_ye', False) or not isinstance(names, list)
-                or not all(isinstance(name, str) and name == name.strip() and separator not in name for name in names)):
+                or not all(isinstance(name, str) and name == name.strip() and not _has_separator(name) for name in names)):
             return ()
     return tuple(parts)
 
@@ -109,7 +147,7 @@ def edit_condition(tree, condition, tool, argument, *, remove=False):
     parts = branches(tree)
     for index, part in enumerate(parts):
         prior = _declared_inner(part, *grammar)
-        if not prior:
+        if not prior or set(part['separators']) != set(condition['separators']):
             continue
         if remove:
             if incoming[0] not in prior:

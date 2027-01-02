@@ -90,6 +90,20 @@ class PythonDocumentationTest(RulesContractCase):
         self.write([run(enum('Pillow;Documents')), describe(enum('Pillow'))])
         self.assertIn('Documents', self.found()[0])
 
+    def test_fixed_and_split_lists_must_cover_the_second_package(self):
+        for tree in (enum('"Pillow,Documents"'), enum('"Pillow, Pillow;Documents"'),
+                     *(dumps({'assert': 'str.split_each', 'separators': separators,
+                              'inner': {'assert': 'str.value_in', 'values': ['Pillow', 'Documents']}})
+                       for separators in ([',', ';'], [';', ',']))):
+            for runner in rules.RUNNERS:
+                with self.subTest(tree=tree, runner=runner):
+                    self.write([grant(runner, packages=tree), describe(enum('Pillow'))])
+                    self.assertIn('не покрывает пакет Documents', self.found()[0])
+                    self.write([grant(runner, packages=tree), describe()])
+                    self.assertEqual(self.found(), [])
+        self.assertIsNone(rules.package_bound({'assert': 'str.split_each', 'separators': [',', ';', '/'],
+                                              'inner': {'assert': 'str.value_in', 'values': ['Pillow']}}))
+
     def test_split_each_and_or_are_analyzed_but_unknown_union_is_not_silently_accepted(self):
         from tools.rights_trees.skills import listed
         tree = listed(';', ('Pillow', 'Documents'), case_sensitive=False)

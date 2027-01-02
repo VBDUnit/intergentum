@@ -10,7 +10,7 @@
 import dataclasses
 
 from kernel.language import REQUIRED_LANGUAGES
-from modules.roles import names
+from modules.roles import names, trees
 
 FENCE = '---'
 KEYS = frozenset(('name', 'titles', 'description', 'task_in_prose', 'standalone', 'tools', 'deny'))
@@ -88,6 +88,16 @@ def check_right(ctx, right, index):
             raise RoleFileError(f'{where}: аргумент «{argument}» — отображение с ключами constraint и uses')
         if 'constraint' in spec and not isinstance(spec['constraint'], str):
             raise RoleFileError(f'{where}: ограничение аргумента «{argument}» — дерево текстом блок-литералом')
+        # Разбираем только форму списка. Имена утверждений провайдеров могут быть ещё не зарегистрированы.
+        if 'constraint' in spec and (right['tool'].casefold(), str(argument).casefold()) in trees.NAME_LISTS:
+            try:
+                documents = ctx.kernel_parse_strict_yaml_non_atomic(spec['constraint'])
+            except ValueError as error:
+                raise RoleFileError(f'{where}: {argument}: {error}') from None
+            for document in documents:
+                problem = trees.list_problem(document)
+                if problem:
+                    raise RoleFileError(f'{where}: {argument}: {problem}')
         if 'uses' in spec:
             _strings(spec['uses'], f'{where}: «uses» аргумента «{argument}»')
     if not omitted:

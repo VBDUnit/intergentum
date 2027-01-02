@@ -8,6 +8,7 @@
 Не проверяем произвольное включение программ и не выдаём отсутствие доказательства за успех.
 """
 import os
+import re
 import tempfile
 
 from kernel.kernel import Kernel
@@ -31,7 +32,7 @@ class Unchecked(ValueError):
 def package_bound(node):
     """Верхняя граница имён пакетов (casefold) либо None, если конечная граница не доказана.
 
-Элементы перечисления могут быть целыми `packages`-строками или частями `str.split_each`: разложение по `;`
+Элементы перечисления могут быть целыми `packages`-строками или частями `str.split_each`: разложение по запятым и точкам с запятой
 и strip соответствуют телу run_python. Избыточные имена допустимы: они делают проверку строже, не слабее.
 """
     if not isinstance(node, dict):
@@ -44,13 +45,13 @@ def package_bound(node):
             return None  # нормализация ё/е может разрешить другое имя пакета
         values = node.get('values')
         if isinstance(values, list) and all(isinstance(value, str) for value in values):
-            return {part.strip().casefold() for value in values for part in value.split(';') if part.strip()}
+            return {part.strip().casefold() for value in values for part in re.split(r'[,;]', value) if part.strip()}
     if kind == 'str.length_in_range' and node.get('max') == 0:
         return set()
     if kind == 'str.norm.trimmed' and 'chars' not in node:
         # Стандартные пробелы по краям отбрасываются и при чтении packages.
         return package_bound(node.get('inner'))
-    if kind == 'str.split_each' and node.get('separators') == [';']:
+    if kind == 'str.split_each' and node.get('separators') in ([';'], [','], [',', ';'], [';', ',']):
         return package_bound(node.get('inner'))
     if kind in ('bool.all', 'bool.at_least_n'):
         inners = node.get('inners')
@@ -113,6 +114,8 @@ def facade_catalog(root):
         if record.get('error') or not record.get('name'):
             raise Unchecked(f'каталог фасада {path}: {record.get("error", "нет записи")}')
         name = record['name'].casefold()
+        if re.search(r'[,;]', name):
+            raise Unchecked(f'имя фасада {name!r} содержит разделитель списка packages')
         if name in catalog:
             raise Unchecked(f'два фасада с именем {name}')
         catalog[name] = (record['name'], tuple((record.get('groups') or {}).keys()))

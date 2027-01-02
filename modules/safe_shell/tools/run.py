@@ -14,7 +14,7 @@ from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from kernel.notifications import SEVERITY_WARNING
 from kernel.tools import ToolArgument
-from modules.safe_shell import shell, state, texts
+from modules.safe_shell import schema, shell, state, texts
 from modules.safe_shell.lib.path_access import Corrections, ParseError
 from modules.safe_shell.lib.path_access.tree import DeclarationError
 from modules.safe_shell.lib.safeshell.host import WorkerDied
@@ -35,16 +35,15 @@ SCRIPT_STDOUT = 'stdout'
 SCRIPT_STDERR = 'stderr'
 EXIT_CODE_KEY = 'safe_shell.exit_code'
 COMMANDS_USED_KEY = 'safe_shell.commands_used'
-COMMANDS_SEPARATOR = ','
 TEXT_ENCODING = 'utf-8'
 
 DESCRIPTION = {
-    'ru': 'Выполни командную строку. Доступны {{baseline_commands}} и разрешённые команды, указанные в commands. '
+    'ru': 'Выполни командную строку. Доступны {{baseline_commands}} и разрешённые команды, указанные в commands через запятую или точку с запятой. '
           'Объяви доступ к файлам. echo печатает локально. Для отправки результата укажи publish_result в commands, '
           'если разрешено. Возвращаются вывод, диагностика и код завершения.',
-    'en': """Run a shell line. Only {{baseline_commands}} and permitted commands declared in commands are available. Declare file access as needed. Plain echo is local. For delivery include publish_result in commands if allowed. Returns output, diagnostics and exit code.
+    'en': """Run a shell line. Only {{baseline_commands}} and permitted commands declared in commands are available. Separate names with commas or semicolons. Declare file access as needed. Plain echo is local. For delivery include publish_result in commands if allowed. Returns output, diagnostics and exit code.
 # Commands
-Configured baseline: {{baseline_commands}}. List additional names separated by commas. Only documented
+Configured baseline: {{baseline_commands}}. In commands you can mix commas and semicolons, as in A; B, C. Only documented
 options are available. Consult the commands argument for restrictions.
 {{#if command_count}}Matching commands ({{command_count}}):
 {{commands}}{{/if}}
@@ -81,8 +80,8 @@ def _argument(name, ru, en, *, optional=False):
 
 ARGUMENTS = (
     _argument('line', 'строка оболочки, можно многострочную', 'the shell line, possibly multi-line'),
-    _argument('commands', 'дополнительные команды через запятую; базовые команды уже включены',
-              'additional command names separated by commas; configured baseline commands are already enabled', optional=True),
+    _argument('commands', 'дополнительные команды через запятую или точку с запятой, можно вперемешку. Базовые уже включены',
+              'additional commands separated by commas or semicolons, including a mix. Baseline commands are enabled', optional=True),
     _argument('paths', 'Путь от рабочей папки и режим r, w или rw. По одной записи в строке, например report.xlsx w. '
               'Проверь pwd.',
               'One working-folder path and mode (r, w or rw) per line, e.g. report.xlsx w. Check pwd for command operands.',
@@ -102,7 +101,7 @@ def build_descriptor():
 
 
 def _allowed(commands):
-    return frozenset(name.strip() for name in (commands or '').split(COMMANDS_SEPARATOR) if name.strip())
+    return frozenset(name.strip() for name in schema.COMMAND_SEPARATOR.split(commands or '') if name.strip())
 
 
 def _answer(parts, code, used):

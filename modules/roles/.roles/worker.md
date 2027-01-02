@@ -853,7 +853,7 @@ tools:
               min: 0
               max: 0
             - assert: str.split_each
-              separators: [","]
+              separators: [",", ";"]
               inner:
                 assert: bool.at_least_n
                 n: 1

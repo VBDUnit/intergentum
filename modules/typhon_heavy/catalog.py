@@ -20,6 +20,7 @@
 точек входа загружается, но объектов скрипту не даёт."""
 import dataclasses
 import os
+import re
 
 from kernel.acts import names as act_names
 from kernel.modules.model import STATE_LOADED
@@ -29,6 +30,8 @@ from modules.typhon_heavy.lib import typhon_heavy as lib
 
 #: Служебная подпапка модулей с фасадами — конвенция системы (`060` v26.53-d, арх II.4.7).
 FACADES_FOLDER = '.facades'
+#: Разделители packages зарезервированы и в имени фасада.
+PACKAGE_SEPARATOR = re.compile(r'[,;]')
 FACADE_SUFFIX = '.py'
 SERVICE_PREFIX = '_'
 
@@ -106,6 +109,9 @@ def compose(folders, records):
         record = records.get(path) or {'error': 'каталог библиотеки не вернул запись'}
         if record.get('error'):
             _failed(module, path, record['error'])
+            continue
+        if PACKAGE_SEPARATOR.search(record['name']):
+            _failed(module, path, f"package name {record['name']!r} contains a reserved separator (comma or semicolon)")
             continue
         package = Package(name=record['name'], module=module, path=path, description=record.get('description', ''),
                           types=tuple(record.get('types', ())), prompt=record.get('prompt', ''),

@@ -7,6 +7,10 @@
 процессов в ней нет), `[limits].expanded_bytes` (в пределах разбора такого нет) и `[cancel].grace_ms` (отсрочка —
 атрибут хоста в секундах, не параметр) — вопрос в отчёте захода."""
 import dataclasses
+import re
+
+#: Разделители commands зарезервированы и в именах команд базового набора и каталога.
+COMMAND_SEPARATOR = re.compile(r'[,;]')
 
 
 def _in_range(section, name, value, low, high):
@@ -77,6 +81,11 @@ class CommandsSettings:
     # Имя служебной подпапки с файлами команд у модулей (арх §0.5, §13).
     folder: str = '.safe_shell'
     always_available: list[str] = dataclasses.field(default_factory=lambda: ['echo', 'pwd', 'ls', 'dir', 'mkdir', 'cd'])
+
+    def __post_init__(self):
+        for name in self.always_available:
+            if COMMAND_SEPARATOR.search(name):
+                raise ValueError(f'[commands].always_available expects individual names, got {name!r}')
 
 
 @dataclasses.dataclass

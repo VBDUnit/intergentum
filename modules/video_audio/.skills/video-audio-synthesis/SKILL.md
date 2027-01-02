@@ -446,7 +446,7 @@ tools:
       packages:
         constraint: |
           assert: str.split_each
-          separators: [";"]
+          separators: [",", ";"]
           inner:
             assert: str.norm.trimmed
             inner:
@@ -515,7 +515,7 @@ tools:
       packages:
         constraint: |
           assert: str.split_each
-          separators: [";"]
+          separators: [",", ";"]
           inner:
             assert: str.norm.trimmed
             inner:

@@ -278,6 +278,113 @@ publish_result(bpy.context.scene)
         package = await self.call_from_feed(agent, 'describe_package', package='Pillow')
         self.assertIn('Image', self.text(package))
 
+    async def test_documents_package_lists_reach_both_runners(self):
+        agent = await self.role('documents.editor')
+        await self.load_skill(agent, 'documents-making')
+        source = 'import openpyxl, matplotlib.pyplot, qrcode\npublish_result("ready, A; B")'
+        path = Path(self.workspace, 'separators.py')
+        path.write_text(source, encoding='utf-8')
+        self.addCleanup(path.unlink, missing_ok=True)
+        for packages in ('Documents;Matplotlib;Codes', 'Documents,Matplotlib,Codes',
+                         'Documents, Matplotlib; Codes', ' ; documents, ,Matplotlib;CODES,Documents;'):
+            for runner, args in (('run_python', dict(script=source)), ('run_python_file', dict(path=path.name))):
+                with self.subTest(runner=runner, packages=packages):
+                    reply = await self.call_from_feed(agent, runner, packages=packages, **args)
+                    self.assertIn('ready, A; B', self.text(reply))
+        # Forbidden names must prevent the whole call, even if the body uses only the permitted ones.
+        source = 'publish_result("not" + " executed")'
+        path.write_text(source, encoding='utf-8')
+        for value in ('Unknown,Documents;Codes', 'Documents;ThreeD,Codes', 'Documents,Codes;Unknown'):
+            for runner, args in (('run_python', dict(script=source)), ('run_python_file', dict(path=path.name))):
+                reply = await self.call_from_feed(agent, runner, packages=value, **args)
+                self.assertIn('«packages»', self.text(reply))
+                self.assertNotIn('not executed', self.text(reply))
+
+    async def test_command_lists_reach_shell_with_composed_rights(self):
+        agent = await self.role('documents.editor')
+        for skill in ('documents-making', 'images-basics'):
+            await self.load_skill(agent, skill)
+        line = 'convert -version && identify -version; compare -version'
+        for commands in ('convert,identify,compare', 'convert;identify;compare',
+                         'convert; identify, compare', ' ,convert;identify;; compare, convert '):
+            with self.subTest(commands=commands):
+                reply = self.text(await self.call_from_feed(agent, 'run_shell_command', line=line, commands=commands))
+                self.assertEqual(reply.count('Version: ImageMagick'), 3, reply)
+                self.assertIn('[exit code: 0]', reply)
+        for value in ('soffice,copy', 'cp', 'cp;identify,compare', 'convert,copy;identify', 'convert;identify,curl',
+                      'Convert,identify;compare', 'convert;soffice'):
+            self.assertFalse(self.allowed(agent, 'run_shell_command', dict(line=line, commands=value)), value)
+        denied = await self.call_from_feed(agent, 'run_shell_command', line='convert -version', commands='convert;cp')
+        self.assertIn('«commands»', self.text(denied))
+        self.assertNotIn('Version: ImageMagick', self.text(denied))
+        reply = await self.call_from_feed(agent, 'run_shell_command', line='compare -version', commands='convert;identify')
+        self.assertNotIn('Version: ImageMagick', self.text(reply))
+
+    async def test_mixed_packages_in_both_load_orders_and_after_retraction(self):
+        for first, second in (('documents-making', 'images-basics'), ('images-basics', 'documents-making')):
+            agent = await self.role('documents.editor')
+            await self.load_skill(agent, first)
+            first_rights = self.rights(agent)
+            await self.load_skill(agent, second)
+            for runner in ('run_python', 'run_python_file'):
+                def accepts(names):
+                    constraint = self.rights(agent)[runner]['arguments']['packages']['constraint']
+                    tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(constraint, 'yaml', strict=True)
+                    return tree.check(names) is True
+
+                self.assertTrue(accepts('Pillow,Documents;Codes'), (first, runner))
+                source = first_rights[runner]['arguments']['packages']['constraint']
+                removed, = self.kernel.kernel_parse_strict_yaml_non_atomic(source)
+                result = self.call_module('roles', 'roles_retract_tool_argument_limit', agent, runner, 'packages', removed)
+                self.assertNotEqual(result.status, 'refused', result.reason)
+                self.assertFalse(accepts('Pillow,Documents;Codes'))
+                self.assertEqual(accepts('Pillow'), second == 'images-basics')
+                self.assertEqual(accepts('Documents;Codes'), second == 'documents-making')
+
+    async def test_legacy_conditions_stay_separate_and_ambiguous_names_are_refused(self):
+        agent = await self.role('documents.editor')
+        await self.load_skill(agent, 'documents-making')
+        runner = 'run_python'
+
+        def listing(names, separators):
+            return {'assert': 'str.split_each', 'separators': separators,
+                    'inner': {'assert': 'str.norm.trimmed', 'inner': {
+                        'assert': 'str.value_in', 'values': names, 'case_sensitive': False}}}
+
+        def accepts(value):
+            return self.allowed(agent, runner, {'script': '1', 'packages': value})
+
+        async def extend(condition):
+            await self.call_module_async('roles', 'roles_extend_tool_argument_limit',
+                                         agent, runner, 'packages', condition, None)
+
+        old = listing(['Pillow', 'Archives'], [';'])
+        await extend(old)
+        self.assertTrue(accepts('Pillow;Archives'))
+        for value in ('Pillow,Archives', 'Pillow;Documents', 'Documents,Archives'):
+            self.assertFalse(accepts(value), value)
+        new = listing(['Pillow', 'Archives'], [';', ','])
+        await extend(new)
+        self.assertTrue(accepts('Pillow,Archives;Documents'))
+        self.call_module('roles', 'roles_retract_tool_argument_limit', agent, runner, 'packages', new)
+        self.assertTrue(accepts('Pillow;Archives'))
+        self.assertFalse(accepts('Pillow,Archives'))
+        for tool, field, legacy, item in (('run_python', 'packages', ';', 'Pillow,Documents'),
+                                          ('run_python_file', 'packages', ';', 'Pillow,Documents'),
+                                          ('run_shell_command', 'commands', ',', 'convert;curl')):
+            bad = listing([item], [legacy])
+            reason = self.call_module('roles', 'roles_check_extend_tool_argument_limit', agent, tool, field, bad)
+            self.assertIn('reserved', reason)
+            rule = self.kernel.kernel_dump_strict_yaml_non_atomic(bad)
+            right = dict(tool=tool, arguments={field: {'constraint': rule}})
+            issues = self.call_module('roles', 'roles_check_rights', [right])
+            self.assertTrue(any('reserved' in message for message in issues), issues)
+            with self.assertRaisesRegex(ValueError, 'reserved'):
+                await self.grant(agent, right)
+        with self.assertRaisesRegex(ValueError, 'reserved'):
+            await extend(listing(['Pillow,Documents'], [';']))
+        self.assertFalse(accepts('Pillow,Documents'))
+
     async def test_artist_runs_image_example(self):
         agent = await self.role('images.artist')
         await self.load_skill(agent, 'images-basics')

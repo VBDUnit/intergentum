@@ -242,6 +242,16 @@ class CatalogTest(HeavyStandCase):
         self.assertIn('numpy', text)
         self.assertIn('Pillow', text)
 
+    async def test_reserved_package_separators_are_refused_during_catalog_assembly(self):
+        await self.catalog_ready()
+        catalog = importlib.import_module(f'modules.{MODULE}.catalog')
+        files = ('a.py', 'b.py', 'ok.py')
+        records = {path: {'name': name} for path, name in zip(files, ('One,Two', 'One;Two', 'Good'))}
+        entries = catalog.compose(((None, '/x', files),), records)
+        self.assertEqual(entries.names(), ('Good',))
+        errors = self.notifications(self.kernel, code='typhon_heavy.facade_load_failed')
+        self.assertEqual(len(errors), 2)
+
     async def test_resolver_gives_package_list(self):
         await self.catalog_ready()
         api = importlib.import_module(f'modules.{MODULE}.public.api')

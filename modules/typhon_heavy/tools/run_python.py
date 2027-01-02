@@ -34,7 +34,7 @@ from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
 from kernel.tools import ToolArgument
-from modules.typhon_heavy import access, channel, state, texts
+from modules.typhon_heavy import access, catalog, channel, state, texts
 from modules.typhon_heavy.handlers import stopped as stop_delivery
 from modules.typhon_heavy.output import OutputReceiver
 from modules.typhon_heavy.lib import typhon_heavy as lib
@@ -52,7 +52,6 @@ SCRIPT_OUTPUT_KEY = 'script_output'
 SCRIPT_VALUE = 'value'
 SCRIPT_STDOUT = 'stdout'
 STOPPED_KEY = 'typhon_heavy.stopped_by_guard'
-PACKAGES_SEPARATOR = ';'
 #: Остановка защитой и падение исполнителя — одна формулировка (арх II.3.5, II.8.3).
 STOPPED_KINDS = frozenset((lib.ErrorKind.BURNOUT, lib.ErrorKind.TIMEOUT, lib.ErrorKind.WORKER_CRASHED))
 BROKEN_KINDS = frozenset((lib.ErrorKind.PROTOCOL_VIOLATION, lib.ErrorKind.INTERNAL))
@@ -74,8 +73,8 @@ HELP = """
 ## Context managers
 {{language_with}}
 # Packages
-Declare every package used by this run in packages, separated by a semicolon. Import the listed modules
-by their library names. Only the documented interface is available. If granted, use describe_package
+Declare the packages for this run in packages. Commas and semicolons can be mixed, as in A, B; C.
+Import the listed modules by their library names. Only the documented interface is available. If granted, use describe_package
 with package and, optionally, section for the exact API.
 {{#if package_count}}Available packages ({{package_count}}):
 {{package_list}}{{else}}No package list confirmed here. Check packages and your content skills.{{/if}}
@@ -122,10 +121,10 @@ when available. Rerun the same path. Split large inputs into batches.
 
 
 def description(en, ru):
-    return {'en': en + ' Declare packages and file access as needed. Only documented features are available. '
+    return {'en': en + ' Separate package names with commas or semicolons. Declare file access as needed. Only documented features are available. '
                   'Use publish_result(obj) to deliver a supported object. print is local. The last expression '
                   'or exit(value) returns a value.' + HELP,
-            'ru': ru + ' Укажи нужные пакеты и доступ к файлам. Доступны только описанные возможности. '
+            'ru': ru + ' Разделяй имена пакетов запятыми или точками с запятой. Укажи доступ к файлам. Доступны только описанные возможности. '
                   'Передай готовый объект через publish_result(obj). Вывод print локальный. Последнее '
                   'выражение или exit(value) возвращает значение.'}
 
@@ -139,8 +138,8 @@ def _argument(name, kind, ru, en, *, optional=False):
 
 ARGUMENTS = (
     _argument('script', 'text', 'код скрипта на Python', 'the Python script code'),
-    _argument('packages', 'text', 'пакеты, которые использует скрипт, через `;`',
-              'packages the script uses, separated by `;`', optional=True),
+    _argument('packages', 'text', 'имена пакетов через запятую или точку с запятой, можно вперемешку',
+              'package names separated by commas or semicolons, including a mix', optional=True),
     _argument('attachments', 'chunks', 'полные ID в порядке входов, повторы сохраняются в списке attachments',
               'Full attachment IDs in order. The script receives attachments with repeats.',
               optional=True),
@@ -303,17 +302,17 @@ class _Output:
 
 def _packages(text):
     """Объявленные пакеты → `(пакеты, None)` либо `(None, текст отказа)`."""
-    names = [name.strip() for name in (text or '').split(PACKAGES_SEPARATOR) if name.strip()]
+    names = [name.strip() for name in catalog.PACKAGE_SEPARATOR.split(text or '') if name.strip()]
     if not names:
         return (), None
-    catalog = state.CATALOG
-    if catalog is None:
+    available = state.CATALOG
+    if available is None:
         return None, texts.text('catalog_not_ready')
     found = []
     for name in names:
-        package = catalog.find(name)
+        package = available.find(name)
         if package is None:
-            known = ', '.join(catalog.names()) or texts.text('no_packages_known')
+            known = ', '.join(available.names()) or texts.text('no_packages_known')
             return None, texts.text('refused', reason=texts.text('unknown_package', name=name, known=known))
         if package not in found:
             found.append(package)

@@ -78,7 +78,9 @@ class ShellStandCase(ToolsAsyncContractCase):
                 feeds['feed'] = self.kernel.activities.kernel_get_feed_snapshot_non_atomic(payload.activity_id).messages
 
         self.subscribe(self.kernel, BEFORE_DELETE, grab, module='grab-shell')
-        arguments = [('line', line), ('commands', commands)]
+        arguments = [('line', line)]
+        if commands is not None:
+            arguments.append(('commands', commands))
         if attachments is not None:
             arguments.append(('attachments', attachments))
         if paths is not None:

@@ -18,7 +18,7 @@ import tomllib
 from kernel.acts import names as act_names
 from kernel.modules.model import STATE_LOADED
 from kernel.notifications import SEVERITY_ERROR
-from modules.safe_shell import state
+from modules.safe_shell import schema, state
 from modules.safe_shell.lib import safeshell
 from modules.safe_shell.lib.safeshell.commands import BUILTIN_DIR
 from modules.safe_shell.lib.safeshell.declaration import DeclarationError
@@ -89,12 +89,19 @@ def _clash(libraries, taken):
     return None
 
 
+def _check_names(registry):
+    for name in registry.names():
+        if schema.COMMAND_SEPARATOR.search(name):
+            raise DeclarationError(f'command name {name!r} contains a reserved separator (comma or semicolon)')
+
+
 def compose(external=()):
     """Состав из встроенных и чужих файлов `(модуль, путь)` → `(пути, сведения о командах, папки lib/ модулей)`."""
     registry = _registry()
     paths = list(builtin_paths())
     for path in paths:
         registry.register_path(path)
+    _check_names(registry)
     lib_dirs = []
     libraries_taken = {}                         # имя библиотеки → (модуль, версия)
     for module, path in external:
@@ -109,6 +116,7 @@ def compose(external=()):
         trial = _registry()
         try:
             trial.register_path(path)
+            _check_names(trial)
         except (RegistrationError, DeclarationError) as error:
             state.CTX.kernel_notify_atomic(SEVERITY_ERROR, 'safe_shell.command_load_failed',
                                            {'module': module, 'file': os.path.basename(path), 'reason': str(error)})

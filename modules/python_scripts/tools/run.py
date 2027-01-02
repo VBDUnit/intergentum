@@ -54,7 +54,6 @@ SCRIPT_STDERR = 'stderr'
 RESERVED_NAMES = ('sfs', 'feed_attachments_dir', 'publish_result')
 ISOLATION_KEY = 'python_scripts.isolation'
 ENV_HASH_KEY = 'python_scripts.env_hash'
-PACKAGES_SEPARATOR = ';'
 
 HELP = """
 # Environment
@@ -63,7 +62,7 @@ Check installed libraries before relying on them. The real process has the permi
 Changes to the environment can persist. Use a more limited runner when it suffices.
 {{encoding_hint}}
 ## Packages
-{{#if package_count}}Declare permitted packages in packages separated by semicolons. Use only their
+{{#if package_count}}List permitted packages in packages. Commas and semicolons can be mixed, as in A, B; C. Use only their
 documented interfaces. The declared entry points and modules are provided by the runner.
 {{package_list}}{{else}}No additional packages are offered through this argument.{{/if}}
 # Inputs
@@ -90,10 +89,10 @@ Use publish_result(file=path) for an existing file readable via sfs. A positiona
 
 
 def description(en, ru):
-    return {'en': en + ' Real Python process on {{os}}. Isolation: {{isolation}}. OS operations affect '
+    return {'en': en + ' Real Python process on {{os}}. Separate package names with commas or semicolons. Isolation: {{isolation}}. OS operations affect '
                   'the host. Use publish_result(data) directly for bytes or supported objects. '
                   'Returns the last expression, stdout and stderr separately.' + HELP,
-            'ru': ru + ' Настоящий процесс Python в {{os}}. Изоляция — {{isolation}}. Операции ОС меняют '
+            'ru': ru + ' Настоящий процесс Python в {{os}}. Разделяй имена пакетов запятыми или точками с запятой. Изоляция — {{isolation}}. Операции ОС меняют '
                   'состояние компьютера. Передай байты или поддерживаемый объект через publish_result(data). '
                   'Последнее значение, stdout и stderr возвращаются отдельно.'}
 
@@ -111,8 +110,8 @@ def _argument(name, kind, ru, en, *, optional=False):
 ARGUMENTS = (
     _argument('script', 'text', 'код на Python',
               'Python source code'),
-    _argument('packages', 'text', 'пакеты, которые использует скрипт, через `;`',
-              'packages the script uses, separated by `;`', optional=True),
+    _argument('packages', 'text', 'имена пакетов через запятую или точку с запятой, можно вперемешку',
+              'package names separated by commas or semicolons, including a mix', optional=True),
     _argument('attachments', 'chunks', 'вложения своей ленты, нужные скрипту', 'attachments of your feed the script needs',
               optional=True),
     _argument('paths', 'text', 'реальные пути для sfs: по строке «путь режим», режим r, w или rw',
@@ -262,17 +261,17 @@ class _Stream:
 
 def _packages(text):
     """Объявленные пакеты → `(пакеты, None)` либо `(None, текст отказа)`."""
-    names = [name.strip() for name in (text or '').split(PACKAGES_SEPARATOR) if name.strip()]
+    names = [name.strip() for name in catalog.PACKAGE_SEPARATOR.split(text or '') if name.strip()]
     if not names:
         return (), None
-    catalog = state.CATALOG
-    if catalog is None:
+    available = state.CATALOG
+    if available is None:
         return None, texts.text('catalog_not_ready')
     found = []
     for name in names:
-        package = catalog.find(name)
+        package = available.find(name)
         if package is None:
-            known = ', '.join(catalog.names()) or texts.text('no_packages_known')
+            known = ', '.join(available.names()) or texts.text('no_packages_known')
             return None, texts.text('unknown_package', name=name, known=known)
         if package not in found:
             found.append(package)

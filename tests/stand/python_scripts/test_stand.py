@@ -247,6 +247,16 @@ class PackagesTest(PythonStandCase):
         self.assertTrue([m for m in messages if 'hello from the facade' in self.text_of(m)], 'трасса фасада в ленте')
         self.assert_no_warnings(self.kernel)
 
+    async def test_mixed_names_are_deduplicated_and_checked_before_execution(self):
+        await self.catalog_ready()
+        _, reply = await self.call(script='import FileProbe\n"loaded, ok;"', packages=', FileProbe;fileprobe, ;')
+        self.assertIn('loaded, ok;', self.text_of(reply))
+        for value in ('missing,FileProbe;', 'FileProbe;missing,FileProbe', 'FileProbe;,missing'):
+            _, reply = await self.call(script='print(123456)', packages=value)
+            text = self.text_of(reply)
+            self.assertIn('missing', text)
+            self.assertNotIn('123456', text)
+
     async def test_unknown_package_is_refused_with_the_list(self):
         _, answer = await self.call(script='1', packages='FileProbe; numpy')
         text = self.text_of(answer)
@@ -259,6 +269,16 @@ class PackagesTest(PythonStandCase):
         composed = catalog.compose(((None, '/x', ('/x/bad.py',)),), {'/x/bad.py': {'error': 'boom'}})
         self.assertEqual(composed.packages, ())
         self.assertTrue(self.notifications(self.kernel, code='python_scripts.facade_load_failed'))
+
+    async def test_reserved_package_separators_are_refused_during_catalog_assembly(self):
+        await self.catalog_ready()
+        catalog = importlib.import_module(f'modules.{MODULE}.catalog')
+        files = ('a.py', 'b.py', 'ok.py')
+        records = {path: {'name': name} for path, name in zip(files, ('One,Two', 'One;Two', 'Good'))}
+        entries = catalog.compose(((None, '/x', files),), records)
+        self.assertEqual(entries.names(), ('Good',))
+        errors = self.notifications(self.kernel, code='python_scripts.facade_load_failed')
+        self.assertEqual(len(errors), 2)
 
     async def test_resolver_values(self):
         await self.catalog_ready()

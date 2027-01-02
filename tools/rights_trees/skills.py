@@ -169,10 +169,19 @@ def decimal(lo, hi, digits=12):
                 f'assert: str.as_number\ninner:\n  assert: num.is_finite_in_range\n  min: {lo}\n  max: {hi}')
 
 
-def listed(separator, items, *, case_sensitive):
-    """Грамматика вызова: края каждой части срезаются, пустые части пропускаются."""
-    return (f'assert: str.split_each\nseparators: ["{separator}"]\ninner:\n'
-            + ind('assert: str.norm.trimmed\ninner:\n' + ind(values(('', *items), case_sensitive), 2), 2))
+# The package and command arguments use the same two separators. Other lists have their own grammar.
+NAME_SEPARATORS = (',', ';')
+
+
+def listed(separators, items, *, case_sensitive, baseline=False):
+    """Имена по одному, пустые элементы разрешены. Базовый набор проверяется для каждого имени."""
+    if any(sep in item for item in items for sep in separators):
+        raise ValueError(f'expected individual names without list separators: {items!r}')
+    quoted = ', '.join(f'"{sep}"' for sep in separators)
+    inner = 'assert: str.norm.trimmed\ninner:\n' + ind(values(('', *items), case_sensitive), 2)
+    if baseline:
+        inner = any_('assert: safe_shell.command_is_baseline', inner)
+    return f'assert: str.split_each\nseparators: [{quoted}]\ninner:\n' + ind(inner, 2)
 
 
 def access_pair(modes, where):
@@ -200,7 +209,7 @@ SELECTED_INPUTS = ('assert: chunk.each_asserts\nmin: 1\nmax: 16\ninner:\n'
 
 
 def door_python(facades, modes):
-    packages = listed(';', facades, case_sensitive=False) if facades else 'assert: const.false'
+    packages = listed(NAME_SEPARATORS, facades, case_sensitive=False) if facades else 'assert: const.false'
     return ('run_python', {'script': length(1, SCRIPT_CHARS), 'packages': packages,
                            'attachments': SELECTED_INPUTS,
                            'paths': paths_lines(modes, 'typhon_heavy'), 'inputs': length(0, INPUTS_CHARS),
@@ -228,9 +237,7 @@ def door_package_docs(facades):
 
 
 def door_shell(commands, modes):
-    listed_name = 'assert: str.norm.trimmed\ninner:\n' + ind(values(('', 'publish_result', *commands), True), 2)
-    names = 'assert: str.split_each\nseparators: [","]\ninner:\n' + ind(
-        any_('assert: safe_shell.command_is_baseline', listed_name), 2)
+    names = listed(NAME_SEPARATORS, ('publish_result', *commands), case_sensitive=True, baseline=True)
     return ('run_shell_command', {'line': length(1, LINE_CHARS), 'commands': names,
                                   'attachments': SELECTED_INPUTS, 'paths': paths_lines(modes, 'safe_shell'),
                                   'context': length(1, CONTEXT_CHARS)})
