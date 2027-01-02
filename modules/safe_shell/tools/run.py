@@ -89,8 +89,10 @@ ARGUMENTS = (
     _argument('context', 'зачем — что хотим узнать (для сжатия больших ответов)',
               'why — what we want to learn (used to compress large answers)', optional=True),
     ToolArgument('attachments', 'chunks', {
-        'ru': 'От 1 до 16 выбранных входов в порядке --input 1, --input 2 и далее.',
-        'en': 'Select 1–16 text or binary inputs in order. Use --input 1 for the first, --input 2 for the second.',
+        'ru': 'От 1 до 16 текстовых или бинарных вложений по порядку. Только echo и publish_result выбирают '
+              'вложение по номеру через --input N. Нумерация с 1.',
+        'en': 'Select 1–16 text or binary attachments in order. Only echo and publish_result select an attachment '
+              'with --input N. Numbering starts at 1.',
     }, optional=True),
 )
 

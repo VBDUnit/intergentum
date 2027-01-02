@@ -105,9 +105,19 @@ tools:
         constraint: |
           assert: bool.all
           inners:
-            - assert: str.value_in
-              values: [documents.editor, images.artist, graphics3d.artist, video_audio.editor, reviewer, universal_access.research.tiny, orchestrator]
-              case_sensitive: false
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: str.value_in
+                  values: [documents.editor, images.artist, graphics3d.artist, video_audio.editor, reviewer, universal_access.research.tiny, orchestrator]
+                  case_sensitive: false
+                - assert: bool.all
+                  inners:
+                    - assert: str.value_in
+                      values: [literature.author]
+                      case_sensitive: false
+                    - assert: roles.module_loaded
+                      module: literature
             - assert: roles.team_state_asserts
               leader: orchestrator
               inner:

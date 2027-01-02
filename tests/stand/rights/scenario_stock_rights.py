@@ -650,6 +650,11 @@ class StockRightsTest(SnapshotsAsyncContractCase):
         self.assertIn('- orchestrator:', announced(self.caller))
         self.assertNotIn('- orchestrator:', announced(self.descendant))
         self.assertIn('- documents.editor:', announced(self.descendant))
+        for manager in (self.caller, self.descendant):
+            self.assertIn('- literature.author:', announced(manager))
+            self.assertTrue(await recruit(manager, 'literature.author'))
+            self.assertFalse(await recruit(manager, 'literature.adviser'))
+            self.assertFalse(await recruit(manager, 'literature.author', attachments=(attachment,) * 17))
         self.assertTrue(await recruit(self.descendant, 'images.artist'))
         for role in ('concierge', 'coder', 'universal_access.research.medium', 'worker'):
             self.assertFalse(await recruit(self.caller, role), role)
@@ -723,11 +728,13 @@ class StockRightsTest(SnapshotsAsyncContractCase):
         self.assertTrue(await recruit(self.caller, 'documents.editor'))  # six direct
         seventh = self.agent(self.caller, self.room_id)
         self.assertFalse(await recruit(self.caller, 'documents.editor'))
+        self.assertFalse(await recruit(self.caller, 'literature.author'))
         for _ in range(20):
             self.agent(peer, self.room_id)
         self.assertTrue(await recruit(self.descendant, 'documents.editor'))  # 29 including the leader
         last = self.agent(peer, self.room_id)
         self.assertFalse(await recruit(self.descendant, 'documents.editor'))
+        self.assertFalse(await recruit(self.descendant, 'literature.author'))
         frame = self.snapshot_i(self.kernel)
         await self.load_world(self.kernel, frame)
         self.assertTrue(await can_exchange())
@@ -982,6 +989,13 @@ class StockRightsTest(SnapshotsAsyncContractCase):
         await self._delegate(coordinator, 'images.artist', manuscript, task)
         await self._delegate(coordinator, 'documents.editor', manuscript, task)
         await self._delegate(coordinator, 'reviewer', manuscript, task)
+        team_author = await self._delegate(coordinator, 'literature.author', manuscript, task)
+        with as_module('tester'):
+            story = acts.kernel_create_binary_chunk_from_bytes_atomic(b'revised chapter', extension='txt')
+            acts.kernel_add_message_atomic(team_author, Message((story,), author=self.root))
+        self._post_call(team_author, f'tool: finish_task\nanswer: Revised.\nattachments: {story.attachment_reference}')
+        self.assertTrue(await self.wait_for(lambda: self._received(coordinator, story)))
+        await self.wait_gone(self.kernel, team_author)
         author = await self._delegate(self.caller, 'literature.author', manuscript, task)
         await self._delegate(author, 'documents.editor', manuscript, task)
         adviser = await self._delegate(author, 'literature.adviser', manuscript, task)

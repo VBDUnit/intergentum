@@ -107,7 +107,11 @@ class RenderSettings:
     tool_names_batch: str = 'More tools are available: {names}. Full descriptions — the unpacking tool.'
     continuation_instruction: str = ('Your previous answer was cut off. Continue it exactly from where it stopped, '
                                      'without repeating anything. The answer so far:\n\n{answer}')
-    inline_data_instruction: str = 'To pass an attachment, copy its full attach_ reference including the extension. Use a file path for a path argument.'
+    inline_data_instruction: str = (
+        'You can work with files on disk and immutable attachments in messages. They are independent. '
+        'You can reuse an attachment from your feed even if it has no copy on disk. '
+        'To pass an attachment, copy its full attach_ reference including the extension. '
+        'Use a file path for a path argument.')
     preserved_attachments: dict[str, str] = dataclasses.field(default_factory=lambda: {
         'ru': 'Сохранённые при сжатии оригиналы вложений доступны по указанным ID.',
         'en': 'Original attachments preserved during context compression can be selected by their displayed IDs.',
