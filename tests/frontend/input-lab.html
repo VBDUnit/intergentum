@@ -4,7 +4,8 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; connect-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; connect-src ws://127.0.0.1:41001/">
+  <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <title>Проверка ввода · Intergentum</title>
@@ -26,6 +27,10 @@
   <h1>Что получает браузер</h1>
   <p>Укажите условия вручную и начните пробу. Нажмите на площадку, потяните или прокрутите колесо.
     В поле ниже введите пробные символы. <strong>Буквы сразу стираются</strong>, растёт счётчик «Ввод».</p>
+  <div class="probe">
+    <button id="probe" disabled>Проверить связь с MouseMux</button>
+    <span id="probeStatus" role="status">Браузер проверит только версии на этом компьютере. Вход в сеанс и подписка на ввод не выполняются.</span>
+  </div>
   <fieldset id="setup">
     <legend>Условия пробы</legend>
     <label>Внешний источник
@@ -81,7 +86,7 @@
     <div>Одновременно <b id="peak">0</b></div>
     <div>Прервано при остановке <b id="interrupted">0</b></div>
   </div>
-  <p class="note">Смена окна останавливает пробу. Стенд видит только события браузера и не подключается к SDK или GUI.</p>
+  <p class="note">Площадки учитывают только события браузера. Смена окна останавливает пробу. Стенд не отправляет команды GUI.</p>
   <section>
     <div class="tools">
       <h2>Результаты</h2>

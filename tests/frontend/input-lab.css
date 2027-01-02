@@ -49,6 +49,11 @@ label { flex: 1 1 140px; display: grid; gap: 5px; font-size: .875rem; min-width:
 label:first-of-type, label:last-child { flex-basis: 210px }
 input, select { width: 100%; color: var(--ink); height: 40px }
 input::placeholder, textarea::placeholder { color: #aaa59d; opacity: 1 }
+.probe { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; margin-bottom: 16px }
+#probe:enabled { color: var(--accent) }
+#probeStatus { flex: 1 1 325px; font-size: .875rem; color: var(--muted) }
+#probeStatus[data-state="greeting"] { color: var(--signal) }
+#probeStatus[data-state="failed"] { color: #ffb49f }
 .tools { margin: 17px 0 }
 #zones { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 265px), 1fr)); gap: 14px }
 article, details { min-width: 0; background: var(--panel); padding: 14px; border-radius: 12px; border: 1px solid var(--line) }

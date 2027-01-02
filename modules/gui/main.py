@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Модуль пользовательского интерфейса — `gui` (арх `architecture_module_gui.md`, канон v26.70).
 
-Протокол восьми функций, настройки, акты GUI, тул `launch_gui` (бекенд — класс сервера в
+Протокол восьми функций, настройки, свой акт открытия браузера, тул `launch_gui` (бекенд — класс сервера в
 `server/`, тело тула — тонкая обвязка в `tools/`). Публичные функции, скан `.gui` всех модулей и подписки придут
 следующими этапами — каждый своей функцией-шагом в порядке `init` навыка `modules` §5.
 
@@ -32,8 +32,8 @@ def _settings(ctx):
 
 def _acts(ctx):
     from modules.gui import acts
-    for name, body, categories, arguments, sync, description, visibility in acts.ACTS:
-        ctx.kernel_register_act_atomic(name, body, categories, arguments, sync, description, visibility=visibility)
+    for name, body, categories, arguments, sync, description in acts.ACTS:
+        ctx.kernel_register_act_atomic(name, body, categories, arguments, sync, description)
     state.ACTS = tuple(name for name, *_ in acts.ACTS)
 
 

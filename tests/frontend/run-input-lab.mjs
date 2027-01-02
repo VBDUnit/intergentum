@@ -34,6 +34,7 @@ export async function runInputLab(command, results) {
   assert.equal(await evaluate('location.hostname'), '127.0.0.1');
   assert.equal(await evaluate('getComputedStyle(document.documentElement).colorScheme'), 'dark');
   assert.equal(await evaluate('document.querySelector("#copy:disabled") !== null'), true);
+  assert.equal(await evaluate('document.getElementById("probe").disabled'), false);
   await command('Browser.grantPermissions', {origin: await evaluate('location.origin'),
     permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite']});
   const copyReport = async () => {
@@ -50,6 +51,7 @@ export async function runInputLab(command, results) {
   await click('remove');
   assert.equal(await evaluate('document.querySelectorAll(".pad").length'), 1);
   await click('start');
+  assert.equal(await evaluate('document.getElementById("probe").disabled'), true);
   await evaluate(`document.querySelector('.pad').dispatchEvent(new PointerEvent('pointerdown', {pointerId: 7}))`);
   const p = await point(0);
   await tap(p);
@@ -65,6 +67,7 @@ export async function runInputLab(command, results) {
   assert.equal(await evaluate('document.querySelector("textarea").value'), '');
   await click('stop');
   const first = await rows();
+  assert.equal(await evaluate('document.getElementById("probe").disabled'), false);
   assert.equal(number(first, 1, 'pointerdown', 'без isTrusted'), 1);
   assert.equal(first.find(row => row[1] === 'без isTrusted')[5], 'Не проверена');
   assert.equal(await evaluate('document.getElementById("interrupted").textContent'), '0');
@@ -96,7 +99,11 @@ export async function runInputLab(command, results) {
   const held = await evaluate(`new Promise(resolve => requestAnimationFrame(() =>
     resolve([...document.querySelectorAll('.pad.held span')].map(e => e.textContent))))`);
   assert.deepEqual(held, ['Активных нажатий — 1', 'Активных нажатий — 1']);
+  // Ответ CDP на touchCancel может опередить доставку второго pointercancel в документ.
+  await evaluate(`window.cancelledTouches = Promise.all([...document.querySelectorAll('.pad')].map(pad =>
+    new Promise(resolve => pad.addEventListener('pointercancel', () => resolve(true), {once: true})))); void 0`);
   await touch('touchCancel', []);
+  await evaluate('window.cancelledTouches');
   await click('stop');
   const second = await rows();
   for (const i of [1, 2]) {

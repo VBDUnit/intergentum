@@ -11,7 +11,8 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const load = process.argv.includes('--graph-load');
 const serveLab = process.argv.includes('--serve-input-lab');
-const lab = serveLab || process.argv.includes('--input-lab');
+const probe = process.argv.includes('--input-probe');
+const lab = serveLab || probe || process.argv.includes('--input-lab');
 const server = createServer(async (request, response) => {
   try {
     const pathname = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
@@ -44,7 +45,7 @@ if (load && process.argv.includes('--single-raster')) rendering.push('--num-rast
 const chrome = spawn(process.env.CHROMIUM_BIN || '/usr/bin/chromium', ['--headless', '--no-sandbox', '--disable-dev-shm-usage',
   ...rendering, '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'],
 { stdio: ['ignore', 'ignore', 'pipe'] });
-let socket, inputTimer, serial = 0;
+let socket, inputTimer, probeTest, serial = 0;
 const waiters = new Map(), errors = [];
 function command(method, params = {}, sessionId) {
   const id = ++serial;
@@ -84,6 +85,10 @@ try {
   const options = load ? ['quick', 'streams', 'varying'] : ['geometry'];
   const flags = options.filter(k => process.argv.includes('--' + k)).map(k => k + '=1');
   const geometry = flags.length ? '?' + flags.join('&') : '';
+  if (probe) {
+    const { openProbeTest } = await import('./run-input-probe.mjs');
+    probeTest = await openProbeTest('http://127.0.0.1:' + server.address().port);
+  }
   const graph = process.argv.includes('--graph-input');
   const links = process.argv.includes('--link-input');
   const drag = links || process.argv.includes('--drag-input');
@@ -108,7 +113,9 @@ try {
     await new Promise(resolve => setTimeout(resolve, load ? 1000 : 50));
   }
   if (!value) throw Error('Browser stand did not finish');
-  if (lab) {
+  if (probeTest) {
+    await probeTest.run(command, sessionId, value.results);
+  } else if (lab) {
     const { runInputLab } = await import('./run-input-lab.mjs');
     await runInputLab((method, params) => command(method, params, sessionId), value.results);
   }
@@ -144,6 +151,7 @@ try {
   console.log(JSON.stringify({ ...value, ...(load ? {rendering} : {}), browser_errors: errors }));
   if (!value.ok || errors.length) process.exitCode = 1;
 } finally {
+  probeTest?.close();
   clearInterval(inputTimer);
   for (const item of waiters.values()) clearTimeout(item.timer);
   socket?.close(); chrome.kill();

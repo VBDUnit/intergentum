@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-// Открывается и по file://. Только наблюдение за DOM до маршрутизации, без доступа к приложению и сети.
+// Наблюдение за DOM до маршрутизации. Отдельная кнопка проверяет только локальное приветствие.
 (() => {
   'use strict';
   const byId = id => document.getElementById(id);
@@ -8,21 +8,23 @@
   const start = byId('start'), stop = byId('stop'), clear = byId('clear');
   const add = byId('add'), remove = byId('remove'), version = byId('version');
   const copy = byId('copy'), copyStatus = byId('copyStatus'), copyText = byId('copyText');
+  const probe = byId('probe'), probeStatus = byId('probeStatus'), probeHint = probeStatus.textContent;
   const targets = [], held = new Map(), pointerTypes = new Set(['mouse', 'pen', 'touch']);
   const completed = [];
   let run = null, frame = 0, copyRevision = 0;
+  let checking = null, lastProbe = '';
 
   function refresh() {
-    start.disabled = add.disabled = setup.disabled = !!run;
+    start.disabled = add.disabled = setup.disabled = probe.disabled = !!run || !!checking;
     stop.disabled = !run;
-    remove.disabled = !!run || targets.length === 1;
-    clear.disabled = !!run || !completed.length;
-    copy.disabled = !run && !completed.length;
-    byId('empty').hidden = !!run || !!completed.length;
+    remove.disabled = !!run || !!checking || targets.length === 1;
+    clear.disabled = !!run || !!checking || (!completed.length && !lastProbe);
+    copy.disabled = !!checking || (!run && !completed.length && !lastProbe);
+    byId('empty').hidden = !!run || !!completed.length || !!lastProbe;
     copyRevision++;
     byId('fallback').hidden = true;
     copyText.value = '';
-    copyStatus.textContent = copy.disabled ? '' : 'В отчёт войдут условия и счётчики всех проб, включая текущую. Текст ввода не сохраняется.';
+    copyStatus.textContent = copy.disabled ? '' : 'В отчёт войдут все пробы и последняя проверка связи. Текст ввода не сохраняется.';
     document.body.classList.toggle('running', !!run);
     for (const t of targets) t.field.disabled = !run;
   }
@@ -190,7 +192,9 @@
   }
 
   function reportText() {
-    const lines = ['Intergentum · Проверка ввода · DOM', 'Условия указаны вручную. Устройства и доставка через SDK не проверены.'];
+    const lines = ['Intergentum · Проверка ввода'];
+    if (lastProbe) lines.push('MouseMux · ' + lastProbe);
+    if (run || completed.length) lines.push('DOM · Условия указаны вручную. Устройства и доставка через SDK не проверены.');
     for (const {title, summary, counters} of run ? [...completed, snapshot()] : completed) {
       lines.push('', title, summary);
       let group;
@@ -235,7 +239,132 @@
     }
   };
 
+  // JSON.parse выбирает последнее значение повторного ключа. У уже проверенного JSON
+  // различаем имена полей и содержимое строк, учитывая экранирование и вложенные объекты.
+  function uniqueKeys(text) {
+    const scopes = [];
+    for (const [token] of text.matchAll(/"(?:\\.|[^"\\])*"\s*:?|[{}]/g)) {
+      if (token === '{') scopes.push(new Set());
+      else if (token === '}') scopes.pop();
+      else if (token.endsWith(':')) {
+        const key = JSON.parse(token.slice(0, -1));
+        const keys = scopes[scopes.length - 1];
+        if (keys.has(key)) return false;
+        keys.add(key);
+      }
+    }
+    return true;
+  }
+
+  function greeting(data) {
+    // Браузер собирает кадры сам. Ограничиваем объём, передаваемый разборщику, до 8 КиБ.
+    if (typeof data !== 'string') return 'unexpected';
+    if (data.length > 8192 || new TextEncoder().encode(data).length > 8192) return 'limit';
+    let info;
+    try { info = JSON.parse(data); }
+    catch { return 'invalid'; }
+    if (!info || info.type !== 'server.info.notify.M2A') return 'unexpected';
+    if (!uniqueKeys(data)) return 'invalid';
+    for (const v of [info.version, info.protocol_version]) {
+      if (typeof v !== 'string' || !/^[0-9]{1,4}(?:\.[0-9]{1,4}){2,3}$/.test(v)) return 'invalid_version';
+    }
+    return {version: info.version, protocol: info.protocol_version};
+  }
+
+  function foreground() {
+    return window === window.top && document.visibilityState === 'visible' && document.hasFocus();
+  }
+
+  function receiveGreeting(signal) {
+    if (signal.aborted || !foreground()) return 'cancelled';
+    return new Promise(resolve => {
+      // Единственный адрес. Браузер сам выполняет рукопожатие. Сообщений клиент не отправляет.
+      const ws = new WebSocket('ws://127.0.0.1:41001/');
+      const cancel = () => done('cancelled');
+      // До открытия браузер может ждать решения о доступе к этому компьютеру.
+      let timeout = setTimeout(() => done('timeout'), 15000);
+      function done(result) {
+        clearTimeout(timeout);
+        signal.removeEventListener('abort', cancel);
+        ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null;
+        ws.close();
+        resolve(result);
+      }
+      signal.addEventListener('abort', cancel, {once: true});
+      ws.onopen = () => {
+        clearTimeout(timeout);
+        timeout = setTimeout(() => done('timeout'), 3000);
+      };
+      ws.onmessage = e => done(foreground() ? greeting(e.data) : 'cancelled');
+      ws.onerror = () => done('unavailable');
+      ws.onclose = () => done('closed');
+    });
+  }
+
+  async function denied() {
+    if (!navigator.permissions?.query) return false;
+    // У некоторых браузеров есть отдельное разрешение на локальную петлю.
+    // При неизвестном имени разрешения браузер всё равно проверит сам WebSocket.
+    for (const name of ['loopback-network', 'local-network-access']) {
+      try { return (await navigator.permissions.query({name})).state === 'denied'; }
+      catch (error) {
+        if (!(error instanceof TypeError)) throw error;
+      }
+    }
+    return false;
+  }
+
+  async function checkLocal(signal) {
+    if (!window.isSecureContext || !window.WebSocket || !window.TextEncoder) return 'unsupported';
+    try {
+      if (!navigator.locks?.request) return 'unsupported';
+      if (await denied()) return 'blocked';
+      if (signal.aborted || !foreground()) return 'cancelled';
+      // Другие вкладки этого адреса не встают в очередь на подключение.
+      const result = await navigator.locks.request('intergentum.input.probe', {ifAvailable: true},
+        lock => lock ? receiveGreeting(signal) : 'busy');
+      if (result === 'unavailable' && await denied()) return 'blocked';
+      return result;
+    } catch (error) {
+      return error.name === 'SecurityError' ? 'blocked' : 'unavailable';
+    }
+  }
+
+  const explanations = {
+    busy: 'Другая вкладка уже проверяет связь.',
+    cancelled: 'Вкладка потеряла фокус. Для новой проверки нажмите кнопку ещё раз.',
+    timeout: 'Время ожидания истекло. Проверьте разрешение браузера и повторите.',
+    unsupported: 'Нужны защищённая страница и Web Locks. Откройте стенд через локальный сервер.',
+    blocked: 'Браузер запретил проверку для этой страницы.',
+    unavailable: 'Нет связи. Проверьте запуск Web SDK и разрешение браузера на доступ к этому компьютеру.',
+    closed: 'Соединение закрыто до приветствия.',
+    invalid: 'Не удалось прочитать приветствие.',
+    invalid_version: 'Неизвестный формат версии.',
+    limit: 'Приветствие слишком большое.',
+    unexpected: 'Первое сообщение не соответствует формату приветствия.',
+  };
+  probe.onclick = async event => {
+    if (!event.isTrusted || checking || run || !foreground()) return;
+    checking = window.AbortController ? new AbortController() : null;
+    probeStatus.dataset.state = 'pending';
+    probeStatus.textContent = 'Ожидание приветствия. Браузер может запросить разрешение на локальный доступ.';
+    refresh();
+    const result = checking ? await checkLocal(checking.signal) : 'unsupported';
+    checking = null;
+    if (typeof result === 'string') {
+      lastProbe = result;
+      probeStatus.dataset.state = 'failed';
+      probeStatus.textContent = explanations[result] + ' (' + result + ')';
+    } else {
+      lastProbe = 'greeting  version=' + result.version + '  protocol_version=' + result.protocol;
+      probeStatus.dataset.state = 'greeting';
+      probeStatus.textContent = 'Получено приветствие · версия ' + result.version + ' · протокол ' + result.protocol;
+    }
+    refresh();
+  };
+
   function finish(reason) {
+    checking?.abort();
     if (!run) return;
     run.interrupted = held.size;
     for (const [id, t] of held) {
@@ -264,7 +393,7 @@
   byId('state').onchange = source;
   version.oninput = () => version.setCustomValidity('');
   start.onclick = () => {
-    if (run || document.hidden || !document.hasFocus()) return;
+    if (run || checking || document.hidden || !document.hasFocus()) return;
     const parts = [byId('trial').value || 'Опыт не указан', byId('state').value || 'Источник не указан'];
     if (!version.disabled) {
       if (version.value && !/^\d{1,4}(\.\d{1,4}){1,3}$/.test(version.value)) {
@@ -285,6 +414,9 @@
   add.onclick = addTarget;
   remove.onclick = () => { targets.pop(); zones.lastElementChild.remove(); refresh(); };
   clear.onclick = () => {
+    lastProbe = '';
+    delete probeStatus.dataset.state;
+    probeStatus.textContent = probeHint;
     completed.length = 0;
     results.replaceChildren();
     for (const t of targets) reset(t);
