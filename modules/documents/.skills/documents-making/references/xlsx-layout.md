@@ -47,7 +47,8 @@ for addr, value in results.items():
     saved.text = str(value)
 path = "visits.xlsx"
 book.save(path)
-assert load_workbook(path).active["D4"].value == "=C4-B4"
+total_change = load_workbook(path).active["D4"]
+assert total_change.data_type == "f" and total_change.value == "=C4-B4"
 assert load_workbook(path, data_only=True).active["D4"].value == after - before
 publish_result(file=path)
 ```

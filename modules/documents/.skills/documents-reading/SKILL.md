@@ -15,12 +15,27 @@ Choose the shortest route to the evidence:
   For Markdown or plain text use the file readers directly.
 - For repeated checks across sheets, slides or tables pass the saved script to `run_python_file` with `packages: Documents`.
   Inspect a section through `describe_package`: `docx_more`, `xlsx_more`, `pptx_more` or `pdf_more`.
-- For a standard file operation use `run_shell_command`. For example, declare `commands: pdftotext` and
-  `paths: report.pdf r`, then run `pdftotext -layout -f 3 -l 5 report.pdf -` to read columns on those pages.
+- For a standard file operation use `run_shell_command` with the command and its input paths declared.
 
 For an unfamiliar scripted extraction, check the package section for the needed method and try it on one
 representative page, sheet or table. Inspect its result before extending the range. For a longer scan,
 print the selected range and the match count per batch so an empty result can be traced to its source.
+
+## Reading a working file
+
+For Python and shell tools use a separate `paths` argument. Put one path per line, then a space and `r`
+for read access, as in `budget.xlsx r`. Quote only the path when it contains spaces.
+Relative declarations start at the working folder. A shell command can start elsewhere. Check `pwd`
+and replace `<folder>` below with the absolute working folder. The final `-` returns text directly.
+
+```yaml
+tool: run_shell_command
+commands: pdftotext
+context: Inspect the first page
+paths: |-
+  "my report.pdf" r
+line: pdftotext -layout -f 1 -l 1 "<folder>/my report.pdf" -
+```
 
 ## Tools you get and their limits
 
@@ -1710,8 +1725,9 @@ Paragraphs inside a cell preserve line breaks, stored field text, external text 
 For a merged cell, HTML gives the row and column spans on its top-left cell. CSV keeps the value at that position and leaves the covered positions empty.
 Colored shape text is checked against its backing, including the slide layout and master. Text with uncertain contrast is included by default. For example, a picture behind the text may prevent a reliable contrast check. HTML spans carry the resolved size, typeface, color and emphasis of shape text, including properties supplied by the layout, master and theme. Use the rendered slide to check placement.
 
-In SafeShell, `pdfinfo` gives the page count and available metadata. `pdftotext -f 3 -l 5 input.pdf -` sends a page range
-to the next command. Add `-layout` to keep the spacing between columns. `pdftoppm -png`, `pdftocairo -svg` and `pdfimages -png` handle page rendering and embedded images. Use `--help`
+In SafeShell, `pdfinfo` gives the page count and available metadata. To read pages 3 to 5, use
+`-f 3 -l 5` in the `pdftotext` example above. Keep `-layout` for the spacing between columns.
+`pdftoppm -png`, `pdftocairo -svg` and `pdfimages -png` handle page rendering and embedded images. Use `--help`
 on the applicable command for its supported flags. Use stdout for text or get a Markdown attachment with `convert_document`. This skill grants read access to declared paths.
 
 ## Verify

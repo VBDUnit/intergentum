@@ -568,6 +568,40 @@ r = d.paragraphs[0].runs[0]
         with zipfile.ZipFile(io.BytesIO(await result[-1].read_all_async())) as package:
             self.assertIn(b'New title', package.read('ppt/slides/slide2.xml'))
 
+    async def test_document_skills_use_explicit_access_modes_for_quoted_paths(self):
+        agent = await self._role('documents.editor')
+        await self._load(agent, 'documents-making')
+        engine = importlib.import_module('modules.documents.engine')
+        original = engine.create('<workbook><sheet name="Base"><p>Budget</p></sheet></workbook>',
+                                 to='xlsx', markup='html')
+        source = Path(self.workspace, 'budget.xlsx')
+        target = Path(self.workspace, 'my report.xlsx')
+        world.write_bytes(source, original)
+        guide = Path(self.catalog().find('documents-making').folder, 'SKILL.md')
+        access = self._example(guide, 'Declaring file access', 'yaml')
+        reply, = await self._say(agent, f'''tool: run_python
+packages: Documents
+context: Save an edited workbook
+{access}
+script: |-
+  from openpyxl import load_workbook
+  wb = load_workbook("budget.xlsx")
+  wb.active["A1"] = "Report"
+  wb.save("my report.xlsx")
+  "saved"''', 'run_python')
+        self.assertIn('saved', ''.join(chunk.text for chunk in reply if isinstance(chunk, TextChunk)))
+        self.assertEqual(world.read_bytes(source), original)
+        self.assertEqual(engine.open_viz(world.read_bytes(target)).edit.get_cell('Base', 'A1'), 'Report')
+
+        reader = await self._role('reviewer')
+        await self._load(reader, 'documents-reading')
+        pdf = Path(self.workspace, 'my report.pdf')
+        world.write_bytes(pdf, engine.create('Budget', to='pdf'))
+        guide = Path(self.catalog().find('documents-reading').folder, 'SKILL.md')
+        call = self._example(guide, 'Reading a working file', 'yaml').replace('<folder>', pdf.parent.as_posix())
+        reply, = await self._say(reader, call, 'run_shell_command')
+        self.assertIn('Budget', ''.join(chunk.text for chunk in reply if isinstance(chunk, TextChunk)))
+
     async def test_making_skill_appends_sheet_to_file_by_path(self):
         agent = await self._role('documents.editor')
         await self._load(agent, 'documents-making')

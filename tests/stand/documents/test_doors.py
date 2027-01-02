@@ -1657,6 +1657,38 @@ print(cell.value)
             self.assertEqual(next(r for r in rels if r.get('Id') == rid).get('Target'),
                              'https://example.org/report')
 
+    async def test_formula_and_literal_with_identical_text_survive_the_facade(self):
+        path = self.work + '/mixed cells.xlsx'
+        table = ('<table><tr><td><span>=</span>SUM(1,2)</td>'
+                 '<td style="-x-type:text">=SUM(1,2)</td></tr></table>')
+        book = '<workbook><sheet name="Base">' + table + '</sheet></workbook>'
+        result = await self.run_script(f"""
+from openpyxl import load_workbook
+path = {path!r}
+doctools.create(path, html={book!r})
+assert load_workbook(path).active["A1"].data_type == "s"
+doctools.create(path, html={book!r}, formulas=True)
+doctools.append(path, path, {table!r}, sheet="New", formulas=True)
+cached = load_workbook(path, data_only=True).active
+assert cached["A1"].value is None and cached["A1"].data_type != "f"
+assert cached["B1"].value == "=SUM(1,2)" and cached["B1"].data_type == "s"
+wb = load_workbook(path)
+for sheet in [wb["Base"], wb["New"]]:
+    assert sheet["A1"].value == sheet["B1"].value == "=SUM(1,2)"
+    assert sheet["A1"].data_type == "f"
+    assert sheet["B1"].data_type == "s"
+wb.active["C1"].set_text("=SUM(1,2)")
+wb.save(path)
+assert load_workbook(path).active["C1"].data_type == "s"
+"verified types"
+""", 'Documents')
+        self.assertIn('verified types', result)
+        with zipfile.ZipFile(io.BytesIO(self.read('mixed cells.xlsx'))) as book:
+            for name in ('sheet1.xml', 'sheet2.xml'):
+                sheet = ET.fromstring(book.read('xl/worksheets/' + name))
+                self.assertEqual([(c.get('r'), c.findtext('{*}f')) for c in sheet.findall('.//{*}c')
+                                  if c.find('{*}f') is not None], [('A1', 'SUM(1,2)')])
+
     async def test_formula_writes_from_a_script(self):
         path = self.work + '/formula.xlsx'
         frag = '<md>| =SUM(1,2) |</md>'
@@ -1675,7 +1707,9 @@ wb.save({path!r})
             formulas = [c.get('r') for c in xml.findall('.//{*}c') if c.find('{*}f') is not None]
             self.assertEqual(formulas, ['B1'], result)
         for script, reason in (
-                (f'doctools.append({path!r}, {path!r}, {frag!r}, sheet="New")', 'formulas=true'),
+                (f'doctools.create({path!r}, html={book!r}, formulas="false")', 'True or False'),
+                (f'doctools.append({path!r}, {path!r}, {frag!r}, sheet="New", formulas="false")', 'True or False'),
+                (f'doctools.append({path!r}, {path!r}, {frag!r}, sheet="New")', 'formulas=True'),
                 ('ws["B1"] = "=INDIRECT(A1)"', 'INDIRECT'),
                 ('ws["B1"].element.find("x:f").text = "INDIRECT(A1)"', 'INDIRECT')):
             original = self.read('formula.xlsx')

@@ -320,15 +320,17 @@ STANDARD = argument_text('gost-7.32, gost-2.105-eskd или gost-r-7.0.97',
 #: оно не настройка оператора, а свойство тула.
 FORMULAS_OFF = 'false'
 FORMULAS = ToolArgument('formulas', 'text', argument_text(
-    'true — ячейки xlsx с «=» в начале записать формулами (только распространённые функции, без ссылок наружу); '
-    'false — текстом',
-    'true writes xlsx cells starting with "=" as formulas (common functions only, no outside links); false writes '
-    'them as text'), optional=True, default=FORMULAS_OFF)
+    'В XLSX начальный «=» в <td> и <md> по умолчанию остаётся текстом. true разрешает проверенные формулы '
+    'без внешних ссылок. Для текста используйте <td style="-x-type: text">=2</td> или апостроф перед = в <md>.',
+    'XLSX <td> and <md> cells starting with "=" stay text by default. true allows checked formulas without '
+    'external references. Keep text with <td style="-x-type: text">=2</td> or a leading apostrophe in <md>.'),
+    optional=True, default=FORMULAS_OFF)
 EDIT_FORMULAS = ToolArgument('formulas', 'text', argument_text(
-    'true — значение ячейки xlsx с «=» в начале записать формулой (только распространённые функции, без ссылок '
-    'наружу); false — такое значение не записывается',
-    'true writes an xlsx cell value starting with "=" as a formula (common functions only, no outside links); with '
-    'false such a value is not written'), optional=True, default=FORMULAS_OFF)
+    'В XLSX для записи формул в ячейку, строку или новый лист требуется true. Внешние ссылки запрещены. '
+    'Для буквального «=» на новом листе укажите -x-type: text в <td> или апостроф перед = в <md>.',
+    'XLSX edits require true for checked formulas in a cell, appended row or new sheet. No external references. '
+    'On a new sheet, keep a literal "=" with -x-type: text in <td> or a leading apostrophe in <md>.'),
+    optional=True, default=FORMULAS_OFF)
 
 
 def tools(settings):

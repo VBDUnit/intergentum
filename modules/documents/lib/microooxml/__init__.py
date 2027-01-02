@@ -2451,9 +2451,9 @@ def create(to, html=None, markdown=None, profile=None, images=None,
     write = writer.write_complete if require_complete else writer.write
     options = {}
     if formulas is not None:
-        if to != "xlsx" or not isinstance(formulas, bool):
-            raise UnsupportedError("formulas requires XLSX output and a boolean")
-        options["formula_mode"] = "checked" if formulas else "text"
+        if to != "xlsx":
+            raise UnsupportedError("formulas requires XLSX output")
+        options["formula_mode"] = xlsx_formula_mode(formulas)
     data = write(html, profile, images, objects, organism, **options)
     return Document(data, to, organism, registry, source_html=html,
                     limits=limits)
@@ -10685,7 +10685,7 @@ class CellFormulaError(UnsupportedError):
         self.address = address
         self.key = key
         self.values = values
-        detail = {"formula_mode": "enable formulas=true to write this formula",
+        detail = {"formula_mode": "pass formulas=True to write this formula",
                   "formula_broken": "unclosed quote", "formula_function": "unsupported function",
                   "formula_external": "external reference"}[key]
         super().__init__("%s: %s (%s)" % (address, detail, ", ".join(str(v) for v in values.values())))
@@ -10806,6 +10806,15 @@ def check_cell_formula(formula, address="cell"):
             continue
         i += 1
 
+
+
+def xlsx_formula_mode(formulas, *, editing=False):
+    """Only an explicit boolean may opt into writing formulas, even from a script."""
+    if not isinstance(formulas, bool):
+        raise UnsupportedError("formulas must be a boolean (True or False)")
+    if formulas:
+        return "checked"
+    return "reject" if editing else "text"
 
 
 def classify_formula(value, mode, address):
@@ -11208,11 +11217,15 @@ def _first(node, *tags):
     return None
 
 
-def _place_md(node, origin_col, origin_row, cells, merges, grid, styles,
-              shared, budget, flow, formula_mode):
-    """Разложить <md>-таблицу по листу начиная с origin. Возвращает
+def _place_sheet_table(node, origin_col, origin_row, cells, merges, grid, styles,
+                       shared, budget, flow, formula_mode):
+    """Разложить <md> или <table> по листу начиная с origin. Возвращает
     габарит (макс col, макс row), заполняет cells/merges."""
     budget.stress(1)
+    # Прямой вызов писателя без режима исторически разрешает формулы
+    # только в <md>. Инструменты и редактор передают режим явно.
+    if formula_mode is None:
+        formula_mode = "checked" if node.tag == "md" else "text"
     if node.tag == "table":
         table = parse_html_table(node, budget, flow)
     else:
@@ -11226,7 +11239,7 @@ def _place_md(node, origin_col, origin_row, cells, merges, grid, styles,
 
 def _place_table(table, origin_col, origin_row, cells, merges, grid, styles,
                  shared, budget, flow, formula_mode):
-    """Table -> ячейки и объединения листа (см. _place_md)."""
+    """Table -> ячейки и объединения листа (см. _place_sheet_table)."""
     budget.stress(1)
     max_c, max_r = origin_col, origin_row
     for ri in range(table.nrows):
@@ -11237,7 +11250,6 @@ def _place_table(table, origin_col, origin_row, cells, merges, grid, styles,
             col = origin_col + ci
             row = origin_row + ri
             budget.stress(1)                 # ячейка — операция (§1)
-            # тип: сначала CSS -x-type, затем классификация md
             css = grid.style_for(col, row, budget) if grid else {}
             rich = None
             links = set()
@@ -11253,8 +11265,8 @@ def _place_table(table, origin_col, origin_row, cells, merges, grid, styles,
                     bg = rs.get("background", rs.get("background-color"))
                     if bg is not None:
                         css["background"] = bg
-            kind, value = _resolve_kind(cell, css, formula_mode, "%s%d" % (num_to_col(col), row))
             address = "%s%d" % (num_to_col(col), row)
+            kind, value = _resolve_kind(cell, css, formula_mode, address)
             if cell.paras is not None:
                 css, rich = _x_format_text(cell.paras, css, flow, links, kind=kind, address=address)
                 if "\n" in cell.value:
@@ -11454,20 +11466,22 @@ def _merge_align(css, md_align):
 
 
 def _resolve_kind(cell, css, formula_mode, address):
-    """Определить тип и значение ячейки. CSS -x-type перекрывает классификацию."""
+    """Тип XLSX по собранному значению ячейки и её вычисленному стилю."""
     xtype = css.get("-x-type")
-    value = cell.value
-    if cell.kind == "formula":
-        return classify_formula(value, formula_mode, address)
     if xtype:
-        t = str(xtype).strip().lower()
-        if t == "number":
-            return ("number", value) if _looks_number(value) else ("text", value)
-        if t == "bool":
-            return "bool", ("1" if value.strip().lower() in ("true", "1", "да")
-                            else "0")
-        if t == "text":
-            return "text", value
+        xtype = str(xtype).strip().lower()
+    value = cell.value
+    if xtype == "text":
+        return "text", value
+    # Markdown уже отличил формулу от литерала с апострофом.
+    # В HTML учитываем весь текст <td>, включая фрагменты с разным стилем.
+    if cell.kind == "formula" or (cell.element is not None and cell.element.tag == "td"
+                                  and value.startswith("=")):
+        return classify_formula(value, formula_mode, address)
+    if xtype == "number":
+        return ("number", value) if _looks_number(value) else ("text", value)
+    if xtype == "bool":
+        return "bool", ("1" if value.strip().lower() in ("true", "1", "да") else "0")
     # auto: число только если бесспорно похоже; иначе текст
     if cell.kind == "auto" and _looks_number(value):
         return "number", value
@@ -11607,7 +11621,7 @@ def _sheet_xml(cells, merges, max_col, max_row, freeze, grid, styles, budget, sh
 # Публичная точка
 # --------------------------------------------------------------------------
 def _write_xlsx(html, serotonin=None, images=None, strict=False,
-                objects=None, formula_mode="checked"):
+                objects=None, formula_mode=None):
     # (прежде публичный export_xlsx; публично — create(to="xlsx", …))
     """Псевдо-HTML -> байты .xlsx."""
     if not isinstance(html, str):
@@ -11850,8 +11864,8 @@ def _write_sheet_part(sheet, n, pkg, flow, shared, styles, *,
             at = block.attrs.get("at")
             oc, orow = parse_cell(at) if at else (1, cursor)
             old_merges = len(merges)
-            mc, mr = _place_md(block, oc, orow, cells, merges, grid,
-                               styles, shared, budget, flow, formula_mode)
+            mc, mr = _place_sheet_table(block, oc, orow, cells, merges, grid,
+                                        styles, shared, budget, flow, formula_mode)
             if mc > 16384 or mr > 1048576:
                 raise MalformedError("table exceeds Excel worksheet bounds")
             if orow < cursor:
@@ -14966,13 +14980,14 @@ class OoxmlEditor:
         self._budget.stress(1)
         if self.format != "xlsx":
             raise UnsupportedError("set_cell only for xlsx")
+        formula_mode = xlsx_formula_mode(formulas, editing=True)
         part = self._sheet_part(sheet)
         tree = self._tree(part)
         col, row = parse_cell(ref)
         ref = "%s%d" % (num_to_col(col), row)
         areas = sheet_merges(tree.first_ns(_S, "worksheet"), self._budget)
         covered_cell(areas, row, col, self._budget, writing=True)
-        self._check_cell_value(value, formulas, sheet, ref)
+        self._check_cell_value(value, formula_mode, sheet, ref)
         cell = self._find_cell(tree, ref)
         if cell is None:
             cell = self._insert_cell(tree, ref, col, row)
@@ -15851,6 +15866,7 @@ class _StructMixin:
         budget, pkg = self._budget, self._pkg
         if self.format != "xlsx":
             raise UnsupportedError("append_sheet requires an Excel workbook")
+        formula_mode = xlsx_formula_mode(formulas, editing=True)
         if (not name.strip() or len(name.encode("utf-16-le")) > 62 or
                 name.startswith("'") or name.endswith("'") or
                 any(c in "[]:*?/\\" or ord(c) < 32 for c in name)):
@@ -15885,7 +15901,7 @@ class _StructMixin:
         part, role = _write_sheet_part(root, n, staged, _x_flow(root, budget), shared, styles,
                                        wb_grid_css="", images=images, objects=None,
                                        blobs=collect_blobs(root, budget, True), chart_seq=chart_seq, strict=True, tables=tables,
-                                       formula_mode="checked" if formulas else "reject")
+                                       formula_mode=formula_mode)
         sheet_tree = parse(staged.part(part), budget)
         style_part = next(iter(self._workbook_parts("styles").values()), None)
         merged = None
@@ -15982,6 +15998,7 @@ class _StructMixin:
         self._budget.stress(1)
         if self.format != "xlsx":
             raise UnsupportedError("append_row only for xlsx")
+        formula_mode = xlsx_formula_mode(formulas, editing=True)
         tree = self._tree(self._sheet_part(sheet))
         sd = _sml_sheet_data(tree)
         if sd is None:
@@ -15999,7 +16016,7 @@ class _StructMixin:
         areas = sheet_merges(tree.first_ns(_S, "worksheet"), self._budget)
         for column, value in enumerate(values, 1):
             covered_cell(areas, next_r, column, self._budget, writing=True)
-            self._check_cell_value(value, formulas, sheet, "%s%d" % (num_to_col(column), next_r))
+            self._check_cell_value(value, formula_mode, sheet, "%s%d" % (num_to_col(column), next_r))
         row_node = _sml_node(sd, "row", [("r", str(next_r))])
         sd.self_closing = False
         sd.children.append(row_node)
@@ -16011,11 +16028,11 @@ class _StructMixin:
             self._write_cell_value(cell, val)
         return self
 
-    def _check_cell_value(self, value, formulas, sheet, ref):
+    def _check_cell_value(self, value, formula_mode, sheet, ref):
         self._budget.stress(1)
         if isinstance(value, str) and value.startswith("="):
             self._budget.stress(len(value) >> 8)
-            classify_formula(value, "checked" if formulas else "reject", sheet + "!" + ref)
+            classify_formula(value, formula_mode, sheet + "!" + ref)
 
     def _write_cell_value(self, cell, value):
         """Записать значение в готовую <c> (общая логика с set_cell)."""

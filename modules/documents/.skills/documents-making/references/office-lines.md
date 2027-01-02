@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Edit a shape outline or connector
 
-Save one example in a .py file and use `run_python_file` with `packages: Documents`. Request `describe_package` for section `office_lines` to see the properties. Set `source` to the current file path and `output` to a new path in the same format. Grant read access to the source and read/write to the output so you can reopen it.
+Save one example in a .py file and use `run_python_file` with `packages: Documents`. Request `describe_package` for section `office_lines` to see the properties. Set `source` to the current file path and `output` to a new path in the same format. In `paths` use separate lines such as `diagram.pptx r` and `"edited diagram.pptx" rw` so you can reopen the copy.
 
 Find the target before editing. The examples assume the first drawing object is the connector. On a slide inspect `shape_id` and `name`, then use the matching index. For a group use its child in `group.shapes`. On a Word canvas or Excel worksheet inspect `shape_id` and `preset`. Use the table or cell API for cell borders. A table or chart frame cannot take a shape outline.
 

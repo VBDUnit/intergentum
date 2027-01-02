@@ -61,7 +61,8 @@ package. Identify the first and last paragraphs of the block you want to tighten
 `[(i, p.text) for i, p in enumerate(doc.paragraphs)]`. Paragraph indices in this Python list start at zero.
 
 For example, if the source entries occupy indices 18 through 26, use the following script with the actual
-input path and the indices you found. Declare the input for reading. Publish the revised document.
+input path and the indices you found. For a local file, set `source_path = "initial.docx"` and declare
+`paths: initial.docx r`. Publish the revised document directly.
 
 ```python
 import docx
@@ -124,10 +125,10 @@ to verify their labels and destinations.
 
 ## Revise an existing Word file from a script
 
-Load Documents and look up the `docx_layout` and `office_xml` sections with `describe_package`. Declare the
-source path for reading and the new path for writing and reopening. The example uses an existing
-two-paragraph draft with an empty first-page footer. Reopen
-the saved copy to check the chosen heading, border and field before editing a longer block.
+Load Documents and look up the `docx_layout` and `office_xml` sections with `describe_package`. In `paths` use
+`initial.docx r` and `spaced.docx rw` on separate lines for a source and a copy you reopen. Set
+`source = "initial.docx"` and `output = "spaced.docx"` in the script. The example uses a two-paragraph draft
+with an empty first-page footer. Reopen the copy to check the heading, border and field before editing a longer block.
 
 ```python
 from docx import Document

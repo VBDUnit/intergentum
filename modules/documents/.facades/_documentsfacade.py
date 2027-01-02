@@ -6515,14 +6515,15 @@ class Cell:
         self.milieu.organism.stress(1)
         self._проверить()
         з = self._лист._значение(self._r, self._c)
-        if isinstance(з, str) and з.startswith("="):
-            return "f"
         if isinstance(з, bool):
             return "b"
         if isinstance(з, (_dt.datetime, _dt.date, _dt.time)):
             return "d"
         if isinstance(з, str):
             у = self._у(False)
+            # Строка из sharedStrings или inlineStr тоже может начинаться с "=".
+            if у is not None and not self._лист._книга._только_значения and _спервый(у, "f") is not None:
+                return "f"
             return "e" if у is not None and атр(у, "t") == "e" else "s"
         return "n"
 
@@ -13949,11 +13950,14 @@ class DocTools:
         return list(_ГОСТ)
 
     @typhon_visible(
-        "Make a document: create(path, markdown=None, html=None, style=None). The format "
+        "Make a document with create(path, markdown=None, html=None, style=None, formulas=False). The format "
         "follows the extension (.docx, .pdf, .pptx, .xlsx). Markdown works for DOCX and "
         "PDF; PPTX takes HTML with <presentation><slide>…</slide></presentation>, XLSX "
         "takes <workbook><sheet name='…'>…</sheet></workbook>. style is one of the GOST "
-        "styles (DOCX and PDF). XLSX formula cells become text by default. formulas=True writes checked formulas. The ESKD frame and title block require PDF. "
+        "styles (DOCX and PDF). XLSX <td> and <md> cells starting with '=' stay text by default. "
+        "formulas=True writes checked formulas. Keep literals with -x-type: text in <td> or an apostrophe in <md>. "
+        "Reopen with openpyxl.load_workbook(path) and check cell.data_type ('f' or 's') and cell.value. "
+        "The ESKD frame and title block require PDF. "
         "<img src='pic.png'> takes pictures from files. Use inline CSS in HTML to format "
         "text (color, background, font-size, font-weight…), "
         "paragraphs and their containers (border, background, margin-*, text-indent, "
@@ -13983,6 +13987,7 @@ class DocTools:
         if markdown is not None and формат in ("pptx", "xlsx"):
             _отказ("PPTX and XLSX are made from HTML: <presentation><slide>…</slide>"
                    "</presentation> or <workbook><sheet name='Sheet1'>…</sheet></workbook>")
+        options = {"formula_mode": _либа(_ooxml.xlsx_formula_mode, formulas)} if формат == "xlsx" else {}
         with _временный_мост(self.milieu.organism) as мост:
             разметка = html
             if markdown is not None:
@@ -13990,7 +13995,6 @@ class DocTools:
                 разметка = _либа(конв.to_html, markdown, style, мост)
             картинки = _картинки_разметки(self.milieu, разметка, формат, мост)
             писатель = _либа(_РЕЕСТР.need, "writers", формат)
-            options = {"formula_mode": "checked" if formulas else "text"} if формат == "xlsx" else {}
             данные = _либа(писатель.write_complete, разметка, style, картинки or None, None, мост, **options)
             предупреждения = _тексты_предупреждений(мост)
         _записать(self.milieu, path, данные)
@@ -13998,7 +14002,9 @@ class DocTools:
 
     @typhon_visible("office_xml::Append formatted HTML to an existing Office file and save a copy. "
                     "For Word pass a body fragment, for PowerPoint pass layout='Name' or '#2', "
-                    "for Excel pass sheet='New sheet' and formulas=True to allow checked formula cells. Pictures use declared file paths. Returns writer warnings.")
+                    "for Excel pass sheet='New sheet'. Formulas in <td> and <md> require formulas=True. "
+                    "For literals use -x-type: text in <td> or a leading apostrophe in <md>. "
+                    "Pictures use declared file paths. Returns writer warnings.")
     def append(self, path: str, out: str, html: str, layout: str = None, sheet: str = None, formulas: bool = False) -> list:
         _оплатить_текст(self.milieu.organism, html)
         with _открыть_документ(self.milieu, _прочитать(self.milieu, path)) as document:

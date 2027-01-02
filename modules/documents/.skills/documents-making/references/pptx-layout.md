@@ -77,9 +77,9 @@ When sizes conflict with an explicit table width or height, the writer fits the 
 ## Slide with an image
 
 Use `run_python_file` with `packages="Documents"` to insert an attached PNG. Call `describe_package(package="Documents")`
-and read its PPTX section before using the package. Pass the full PNG ID in `attachments`. For a local input file, declare its path for reading in
-`paths`. The layout below uses a 2:1 image. Adapt the placement to the real image and pass only the width to keep
-its aspect ratio.
+and read its PPTX section before using the package. Pass the full PNG ID in `attachments`. For a local file,
+declare `paths: routes.png r` and pass `"routes.png"` to `add_picture`. The layout below uses a 2:1 image.
+Adapt the placement to the real image and pass only the width to keep its aspect ratio.
 
 ```python
 from pptx import Presentation

@@ -5,8 +5,8 @@
 Use `run_python` with `packages: Documents`. Use `paths: stock.xlsx rw` for this trial. Choose a fresh file in both the call and the script.
 For an existing file, open the selected version with `load_workbook(source)`, select the
 sheet by name and inspect the headers and `ws.tables` first. Use a fresh output name.
-For a path on disk, declare read access to the source and write access to the output
-(also read access if you reopen it). See `describe_package` for `Documents`, section `xlsx_more`.
+For example, declare `stock.xlsx r` and `"stock copy.xlsx" rw` on separate lines in `paths` to read
+the original and reopen the saved copy. See `describe_package` for `Documents`, section `xlsx_more`.
 
 ```python
 from openpyxl import Workbook, load_workbook
