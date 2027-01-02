@@ -34,6 +34,12 @@ Reuse the E cell for a decisive beat. At entry recover the last emotional residu
 
 Example: years after a station evacuation a porter still keeps the aisle clear. He enters pleased because his apprentice is finally trusted with the whistle. A passenger says “You sound just like him.” The porter thinks she means his dead supervisor and snatches the whistle. She points to the apprentice's father across the platform. The porter returns it, then asks the apprentice, too formally, to give the signal. His alarm subsides; embarrassment survives the correction. His training holds. Only the people who heard her clarification gain that knowledge. Later he can apologise, change the subject, or risk another public correction; use the subsequent situation to choose.
 
+## Let the next reply depend on this moment
+
+Where a conversation turns, use the existing row. Combine what this person believes, their learned way of asking, the feeling left by the last exchange, present purpose, audience and cost of being overheard. A refusal, departure or change of address can alter the next reply inside the scene. Allow different effects of the same feeling. One angry speaker becomes precise and formal. Another argues past the point of winning and loses a friend. Let volume, certainty, broken syntax, a change of topic or an unexpected silence follow the choice.
+
+For example, the daughter answers a stranger for her father. When he quietly supplies his own name she cannot finish the sentence. Enter that interruption under E. A decision to let him answer at every later appointment needs evidence under C. Carry the residue forward until recovery or a new cue. Let the writer choose the words. No ledger per utterance and no new steward call for a change of tone.
+
 ## Carry a rupture into later choices
 For a major event append a short private tail to the existing K/C/E rows: immediate response; possible delayed effect; prior habit or value still present; a future event that will test the hypothesis. Mark a proposed durable change provisional until an accepted later choice bears it out. Contrast the character before and after under comparable conditions. For an unreliable viewpoint keep world fact, recollection, interpretation and available reader evidence distinct. When an upstream event changes, revisit those linked tests and downstream scenes; do not reset unrelated traits. At the next necessary consultation tell each steward what their person observed; keep backstage explanations out of dialogue and packets to other characters.
 

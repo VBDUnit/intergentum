@@ -14,6 +14,14 @@ Use this route after synthesis. Keep the working text and fact ledger. For a sho
 3. Fresh literature.line_editor in FULL mode per bounded batch, including poetry. Integrate the specialist's observations once. Keep the scanner result and actual manual coverage separate. Weigh rhythm, atmosphere, voice, motives and the private artistic commitment. Preserve pauses and productive discomfort. For verse check sound and breaks.
 4. Accept or reject artistic trials on the exact source. For each focused question below use a fresh literature.line_editor assignment labelled with its mode. The editor loads fiction-final-read. These readings are solo and never count as FULL. Work from the latest accepted copy. Reuse a confirmed staged copy if unchanged. Avoid any repeat without a reason.
 
+## Check the book across assignments
+
+Let the fresh reader finish their unprompted reaction before asking who spoke, where they wanted to skip ahead, or what drew them back. Compare recollection with the actual page. Preserve a surprising disagreement. A model's answer is a single reading. Give FULL the clean sequence first. The lead can compare its observations with intended speech or send a narrow follow-up after the initial reading. Keep backstage files away from reviewers.
+
+Use the existing cross-book pass to read a run of scenes in sequence and compare distant openings, conversational outcomes or exits in their surrounding passages. Test the burden of remembering rules, who gets to be funny or incoherent, and whether a climax is always followed by the same restrained gesture. If the plan forces identical victories, reconsider one outcome. Protect earned refrains. An offer to travel together may mean something quite different the second time.
+
+At final acceptance compare each significant speaker's early, turning and late pages where they exist, starting with like listeners and pressures. Consult the intended habit AND accepted exceptions. Resolve a clash between map and attribution by reading the cue and reaction. A wrong label needs a corrected card. A buried cause may need one visible cue. An earned change updates the cast and dependent scenes. A repeated effect with a fresh meaning can stand. Sparse evidence stays inconclusive. Record the decision at the real address. Recheck a changed line with its listener.
+
 ## Select focused passes
 
 - Long prose gets a distinct PRECISION reading across the manuscript. For shorter works use it when the arithmetic, dates or procedural detail crowd out the story. Restore meaning through action or a reply. Keep numbers a reader needs to feel the stakes. Do not ask for word savings.
@@ -24,6 +32,8 @@ Use this route after synthesis. Keep the working text and fact ledger. For a sho
 Example task, replacing all fields with confirmed values: “LANGUAGE. Russian. Read fiction/_reader/port/r4/03.md in order, lines 1–118. Preserve the fisherman's dialect. State exactly where you had to supply missing meaning. Give anchored trials and coverage. Work solo.” A single session reads one bounded assignment, regardless of available nominal context.
 
 ## Commit safely
+
+After PRECISION, LANGUAGE or any later cut, remap changed units against the current brief and reread the joins. A punctuation edit changes the revision. A different witness can change the force of identical words. A changed order reopens reader expectations. Reuse unchanged cards. Recompute the aggregate on the final sources including unchanged units via fiction-project. Distinguish mechanical coverage, actual editorial reads and remaining gaps.
 
 Compare the exact anchor against the latest copy. Group neighbouring changes, try them together and check for a lost clue, new knowledge, physical impossibility, or accidental shift from doubt to certainty. Preserve the prior version. Have one writer apply the accepted edits and reopen complete sentences at the joins. Identify every changed chapter, recheck both adjacent links and trace earlier setups or distant consequences. A substantial rewrite needs renewed coverage on the rewritten material. Stop when current coverage is accounted for and the issue is resolved or deliberately retained. Log gaps, affected versions, pending work and the next cursor.
 

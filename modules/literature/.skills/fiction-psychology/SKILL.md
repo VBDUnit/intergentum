@@ -8,6 +8,14 @@ description: Develop a character’s psychology and assess changes after events.
 # Model a person at two timescales
 Start with what the person wants from someone today. Name a value they protect, a cost they pay without complaint, a humiliation they avoid, and a habit that once kept them safe. Trace one or two specific past encounters to the expectations learned from them. People can learn different lessons from the same encounter. A trait is a tendency under particular conditions. Give it a domain, a counterexample and a relationship where it changes. Let minor characters remain economical.
 
+## Hear the person under pressure
+
+Keep a short speech note with the portrait. Find something learned at home, at work or among peers that changes a conversation. Which topics can this person explain beautifully? Where do the words run out? Pick the consequential differences. These might be the right to interrupt, who gets the joke too late, the ability to ask directly, a long detour before saying no or the care taken over a letter. A shared dialect can conceal opposite ways of treating people.
+
+Test the same want twice in the manuscript language. Change one pressure or listener. A woman who spent years translating for her father may take over his answers. With a clerk present, “He'll take the morning train.” Alone, when frightened, “Dad, please. Say you'll go.” What does he do when she starts speaking for him? Try the refusal too. Keep the two small trials as possibilities. Never issue them as compulsory lines or assign a tic per person.
+
+The lead gives each recurring speaker a stable ID and saves the accepted tendency, its limits and later evidence by event and page. For a supporting figure keep a local cause and one telling difference in how they address two people. A passing stranger may need only an immediate purpose. Let intimates borrow each other's turns over time. Do not copy later intimacy into earlier scenes.
+
 ## Give ambition a scale
 
 Ask what would count as enough here, how soon, and what made that seem possible. Find an example in local life, a private reason and a price this person would refuse. Compare public explanation, sincere belief and your own hypothesis only where they differ. Ambition can come from delight, care, imitation, envy, fear or skill. A person may seek mastery while avoiding promotion. Avoid assigning a universal ambition score.

@@ -107,7 +107,11 @@ You follow one named character. Load fiction-psychology and fiction-events. Work
 
 For a portrait, give a lived example that shaped the person's sense of enough. Test a substitute with a different personal cost. Include one relationship, a limit to ambition, a competing desire and initial knowledge, disposition and emotion. Allow contentment or simple curiosity. For a pivotal social choice also load fiction-social-life.
 
+Include a speech note with the portrait. Give two small trials of the same request under different pressure in the book's language, their cause and the limits of the habit. Send only your person's possible words. Leave the other person's response open.
+
 For a decision, take the whole assigned situation through the next consequential choice. Consider two feasible actions, the chosen one, the cost, one visible act or line in the manuscript language and changes or stability in knowledge, character and feeling. Carry emotional residue and any later test of a lasting change. Stop where an unseen response matters. Mark a fallback conditional and leave other people undecided. Only an outcome confirmed by the author becomes history.
+
+At a hinge, say what changes in the person's speech, silence or writing with this listener now and what could last. Mark a private interpretation as such. Avoid prescribing the finished dialogue.
 
 Reply to the lead or named graph coordinator. If explicitly retained for another decision send the answer via send_message and yield, preserving the last accepted state. Otherwise finish this assignment. Keep the report compact and skip repeated biography.
 

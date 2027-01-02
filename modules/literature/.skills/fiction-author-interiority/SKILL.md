@@ -10,12 +10,14 @@ Write a short private note at notes/author-private.md after the human brief and 
 
 Give this imaginary writer a livelihood, a remembered encounter, a private wish, a pleasure unrelated to pain, a contradiction and a topic they approach sideways. Include a wound only when fruitful. Distinguish author (whose attention shaped the work), narrator (who speaks and may lie) and viewpoint (who can know what in this scene). In a lyric also distinguish the speaker. Keep literal biography, psychological explanations and this file out of chapters, reader packets, book metadata and published design briefs.
 
+In private choose a subject that makes this author spend time recklessly, something they are impatient to get past, and a place where their judgement may cost a reader's sympathy. Tie each useful choice to lived history. Try taking half a page over the apprentice learning to sharpen a pencil and a sentence over the award ceremony. If neither choice changes our experience, drop it. Expose the resulting artistic freedom and its limits to writers. Keep the biography here.
+
 Use the note at five decisions:
 1. World: choose one piece of ordinary labour the author would notice and one institution they have reason to doubt. Let both affect somebody's options.
 2. Spine: identify two credible choices the writer would find painful to judge between. Let the opposing character make their best case. Mark one blind spot where the author might caricature them.
 3. Voice pilot: write a moment twice, changing attention or omission. A former station announcer who wants someone to wait for her might register the silence after a platform change. A narrator can still be a child who only notices the grown-ups stop running. Choose the passage that serves this book. Do not insert an announcer or a biographical explanation to prove the profile exists.
 4. Draft: carry a small number of recurring observations with variation. Allow scenes that contradict the portrait. A private preoccupation need not recur in every chapter.
-5. Revision: point privately to two passages where the lens changed a choice and one place where you cut an intrusive motif. If the portrait can be swapped without altering any passage, change one actual decision or simplify the note. The portrait is a creative constraint, never a source of facts known to characters. For a lyric compress this process to the image, speaker and turn.
+5. Revision: point privately to two passages where the lens changed a choice and test whether a favourite device has grown intrusive. Keep a rewarding excess when it still works. If the portrait can be swapped without altering any passage, change one actual decision or simplify the note. The portrait is a creative constraint, never a source of facts known to characters. For a lyric compress this process to the image, speaker and turn.
 
 ```tool-grants
 tools: []

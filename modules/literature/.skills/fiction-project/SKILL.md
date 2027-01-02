@@ -32,8 +32,66 @@ Mark facts as established in the manuscript, author decision awaiting dramatizat
 
 For complete works also keep notes/author-private.md for the fictional artistic lens and press/ for the final typesetting handoff. Only publication-order manuscript files, manifest and a public design brief go into press/. Save the finished DOCX at the project root and record its exact path in notes/resume.md. Before handing off, verify all numbered chapters are present exactly once. A first reader receives only reading pages. The document editor receives the press path; this separation is a briefing convention, not an access-control boundary.
 
+## Match the actual sources
+
+For new ru/en dialogue use fiction-speech for both solo and delegated work. Store the existing brief, immutable draft and private .yaml card under fiction/_drafts/<book>/. In the project index record each accepted unit, source path, brief, card, exact receipt token and checked ranges. Keep the factual exit, one public craft decision and the next reader hypothesis. Link any later reader feedback separately. For a short story notes/resume.md can be the index. On resumption verify the current inputs against the saved receipts before relying on them.
+
+The lead calls **fiction_voice_check** on the accepted copy at admission and again on **all actual frozen sources** after edits. Use **order** from the accepted index in manifest order, e.g. `port.01@… port.02@…` with the exact returned tokens. Give **files** as one multiline text argument (in a text call use `files: |-` and indent the lines), three literal paths per unit, each path on a separate line. Repeat in order, e.g.
+
+```text
+fiction/port/press/01.md
+fiction/_drafts/port/brief-01.md
+fiction/_drafts/port/01-r2.yaml
+```
+
+For release also supply **manifest** with the literal path to press/manifest.md. In it put a single Markdown heading `## Sources` followed by one plain bullet per frozen file, e.g. `- 01.md` on its own line. Only filenames in this section. Put titles and layout notes elsewhere. Use these exact relative-to-press filenames in order for the typesetter. Only a successful manifest check yields an **edition** token. Without manifest the result covers a batch only.
+
+Check one book and language at a time. Max 256 units, 256 KiB per file, 12 MiB total, 50000 turns and 64000 characters of paths. Use smaller batches if needed. Keep separate coverage. For a mixed book include silent units with a brief and empty scenes or explicitly list the excluded units. Compare the complete ordered manifest yourself. A subset cannot verify a whole book.
+
+Only **matched** proves that these particular supplied versions and declared boundaries agree. Save the edition and its exact ordered inputs in private notes. Check **partial**, omitted groups and gaps separately. A clean match cannot establish who a reader heard. The compact report shows up to eight frequent voices. Use **focus** with any cast ID for up to eight frequent listener/context groups. If groups are omitted, narrow the input batch. Check less talkative principals too. Counts include only declared personal speech. Look at actual examples before acting. Avoid numerical style targets.
+
+On **unchecked** recover the right source or commission only the changed map. Keep the old receipt. Never pin a new file to cure a mismatch without rereading. On refusal or missing intent preserve the writing, mark coverage unavailable and continue manual review. A copy, a clean reader and a successful DOCX export each answer a different question. Check frozen inputs again after typesetting against the same ordered receipts. A mismatch reopens the affected checks and export. Verify the DOCX text separately.
+
 ```tool-grants
 tools:
+  - tool: fiction_voice_check
+    arguments:
+      files:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 64000
+            - assert: str.split_each
+              separators: ["\r\n", "\n"]
+              inner:
+                assert: bool.all
+                inners:
+                  - assert: path.is_plain_text
+                    max_length: 4096
+                  - assert: path.inside
+                    dir: "{{global.working_dir}}/fiction"
+      order:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 18000
+      focus:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 32
+      manifest:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: path.is_plain_text
+              max_length: 4096
+            - assert: path.inside
+              dir: "{{global.working_dir}}/fiction"
+            - assert: str.ends_with
+              suffix: "manifest.md"
   - tool: calculate
     arguments:
       expression:

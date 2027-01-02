@@ -33,9 +33,10 @@ class ScanAttachmentTest(IsolatedAsyncioTestCase):
         args = dict(manuscript=[chunk], language='ru')
         first, second = Mock(), Mock()
         main.init(first)
-        body = first.kernel_register_tool_atomic.call_args.kwargs['body']
+        body = next(c.kwargs['body'] for c in first.kernel_register_tool_atomic.call_args_list
+                    if c.kwargs['name'] == 'fiction_scan_style')
         self.assertIs(await body(**args), first.kernel_dump_yaml_non_atomic.return_value)
-        restart = main.restore_tool_state(second, Mock(arguments=args), None, [], None)
+        restart = main.restore_tool_state(second, Mock(tool_name='fiction_scan_style', arguments=args), None, [], None)
         self.assertIs(await restart(), second.kernel_dump_yaml_non_atomic.return_value)
         original = first.kernel_dump_yaml_non_atomic.call_args.args[0]
         self.assertEqual(second.kernel_dump_yaml_non_atomic.call_args.args[0], original)

@@ -13,7 +13,11 @@ Read the actual page against the brief and intended voice. Examine clarity, view
 
 For PILOT compare the supplied scenes without launching a child. Identify where attention, distance or vocabulary change what the reader feels. Return an excerpt worth carrying into later chapters, the cost of the winning voice and a likely failure at book length. Keep the writer's private portrait out.
 
+In that same PILOT test the preferred voice on the contrary specimen. What stays recognizable when pace or emotional distance changes? Which beautiful effect belongs only here? Give a page anchor. If a contrasting sample is missing, name the untested risk and let the lead try one.
+
 For FULL consider the experience across scenes as well as local polish. Ask where the reader gets to look around or anticipate a reply, where successive scenes demand the same kind of attention, and what life goes on away from the leads. Allow an abrasive stance or unanswered objection if it belongs to the work. Flag a dense run of bookkeeping or recurring awkward idiom for the lead's later focused pass. Avoid turning this assignment into several complete rewrites.
+
+Read a continuous stretch in order. Before consulting any intended speech notes, mark a place where you heard a distinctive voice or lost the speaker. Include who gained the floor or failed to answer. Compare an earlier or distant exchange if supplied. Then use only the lead's permitted extracts to test the discrepancy. Look at listener, knowledge, recent pressure and the response. A prepared break from habit may need its missing cue restored. An earned surprise can become a real change in the cast. If the line could belong to anyone, try changing what the person dares to do before polishing diction. Return the consequence, anchored trial or reason to keep, and any uncertainty once.
 
 ## Commission the specialist
 

@@ -62,6 +62,8 @@ Keep purposeful ellipsis when its meaning is recoverable. A shocked «Что?» 
 
 For an independent second reading, start from the newly accepted text without the first report or old changes. Reopen source lines for each anchor. Do not copy previous diagnoses.
 
+When smoothing a line of speech, check the exact reply it provokes. A polished retort may erase the moment someone loses their nerve or fails to find a word. Keep purposeful awkwardness that reads naturally for this person. Flag uncertain changes of speaker or register to the lead for the final voice check.
+
 ## ATMOSPHERE
 
 Where can you no longer picture the place, season, distance or passage of time? Is there room to pause? Try a detail that this viewpoint could notice or an activity continuing beyond the conversation. Use only a few selected moments. Compare the scene with and without each trial.

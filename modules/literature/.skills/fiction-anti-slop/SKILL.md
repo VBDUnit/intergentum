@@ -97,6 +97,8 @@ deny: []
 - Check whether scenes remember earlier objects, phrases, choices and debts. Accidental reintroductions and repeated explanations can make the book feel reset. A deliberate motif can carry memory or change meaning. Preserve it where one occurrence alters how a later one reads.
 - Check what the narrative lingers on, where its sympathies lie, and which characters can surprise it. Equal emphasis everywhere, every conflict smoothing over and every ending teaching the same lesson can flatten an otherwise distinctive voice. Cite concrete pages or report the narrower sample. Leave changes to stance, outcome or canon for the lead.
 
+Compare the job each conversation performs across the batch. Different vocabulary can hide the same sequence of quick correction, clever comeback and tidy victory. Who is invariably witty, who never misses the point, and who always gets the last word? Cite a pair in context and the cost to the reader. A repeated exchange can become a threat or a kindness on its return. Keep it when the change matters.
+
 ## Before calling a repetition a defect
 
 Include broken-up contrasts with a dash, quotes or a paragraph break in the manual read. In «— Алиса, а не хотите вы назавтра ещё немножко заработать?» the invitation can be perfectly natural. Check who is speaking, what is being corrected and whether the same rhetorical move recurs across unrelated voices. Keep a literal correction and deliberate comic timing. Compare distant repetitions in both contexts. A different speaker, listener, risk or direction of movement can turn a repeated line into a payoff.
